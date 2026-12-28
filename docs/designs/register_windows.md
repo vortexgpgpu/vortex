@@ -27,7 +27,7 @@ write register groups
 [custom_accelerator_isa_extensions.md](custom_accelerator_isa_extensions.md));
 the C extension, which turns fusion off
 ([compressed_instruction_support.md](compressed_instruction_support.md)); the
-fetch L0 and fetch groups ([mlp_optimizations.md](mlp_optimizations.md));
+fetch L0 ([mlp_optimizations.md](mlp_optimizations.md));
 the register file, whose rows per warp and warps resident follow the
 kernel's register count ([register_file.md](register_file.md)).
 
@@ -299,9 +299,6 @@ With windows and no C (`RWIN_FUSED_FETCH`), the I-cache word is 8 bytes
 (`ICACHE_WORD_SIZE`), and `VX_fetch` (`g_fused_fetch`) returns the aligned
 8-byte word around the PC: `instr` is the word's half at the PC, and `instr2`
 is always its upper half. A fetch through the fetch L0 returns the same word.
-The fetch-group mechanism, which hands decode two instructions over two
-cycles, is not built with windows (`VX_CFG_ICACHE_L0_FETCH_GROUP` must be 1):
-the 8-byte word already reaches decode.
 
 ### 3.4 ④ Fuse or drop
 
@@ -313,10 +310,10 @@ The PC bit, not the data, says whether `instr2` belongs to this fetch: fetch
 does not zero `instr2` when the PC is the upper half, which keeps the
 fuse-or-drop decision a short function of the instruction words and one PC
 bit. That bit travels with the I-cache request in its tag (the tag's Id bits,
-`ICACHE_TAG_ID_BITS`, hold the PC's 32-bit slot in the fetch word, as they
-hold a fetch group's instruction), so it returns in the fetch L0's response
-tag register beside the word and its predecode bits, not from fetch's tag
-store read: the word select and the fusion test start at a flop.
+`ICACHE_TAG_ID_BITS`, hold the PC's 32-bit slot in the fetch word), so it
+returns in the fetch L0's response tag register beside the word and its
+predecode bits, not from fetch's tag store read: the word select and the
+fusion test start at a flop.
 
 Whether a word is a window write comes predecoded with it (`fetch_t.rwin`,
 `rwin2`). The front end predecodes each 32-bit slot of an I-cache fill
@@ -397,8 +394,7 @@ that decode alone needs.
   prints a per-core count of fused and alone window writes (§6.2).
 - **Cost:** `fetch_t` carries 32 more bits (`instr2`); decode selects between
   two instruction words ahead of the opcode decode; the I-cache word is
-  8 bytes; fetch groups are not available with windows. A write in the upper
-  half of its word is not fused.
+  8 bytes. A write in the upper half of its word is not fused.
 
 ### 4.2 No issue slot for a window write
 
@@ -450,7 +446,6 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
   `auipc` + `jalr`: `multikernel` takes about 11 % more cycles than on the
   32-register master of the §4.3 snapshot.
 - **C extension.** No fusion with C (§2.3).
-- **No fetch groups.** `VX_CFG_ICACHE_L0_FETCH_GROUP` must be 1.
 - **A prefix ahead of a window write** is spent on that write (§2.2).
 
 ## 6. How is it checked and configured?
@@ -519,9 +514,7 @@ warps a smaller register file then keeps resident is in
 
 [`VX_config.toml`](../../VX_config.toml) enforces:
 
-- `VX_CFG_NUM_RV_REGS` is 64, 128 or 256;
-- `VX_CFG_ICACHE_L0_FETCH_GROUP` is 1 (a window write fuses with the
-  instruction after it in one 8-byte fetch word).
+- `VX_CFG_NUM_RV_REGS` is 64, 128 or 256.
 
 `VX_decode` asserts `RWIN_BITS` is 1 to 3 at elaboration, and SimX's
 `constants.h` asserts the same register counts.

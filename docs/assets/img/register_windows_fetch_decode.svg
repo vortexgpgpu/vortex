@@ -136,5 +136,5 @@
   <text x="40" y="670" class="ts">funct7 1 (vx_rwin) sets the warp's windows until the next vx_rwin; funct7 2 (vx_rpfx) gives windows to the warp's next instruction only.</text>
   <text x="40" y="690" class="ts">Each field holds its window in its low RWIN_BITS (1, 2 or 3 bits for 64, 128 or 256 registers); higher bits are dropped.</text>
   <text x="40" y="710" class="ts">The rs3 window sits in funct3, so at most 3 bits: 8 windows, 256 registers.</text>
-  <text x="40" y="730" class="tt">Green = a window field. Windows need VX_CFG_ICACHE_L0_FETCH_GROUP = 1; without C the fetch word is 8 bytes.</text>
+  <text x="40" y="730" class="tt">Green = a window field. Without C the fetch word is 8 bytes.</text>
 </svg>

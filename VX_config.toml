@@ -259,16 +259,6 @@ rule = "expr: not $VX_CFG_EXT_D_ENABLE or $VX_CFG_XLEN_64"
 error = "VX_CFG_EXT_D_ENABLE requires XLEN 64: Zdinx keeps a double in one x register"
 
 [[check]]
-# A window write fuses with the instruction after it in one 8-byte fetch word.
-rule = "expr: $VX_CFG_ICACHE_L0_FETCH_GROUP == 1"
-error = "Register windows fetch 8-byte words of their own: VX_CFG_ICACHE_L0_FETCH_GROUP must be 1"
-
-[[check]]
-# A fetch group is one 8-byte row of the fetch L0 and holds no 16-bit instruction.
-rule = "expr: $VX_CFG_ICACHE_L0_FETCH_GROUP == 1 or ($VX_CFG_ICACHE_L0_FETCH_GROUP == 2 and $VX_CFG_ICACHE_L0_ENABLE and not $VX_CFG_EXT_C_ENABLE)"
-error = "VX_CFG_ICACHE_L0_FETCH_GROUP is 1 or 2, and 2 requires VX_CFG_ICACHE_L0_ENABLE and no VX_CFG_EXT_C_ENABLE"
-
-[[check]]
 rule = "expr: not $VX_CFG_LMEM_RD_ROW_ENABLE or $VX_CFG_LMEM_WR_ROW_ENABLE"
 error = "VX_CFG_LMEM_RD_ROW_ENABLE requires VX_CFG_LMEM_WR_ROW_ENABLE"
 
@@ -739,13 +729,6 @@ VX_CFG_ICACHE_MEM_PORTS = 1
 VX_CFG_ICACHE_L0_ENABLE = true
 # Fetch L0 lines per fetch slice, in two-way sets: a power of two, at least 4.
 VX_CFG_ICACHE_L0_LINES = 32
-# Instructions a fetch L0 hit returns, the aligned group around the fetched one:
-# 1, or 2 (one 8-byte row of the L0) with the L0 and without the C extension.
-# Decode takes the warp's next instruction of the group the cycle after the
-# first, before it releases the warp, unless the first one stalls the warp or
-# fills its instruction buffer. 2 helps up to 4 warps per fetch slice and is
-# mixed from 8 up.
-VX_CFG_ICACHE_L0_FETCH_GROUP = 1
 # banks behind the fetch-slice request ports; with the fetch L0 the slices share
 # one port, which a bank serves
 VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))"

@@ -45,11 +45,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
     localparam WID_W = `LOG2UP(NUM_WARPS);
     localparam WORD_W = `CLOG2(ICACHE_WORD_SIZE / 4);
     `STATIC_ASSERT ((WORD_W + WID_W) == ICACHE_TAG_ID_BITS, ("invalid parameter"))
-    // A fetch group is one beat of the L0 and holds no 16-bit instruction.
-    `STATIC_ASSERT ((FETCH_GROUP == 1) || ((FETCH_GROUP == 2) && (ICACHE_L0_LINES != 0)), ("invalid parameter: FETCH_GROUP=%0d", FETCH_GROUP))
-`ifdef VX_CFG_EXT_C_ENABLE
-    `STATIC_ASSERT (FETCH_GROUP == 1, ("invalid parameter: FETCH_GROUP=%0d", FETCH_GROUP))
-`endif
 
     wire [WID_W-1:0] sched_wid = schedule_if.data.wid[WID_W-1:0];
     if (NW_WIDTH > WID_W) begin : g_sched_wid_unused
@@ -116,7 +111,6 @@ module VX_fetch import VX_gpu_pkg::*; #(
     wire sched_buffered;
     assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
     assign rsp_wid = rsp_tag;
-    `UNUSED_VAR (fetch_if.group_next)
 
     // One-outstanding-per-warp (Invariant B): a warp with an icache request in
     // flight must not issue another, else its two responses alias the single
@@ -217,104 +211,42 @@ module VX_fetch import VX_gpu_pkg::*; #(
     assign schedule_if.ibuf_pop = fetch_if.ibuf_pop;
     assign schedule_if.ready = icache_req_ready;
 
-    if (FETCH_GROUP > 1) begin : g_fetch_group
-        // The response leaves with the PC's instruction. The second one of its
-        // pair waits here one cycle for decode to ask for it (group_next), which
-        // it does only while the warp's instruction buffer has room, so decode
-        // takes it at once and holds back the next response for that cycle only.
-        // The warp stays stalled meanwhile and keeps its tag_store entry.
+    assign fetch_if.valid      = icache_bus_if.rsp_valid;
+    if (RWIN_FUSED_FETCH) begin : g_fused_fetch
+        // An 8-byte fetch word: the instruction at PC, and with it the
+        // word's upper half, so that decode takes a window write and the
+        // instruction it names together. Decode reads the second word only
+        // when PC is the lower half.
         localparam WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
-
-        wire             second = fetch_if.group_next;
-        wire             icache_word;
-        wire [WID_W-1:0] icache_wid;
-        wire [1:0][31:0] icache_instrs = icache_bus_if.rsp_data.data;
-        wire [UUID_WIDTH-1:0] icache_uuid;
-
+        wire [1:0][31:0] rsp_words = icache_bus_if.rsp_data.data;
+        // The PC's half of the word travels with the request and returns in
+        // the L0's registered response tag beside the predecode bits: the
+        // word select and decode's fusion test start at a flop, not at the
+        // tag store's read.
+        wire rsp_hi;
         assign icache_req_tag = {icache_req_uuid, schedule_if.data.PC[WORD_LSB], icache_req_wid};
-        assign {icache_uuid, icache_word, icache_wid} = icache_bus_if.rsp_data.tag;
-
-        reg [31:0]      instr_r;
-        reg [WID_W-1:0] wid_r;
-        always @(posedge clk) begin
-            if (icache_bus_if.rsp_valid && ~second) begin
-                instr_r <= icache_instrs[1];
-                wid_r   <= icache_wid;
-            end
-        end
-
-    `ifdef UUID_ENABLE
-        // the warp's next id, which the scheduler counts when decode reports the
-        // second instruction
-        reg [UUID_WIDTH-1:0] uuid_r;
-        always @(posedge clk) begin
-            if (icache_bus_if.rsp_valid && ~second) begin
-                uuid_r <= icache_uuid + UUID_WIDTH'(1);
-            end
-        end
-        assign rsp_uuid = second ? uuid_r : icache_uuid;
-    `else
-        assign rsp_uuid = icache_uuid;
-    `endif
-
+        assign {rsp_uuid, rsp_hi, rsp_tag} = icache_bus_if.rsp_data.tag;
         logic [PC_BITS-1:0] fetch_PC;
         always @(*) begin
             fetch_PC = rsp_PC;
-            fetch_PC[WORD_LSB] = second || icache_word;
+            fetch_PC[WORD_LSB] = rsp_hi;
         end
         `UNUSED_VAR (rsp_PC[WORD_LSB])
-
-        assign rsp_tag             = second ? wid_r : icache_wid;
-        assign fetch_if.valid      = second || icache_bus_if.rsp_valid;
-        assign fetch_if.data.PC    = fetch_PC;
-        assign fetch_if.data.instr = second ? instr_r : icache_instrs[icache_word];
-        // not built: register windows need VX_CFG_ICACHE_L0_FETCH_GROUP 1
+        assign fetch_if.data.PC     = fetch_PC;
+        assign fetch_if.data.instr  = rsp_words[rsp_hi];
+        assign fetch_if.data.instr2 = rsp_words[1];
+        assign fetch_if.data.rwin   = icache_rsp_pd[rsp_hi];
+        assign fetch_if.data.rwin2  = icache_rsp_pd[1];
+    end else begin : g_word_fetch
+        assign icache_req_tag      = {icache_req_uuid, icache_req_wid};
+        assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
+        assign fetch_if.data.PC    = rsp_PC;
+        assign fetch_if.data.instr = icache_bus_if.rsp_data.data;
         assign fetch_if.data.instr2 = 32'd0;
         assign fetch_if.data.rwin2  = 1'b0;
-        assign fetch_if.data.rwin   = 1'b0;
-        `UNUSED_VAR (icache_rsp_pd)
-        assign icache_bus_if.rsp_ready = fetch_if.ready && ~second;
-
-        `RUNTIME_ASSERT(~second || fetch_if.ready, ("%t: *** %s the fetch group's second instruction found its instruction buffer full, wid=%0d", $time, INSTANCE_ID, fetch_if.data.wid))
-    end else begin : g_no_fetch_group
-        assign fetch_if.valid      = icache_bus_if.rsp_valid;
-        if (RWIN_FUSED_FETCH) begin : g_fused_fetch
-            // An 8-byte fetch word: the instruction at PC, and with it the
-            // word's upper half, so that decode takes a window write and the
-            // instruction it names together. Decode reads the second word only
-            // when PC is the lower half.
-            localparam WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
-            wire [1:0][31:0] rsp_words = icache_bus_if.rsp_data.data;
-            // The PC's half of the word travels with the request, as a fetch
-            // group's word does, and returns in the L0's registered response
-            // tag beside the predecode bits: the word select and decode's
-            // fusion test start at a flop, not at the tag store's read.
-            wire rsp_hi;
-            assign icache_req_tag = {icache_req_uuid, schedule_if.data.PC[WORD_LSB], icache_req_wid};
-            assign {rsp_uuid, rsp_hi, rsp_tag} = icache_bus_if.rsp_data.tag;
-            logic [PC_BITS-1:0] fetch_PC;
-            always @(*) begin
-                fetch_PC = rsp_PC;
-                fetch_PC[WORD_LSB] = rsp_hi;
-            end
-            `UNUSED_VAR (rsp_PC[WORD_LSB])
-            assign fetch_if.data.PC     = fetch_PC;
-            assign fetch_if.data.instr  = rsp_words[rsp_hi];
-            assign fetch_if.data.instr2 = rsp_words[1];
-            assign fetch_if.data.rwin   = icache_rsp_pd[rsp_hi];
-            assign fetch_if.data.rwin2  = icache_rsp_pd[1];
-        end else begin : g_word_fetch
-            assign icache_req_tag      = {icache_req_uuid, icache_req_wid};
-            assign {rsp_uuid, rsp_tag} = icache_bus_if.rsp_data.tag;
-            assign fetch_if.data.PC    = rsp_PC;
-            assign fetch_if.data.instr = icache_bus_if.rsp_data.data;
-            assign fetch_if.data.instr2 = 32'd0;
-            assign fetch_if.data.rwin2  = 1'b0;
-            assign fetch_if.data.rwin   = icache_rsp_pd[0];
-        end
-        assign icache_bus_if.rsp_ready = fetch_if.ready;
-        `UNUSED_VAR (fetch_if.group_next)
+        assign fetch_if.data.rwin   = icache_rsp_pd[0];
     end
+    assign icache_bus_if.rsp_ready = fetch_if.ready;
 
     assign fetch_if.data.tmask  = rsp_tmask;
     assign fetch_if.data.wid    = NW_WIDTH'(rsp_tag);

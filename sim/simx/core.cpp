@@ -100,16 +100,6 @@ static uint32_t gather_merge_lanes(uint32_t fu) {
   return (lanes < VX_CFG_SIMD_WIDTH) ? lanes : 0;
 }
 
-// Instructions a fetch L0 hit returns: the aligned group around the fetched one.
-static constexpr uint32_t FETCH_GROUP = VX_CFG_ICACHE_L0_FETCH_GROUP;
-static_assert(FETCH_GROUP == 1 || FETCH_GROUP == 2, "a fetch group is 1 or 2 instructions");
-#ifndef VX_CFG_ICACHE_L0_ENABLE
-static_assert(FETCH_GROUP == 1, "a fetch group is read from the fetch L0");
-#endif
-#ifdef VX_CFG_EXT_C_ENABLE
-static_assert(FETCH_GROUP == 1, "a fetch group holds 4-byte instructions only");
-#endif
-
 class Core::Impl {
 public:
   explicit Impl(Core *simobject)
@@ -133,8 +123,6 @@ public:
       , fu_full_seen_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
       , ibuf_inflight_(VX_CFG_NUM_WARPS, 0)
       , ibuf_full_r_(VX_CFG_NUM_WARPS, false)
-      , ibuf_room_r_(VX_CFG_NUM_WARPS, false)
-      , group_next_(VX_CFG_FETCH_WIDTH, nullptr)
       , ibuf_queued_(VX_CFG_NUM_WARPS, 0)
       , ibuf_queue_full_r_(VX_CFG_NUM_WARPS, false)
       , last_issue_(VX_CFG_NUM_WARPS, 0)
@@ -569,8 +557,6 @@ public:
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
     ibuf_any_full_ = false;
     queue_flags_idle_ = false;
-    std::fill(ibuf_room_r_.begin(), ibuf_room_r_.end(), false);
-    std::fill(group_next_.begin(), group_next_.end(), nullptr);
     std::fill(ibuf_queued_.begin(), ibuf_queued_.end(), 0);
     std::fill(ibuf_queue_full_r_.begin(), ibuf_queue_full_r_.end(), false);
 
@@ -774,7 +760,6 @@ public:
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
       ibuf_full_r_.at(w) = (ibuf_inflight_.at(w) == VX_CFG_IBUF_SIZE);
       ibuf_any_full_ |= ibuf_full_r_.at(w);
-      ibuf_room_r_.at(w) = (ibuf_inflight_.at(w) < VX_CFG_IBUF_SIZE);
       ibuf_queue_full_r_.at(w) = (ibuf_queued_.at(w) >= VX_CFG_IBUF_SIZE);
     }
 
@@ -984,9 +969,6 @@ public:
       assert(mem_rsp.data && "icache response must carry line payload");
       uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
       std::memcpy(&trace->code, mem_rsp.data->data() + offset, sizeof(uint32_t));
-      if (FETCH_GROUP > 1 && !group_last(trace)) {
-        std::memcpy(&trace->group_code, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
-      }
 #ifndef VX_CFG_EXT_C_ENABLE
       // An 8-byte fetch word: the instruction at PC, and with it the word after
       // it when PC is the word's lower half, so that decode takes a window write
@@ -1018,53 +1000,18 @@ public:
     }
   }
 
-  // The instruction is the last of its fetch group.
-  static bool group_last(const instr_trace_t *trace) {
-    return (trace->PC & (4 * FETCH_GROUP - 1)) == 4 * (FETCH_GROUP - 1);
-  }
-
-  // The instruction after first in its fetch group. Its warp stays suspended
-  // since first's schedule, so it keeps first's thread mask.
-  instr_trace_t *group_follow(const instr_trace_t *first) {
-    auto trace = trace_pool_.allocate(1);
-    new (trace) instr_trace_t(scheduler_->take_uuid(first->wid));
-    trace->cid = first->cid;
-    trace->wid = first->wid;
-    trace->cta_id = first->cta_id;
-    trace->PC = first->PC + 4;
-    trace->tmask = first->tmask;
-    trace->code = first->group_code;
-    DT(3, simobject_->name() << "-pipeline schedule: " << *trace);
-    return trace;
-  }
-
-  // One frontend slice's decoder: it feeds the issue slice of each decoded
-  // warp. The second instruction of a fetch group goes before the slice's next
-  // icache response.
+  // One frontend slice's decoder: it feeds the issue slice of each decoded warp.
   void decode_slice(uint32_t f) {
     auto &decode_latch = *decode_latch_.at(f);
-    auto &group_next = group_next_.at(f);
-    if (auto trace = group_next) {
-      group_next = nullptr;
-      this->pending_add(trace->wid);
-      ++ibuf_inflight_.at(trace->wid);
-      ++ibuf_queued_.at(trace->wid);
-      this->decode_instr(trace);
-      return;
-    }
     if (decode_latch.empty()) {
       return;
     }
     auto trace = decode_latch.peek();
-    if (this->decode_instr(trace)) {
-      group_next = this->group_follow(trace);
-    }
+    this->decode_instr(trace);
     decode_latch.pop();
   }
 
-  // Returns whether decode takes the next instruction of the fetch group in the
-  // next cycle.
-  bool decode_instr(instr_trace_t *trace) {
+  void decode_instr(instr_trace_t *trace) {
     auto &ibuffer = ibuffers_.at(trace->wid);
 
     // Decode: fill trace metadata from instruction bits. The decoder
@@ -1102,7 +1049,7 @@ public:
         this->pending_remove(trace->wid);
         trace->~instr_trace_t();
         trace_pool_.deallocate(trace, 1);
-        return false;
+        return;
       }
     }
     auto instr = decoder_->decode(trace->code, trace->uuid, win);
@@ -1142,10 +1089,7 @@ public:
 
     // Resume warp for non-stalling instructions (ALU, FPU);
     // stalling instructions (LSU, SFU, TCU, branches) stay suspended until commit.
-    // A fetch group keeps its warp suspended up to its last instruction, a
-    // stalling one, or the room in the warp's buffer.
-    bool group_more = FETCH_GROUP > 1 && !trace->fetch_stall && !group_last(trace) && ibuf_room_r_.at(trace->wid);
-    if (!trace->fetch_stall && !group_more) {
+    if (!trace->fetch_stall) {
       scheduler_->resume(trace->wid);
     }
 
@@ -1154,8 +1098,6 @@ public:
     // insert to ibuffer
     trace->ibuf_time = SimPlatform::instance().cycles();
     ibuffer->push(trace, 1);
-
-    return group_more;
   }
 
   void issue() {
@@ -2107,8 +2049,6 @@ private:
   std::vector<bool> ibuf_full_r_;
   bool ibuf_any_full_ = false;     // any ibuf_full_r_ set (schedule())
   bool queue_flags_idle_ = false;  // update_queue_full() since the last full tick
-  std::vector<bool> ibuf_room_r_;  // [wid] room for one more instruction, registered
-  std::vector<instr_trace_t *> group_next_; // [slice] the fetch group's instruction decode takes next
   std::vector<uint32_t> ibuf_queued_;      // [wid] instructions past the icache, not yet staged
   std::vector<bool>     ibuf_queue_full_r_; // [wid] full flag from ibuf_queued_, registered
   std::vector<uint64_t> last_issue_;   // [wid] cycle of the warp's last issue

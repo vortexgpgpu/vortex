@@ -17,8 +17,6 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
 
     wire                valid;
     wire                unlock;
-    // the second instruction of the warp's fetch group, which no schedule counted
-    wire                group_next;
     // decode consumed a window write (vx_rwin, vx_rpfx) alone: it never enters
     // the instruction buffer
     wire                drop;
@@ -28,9 +26,6 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     wire                is_rvc;
 `endif
     wire [NW_WIDTH-1:0] wid;
-    // per slice warp: the instruction buffer has room for one more than those
-    // fetched for it
-    wire [PER_FETCH_WARPS-1:0] ibuf_room;
     // per slice warp: the warp starts a new life (CTA launch, wspawn), so its
     // register windows go back to 0 and a pending prefix is dropped
     wire [PER_FETCH_WARPS-1:0] rwin_clr;
@@ -42,7 +37,6 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
     modport master (
         output valid,
         output unlock,
-        output group_next,
         output drop,
         output fused,
     `ifdef VX_CFG_EXT_C_ENABLE
@@ -51,14 +45,12 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         output wid,
         input  rwin_clr,
         input  rwin_trap,
-        input  rwin_mret,
-        input  ibuf_room
+        input  rwin_mret
     );
 
     modport slave (
         input valid,
         input unlock,
-        input group_next,
         input drop,
         input fused,
     `ifdef VX_CFG_EXT_C_ENABLE
@@ -67,8 +59,7 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
         input wid,
         output rwin_clr,
         output rwin_trap,
-        output rwin_mret,
-        output ibuf_room
+        output rwin_mret
     );
 
 endinterface

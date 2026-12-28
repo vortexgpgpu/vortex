@@ -71,7 +71,6 @@ Vortex has a 6-stage pipeline:
   - Retrieve instructions from memory
   - Handle I-cache requests/responses
   - Hit in a per-slice fetch L0 (`VX_CFG_ICACHE_L0_ENABLE`) before the I-cache
-  - Hand decode an aligned pair of instructions per L0 hit, one a cycle (`VX_CFG_ICACHE_L0_FETCH_GROUP` = 2)
   - With register windows and no C extension, fetch an aligned 8-byte word, so decode can take a window write and the instruction after it together ([register_windows.md](register_windows.md))
 - **Decode**
   - Decode fetched instructions
