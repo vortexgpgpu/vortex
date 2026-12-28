@@ -21,8 +21,28 @@ enum {
   CHK_PFX_TRAP_KEEP_HI,
   CHK_MRET_PFX_HANDLER,    // a + 1: a handler whose mret carries a vx_rpfx
   CHK_MRET_PFX_RESUME,     // b + 2: mret still restores the trap's windows
+  CHK_PFX_TRAP_MEPC,       // 0: a trap under a vx_rpfx has the prefix's PC in mepc
+  CHK_PFX_TRAP_MEPC_HI,    // the same with the prefix at the fetch word's upper half
+  CHK_PFX_RESTART,         // 1: returning to mepc runs the prefix and its instruction again
+  CHK_PFX_RESTART_HI,      // the same with the prefix at the fetch word's upper half
+  CHK_SB_FULL,             // SB_SUM: 21 writes to 21 register sectors, more than the scoreboard table holds
   CHK_COUNT
 };
+
+// The scoreboard-table probe runs SB_PASSES passes; each multiplies 1.0f by
+// itself SB_MULS times and loads SB_LOADS words, each from its own 128-byte
+// line of the source buffer past the points (word k of all passes is
+// SB_WORD(k)). The probe returns the sum of all.
+#define SB_PASSES 2
+#define SB_MULS 7
+#define SB_LOADS 14
+#define SB_ONE 0x3f800000u // 1.0f
+#define SB_STRIDE 32 // words
+#define SB_PASS_BYTES (SB_LOADS * SB_STRIDE * 4)
+#define SB_WORDS (SB_PASSES * SB_LOADS)
+#define SB_BASE(num_points) (((num_points) + SB_STRIDE - 1) / SB_STRIDE * SB_STRIDE)
+#define SB_WORD(k) ((k) * 7u + 1u)
+#define SB_SUM (7u * (SB_WORDS - 1) * SB_WORDS / 2 + SB_WORDS + SB_PASSES * SB_MULS * SB_ONE)
 
 typedef struct {
   uint32_t num_points;

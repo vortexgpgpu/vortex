@@ -23,38 +23,54 @@
 #define NORVC_BEGIN ".option push\n\t.option norvc\n\t"
 #define NORVC_END ".option pop\n\t"
 
-// The trap handler, in window 0: returns past the trapping word with t0 + 1.
-// mtvec is one per core, so every warp installs this same handler and none
-// puts the old value back (another warp may not have trapped yet).
+// The trap handler, in window 0. mtvec is one per core, so every warp installs
+// this same handler and none puts the old value back (another warp may not
+// have trapped yet); each probe tells it what to do in t4, its warp's own:
+// - RWIN_SKIP: return past the trapping instruction with t0 + 1. A trap under
+//   a vx_rpfx restarts at the prefix (mepc is the prefix's PC), so the handler
+//   skips the prefix too when mepc names one. t3 = the trap's mepc.
+// - RWIN_SKIP_PFX: the same with a vx_rpfx before the mret: the prefix's
+//   windows are the mret's, and the word mret returns to runs in the windows
+//   the trap saved.
+// - RWIN_RESTART: align x38, the target register of the jalr in RPFX_RESTART,
+//   and return to mepc to run the trapping code again. t1 is left as it was.
+#define RWIN_SKIP 0
+#define RWIN_SKIP_PFX 1
+#define RWIN_RESTART 2
+#define RWIN_STR_(x) #x
+#define RWIN_STR(x) RWIN_STR_(x)
 __asm__(".section .text.rwin_trap_handler,\"ax\",@progbits\n"
         ".balign 4\n"
         ".globl rwin_trap_handler\n"
         "rwin_trap_handler:\n"
-        "  csrr t1, mepc\n"
-        "  addi t1, t1, 4\n"
-        "  csrw mepc, t1\n"
-        "  addi t0, t0, 1\n"
-        "  mret\n"
-        ".previous\n");
-extern "C" void rwin_trap_handler();
-
-// The same handler with a vx_rpfx before its mret: the prefix's windows are
-// the mret's, and the word mret returns to runs in the windows the trap saved.
-__asm__(".section .text.rwin_trap_handler_pfx,\"ax\",@progbits\n"
-        ".balign 4\n"
-        ".globl rwin_trap_handler_pfx\n"
-        "rwin_trap_handler_pfx:\n"
         ".option push\n"
         ".option norvc\n"
+        "  addi t2, t4, -" RWIN_STR(RWIN_RESTART) "\n"
+        "  beqz t2, 3f\n"
         "  csrr t1, mepc\n"
+        "  mv t3, t1\n"
+        "  lw t2, 0(t1)\n"
+        "  li t5, 0xfe00007f\n"
+        "  and t2, t2, t5\n"
+        "  li t5, 0x0400005b\n"
+        "  bne t2, t5, 1f\n"
+        "  addi t1, t1, 4\n"
+        "1:\n"
         "  addi t1, t1, 4\n"
         "  csrw mepc, t1\n"
         "  addi t0, t0, 1\n"
+        "  bnez t4, 2f\n"
+        "  mret\n"
+        "2:\n"
         "  .insn r 0x5B, 2, 2, x2, x2, x2\n"
+        "  mret\n"
+        "3:\n"
+        "  .insn r 0x5B, 0, 2, x1, x1, x0\n"
+        "  andi x6, x6, -4\n"
         "  mret\n"
         ".option pop\n"
         ".previous\n");
-extern "C" void rwin_trap_handler_pfx();
+extern "C" void rwin_trap_handler();
 
 // Takes an illegal-instruction trap with every field in window 1: x5 (t0) = a
 // and x37 = b before it. The handler, which must run in window 0, adds 1 to t0
@@ -73,10 +89,11 @@ extern "C" void rwin_trap_handler_pfx();
 #endif
 
 // clang-format off
-#define RWIN_TRAP_H(handler, pad, hv, rv)                                  \
+#define RWIN_TRAP_H(mode, pad, hv, rv)                                     \
   __asm__ volatile(                                                     \
     NORVC_BEGIN                                                         \
     "csrw mtvec, %[tv]\n\t"                                             \
+    "li t4, " RWIN_STR(mode) "\n\t"                                      \
     "mv t0, %[a]\n\t"                                                   \
     RWIN(1, 0, 0, 0) "addi x5, %[b], 0\n\t"                             \
     RWIN(0, 0, 0, 0)                                                    \
@@ -91,33 +108,73 @@ extern "C" void rwin_trap_handler_pfx();
     RWIN(0, 0, 0, 0)                                                    \
     ".option pop"                                                       \
     : [h] "=&r"(hv), [r] "=&r"(rv)                                      \
-    : [a] "r"(a), [b] "r"(b), [tv] "r"(handler)                         \
-    : "t0", "t1", "memory")
-#define RWIN_TRAP(pad, hv, rv) RWIN_TRAP_H(rwin_trap_handler, pad, hv, rv)
+    : [a] "r"(a), [b] "r"(b), [tv] "r"(rwin_trap_handler)               \
+    : "t0", "t1", "t2", "t3", "t4", "t5", "memory")
+#define RWIN_TRAP(pad, hv, rv) RWIN_TRAP_H(RWIN_SKIP, pad, hv, rv)
 
-// A lone vx_rpfx before a trapping word: x5 (t0) = a and x37 = b. The
-// prefix's windows are the trapping word's only, so the handler adds 1 to t0
-// in window 0, and the word after the trap, back in the windows of before
-// (window 0), adds 2 to t0 as well: hv = a + 3, and x37 keeps b (rv).
-#define RPFX_TRAP(pad, hv, rv)                                          \
+// A vx_rpfx before a trapping word: x5 (t0) = a and x37 = b. The prefix's
+// windows are the trapping word's only, so the handler adds 1 to t0 in
+// window 0, and the word after the trap, back in the windows of before
+// (window 0), adds 2 to t0 as well: hv = a + 3, and x37 keeps b (rv). The
+// trap's mepc is the prefix's PC: mv = mepc - the prefix's address = 0.
+#define RPFX_TRAP(pad, hv, rv, mv)                                      \
   __asm__ volatile(                                                     \
     NORVC_BEGIN                                                         \
     "csrw mtvec, %[tv]\n\t"                                             \
+    "li t4, " RWIN_STR(RWIN_SKIP) "\n\t"                                 \
     "mv t0, %[a]\n\t"                                                   \
     RWIN(1, 0, 0, 0) "addi x5, %[b], 0\n\t"                             \
     RWIN(0, 0, 0, 0)                                                    \
     RWIN_ALIGN8                                                         \
     pad                                                                 \
+    "1:\n\t"                                                            \
     RPFX(1, 1, 1, 1)                                                    \
     ".word 0\n\t"                                                       \
     "addi x5, x5, 2\n\t"                                                \
     "mv %[h], t0\n\t"                                                   \
     RWIN(0, 1, 0, 0) "addi %[r], x5, 0\n\t"                             \
     RWIN(0, 0, 0, 0)                                                    \
+    "la t2, 1b\n\t"                                                     \
+    "sub %[m], t3, t2\n\t"                                              \
     ".option pop"                                                       \
-    : [h] "=&r"(hv), [r] "=&r"(rv)                                      \
+    : [h] "=&r"(hv), [r] "=&r"(rv), [m] "=&r"(mv)                       \
     : [a] "r"(a), [b] "r"(b), [tv] "r"(rwin_trap_handler)               \
-    : "t0", "t1", "memory")
+    : "t0", "t1", "t2", "t3", "t4", "t5", "memory")
+
+// A trap under a vx_rpfx restarts at the prefix. The prefix puts rd and rs1
+// of a jalr in window 1 (x37, x38); x38 points 2 bytes past label 2, so the
+// jump traps (instruction address misaligned). The restart handler, in
+// window 0, aligns x38 and returns to mepc: the prefix runs again and the
+// jalr reaches label 2, rv = 1. Returning to the jalr alone would jump through
+// x6 (t1) to label 3, rv = 2. With C a target needs only 2-byte alignment, so
+// the jump does not trap and only the prefixed jalr is checked.
+#ifdef __riscv_compressed
+#define RPFX_MISALIGN ""
+#else
+#define RPFX_MISALIGN "addi x6, x6, 2\n\t"
+#endif
+#define RPFX_RESTART(pad, rv)                                           \
+  __asm__ volatile(                                                     \
+    NORVC_BEGIN                                                         \
+    "csrw mtvec, %[tv]\n\t"                                             \
+    "li t4, " RWIN_STR(RWIN_RESTART) "\n\t"                              \
+    "la t1, 3f\n\t"                                                     \
+    RWIN(1, 1, 0, 0) "la x6, 2f\n\t"                                    \
+    RPFX_MISALIGN                                                       \
+    RWIN(0, 0, 0, 0)                                                    \
+    RWIN_ALIGN8                                                         \
+    pad                                                                 \
+    RPFX(1, 1, 0, 0) "jalr x5, 0(x6)\n\t"                               \
+    "3:\n\t"                                                            \
+    "li %[r], 2\n\t"                                                    \
+    "j 4f\n\t"                                                          \
+    "2:\n\t"                                                            \
+    "li %[r], 1\n\t"                                                    \
+    "4:\n\t"                                                            \
+    ".option pop"                                                       \
+    : [r] "=&r"(rv)                                                     \
+    : [tv] "r"(rwin_trap_handler)                                       \
+    : "t0", "t1", "t2", "t4", "memory")
 // clang-format on
 
 // A warp starts each life (CTA launch, wspawn) in window 0, whatever windows
@@ -224,10 +281,44 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // clang-format on
   uint32_t r7 = (gid & 1) ? odd : even;
 
-  uint32_t h8, r8, h9, r9, h10, r10;
-  RPFX_TRAP("", h8, r8);
-  RPFX_TRAP("nop\n\t", h9, r9);
-  RWIN_TRAP_H(rwin_trap_handler_pfx, "", h10, r10);
+  // The scoreboard table: in each of windows 1 to 7 a multiply into x9 and two
+  // loads, each from its own line, into x17 and x25: 21 writes to 21 register
+  // sectors, more than the 12 entries the table has at 256 registers. The
+  // block runs twice, on two sets of lines: the first pass brings its code
+  // into the I-cache, so that the second issues back to back while its loads
+  // miss, and a write waits for a table entry where the memory is slow
+  // enough (rwin-sb-full).
+  uint32_t sb = 0, sbt, sbn;
+  const uint32_t* sbp = src + SB_BASE(arg->num_points);
+  // clang-format off
+#define SB_LD(w) RWIN(w, 0, 0, 0) "fmul.s x9, %[one], %[one]\n\t" \
+                 "lw x17, " #w "*256-256(%[p])\n\t" "lw x25, " #w "*256-128(%[p])\n\t"
+#define SB_ADD(w) RWIN(0, w, w, 0) "add %[t], x9, x17\n\t" RWIN(0, 0, 0, 0) "add %[s], %[s], %[t]\n\t" \
+                  RWIN(0, w, 0, 0) "add %[t], x25, x0\n\t" RWIN(0, 0, 0, 0) "add %[s], %[s], %[t]\n\t"
+  __asm__ volatile (
+    NORVC_BEGIN
+    "li %[n], " RWIN_STR(SB_PASSES) "\n\t"
+    "5:\n\t"
+    SB_LD(1) SB_LD(2) SB_LD(3) SB_LD(4) SB_LD(5) SB_LD(6) SB_LD(7)
+    RWIN(0, 0, 0, 0)
+    SB_ADD(1) SB_ADD(2) SB_ADD(3) SB_ADD(4) SB_ADD(5) SB_ADD(6) SB_ADD(7)
+    "addi %[p], %[p], " RWIN_STR(SB_PASS_BYTES) "\n\t"
+    "addi %[n], %[n], -1\n\t"
+    "bnez %[n], 5b\n\t"
+    NORVC_END
+    : [s] "+&r"(sb), [t] "=&r"(sbt), [n] "=&r"(sbn), [p] "+&r"(sbp) : [one] "r"(SB_ONE) : "memory");
+#undef SB_LD
+#undef SB_ADD
+  // clang-format on
+  static_assert(SB_LOADS == 14 && SB_MULS == 7 && SB_PASS_BYTES == SB_LOADS * SB_STRIDE * 4,
+                "a pass of the probe's asm multiplies 7 times and loads 14 words 128 bytes apart");
+
+  uint32_t h8, r8, m8, h9, r9, m9, h10, r10, x11, x12;
+  RPFX_TRAP("", h8, r8, m8);
+  RPFX_TRAP("nop\n\t", h9, r9, m9);
+  RWIN_TRAP_H(RWIN_SKIP_PFX, "", h10, r10);
+  RPFX_RESTART("", x11);
+  RPFX_RESTART("nop\n\t", x12);
 
   out[CHK_TRAP_HANDLER]    = h5;
   out[CHK_TRAP_RESUME]     = r5;
@@ -246,5 +337,10 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   out[CHK_PFX_TRAP_KEEP_HI]    = r9;
   out[CHK_MRET_PFX_HANDLER]    = h10;
   out[CHK_MRET_PFX_RESUME]     = r10;
+  out[CHK_PFX_TRAP_MEPC]       = m8;
+  out[CHK_PFX_TRAP_MEPC_HI]    = m9;
+  out[CHK_PFX_RESTART]         = x11;
+  out[CHK_PFX_RESTART_HI]      = x12;
+  out[CHK_SB_FULL]             = sb;
   RWIN_LEAVE();
 }

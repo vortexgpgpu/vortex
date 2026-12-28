@@ -26,6 +26,17 @@ tests:
 # both XLENs and rp_softmax at XLEN 64 fail with a compiler that compresses
 # them; the rwin app runs compressed compiled code around its hand-written
 # window probes, trap handler included.
+# The scoreboard table full: with a slow memory and room for every load in
+# the LSU, the probe's 21 writes to 21 register sectors in flight fill the 12
+# entries the table has at 256 registers, and a write waits for one (a debug
+# SimX reports table_full_stalls). The two drivers' cycles show whether they
+# agree on that stall.
+- id: rwin-sb-full
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: rwin
+  configs: -DVX_CFG_PLATFORM_MEMORY_LATENCY=300 -DVX_CFG_LSU_PENDING_SIZE=64
+  xlen: [32, 64]
 - id: rwin-rvc
   drivers: [simx, rtlsim]
   via: blackbox

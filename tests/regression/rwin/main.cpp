@@ -69,10 +69,13 @@ int main(int argc, char *argv[]) {
   uint32_t num_blocks = (num_points + block_dim - 1) / block_dim;
   std::cout << "number of points: " << num_points << std::endl;
 
-  std::vector<uint32_t> h_src(num_points);
+  std::vector<uint32_t> h_src(SB_BASE(num_points) + SB_WORDS * SB_STRIDE, 0);
   std::vector<uint32_t> h_dst(num_points * CHK_COUNT, 0);
-  for (auto& v : h_src) {
-    v = std::rand();
+  for (uint32_t i = 0; i < num_points; ++i) {
+    h_src[i] = std::rand();
+  }
+  for (uint32_t k = 0; k < SB_WORDS; ++k) {
+    h_src[SB_BASE(num_points) + k * SB_STRIDE] = SB_WORD(k);
   }
 
   kernel_arg.num_points = num_points;
@@ -104,13 +107,15 @@ int main(int argc, char *argv[]) {
                                           "trap-handler", "trap-resume", "trap-handler-hi", "trap-resume-hi",
                                           "life", "diverge", "pfx-trap-handler", "pfx-trap-keep",
                                           "pfx-trap-handler-hi", "pfx-trap-keep-hi", "mret-pfx-handler",
-                                          "mret-pfx-resume"};
+                                          "mret-pfx-resume", "pfx-trap-mepc", "pfx-trap-mepc-hi",
+                                          "pfx-restart", "pfx-restart-hi", "sb-full"};
   int errors = 0;
   for (uint32_t i = 0; i < num_points; ++i) {
     uint32_t a = h_src[i], b = a * 3 + 1;
     uint32_t ref[CHK_COUNT] = {a + b, (a + 1) + b * b, (a + 2) + (a + 1), a, a ^ 0x55,
                                a + 1, b + 2, a + 1, b + 2, 0x40200000 /* 2.5f */,
-                               a + ((i & 1) ? 7u : 9u), a + 3, b, a + 3, b, a + 1, b + 2};
+                               a + ((i & 1) ? 7u : 9u), a + 3, b, a + 3, b, a + 1, b + 2,
+                               0, 0, 1, 1, SB_SUM};
     for (uint32_t k = 0; k < CHK_COUNT; ++k) {
       uint32_t cur = h_dst[i * CHK_COUNT + k];
       if (cur != ref[k]) {
