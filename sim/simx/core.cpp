@@ -1708,7 +1708,9 @@ public:
 #endif
   }
 
+  // In a debug build: the window writes decode fused and took alone.
   void print_rwin_stats() const {
+#ifndef NDEBUG
     const auto &s = rwin_stats_;
     uint64_t fused = s.rwin_fused + s.rpfx_fused;
     uint64_t alone = s.rwin_alone + s.rpfx_alone;
@@ -1724,6 +1726,7 @@ public:
          << " rpfx_fused=" << s.rpfx_fused << " rpfx_alone=" << s.rpfx_alone
          << " instrs=" << perf_stats_.instrs;
     std::cout << line.str() << std::endl;
+#endif
   }
 
   bool instrs_pending() const {

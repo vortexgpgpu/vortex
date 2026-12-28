@@ -502,8 +502,8 @@ SimX mirrors each RTL behaviour; the CI cases check results only (§6.1), so cyc
 | alone: no push, slot freed, warp released | `decode_sched_if.drop`, `ibuf_drop` | `ibuf_release`, `pending_remove`, `resume` |
 | pair advances the PC by 8 | `decode_sched_if.fused` | `advance_pc` by 4 for the write, then the instruction's own 4 |
 
-A core with windows prints one line when it is destroyed at the end of the
-simulation, if it decoded any window write:
+In a debug build, a core with windows prints one line when it is destroyed at
+the end of the simulation, if it decoded any window write:
 `rwin-stats: <core> fused=<n> alone=<m> rwin_fused=… rwin_alone=… rpfx_fused=… rpfx_alone=… instrs=<i>`.
 `fused` and `alone` are the totals; the other four split them by `vx_rwin` and
 `vx_rpfx`; `instrs` is the core's committed instruction count, which never
