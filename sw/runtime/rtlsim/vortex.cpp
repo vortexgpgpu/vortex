@@ -60,6 +60,8 @@ namespace {
 std::mutex g_open_mu;
 std::vector<vx_device *> g_open;
 void end_running_launches();
+// The device whose launch this thread simulates, on a simulation thread.
+thread_local const vx_device *t_launch_dev = nullptr;
 } // namespace
 
 class vx_device {
@@ -334,6 +336,7 @@ private:
       if (cmd_trace_)
         trace_start_ = processor_.cycles();
       future_ = std::async(std::launch::async, [&] {
+        t_launch_dev = this;
         processor_.run();
         if (cmd_trace_)
           trace_end_ = processor_.cycles();
@@ -422,6 +425,14 @@ namespace {
 void end_running_launches() {
   std::lock_guard<std::mutex> g(g_open_mu);
   for (auto *dev : g_open) {
+    // An exit on a launch's own simulation thread is the simulation ending the
+    // process: Verilator's $stop, $fatal or failed assertion (vl_fatal, exit
+    // status 1). That launch is neither waited for, which would block this
+    // thread inside exit for good, nor ended, which would let the host take it
+    // for finished and read results the device never produced. The exit goes
+    // on with its status.
+    if (dev == t_launch_dev)
+      continue;
     dev->end_running_launch("exit");
   }
 }
