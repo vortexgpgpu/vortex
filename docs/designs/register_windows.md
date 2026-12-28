@@ -475,9 +475,10 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
 | `trap-illegal-32` ([`isa/riscv.yaml`](../../ci/testcases/isa/riscv.yaml), `tests/regression/trap_illegal`), SimX and rtlsim, 32 registers | without windows `vx_rwin` and `vx_rpfx` trap as illegal instructions (§6.3) |
 | `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`) | `vxbin.py` takes the maxima over the notes it finds, skips other owners' notes, writes no record without one |
 
-These cases check results on both drivers. The catalog's SimX-against-rtlsim
-check (`check: sim_gate`) runs only in the profile-image suites, so
-instruction and cycle agreement on the window cases above is not gated in CI.
+These cases check results on both drivers. Instruction and cycle agreement
+between SimX and rtlsim is gated by `check: sim_gate`: the suites' image runs
+window code at its 64 registers, and the `sim_variants` cases `r256-sgemm` and
+`r256-wgmma-int8` run it at 256, in a packed 512-row file.
 
 The `tests/regression/rp_*` kernels are register-pressure workloads whose cost
 is set by how much state fits in registers: `rp_bigmul` (Montgomery
@@ -488,7 +489,7 @@ sorting network).
 
 ### 6.2 SimX model
 
-SimX mirrors each RTL behaviour; the CI cases check results only (§6.1), so cycle agreement is checked by hand.
+SimX mirrors each RTL behaviour; `sim_gate` checks its cycles against the RTL's at 64 and 256 registers (§6.1).
 
 | behaviour | RTL | SimX |
 |---|---|---|

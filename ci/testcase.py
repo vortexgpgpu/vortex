@@ -1134,6 +1134,13 @@ _VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
                    "VX_CFG_TCU_MX_DISABLE"}
 
 
+# A register-file variant: the registers per thread and the rows that hold
+# them. Above 128 registers the scoreboard keeps a sectored in-flight table,
+# and fewer rows than a full set per warp pack the sets by the kernel's count
+# and bound the resident warps; the image, at 64 registers, builds neither.
+_VARIANT_KNOBS |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
+
+
 def lint_sim_gate(cases):
     """sim_gate cases live in the suite files, and each suite runs one image:
     every case of the pull-request suites the same one, built once; a variant

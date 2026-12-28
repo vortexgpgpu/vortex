@@ -59,10 +59,9 @@ tests:
   xlen: [32, 64]
 
 # ---------------------------------------------------------------------------
-# Compiled window code on both drivers. The catalog's parity check (sim_gate)
-# runs only in the profile-image suites, which build no windows yet, so these
-# cases check results; SimX/rtlsim instruction and cycle agreement is checked
-# by hand until a window image joins a sim_gate suite.
+# Compiled window code on both drivers. These cases check results. SimX/rtlsim
+# instruction and cycle agreement is the sim_gate's: the suites' image runs
+# window code at 64 registers, and the sim_variants r256 cases at 256.
 # ---------------------------------------------------------------------------
 - id: rwin-softmax
   drivers: [simx, rtlsim]

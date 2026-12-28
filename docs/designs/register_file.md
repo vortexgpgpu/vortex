@@ -306,6 +306,7 @@ default configurations have full files, so occupancy never drops there.
 | `parity-gpr-fit` | `core.yaml` (`GPR_ROWS=64`, 8 warps) | the runtime's fit from the register-file caps, the active CTAs, and the refusal of a CTA one warp larger (`tests/regression/occupancy`) |
 | `parity-gpr-wspawn` | `core.yaml` (`GPR_ROWS=128`, 16 warps) | `vx_start` and `vx_spawn_threads` spawn only resident warps |
 | the `h100` and `a100` profile cases | [`profiles.yaml`](../../ci/testcases/profiles.yaml) | `vecadd` and `sgemm` on one SM of each profile |
+| `r256-sgemm`, `r256-wgmma-int8` | [`sim_variants.yaml`](../../ci/testcases/sim_variants.yaml) (`sim_gate`: fullgpu64 at 256 registers, `GPR_ROWS=512`) | SimX against RTL cycles, and RTL cycles against their baseline, with packed sets, the resident-warp bound and the sectored scoreboard table |
 | `hw-scoreboard` | [`unittest.yaml`](../../ci/testcases/unittest.yaml), `hw/unittest/scoreboard` | `VX_scoreboard_table` against a reference model under random issue and writeback, every cycle: busy bits and sectored tables, wide loads, and a table small enough to fill |
 | `test_footer_regs_range` | [`tests/runtime/test_module_kernel.cpp`](../../tests/runtime/test_module_kernel.cpp) | the `regs` field range and the device-count check |
 
