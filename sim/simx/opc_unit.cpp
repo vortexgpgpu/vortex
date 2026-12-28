@@ -13,11 +13,10 @@
 
 #include "opc_unit.h"
 #include "core.h"
-#include <algorithm>
-#include <iostream>
-#include <iomanip>
 #include "types.h"
-#include <nan_box.h>
+#include <algorithm>
+#include <iomanip>
+#include <iostream>
 
 using namespace vortex;
 

@@ -46,7 +46,6 @@ enum class Opcode : uint8_t {
   EXT3 = 0b1011011,
   EXT4 = 0b1111011
 };
-;
 
 enum class InstType {
   R,
