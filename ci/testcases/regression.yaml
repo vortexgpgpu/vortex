@@ -107,8 +107,8 @@ tests:
 # Occupancy: the warps the CTA dispatcher keeps resident for the kernel's
 # register count (VX_CSR_RESIDENT_WARPS, read by the kernel) equal the runtime's
 # (vx_kernel_get_max_block_size), on register files holding half the warps: a
-# 32-register kernel on a 32-register device, and a kernel naming x255 (every
-# register) on a 256-register one.
+# 32-register kernel on the default 64-register device, and a kernel naming
+# x255 (every register) on a 256-register one.
 - id: kernel-regs-fit
   via: blackbox
   drivers:

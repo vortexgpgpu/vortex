@@ -1,4 +1,4 @@
-// Register windows: kernel results computed through registers above x31/f31.
+// Register windows: kernel results computed through registers above x31.
 #include <iostream>
 #include <unistd.h>
 #include <vector>
