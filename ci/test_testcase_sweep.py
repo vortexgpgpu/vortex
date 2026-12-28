@@ -53,6 +53,8 @@ def test_without_configs_the_points_append_to_the_defaults():
     {"NUM_WARPS": [1]},                              # no VX_CFG_ prefix
     {"VX_CFG_NUM_WARPS": []},                        # no values
     {"VX_CFG_NUM_WARPS": [1], "VX_CFG_L2_NUM_WAYS": [2]},  # same id letter
+    {"VX_CFG_EXT_C_ENABLE": [True]},                 # a YAML bool, not a value
+    {"VX_CFG_NUM_WARPS": [[1, 2]]},                  # a list, not a value
 ])
 def test_a_bad_sweep_is_refused(sweep):
     with pytest.raises(ValueError):

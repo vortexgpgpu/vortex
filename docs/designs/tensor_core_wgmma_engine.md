@@ -189,8 +189,8 @@ allocates the groups: `vx_tensor_wmma.h` and `vx_tensor_wgmma.h` call the
 `__builtin_riscv_vx_wmma_*` and `__builtin_riscv_vx_wgmma_*` builtins
 (LLVM feature `xvortextcu`), so fragments that are live together get
 different groups and need no copies. The tensor core needs at least 64
-registers (every build has register windows, 64 by default; `VX_tcu_uops`
-asserts the count). A `vx_wgmma` with
+registers (64 by default; a 32-register build has no register windows and
+refuses the tensor core; `VX_tcu_uops` asserts the count). A `vx_wgmma` with
 A in registers needs `cd_nregs ≤ 16`; `vx_tensor_wgmma.h` rejects 32 with a
 `static_assert`. Its accumulator must not overlap `x56`–`x59`: the result of
 such an instruction is undefined, and the hardware does not check (the

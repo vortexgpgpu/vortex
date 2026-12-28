@@ -8,8 +8,9 @@
 # the I-cache with that code, 64 registers can match the larger counts,
 # whose code carries more window writes. Each point is a
 # separate driver build, which is most of a run's time (about 2 minutes a
-# run, 4.2 hours for the sweep), so the sweep runs nightly, in a category of
-# its own: a cell runs every case of its category, whatever its tier.
+# run, 4.2 hours for the sweep), so the sweep is in the nightly tier, which CI runs
+# on its weekly schedule and on demand, in a category of its own: a cell runs
+# every case of its category, whatever its tier.
 category: rwin_sweep
 defaults:
   xlen: [32, 64]

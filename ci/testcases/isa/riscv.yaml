@@ -167,6 +167,16 @@ tests:
   - rtlsim
   app: trap_illegal
   configs+: "-DVX_CFG_NUM_RV_REGS=32"
+# And without C: at 32 registers a build without C fetches 4-byte words with no
+# decompressor in front of decode.
+- id: trap-illegal-32-noc
+  via: blackbox
+  xlen: [32]
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_illegal
+  configs: "-DVX_CFG_EXT_A_ENABLE -DVX_CFG_NUM_RV_REGS=32"
 # The same probes with the TFU built in: a custom-2 encoding that names no TFU
 # function traps in the TFU's own decode.
 - id: trap-illegal-tfu

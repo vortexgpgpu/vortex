@@ -238,11 +238,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Tests for the drivers' TFU use (`tests/opencl/fpmath`, `tests/hip/fpmath`, `tests/vulkan/{transc,trig}`).** They check the
   f32 math of PoCL, chipStar and Mesa against the API's error limits, and the instructions it compiles to. *Why:* a driver that
   drops the TFU, or uses it for exact math, fails. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
-- **[Register windows](docs/designs/register_windows.md) (`VX_CFG_NUM_RV_REGS` 64/128/256), in every build.** `vx_rwin`, `vx_rpfx`
+- **[Register windows](docs/designs/register_windows.md) (`VX_CFG_NUM_RV_REGS` 64/128/256).** `vx_rwin`, `vx_rpfx`
   name up to 256 registers in 32-bit instructions; 64 by default. Every kernel flow compiles for the count, without a clean.
   *Why:* More state in registers: SimX regression at 64 registers vs master, Σ cycles -15.2% (XLEN 32), -16.4% (XLEN 64).
 - **CI: `sweep:` in the test catalog, and `rwin_sweep`.** A case per point of its knobs' cartesian product; `rwin_sweep` runs
-  `rp_sortnet` at every register count by 1 to 64 warps (112 runs, nightly). *Why:* each count and warp count built and run
+  `rp_sortnet` at every register count by 1 to 64 warps (112 runs, weekly). *Why:* each count and warp count built and run
   on both drivers. It covers `rwin-icache-miss` (code larger than the I-cache at 256 registers), now removed.
 - **32 registers (`VX_CFG_NUM_RV_REGS=32`), without register windows.** 4-byte fetch, no window state; `vx_rwin`/`vx_rpfx`
   trap as illegal. TCU, wide and matrix loads/stores need 64 or more. *Why:* -583 LUT, -331 FF vs 64 registers (Beacon `core`);

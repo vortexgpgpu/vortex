@@ -152,8 +152,9 @@ it is undefined (the hardware does not check).
 | RTU trace | the ray in `a0`–`a7` (`x10`–`x17`, `RTU_RAY_REG`) | register-pinned asm operands; no windows needed |
 
 The register-sourced WGMMA A fragment at `x56` is why the tensor core needs
-at least 64 registers (`VX_tcu_uops` asserts it); every build has them
-(§6.3).
+at least 64 registers (`VX_tcu_uops` asserts it); a 32-register build has no
+register windows and refuses the tensor core and the wide and matrix loads and
+stores (§6.3).
 
 ### 2.5 Compiler and ABI contract
 
@@ -460,7 +461,7 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
 | `rwin-rvc`, `rwin-rvc-sgemmx`, `rwin-rvc-probes` (`rp_softmax`, `sgemmx -n64`, `rwin`; C on; XLEN 32 and 64) | compiled code with C and windows: no windowed instruction compressed (§2.3), window writes all taken alone (4-byte fetch word), the hand-written probes and trap handler between compressed compiled code |
 | `rwin-l0` (`rp_keccak`, 128 registers, 4 warps) | the fetch L0 serving most fetches: writes fused in their word and alone at its upper half |
 | `rwin-l0-slices` (`rp_keccak`, 16 warps, issue width 4) | several fetch slices, each with its own window state, sharing the I-cache port |
-| `rwin_sweep` ([`rwin_sweep.yaml`](../../ci/testcases/rwin_sweep.yaml), nightly): `rp_sortnet` (128 keys) at 32, 64, 128 and 256 registers by 1 to 64 warps, XLEN 32 and 64, SimX and rtlsim | every register count at every warp count: spill code below 256, window code above 32, code larger than the I-cache; 32 registers the slowest at every warp count |
+| `rwin_sweep` ([`rwin_sweep.yaml`](../../ci/testcases/rwin_sweep.yaml), nightly tier, run weekly): `rp_sortnet` (128 keys) at 32, 64, 128 and 256 registers by 1 to 64 warps, XLEN 32 and 64, SimX and rtlsim | every register count at every warp count: spill code below 256, window code above 32, code larger than the I-cache; 32 registers the slowest at every warp count |
 | `rwin-bigmul`, `rwin-fft`, `rwin-epilogue` | IMUL carry chains, FP butterflies, an FP-to-int8 epilogue in windowed registers |
 | the TCU, wide-load and matrix-load cases | compiler-allocated register groups in windowed registers, and the XLEN 64 load/store blocks at `x32` up under `vx_rpfx` (§2.4) |
 | `kernel-regs`, `kernel-regs-256` ([`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs`) | a kernel that names `x255` refused with `VX_ERR_KERNEL_REGS` on 64 registers and run on 256 (§2.6); the occupancy cases `kernel-regs-fit`, `kernel-regs-256-fit` and `kernel-regs-256-b2b` are in [register_file.md](register_file.md) |

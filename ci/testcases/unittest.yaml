@@ -148,6 +148,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_change_impact.py"
     touches: [ci/change_impact.py, ci/test_change_impact.py, docs/review/change-impact.yaml]
+  # testcase.py's sweep: expansion: the cartesian product of a case's knob
+  # lists, the configs and shape each point gets, and the ids.
+  - id: ci-testcase-sweep
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_testcase_sweep.py"
+    touches: [ci/testcase.py, ci/test_testcase_sweep.py]
   # gen_config.py's [[check]] rules: a broken rule, an ill-formed one or one
   # that reaches an [[extern]] stops the configuration with its message.
   - id: ci-gen-config

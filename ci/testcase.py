@@ -448,6 +448,12 @@ def _expand_sweep(entry):
         if not knob.startswith("VX_CFG_") or not isinstance(values, list) or not values:
             raise ValueError("{}: sweep {!r} must be a VX_CFG_ knob with a non-empty "
                              "list of values".format(entry.get("id"), knob))
+        for v in values:
+            # a YAML bool would become -DKNOB=True; a knob value is an integer
+            # or a plain token
+            if isinstance(v, bool) or not isinstance(v, (int, str)):
+                raise ValueError("{}: sweep {!r} value {!r} must be an integer or a "
+                                 "string".format(entry.get("id"), knob, v))
     tags = [_sweep_tag(k) for k in sweep]
     if len(set(tags)) != len(tags):
         raise ValueError("{}: swept knobs {} share an id letter".format(entry.get("id"), sorted(sweep)))
