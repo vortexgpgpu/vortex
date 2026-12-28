@@ -33,7 +33,7 @@ Kmu::Kmu(const SimContext &ctx, const char *name, uint32_t num_cores, uint32_t n
     , param_(0)
     , lmem_size_(0)
     , tmem_cols_(0)
-    , num_regs_(0)
+    , num_regs_(MAX_NUM_REGS)
     , block_size_(0)
     , running_(false)
     , cta_id_(0)
@@ -77,8 +77,14 @@ void Kmu::on_reset() {
   tail_seen_ = true;
   // The round-robin pointer is device state: the RTL launch routers clear it
   // only on device reset, so a launch starts where the last one stopped.
+  // A device reset also returns the descriptor fields VX_kmu resets to their
+  // defaults: a launch that never programs them takes a full register set,
+  // no TMEM and a one-CTA cluster.
   if (!SimPlatform::instance().launch_resetting()) {
     rr_ptr_ = 0;
+    num_regs_ = MAX_NUM_REGS;
+    tmem_cols_ = 0;
+    cluster_dim_[0] = cluster_dim_[1] = cluster_dim_[2] = 1;
   }
 }
 
