@@ -22,6 +22,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gate_report as gr  # noqa: E402
 import sim_baseline as pb  # noqa: E402
 import test_runner as tr  # noqa: E402
+import testcase as tc  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -207,3 +208,22 @@ def test_perf_config_check(monkeypatch, hash_, instrs, cycles, config_ok):
     tr._perf_checks(Case(), 32, instrs, cycles, False, v)
     verdict = {name: ok for name, ok, _ in v.rows}["perf config"]
     assert verdict == ("PASS" if config_ok else "FAIL")
+
+
+# Which sim_gate cases are checked against their baseline.
+
+@pytest.mark.parametrize("parity_cycles", ["gate", "report"])
+def test_reported_cycle_parity_keeps_the_baseline_check(parity_cycles):
+    """`parity_cycles: report` relaxes the SimX/RTL cycle gap only: the rtlsim
+    leg is still checked against its baseline."""
+    case = tc.Spec("sim_tensor", {"id": "k", "check": "sim_gate", "app": "demo",
+                                  "parity_cycles": parity_cycles}, "rtlsim", {})
+    assert case.legs[-1] == "rtlsim"
+    assert case.gates_perf
+
+
+def test_an_engine_parity_case_has_no_baseline_check():
+    case = tc.Spec("engine", {"id": "x", "check": "sim_gate", "app": "demo",
+                              "legs": ["xrt:verilator", "xrt:fsim"],
+                              "parity_cycles": "report"}, "xrt", {})
+    assert not case.gates_perf
