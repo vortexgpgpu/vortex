@@ -18,6 +18,9 @@ CONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/
 
 XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
 
+# Apps whose CONFIGS differ from the caller's build into their own directories.
+include $(VORTEX_HOME)/tests/config_dir.mk
+
 ifneq (,$(filter -DVX_CFG_EXT_C_ENABLE, $(XCONFIGS)))
 	C_EXT := c
 else
@@ -231,7 +234,7 @@ kernel.vxbin: kernel.elf
 # FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
 # config stamp); a bare rule would link the first build's library forever.
 $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a: FORCE
-	$(MAKE) -C $(VORTEX_KN_PATH)
+	$(VX_KN_LOCK) $(MAKE) -C $(VORTEX_KN_PATH) $(VX_KN_ARGS)
 
 RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(SIM_TOOL),SIM_TOOL=$(SIM_TOOL)) $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE)) $(if $(SAIF),SAIF=$(SAIF))
 
@@ -239,7 +242,7 @@ RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(SIM_TOOL),SIM_TOOL=$(SIM_TOOL)) $(if 
 # is missing, so once this library exists make never re-enters the sub-make that
 # owns it and every test goes on linking whichever build happened to land first.
 $(VORTEX_RT_LIB)/libvortex.so: FORCE
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/stub DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/stub DESTDIR=$(VORTEX_RT_LIB)
 
 # Headers the device kernel and the host binary are built from. Neither target
 # lists any by default, so editing a shared header under sw/common or sw/gfx
@@ -270,7 +273,7 @@ $(APP): $(SRCS) $(HDRS) $(RT_LIB_DIR)/libvortex.so $(CONFIG_STAMP)
 # Cross-compiled stub for non-native HOST_ARCH.
 ifneq ($(HOST_ARCH),x86_64)
 $(RT_LIB_DIR)/libvortex.so:
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/stub HOST_ARCH=$(HOST_ARCH) DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/stub HOST_ARCH=$(HOST_ARCH) DESTDIR=$(VORTEX_RT_LIB)
 endif
 
 # A host program that links softfloat (a test's reference arithmetic) links the
@@ -287,14 +290,14 @@ endif
 # The runtime for one driver, built with the CONFIGS this app resolved, so a
 # caller that builds ahead of the run builds the model the run will use.
 runtime-%:
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/$* DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/$* DESTDIR=$(VORTEX_RT_LIB)
 
 run-simx: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/simx DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/simx DESTDIR=$(VORTEX_RT_LIB)
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=simx ./$(PROJECT) $(OPTS)
 
 run-rtlsim: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/rtlsim DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/rtlsim DESTDIR=$(VORTEX_RT_LIB)
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=rtlsim ./$(PROJECT) $(OPTS)
 
 # FireSim takes the same targets as the card's native driver: xrtsim, hw_emu
@@ -310,7 +313,7 @@ include $(VORTEX_HOME)/sw/runtime/firesim/card.mk
 endif
 
 run-firesim: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/firesim DESTDIR=$(VORTEX_RT_LIB) FIRESIM_CARD=$(FIRESIM_CARD) TARGET=$(TARGET)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/firesim DESTDIR=$(VORTEX_RT_LIB) FIRESIM_CARD=$(FIRESIM_CARD) TARGET=$(TARGET)
 ifneq ($(filter $(TARGET),xrtsim avedsim),)
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=firesim ./$(PROJECT) $(OPTS)
 else ifeq ($(FIRESIM_PLATFORM), aved)
@@ -333,7 +336,7 @@ include $(VORTEX_HOME)/sw/runtime/foldsim/card.mk
 endif
 
 run-foldsim: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,avedsim)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,avedsim)
 ifeq ($(TARGET), hw)
 ifeq ($(FOLDSIM_CARD_FLOW), aved)
 	$(VORTEX_HOME)/ci/v80_preflight.sh
@@ -344,11 +347,11 @@ else
 endif
 
 run-opae: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/opae DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/opae DESTDIR=$(VORTEX_RT_LIB)
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json OPAE_DRV_PATHS=$(OPAE_DRV_PATHS) LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=opae ./$(PROJECT) $(OPTS)
 
 run-xrt: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/xrt DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/xrt DESTDIR=$(VORTEX_RT_LIB)
 ifeq ($(TARGET), hw)
 	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
 else ifeq ($(TARGET), hw_emu)
@@ -358,7 +361,7 @@ else
 endif
 
 run-aved: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/aved DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/aved DESTDIR=$(VORTEX_RT_LIB)
 ifeq ($(filter hw sim, $(TARGET)),)
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=aved ./$(PROJECT) $(OPTS)
 else
@@ -369,7 +372,7 @@ endif
 # (/dev/vortex-kria0, or VORTEX_KRIA_DEV); any other TARGET, kriasim, simulates
 # the Kria AFU in-process.
 run-kria: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/kria DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,kriasim)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/kria DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,kriasim)
 ifeq ($(TARGET), hw)
 	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
 else

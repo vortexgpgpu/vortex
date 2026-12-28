@@ -475,6 +475,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX: a write-back cache admits core requests as the RTL does.** A parked chain keeps its fill's writeback reservation, and
   the push bound and the queue's almost-full flag see the RTL's register delays. *Why:* SimX admitted requests the RTL holds:
   demo at 256 registers in a packed file ran 4.6 % fast (24,098 vs 25,260 rtlsim cycles), now 25,257.
+- **Aggregate test targets under `make -j`.** An app with its own `CONFIGS` builds its runtime and kernel library in a
+  directory of that configuration, under a lock. *Why:* siblings relinked the shared libraries while one loaded them,
+  and could load another configuration's simulator (`regression:isa-1:simx`, `sw:hip-1:simx`, ...).
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
   (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.

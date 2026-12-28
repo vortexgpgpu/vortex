@@ -9,6 +9,9 @@ STARTUP_ADDR ?= 0x80000000
 
 VORTEX_KN_PATH ?= $(ROOT_DIR)/sw/kernel
 
+# Apps whose CONFIGS differ from the caller's build into their own directories.
+include $(VORTEX_HOME)/tests/config_dir.mk
+
 LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
@@ -64,7 +67,7 @@ $(PROJECT).vxbin: $(PROJECT).elf
 # FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
 # config stamp); a bare rule would link the first build's library forever.
 $(VORTEX_KN_PATH)/libvortex.a: FORCE
-	$(MAKE) -C $(VORTEX_KN_PATH)
+	$(VX_KN_LOCK) $(MAKE) -C $(VORTEX_KN_PATH) $(VX_KN_ARGS)
 
 # The kernel is compiled with CONFIGS: a stamp of the flags makes a change
 # (a register count among them) rebuild it.
