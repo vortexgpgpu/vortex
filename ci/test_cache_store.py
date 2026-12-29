@@ -74,6 +74,7 @@ def test_merge_unites_the_cells_and_saves(tmp_path, no_trim):
         stamp.write_text("")
         os.utime(stamp, (time.time() - 60, time.time() - 60))
         write(cell, rel, "class %d" % k)
+        write(cell, os.path.join(os.path.dirname(rel), "meta.json"), "{}")
         run_pack(tmp_path, cell, stamp, tmp_path / ("c%d.tar" % k))
         tars.append(tmp_path / ("c%d.tar" % k))
     rc, out = run_merge(tmp_path, store, tars)
@@ -119,14 +120,14 @@ def test_a_tar_without_its_identity_is_not_merged(tmp_path, no_trim):
 def test_an_older_file_does_not_replace_a_newer_one(tmp_path, no_trim):
     store = tmp_path / "merged"
     now = time.time()
-    write(store, "o/00/aa/m.o", "newer", now)
+    write(store, "a/00/aa", "newer", now)
     ident = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
-    old = tar_of(tmp_path, "old.tar", {"o/00/aa/m.o": ("older", now - 100)}, ident)
+    old = tar_of(tmp_path, "old.tar", {"a/00/aa": ("older", now - 100)}, ident)
     run_merge(tmp_path, store, [old])
-    assert (store / "o/00/aa/m.o").read_text() == "newer"
-    new = tar_of(tmp_path, "new.tar", {"o/00/aa/m.o": ("newest", now + 100)}, ident)
+    assert (store / "a/00/aa").read_text() == "newer"
+    new = tar_of(tmp_path, "new.tar", {"a/00/aa": ("newest", now + 100)}, ident)
     run_merge(tmp_path, store, [new])
-    assert (store / "o/00/aa/m.o").read_text() == "newest"
+    assert (store / "a/00/aa").read_text() == "newest"
 
 
 FSIM = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
@@ -155,6 +156,38 @@ def test_a_use_of_an_entry_the_store_holds_refreshes_its_last_use(tmp_path, no_t
     assert rc == 0 and out == "save=true\n"
     assert (store / "o/00/aa/meta.json").read_text() == '{"seconds": 1}'
     assert int(os.path.getmtime(store / "o/00/aa/meta.json")) == now
+
+
+def test_two_builds_of_one_entry_are_never_mixed(tmp_path, no_trim):
+    # Two cells built entry dd with their own unit index, which its objects'
+    # symbols and its meta.json carry: newest-file-wins would pair one cell's
+    # meta.json with the other's object, and the rename on fetch then misses.
+    t = int(time.time())
+    a = tar_of(tmp_path, "a.tar", {"o/03/dd/meta.json": ('{"k": 3}', t + 1),
+                                   "o/03/dd/m.o": ("fscpu_b3", t + 3)}, FSIM)
+    b = tar_of(tmp_path, "b.tar", {"o/03/dd/meta.json": ('{"k": 9}', t + 2),
+                                   "o/03/dd/m.o": ("fscpu_b9", t + 1)}, FSIM)
+    for order in ([a, b], [b, a]):
+        store = tmp_path / ("merged%d" % (order[0] == b))
+        rc, _ = run_merge(tmp_path, store, order)
+        assert rc == 0
+        # the copy with the newest meta.json, whatever the tar order
+        pair = ((store / "o/03/dd/meta.json").read_text(), (store / "o/03/dd/m.o").read_text())
+        assert pair == ('{"k": 9}', "fscpu_b9")
+
+
+def test_an_entry_the_store_holds_keeps_its_files(tmp_path, no_trim):
+    store = tmp_path / "merged"
+    t = int(time.time())
+    write(store, "o/03/dd/meta.json", '{"k": 3}', t - 100)
+    write(store, "o/03/dd/m.o", "fscpu_b3", t - 100)
+    b = tar_of(tmp_path, "b.tar", {"o/03/dd/meta.json": ('{"k": 9}', t),
+                                   "o/03/dd/m.o": ("fscpu_b9", t)}, FSIM)
+    rc, out = run_merge(tmp_path, store, [b])
+    assert rc == 0 and out == "save=true\n"
+    assert (store / "o/03/dd/meta.json").read_text() == '{"k": 3}'
+    assert (store / "o/03/dd/m.o").read_text() == "fscpu_b3"
+    assert int(os.path.getmtime(store / "o/03/dd/meta.json")) == t
 
 
 def test_a_built_entry_is_written_whole(tmp_path, no_trim):
