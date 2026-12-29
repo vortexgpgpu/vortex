@@ -22,6 +22,8 @@
 //   - vx_device_query and vx_dev_caps return identical values.
 //   - The fragment-export aperture and the stack region cannot be allocated.
 //   - On RV64, buffers past 8 GB can be allocated and reach memory.
+//   - `--dump-perf` prints the performance report before vx_dev_close;
+//     run-legacy-perf-<driver> counts the reports close adds.
 //
 // Expected output: "PASSED" on success, "FAILED at <step>" on any failure.
 // Exit code: 0 on PASS, 1 on FAIL.
@@ -53,7 +55,9 @@
     } \
 } while (0)
 
-int main() {
+int main(int argc, char** argv) {
+    const bool dump_perf = (argc > 1 && strcmp(argv[1], "--dump-perf") == 0);
+
     // Open device via vortex.h API.
     vx_device_h dev = nullptr;
     CHECK(vx_dev_open(&dev));
@@ -183,6 +187,8 @@ int main() {
         for (auto& b : bufs) CHECK_VX(vx_buffer_release(b));
     }
 #endif
+
+    if (dump_perf) CHECK(vx_dump_perf(dev, stdout));
 
     // Close device.
     CHECK(vx_dev_close(dev));
