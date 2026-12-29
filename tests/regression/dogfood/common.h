@@ -10,6 +10,10 @@ typedef struct {
   uint64_t dst_addr;  
 } kernel_arg_t;
 
+// lane-csrs: a lane's record, its hart, core, warp and thread ids, then its
+// stack pointer, TLS pointer, tp and thread-local address as (lo, hi) pairs.
+#define LANE_CSRS_WORDS 12
+
 // imul64: every 64-bit multiply form (MUL, MULH, MULHSU, MULHU, MULW) in a
 // dependent chain, folded to 32 bits; the kernel and the host check share it.
 #define IMUL64_ROUNDS 8

@@ -13,6 +13,7 @@
 
 #pragma once
 
+#include "VX_types.h"
 #include "constants.h"
 #include "core.h"
 #include "instr_trace.h"
@@ -62,6 +63,23 @@ public:
   // A device reset clears the trap vector; any reset clears the FP CSRs.
   void reset(bool launch);
 
+  // The launch state the host writes between launches: the device satp, which
+  // the satp CSR reads back, and the TLS layout VX_CSR_TLS_PTR reads
+  // (VX_DCR_BASE_TLS_LO/HI).
+#ifdef VX_CFG_VM_ENABLE
+  void set_satp(uint64_t satp) { satp_ = satp; }
+#endif
+  void dcr_write(uint32_t addr, uint32_t value) {
+    if (addr == VX_DCR_BASE_TLS_LO) {
+      tls_ = (tls_ & ~Word(0xFFFFFFFF)) | value;
+    }
+#ifdef VX_CFG_XLEN_64
+    if (addr == VX_DCR_BASE_TLS_HI) {
+      tls_ = (tls_ & 0xFFFFFFFF) | (Word(value) << 32);
+    }
+#endif
+  }
+
   // The value of MPM counter CSR `addr` in class `perf_class`, for the host's
   // DCR read. Called between cycles only, so it may read units of other
   // execution domains; a kernel read of these CSRs returns zero.
@@ -77,6 +95,12 @@ public:
 #endif
 
 private:
+  // TLS_LO holds the block's log2 size below the base
+  static constexpr uint32_t kTlsLog2Mask = 0xF;
+
+  // dense: (core * NUM_WARPS + wid) * NUM_THREADS + tid
+  uint32_t hart_id(uint32_t wid, uint32_t tid) const;
+
   // The core's id and the host's MPM reads; reads of the warp state go
   // through sched_, a kernel's mcycle/minstret reads through core_perf_, and
   // writes of the scheduler-held CSRs leave on sched_csr_wr_out_.
@@ -96,10 +120,11 @@ private:
   std::array<Word, VX_CFG_NUM_WARPS> *tex_desc_ = nullptr;
 #endif
 #ifdef VX_CFG_VM_ENABLE
-  // Readback mirror of the kernel-visible SATP CSR. Not a translation source:
-  // the MMUs take their root from the device DCR (see Cluster::set_mmu_satp).
+  // The device satp. Not a translation source here: the MMUs take their root
+  // from the DCR fan-out (see Cluster::set_mmu_satp).
   uint64_t satp_ = 0;
 #endif
+  Word tls_ = 0;
 };
 
 } // namespace vortex
