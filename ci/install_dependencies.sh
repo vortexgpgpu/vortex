@@ -28,8 +28,9 @@
 #   install_dependencies.sh --mpi        + OpenMPI                (tests/mpi)
 #   install_dependencies.sh --all        baseline + every group
 #
-# Flags compose: e.g. `--gem5 --mpi` installs both groups. CI workflows
-# (ci.yml, apptainer-ci.yml) call this with `--all`.
+# Flags compose: e.g. `--gem5 --mpi` installs both groups. CI's setup-vortex
+# installs the baseline (`--all` for its full profile); a CI job adds a group
+# where its cases need it.
 
 set -e
 
