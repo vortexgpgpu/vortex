@@ -243,6 +243,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* a push ran 1034 of these cases and a PR all 1052; a push saves 3.2 runner-h (SimX) to 7.3 (all drivers), a PR 8.0.
 - **CI lints the RTL on a default-branch push only when `lint-scope` asks; `setup-vortex` installs the baseline apt group.**
   *Why:* A push diffs from its last green commit, so the lint it passed ran again; Vulkan packages delayed every job's setup.
+- **Regression moves to the nightly tier, with a smoke suite of 54 entries.** It runs each mechanism once per driver (150 of
+  430 cases); 2 rtlsim cases that repeated another case's run exactly are removed. *Why:* 428 of the 432 cases were smoke and a
+  PR ran all 432; a push saves 2.8 runner-h (SimX) to 6.8 (all drivers), a PR 6.8.
 - **Round-robin arbiters of up to 8 requests find the next request with OR trees** (`VX_rr_arbiter` `OR_TREE`, now the default
   there); same grants. *Why:* two carry chains put ~8 levels before the grant: issue scoreboard 16 → 10, CP crossbar arbiters
   17 → 12 levels (Beacon `core`, `cp`); the CP completion's shove address is now a register, off the AXI write address.
