@@ -459,10 +459,11 @@ jobs:
             ${LINT_FROM:+--changed-from "$LINT_FROM"}
 
   # ---------------------------------------------------------------------------
-  # tests — one cell per (category, driver, xlen); pytest selects via markers.
-  # A cell whose recorded runtime exceeds ci/testcase.py's SHARD_BUDGET_S is
-  # planned as several shards (`shard` of `shards`), balanced on the per-case
-  # times in ci/runtimes.json, so every cell fits the 3 h timeout.
+  # tests — one cell per (category, driver, xlen) at the planned tiers; pytest
+  # selects via markers. A cell whose recorded runtime exceeds ci/testcase.py's
+  # SHARD_BUDGET_S is planned as several shards (`shard` of `shards`), balanced
+  # on the per-case times in ci/runtimes.json, so every cell fits the 3 h
+  # timeout; the small cells of one driver and xlen share a job (`a+b+c`).
   # ---------------------------------------------------------------------------
   tests:
     needs: [plan, build]
@@ -634,8 +635,9 @@ jobs:
           cd build${{ matrix.xlen }}
           chmod -R +x .
           # The planner owns what a cell selects, so the cell runs exactly the
-          # cases it was planned (and, if sharded, split) from.
-          EXPR=$(python3 ci/testcase.py expr --cell="${{ matrix.category }}" --driver="${{ matrix.driver }}")
+          # cases it was planned (and, if sharded, split) from: its categories
+          # (several, '+'-joined, for a packed cell), driver and tiers.
+          EXPR=$(python3 ci/testcase.py expr --cell="${{ matrix.category }}" --driver="${{ matrix.driver }}" --tier="${{ matrix.tier }}")
           SHARD=()
           [ -n "${{ matrix.shards }}" ] && SHARD=(--shard="${{ matrix.shard }}/${{ matrix.shards }}")
           # Interrupted before the job's timeout, pytest still writes the junit

@@ -101,8 +101,9 @@ defaults, and a directory runs as one cell per driver and XLEN. Small suites
 share a directory so that each does not pay a cell's setup alone: `isa` (tfu,
 zfhmin, rvc, riscv, amo), `sw` (opencl, hip, kernel, runtime), `integration`
 (gem5, sst, dtm, cupbop, mpi) and `tensor_sp` (sparse, and sparse with MX). A
-cell runs every case of its category on its driver, whatever the case's tier,
-so a directory holds only suites of the same tier. A file in a directory is
+cell runs the cases of its category on its driver at the tiers the run plans
+(`cell_expr`), so a smoke run does not run a category's full and nightly
+cases. A file in a directory is
 also a marker named after the file, so `-m tfu` or `--test gem5` still selects
 one suite. A case id is unique within its category. Fields map one to one onto
 `blackbox.sh` flags.
@@ -192,7 +193,7 @@ passes `ci` as the path.
 | planner command | output |
 |---|---|
 | `lint` | validates the catalog |
-| `matrix` | the cells for a driver and tier selection, as JSON |
+| `matrix` | the cells for a driver and tier selection, as JSON: each cell carries its tiers, and the small cells of one driver and XLEN are packed into shared jobs (below) |
 | `drivers` | the drivers a diff forces in (§4.1) |
 | `select` | the categories whose `touches` a diff hits |
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
@@ -762,7 +763,7 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run, a push to the default branch and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`) |
-| `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
+| `tests` | one job per cell, shard or pack: `pytest ci -m "<expression>"` (`testcase.py expr`: the cell's categories, driver and tiers), JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
 | `stores` | after a default-branch run's cells, one job per shared build store (the fsim class store of each XLEN, the SimX ccache): merges what the cells packed, trims the store to its limit, saves it as one cache entry and deletes the entries it superseded (`ci/cache_store.py`); advisory, and no job needs it |
 | `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
@@ -862,6 +863,18 @@ still writes its junit report and a shard that ran too long records what it
 finished. A failed case only raises its recorded time: a case that fails in
 seconds says nothing about how long it runs when it passes, and recording that
 time would plan its cell as if it did.
+
+**Small cells share a job.** Each job pays its own setup (checkout,
+toolchain and store restores, the build tree's download: a median of 1.5 to 1.9
+minutes, with apt tails of up to 83 minutes on a slow mirror), and the cells of
+one driver often build the same sim (every xrtsim and opaesim cell builds the
+default driver). So `plan` packs every single-shard cell planned under
+`PACK_BELOW_S` (30 minutes) with the other small cells of its driver and XLEN,
+longest first, into jobs of at most `SHARD_BUDGET_S`. A packed job is named by
+its categories joined with `+` (`tests (debug+scope+stress, opaesim, 32)`), runs
+their cases in one `-m` expression, and provisions the union of their needs.
+The `sim_gate` suites, `vulkan` and `logic_gate` are never packed: each has a
+job, a budget or steps of its own (`PACK_EXEMPT`).
 
 **A hung case fails alone.** Each case is killed (its whole process group)
 after `VX_CI_CASE_TIMEOUT_FACTOR` (4) times the wall time CI recorded for it,

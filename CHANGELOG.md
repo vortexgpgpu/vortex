@@ -423,6 +423,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A CI cell runs only the tiers its run plans, and small cells share a job.** A push no longer runs `full` and
+  `nightly` cases. Cells under 30 minutes of one driver and XLEN pack into jobs of up to 90 (`debug+scope+stress`).
+  *Why:* the tier filter only chose which cells to plan; a full run drops from 149 to 90 jobs.
 - **CI build stores: one fsim class store per XLEN and a shared SimX ccache.** Cells pack what they compiled as
   artifacts; a master-only `stores` job merges, trims (2.5 GB, 1 GB) and saves them. *Why:* ~77 per-cell stores of 480 MB a
   run overflowed the 10 GB cache, so 21 cold fsim builds cost 11.3 runner-h and SimX rebuilt 856 times from empty.
