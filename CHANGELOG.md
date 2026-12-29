@@ -258,6 +258,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **CI's weekly legs have no run budget** (`ci.yml` input `weekly`, `ci/schedules.py`). Their jobs keep 3 h each, and
   `ci/wall_budget.py` reports them without failing. *Why:* the 3 h rule now covers PR, master and daily runs only.
+- **A weekly run has no wall budget; the long tier runs hosted; sim_parts takes a night's share** (`VX_CI_WEEKLY`,
+  `long-plan`, `parts-plan`). *Why:* the long tier ran on one self-hosted runner, and sim_parts' night ran up to 15 h
+  of jobs in series; jobs stay ≤ 3 h, and daily runs ≤ 3 h too.
 - **Only a new toolchain forces every CI driver** (`testcase.py`, `ci.yml`). A `TOOLCHAIN_REV` that differs from the
   base's is an indeterminate diff; a cache miss alone rebuilds the cache and plans as usual. *Why:* GitHub evicts the
   cache after 7 idle days, and each eviction escalated a push to every driver though the same release was rebuilt.

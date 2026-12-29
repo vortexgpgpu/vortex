@@ -6,8 +6,10 @@
 # the catalog's opt-in tier `parts`): one RTL image per part profile at four
 # SMs, which needs more memory and time than a hosted runner has, so ci.yml never
 # plans it (ci/testcase.py OPT_IN_TIERS). Nightly on the self-hosted machine,
-# one job per case; each case runs SimX and the RTL (fsim) once and takes both
-# verdicts, as the pull-request suites do.
+# one job at a time; each case runs SimX and the RTL (fsim) once and takes both
+# verdicts, as the pull-request suites do. A night takes the share of the jobs
+# that fits 3 h in series (testcase.py parts-plan): one case of a weekly
+# rotation and one XLEN's lint of every image, or the lints that fit.
 #
 # The `lint` job then runs Verilator's lint of every sim_gate image, the
 # pull-request suites' and the parts' (`testcase.py rtl-lint --runner
@@ -15,7 +17,7 @@
 # and a lint of these images takes 25-81 GB, more than ci.yml's hosted rtl-lint
 # has, so they lint here, one at a time.
 #
-# A night runs the cases, and lints every image, only once the repository
+# A night runs the cases, and lints the images, only once the repository
 # variable SIM_PARTS_RUNNER is "true", which says the parts are ready to gate.
 # Until then a night lints only the cases that say lint_self_hosted, whose
 # builds lint nowhere else. workflow_dispatch runs both.
@@ -28,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       cases:
-        description: "case ids of tier parts, space separated (blank = all)"
+        description: "case ids of tier parts, space separated (blank = tonight's; one case fits 3 h)"
         default: ""
       lint:
         description: "lint the sim_gate images after the cases"
@@ -58,40 +60,15 @@ jobs:
         env:
           IN_CASES: ${{ github.event.inputs.cases }}
           RUN_CASES: ${{ github.event_name != 'schedule' || vars.SIM_PARTS_RUNNER == 'true' }}
+        # The jobs run one at a time, so a night takes the rotation's share
+        # that fits 3 h in series (testcase.py parts-plan): one case and one
+        # XLEN's lint of every image, or, without the cases, as many of the
+        # lint_self_hosted builds, one per job, as fit. Each runs within the
+        # week.
         run: |
           set -euo pipefail
           pip install --quiet pyyaml
-          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
-          import json, os, sys
-          sys.path.insert(0, "ci")
-          import testcase as tc
-          everything = tc.load_all()
-          catalog = [c for c in everything if c.tier == "parts"]
-          cases = sorted({(c.id.split(":")[1], c.id, x) for c in catalog for x in c.xlens})
-          want = set(os.environ.get("IN_CASES", "").split())
-          unknown = want - {i for i, _, _ in cases}
-          if unknown:
-              sys.exit("unknown parts case(s): " + " ".join(sorted(unknown)))
-          full = os.environ["RUN_CASES"] == "true"
-          sel = [{"id": i, "node": n, "xlen": x} for i, n, x in cases
-                 if full and (not want or i in want)]
-          print("cases=" + json.dumps(sel))
-          # One job per XLEN with the cases; without them one per
-          # lint_self_hosted case (at most one build each), so each job holds
-          # one lint and its timeout bounds one lint, not a sum.
-          if full:
-              per = {x: 1 for c in everything if tc.lint_runner(c) == "self-hosted" for x in c.xlens}
-          else:
-              per = {}
-              for c in everything:
-                  if c.lint_self_hosted:
-                      for x in c.xlens:
-                          per[x] = per.get(x, 0) + 1
-          lint = [{"xlen": x, "shard": k, "shards": n}
-                  for x, n in sorted(per.items()) for k in range(1, n + 1)]
-          print("lint_cells=" + json.dumps(lint))
-          print("lint_scope=" + ("full" if full else "lint_self_hosted"))
-          EOF
+          python3 ci/testcase.py parts-plan --run-cases="$RUN_CASES" --cases="${IN_CASES:-}" | tee -a "$GITHUB_OUTPUT"
 
   case:
     needs: plan
