@@ -23,8 +23,16 @@ env:
 jobs:
   container:
     runs-on: ubuntu-22.04
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 125 --need 10) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Install Apptainer
         uses: eWaterCycle/setup-apptainer@v2
         with:
@@ -47,6 +55,7 @@ jobs:
 
   setup:
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     outputs:
       toolchain: ${{ steps.setup.outputs.toolchain }}
     steps:
@@ -68,6 +77,13 @@ jobs:
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 5 --need 10) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Install Apptainer
         uses: eWaterCycle/setup-apptainer@v2
         with:
@@ -106,6 +122,7 @@ jobs:
 
   complete:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     needs: [smoke]
     steps:
       - run: echo "Apptainer environment smoke passed"

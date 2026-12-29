@@ -81,7 +81,8 @@ tests:
   # The Foldsim leg's build alone took 3169 s on a hosted runner (master run
   # 50737275334), past the 3376 s the recorded time allows build and run.
   # With its classes cached, build and run took 5996 s at 8 fsim threads on a
-  # loaded host; a cold class cache takes longer.
+  # loaded host; a cold class cache takes longer. No workflow runs more than
+  # 3 h; 7,200 s fits what a tests job leaves.
   timeout: 7200
   via: blackbox
   app: sgemm

@@ -4,6 +4,12 @@
 # Licensed under the Apache License, Version 2.0 (the "License").
 """The smoke tier's runner-hours per driver, held to a budget (X-EV-9).
 
+The smoke tier is the sim_gate cases, logic_gate, the unit tests, the
+whole-suite runs under 10 minutes, and a greedy cost-weighted cover of the rest:
+per driver and XLEN, a small set of cases that holds every category (a default-build
+case where it has one), suite file, boolean -D knob and `touches` directory
+a smoke case held. Every other case is nightly.
+
 Each driver's smoke cells are weighed as the planner weighs them
 (testcase.case_costs: recorded runs plus sim builds, ci/runtimes.json). A
 driver over its budget fails: a new smoke case starts nightly, or moves
@@ -19,9 +25,9 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testcase as tc  # noqa: E402
 
-# About 10% above the tier's cost when set (simx 15.9, rtlsim 24.2, host 7.0,
-# xrtsim 1.6 h).
-BUDGET_H = {"simx": 18, "rtlsim": 27, "host": 8, "xrtsim": 2, "opaesim": 0.5, "kriasim": 0.5}
+# The tier's cost when set, rounded up (simx 2.05, rtlsim 9.92, host 6.45,
+# xrtsim 1.00, opaesim 0.12, kriasim 0.08 h; 19.6 in all).
+BUDGET_H = {"simx": 2.1, "rtlsim": 10.0, "host": 6.5, "xrtsim": 1.05, "opaesim": 0.15, "kriasim": 0.1}
 
 
 def smoke_cost(cases):

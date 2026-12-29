@@ -17,6 +17,7 @@ run: all
 	$(TEST) copy
 	$(TEST) alloc
 	$(TEST) alloc-after-free
+	$(TEST) port-held
 	@ulimit -c 0; for mode in mx-store mx-prologue; do \
 	    if $(TEST) $$mode >$$mode.log 2>&1; then exit 1; fi; \
 	    grep 'Error: TMEM contract violation:' $$mode.log || exit 1; \

@@ -4,7 +4,7 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
   touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sw/kernel/include/vx_tensor, tests/regression/sgemm_tcu/]
 tests:
 - id: sgemm_tcu-spmx-simx-mxfp8-nt4
@@ -36,6 +36,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DITYPE=mxfp8 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_DPI -DSPARSE=1
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu-spmx-simx-nvfp4-nt8
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -50,6 +51,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DITYPE=nvfp4 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_TFR -DSPARSE=1
   args: -m 64 -n 64 -k 128
 - id: sgemm_tcu-mx-rtlsim-nvfp4-nt8-sparse-tfr
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim

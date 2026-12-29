@@ -5,10 +5,8 @@
 # with 64-bit scene and payload addresses too. Its box, triangle and transform
 # PEs are FP32 at both XLENs (VX_CFG_FMA_F32_LATENCY, which D does not deepen).
 #
-# Every case is in the nightly tier; the smoke suite is rt_perlane_restore
-# (per-lane traces evicted and restored) and rt_nested_counters (nested traces)
-# on both models, and model_parity-rt_raycast and -rt_smoke_proc_flags
-# (procedural intersection) on rtlsim.
+# Every case is in the nightly tier but those marked `tier: smoke`, the
+# category's representatives per unit, driver and XLEN (ci/smoke_budget.py).
 category: raytracing
 defaults:
   xlen:
@@ -79,7 +77,6 @@ tests:
 # one's took the window (-c checks it on the RTU counters: a refetch counts
 # also when the trace was spilled in between).
 - id: rt_nested_counters
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -445,7 +442,6 @@ tests:
 # The RTU on rtlsim (rt_raycast: full CW-BVH4 build + per-pixel closest-hit
 # traversal, single-trace so rtlsim-eligible).
 - id: model_parity-rt_raycast
-  tier: smoke
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox
@@ -476,7 +472,6 @@ tests:
   app: rt_smoke_abort
   configs: -DVX_CFG_EXT_RTU_ENABLE
 - id: model_parity-rt_smoke_proc_flags
-  tier: smoke
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox

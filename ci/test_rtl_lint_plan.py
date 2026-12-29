@@ -117,3 +117,40 @@ def test_a_build_too_large_for_hosted_lints_self_hosted(tmp_path):
     own = tc.rtl_lint_plan(cases, 64, "self-hosted", root)
     assert sorted(hosted.values()) == ["dxa:small:rtlsim"]
     assert len(own) == 1 and list(own.values())[0] in ("dxa:big:rtlsim", "dxa:same:rtlsim")
+
+
+def test_lint_self_hosted_only_lints_the_sized_cases(tmp_path, monkeypatch, capsys):
+    (tmp_path / "sim_parts.yaml").write_text(textwrap.dedent("""\
+        category: sim_parts
+        defaults: {check: sim_gate, via: blackbox, xlen: [64], tier: parts}
+        tests:
+        - {id: part, app: vecadd, configs: -DVX_CFG_NUM_CORES=4}
+        """))
+    (tmp_path / "sim_simt.yaml").write_text(textwrap.dedent("""\
+        category: sim_simt
+        defaults: {check: sim_gate, via: blackbox, xlen: [64]}
+        tests:
+        - {id: image, app: vecadd, configs: -DVX_CFG_NUM_CORES=1}
+        """))
+    (tmp_path / "dxa.yaml").write_text(textwrap.dedent("""\
+        category: dxa
+        tests:
+        - {id: big, app: vecadd, driver: rtlsim, xlen: [64], configs: -DVX_CFG_NUM_CORES=2,
+           lint_self_hosted: its lint peaks over a hosted runner's memory}
+        - {id: small, app: vecadd, driver: rtlsim, xlen: [64], configs: -DVX_CFG_NUM_CORES=3}
+        """))
+    cases = tc.load_all(str(tmp_path))
+    monkeypatch.setattr(tc, "load_all", lambda *a, **k: cases)
+    (tmp_path / "build").mkdir()
+    monkeypatch.chdir(tmp_path / "build")
+
+    def listed(*flags):
+        capsys.readouterr()
+        assert tc.main(["rtl-lint", "--xlen", "64", "--list"] + list(flags)) == 0
+        return sorted(line.split("\t")[0] for line in capsys.readouterr().out.splitlines())
+
+    assert listed("--runner", "self-hosted") == [
+        "dxa:big:rtlsim", "sim_parts:part:rtlsim", "sim_simt:image:rtlsim"]
+    assert listed("--runner", "self-hosted", "--lint-self-hosted-only") == ["dxa:big:rtlsim"]
+    with pytest.raises(SystemExit):
+        listed("--lint-self-hosted-only")
