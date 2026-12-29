@@ -546,19 +546,14 @@ jobs:
       - name: Use them in the build tree
         if: matrix.shards
         run: cp "$RUNNER_TEMP/runtimes/runtimes.json" build${{ matrix.xlen }}/ci/runtimes.json
-      - name: Per-category deps
-        run: |
-          case "${{ matrix.category }}" in
-            vulkan) sudo bash ./ci/install_dependencies.sh --vulkan ;;
-          esac
       # A check's cell gathers cases from every category, so per-case tools are
-      # keyed on the cell's needs, not its name.
+      # keyed on the cell's needs, not its name. The Vulkan group comes with
+      # setup-vortex in every profile.
       - name: Per-case deps
-        if: contains(matrix.needs, 'mpi') || contains(matrix.needs, 'gem5') || (contains(matrix.needs, 'vulkan') && matrix.category != 'vulkan')
+        if: contains(matrix.needs, 'mpi') || contains(matrix.needs, 'gem5')
         run: |
           ${{ contains(matrix.needs, 'mpi') && 'sudo bash ./ci/install_dependencies.sh --mpi' || 'true' }}
           ${{ contains(matrix.needs, 'gem5') && 'sudo bash ./ci/install_dependencies.sh --gem5' || 'true' }}
-          ${{ (contains(matrix.needs, 'vulkan') && matrix.category != 'vulkan') && 'sudo bash ./ci/install_dependencies.sh --vulkan' || 'true' }}
       # ASAP7's downloads are content-addressed by its manifest, so the
       # manifest's hash is the cache key. A hit skips the fetch from GitHub,
       # which can fail a whole cell on a transient 5xx.
