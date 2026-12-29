@@ -498,6 +498,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A case env's make flags no longer split an RTL build's lint.** `rtl-lint` keys a build without `MAKEFLAGS`, `MFLAGS` and
+  `MAKELEVEL`. *Why:* cases with `MAKEFLAGS: -k` linted three `sim/rtlsim` and `sim/xrtsim` builds twice at each XLEN.
 - **SimX's L1 MMUs drain the miss station on the RTL's registered schedule.** Drain pick, pointer, entry free and lane
   state lag a cycle, as in `VX_tlb_mshr`. *Why:* hot-page hits parked behind the drain: SimX sgemmx 1.40 % → 0.95 % from
   rtlsim (sim_gate); a 256-register softmax parked 1,878 vs the RTL's 210, 8.3 % → 0.04 %.

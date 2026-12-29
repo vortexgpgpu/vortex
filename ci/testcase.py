@@ -1392,6 +1392,11 @@ def _resolved_configs(app_dir, configs, make_vars, env):
     return _RESOLVED[key]
 
 
+# How make runs, not what it builds: a case env's make flags (MAKEFLAGS: -k)
+# name no build of their own.
+_MAKE_ENV = ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")
+
+
 def rtl_lint_set(cases, xlen, root=None):
     """The RTL builds that no Verilator build lints: one (sim dir, make
     environment) per distinct top, CONFIGS and case environment that a leg runs
@@ -1423,7 +1428,7 @@ def rtl_lint_set(cases, xlen, root=None):
                     defs.append("-DPERF_ENABLE")
             else:
                 make_vars = tuple("{}={}".format(k, v) for k, v in c.vars.items())
-            env = tuple(sorted(c.env.items()))
+            env = tuple(sorted((k, v) for k, v in c.env.items() if k not in _MAKE_ENV))
             todo.append((c.id, drv, _app_dir(c, root), " ".join(dict.fromkeys(defs)), make_vars, env))
     jobs = min(16, len(os.sched_getaffinity(0)) * 2)
     with ThreadPoolExecutor(max_workers=jobs) as pool:
