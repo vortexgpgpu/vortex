@@ -763,7 +763,7 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run, a push to the default branch and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`) |
 | `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
-| `fsim-cache` | after a default-branch run's cells, deletes every fsim class cache entry but the newest of each cell on this toolchain, then the least recently used until the rest fit 4 GB (`ci/fsim_cache_prune.py`); advisory, and no job needs it |
+| `stores` | after a default-branch run's cells, one job per shared build store (the fsim class store of each XLEN, the SimX ccache): merges what the cells packed, trims the store to its limit, saves it as one cache entry and deletes the entries it superseded (`ci/cache_store.py`); advisory, and no job needs it |
 | `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
@@ -810,34 +810,36 @@ nothing. Verilator stays where fsim cannot serve, an explicit list:
   runs (exact only with ASLR off).
 
 fsim needs no install step: the Foldsim prebuilt, which carries fsim, is in
-the lite toolchain. A cell keeps fsim's class cache (`FOLDSIM_CPU_CACHE`, one
-directory of compiled classes keyed on their prepared IR and the tools'
-digests) across runs:
+the lite toolchain. The cells share two kinds of build store across runs:
+fsim's class store (`FOLDSIM_CPU_CACHE`, one directory of compiled classes
+keyed on their prepared IR and the tools' digests), one per XLEN, and the
+ccache of the SimX and harness objects (`CCACHE_DIR`), one in all. Each is one
+cache entry, written once per default-branch run:
 
-- it restores the newest store saved by the same cell on the same toolchain
-  (`fsim-classes-<os>-<toolchain>-x86-64-v3-<cell>-`), else one of the same
-  category, driver and XLEN, else any on that toolchain. The store checks every
-  entry against the tools that read it, so a restore key decides only how much
-  is reused, never what is built;
+| step | where | what |
+|---|---|---|
+| restore | every cell | the newest `fsim-store-<os>-<toolchain>-x86-64-v3-<xlen>-*` and `ccache-<os>-<toolchain>-*` |
+| pack | every default-branch cell | the files the cell wrote into each store after its restore (what it compiled, and the entries it used), as a tar in a 1-day artifact, which counts against no cache budget (`cache_store.py pack`) |
+| merge | `stores` | the tars into the restored store, a newer file over an older one; a tar of another toolchain or XLEN is skipped (`cache_store.py merge`) |
+| trim | `stores` | fsim's store to 2.5 GB, least recently used first by size alone (`fsim cache prune --max`); the ccache to 1 GB (`ccache --cleanup`). A store left over its limit is not saved |
+| save | `stores` | the store under a new key; the entries it superseded, those of another toolchain or branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`) |
+
+- one store per XLEN, not per cell: per-cell entries of about 480 MB, one per
+  cell per run, would overflow the repository's 10 GB cache budget within a
+  run, so a cell would mostly restore another cell's store and compile cold. Three
+  entries (2 x 2.5 GB + 1 GB) leave the toolchain (1.4 GB), third_party and
+  the runtimes their share;
+- fsim checks every entry against the tools that read it, so a store
+  decides only how much is reused, never what is built. ccache is content
+  addressed, so a union of its directories is a valid cache;
 - every class compiles for `x86-64-v3` (`FOLDSIM_CPU_MARCH`), so runners of
-  different CPUs share entries;
-- after the cell, the store is trimmed by size alone, least recently used
-  first, to `FOLDSIM_CPU_CACHE_MAX` (`fsim cache prune --max`): a model taken
-  whole from the store does not touch the classes it was built from, so a trim
-  by last use would drop the classes the next RTL change needs. It is saved
-  under a new key only when the cell compiled a class or model the restored
-  store lacked, and only on the default branch. Entries are immutable, so each
-  save adds one (about 200 MB) and a restore takes the newest: saved per cell
-  on every pull request push, they would fill the repository's 10 GB cache
-  budget and push out the default branch's toolchain, third_party and runtimes
-  entries.
-  A pull request restores the default branch's stores and compiles only the
-  classes its change touched;
-- after the default branch's cells, the `fsim-cache` job deletes every entry
-  that is not the newest of its cell on this toolchain, then the least
-  recently used until the rest fit `FSIM_CACHE_BUDGET` (4 GB). A deleted
-  entry is one no restore key would pick, or, over the budget, one whose cell
-  falls back to a store of its category or toolchain;
+  different CPUs share entries. A cell's `FOLDSIM_CPU_CACHE_MAX` (3 GB) is over
+  the merged store's limit, so a cell never trims what it restored;
+- the trim is by size alone: a model taken whole from the store does not touch
+  the classes it was built from, so a trim by last use would drop the classes
+  the next RTL change needs;
+- a pull request restores the default branch's stores and packs nothing: what
+  it compiled serves that pull request alone;
 - nothing that changes per run is set in an `FSIM_*` or `FOLDSIM_*` variable:
   fsim takes those as build settings and keys its models on them, so a per-run
   value would miss the model cache every time. `FSIM_THREADS=2`: a hosted runner's 4 vCPUs are 2 cores,
