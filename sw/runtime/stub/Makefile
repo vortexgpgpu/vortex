@@ -92,10 +92,19 @@ RT_HDRS := $(wildcard $(SW_COMMON_DIR)/*.h) \
 # Every test Makefile builds this library, concurrently and with its own
 # CONFIGS, so it is relinked while other tests link against it: it is written
 # to a PID-suffixed file and renamed into place, and a reader sees the old
-# library or the new one, never a partial file.
+# library or the new one, never a partial file. Its objects are compiled one
+# by one, into a directory of that build's own, so ccache (when present) can
+# serve each: a CONFIGS seen before rebuilds in a link.
+CCACHE := $(if $(shell which ccache 2>/dev/null),ccache)
+
 $(OUT_DIR)/$(PROJECT): $(SRCS) $(RT_HDRS) $(CONFIG_FILE)
 	@mkdir -p $(OUT_DIR)
-	$(CXX) $(CXXFLAGS) $(filter-out $(RT_HDRS) $(CONFIG_FILE),$^) $(LDFLAGS) -o $@.tmp.$$$$ && mv -f $@.tmp.$$$$ $@
+	@set -e; obj=$@.obj.$$$$; trap 'rm -rf "$$obj"' EXIT; mkdir -p "$$obj"; \
+	 for src in $(SRCS); do \
+	   $(CCACHE) $(CXX) $(CXXFLAGS) -c "$$src" -o "$$obj/$$(basename "$$src" .cpp).o"; \
+	 done; \
+	 $(CXX) $(CXXFLAGS) $(foreach src,$(SRCS),"$$obj/$(notdir $(src:.cpp=.o))") $(LDFLAGS) -o $@.tmp.$$$$; \
+	 mv -f $@.tmp.$$$$ $@
 
 # updates the timestamp when flags changed.
 # PID-suffixed tmp file: every test Makefile enters here (FORCE), concurrently.
