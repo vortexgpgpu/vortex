@@ -781,9 +781,9 @@ jobs:
   # stores — after a default-branch run's cells, merge what they packed into
   # the fsim class store of each XLEN and the SimX ccache, trim each to its
   # limit, save it as one cache entry, and delete the entries it superseded
-  # (ci/cache_store.py). Three entries in all (about 6 GB), so the toolchain,
-  # third_party and runtimes keep their share of the repository's 10 GB cache
-  # budget. Advisory: a failed merge leaves the previous stores in place.
+  # and the stale toolchain and Beacon entries (ci/cache_store.py). Three
+  # entries in all (about 6 GB), so the toolchain, third_party and runtimes
+  # keep their share of the repository's 10 GB cache budget. Advisory: a failed merge leaves the previous stores in place.
   # ---------------------------------------------------------------------------
   stores:
     needs: [plan, setup, tests]
@@ -792,6 +792,7 @@ jobs:
     permissions:
       actions: write
       contents: read
+      pull-requests: read
     timeout-minutes: 30
     continue-on-error: true
     strategy:
@@ -866,6 +867,17 @@ jobs:
         run: |
           python3 ci/cache_store.py entries --ref "$REF" --family "$FAMILY" \
             --current "$CURRENT" --keep "$PREFIX" --drop fsim-classes-
+      # Once per run, in the ccache leg: the toolchain entries of another
+      # release, the copies other branches hold of this branch's entries, and
+      # the toolchain and Beacon reference entries of closed pull requests,
+      # whether or not this store merged.
+      - name: Delete the stale cache entries
+        if: ${{ !cancelled() && matrix.store == 'ccache' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
+        run: python3 ci/cache_store.py prune --ref "$REF" --toolchain "$RUNNER_OS-toolchain-$TOOLCHAIN-"
 
   # ---------------------------------------------------------------------------
   # runtimes — a default-branch push records the case times its cells measured,
