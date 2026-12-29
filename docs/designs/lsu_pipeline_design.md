@@ -676,7 +676,9 @@ alignment and packet slot. Each lane is then formatted:
 | `B`, `H`, `W` | the sub-word at the saved alignment, sign-extended |
 | `BU`, `HU`, `WU` | the same, zero-extended |
 | `D` | the full word |
-| `W`, float destination, `XLEN = 64` | NaN-boxed: upper 32 bits all ones |
+
+FP values live in x registers (Zfinx), so a single-precision load is a plain
+`LW`: on `XLEN = 64` it is sign-extended like any word.
 
 The formatter needs the alignment the request was issued with, which is why
 it rides in the tag rather than being recomputed.
@@ -719,7 +721,7 @@ pool does.
 
 `NUM_THREADS` must be a power of two for the stack interleave, the stack
 window top must be a multiple of `NUM_THREADS` stacks, and a stack access
-must fit a word (`FLEN ≤ XLEN`).
+must fit a word (`FLEN ≤ XLEN`, which holds because Zdinx needs `XLEN = 64`).
 
 The [local path](#per-block-row-engines) uses WR_ROW_ENABLE and
 RD_ROW_ENABLE to control concurrent passes. STORE_MERGE_UNIT selects

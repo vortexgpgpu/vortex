@@ -48,7 +48,7 @@
   <text x="52" y="134" class="ts">VX_gfx_uops → VX_rtu_unit (SFU PE)</text>
   <text x="52" y="154" class="ts">TRACE = 4 uops under fu_lock:</text>
   <text x="52" y="172" class="ts">CFG: claim staging entry, rd ← handle</text>
-  <text x="52" y="190" class="ts">ORIGIN / DIR / ARM: f0..f7 → beats 0–7</text>
+  <text x="52" y="190" class="ts">ORIGIN / DIR / ARM: a0..a7 → beats 0–7</text>
   <text x="52" y="214" class="tt">handle = j × NUM_WARPS + wid, j &lt; D</text>
   <text x="52" y="230" class="tt">the ray is never stored in the window</text>
 

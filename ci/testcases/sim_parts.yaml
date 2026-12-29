@@ -3,7 +3,8 @@
 # interconnect carry the traffic of several cores (one SM measures a part
 # without its L2 contention). A part's own profile sets everything else.
 #
-#   v100, a100: warp MMA (sgemm_tcu)
+#   v100, a100: warp MMA (sgemm_tcu); v100 also the device's global-barrier
+#               unit (async_gbarrier), which a one-core image does not build
 #   h100:       warpgroup MMA fed by DXA (sgemm_tcu_wg)
 #   h200s:      UMMA, the part whose tensor core is the tensor-memory kind
 #               (sgemm_tcu_umma)
@@ -29,6 +30,10 @@ defaults:
 tests:
 - {id: v100-sgemm_tcu, env: {PROFILE: v100}, app: sgemm_tcu, args: -m 256 -n 256 -k 256,
    configs+: -DITYPE=fp16 -DOTYPE=fp32}
+# Global barriers across the four SMs through the device barrier unit
+# (VX_bar_unit's USE_GBAR is 1 above one core): the pull-request suites' image
+# is one core, where the core completes a global barrier itself.
+- {id: v100-async_gbarrier, env: {PROFILE: v100}, app: async_gbarrier}
 - {id: a100-sgemm_tcu, env: {PROFILE: a100}, app: sgemm_tcu, args: -m 256 -n 256 -k 256,
    configs+: -DITYPE=fp16 -DOTYPE=fp32}
 - {id: h100-sgemm_tcu_wg-dxa, env: {PROFILE: h100}, app: sgemm_tcu_wg, args: -m 256 -n 256 -k 128,

@@ -36,6 +36,9 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
     parameter WORD_SIZE  = 4,
     // the fetch side's tag; its bit 0 marks the core's cache-flush response
     parameter TAG_WIDTH  = 8,
+    // predecode bits per fetch word: the requester computes them for each word
+    // of a beat as it comes in, and they return with the word (0: none)
+    parameter PD_WIDTH   = 0,
     parameter CORE_ADDR_WIDTH = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(WORD_SIZE),
     parameter MEM_ADDR_WIDTH  = `VX_CFG_MEM_ADDR_WIDTH - `CLOG2(LINE_SIZE / BEATS),
     parameter MEM_TAG_WIDTH   = TAG_WIDTH + `CLOG2(LINES) + `CLOG2(LINE_SIZE / WORD_SIZE) + 1
@@ -47,7 +50,11 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
     input  wire             flush,
 
     VX_mem_bus_if.slave     core_bus_if,
-    VX_mem_bus_if.master    mem_bus_if
+    VX_mem_bus_if.master    mem_bus_if,
+
+    // the predecode of the words of mem_bus_if's beat, and of core_bus_if's word
+    input  wire [`UP((LINE_SIZE / BEATS / WORD_SIZE) * PD_WIDTH)-1:0] mem_rsp_pd,
+    output wire [`UP(PD_WIDTH)-1:0] core_rsp_pd
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -196,9 +203,22 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
         assign ram_waddr = i_idx;
         assign ram_raddr = r_hidx;
     end
+    // a row holds the beat's words, then their predecode bits
+    localparam PDW = WPB * PD_WIDTH;
     wire [WPB-1:0][WORD_SIZE*8-1:0] rd_row;
+    wire [`UP(PDW)-1:0] rd_pd;
+    wire [BEAT_SIZE*8+PDW-1:0] ram_wdata, ram_rdata;
+    if (PD_WIDTH != 0) begin : g_ram_pd
+        assign ram_wdata = {mem_rsp_pd, mem_bus_if.rsp_data.data};
+        assign rd_pd     = ram_rdata[BEAT_SIZE*8 +: PDW];
+    end else begin : g_ram_no_pd
+        assign ram_wdata = mem_bus_if.rsp_data.data;
+        assign rd_pd     = '0;
+        `UNUSED_VAR (mem_rsp_pd)
+    end
+    assign rd_row = ram_rdata[BEAT_SIZE*8-1:0];
     VX_dp_ram #(
-        .DATAW    (BEAT_SIZE * 8),
+        .DATAW    (BEAT_SIZE * 8 + PDW),
         .SIZE     (LINES * BEATS),
         .OUT_REG  (1),
         .RDW_MODE ("R")
@@ -209,9 +229,9 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
         .write (install),
         .wren  (1'b1),
         .waddr (ram_waddr),
-        .wdata (mem_bus_if.rsp_data.data),
+        .wdata (ram_wdata),
         .raddr (ram_raddr),
-        .rdata (rd_row)
+        .rdata (ram_rdata)
     );
 
     always @(posedge clk) begin
@@ -231,6 +251,21 @@ module VX_icache_l0 import VX_gpu_pkg::*; #(
     assign core_bus_if.rsp_valid     = out_valid_r;
     assign core_bus_if.rsp_data.tag  = out_tag_r;
     assign core_bus_if.rsp_data.data = out_ram_r ? rd_row[out_wofs_r] : out_word_r;
+
+    if (PD_WIDTH != 0) begin : g_out_pd
+        wire [WPB-1:0][PD_WIDTH-1:0] rsp_pds = mem_rsp_pd;
+        wire [WPB-1:0][PD_WIDTH-1:0] rd_pds  = rd_pd;
+        reg [PD_WIDTH-1:0] out_pd_r;
+        always @(posedge clk) begin
+            if (out_free) begin
+                out_pd_r <= rsp_pds[i_wofs];
+            end
+        end
+        assign core_rsp_pd = out_ram_r ? rd_pds[out_wofs_r] : out_pd_r;
+    end else begin : g_out_no_pd
+        `UNUSED_VAR (rd_pd)
+        assign core_rsp_pd = '0;
+    end
 
     // A miss asks the L1 for its line, the fetch's beat first, unless both of
     // its set's ways have beats in flight; the line's other beats follow, one a

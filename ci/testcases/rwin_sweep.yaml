@@ -1,0 +1,31 @@
+# Every register count (32: no windows; 64, 128, 256: windows) at every warp
+# count from 1 to 64, at both XLENs, on both drivers: 112 runs, each its own
+# build. rp_sortnet sorts a row of 128 keys per thread in registers, which
+# spill at every count below 256 (about 8000, 2400, 900 and 60 stack stores
+# at 32, 64, 128 and 256); its code (about 100 KB) is larger than the I-cache.
+# 32 registers take the most cycles at every warp count; at 1, 2, 4 and 64
+# warps each step up to 256 takes fewer. From 8 to 32 warps, which thrash
+# the I-cache with that code, 64 registers can match the larger counts,
+# whose code carries more window writes. Each point is a
+# separate driver build, which is most of a run's time (about 2 minutes a
+# run, 4.2 hours for the sweep), so the sweep is in the nightly tier, which CI runs
+# on its weekly schedule and on demand, in a category of its own: a cell runs
+# every case of its category, whatever its tier.
+category: rwin_sweep
+defaults:
+  xlen: [32, 64]
+  tier: nightly
+  est_s: {32: 115, 64: 155}
+  touches: [hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_warp_sched.sv,
+            hw/rtl/core/VX_scoreboard.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/decode.cpp, sim/simx/core.cpp,
+            VX_config.toml]
+tests:
+- id: rp_sortnet
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: rp_sortnet
+  args: -n256
+  env: {KEYS: 128}
+  sweep:
+    VX_CFG_NUM_RV_REGS: [32, 64, 128, 256]
+    VX_CFG_NUM_WARPS: [1, 2, 4, 8, 16, 32, 64]

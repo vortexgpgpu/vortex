@@ -15,6 +15,15 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DITYPE=int8 -DOTYPE=int32
   args: -m 64 -n 64 -k 64
   flags: --debug=3 --log=run_simx.log
+# A 2 x 4 warp tile (-DWTM/-DWTN): eight WMMA tiles per warp sharing the A
+# and B fragments.
+- id: sgemm_tcu-wt24-int8
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_tcu
+  configs: -DVX_CFG_NUM_THREADS=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DITYPE=int8 -DOTYPE=int32 -DWTM=2 -DWTN=4
+  args: -m 64 -n 64 -k 64
 - id: sgemm_tcu-2
   via: blackbox
   drivers:

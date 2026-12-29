@@ -496,10 +496,9 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             for (int t = 0; t < NT; ++t) begin
                 if (t == 0 && ~rsp_valid_r) begin
                     rd.data[t] = `VX_CFG_XLEN'(c_rsp_value_r);
-                end else if (`VX_CFG_XLEN > 32) begin
-                    rd.data[t] = `VX_CFG_XLEN'({32'hffffffff, payload[t]});
                 end else begin
-                    rd.data[t] = `VX_CFG_XLEN'(payload[t]);
+                    // Zfinx: a TMEM word lands in its x register sign-extended
+                    rd.data[t] = `VX_CFG_XLEN'(signed'(payload[t]));
                 end
             end
         end

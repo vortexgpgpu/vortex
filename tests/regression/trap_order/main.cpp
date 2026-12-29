@@ -101,7 +101,11 @@ int main(int argc, char *argv[]) {
   {
     uint32_t n = num_points;
     uint32_t grid_dim[1], block_dim[1];
-    RT_CHECK(vx_device_max_occupancy_grid(device, 1, &n, grid_dim, block_dim));
+    // A block must fill its core (see kernel.cpp): size it by this kernel's
+    // register fit. The device-level grid assumes a kernel that uses every
+    // register, so on a reduced register file it can leave room for a second
+    // block, which would run its rounds against the same mtvec.
+    RT_CHECK(vx_kernel_max_occupancy_grid(kernel, 1, &n, 0, grid_dim, block_dim));
     vx_launch_info_t li = {};
     li.struct_size  = sizeof(li);
     li.kernel       = kernel;

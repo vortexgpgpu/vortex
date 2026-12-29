@@ -15,8 +15,8 @@ constexpr bool kTensorScale = std::is_same<vt::ITYPE, vt::nvfp4>::value || std::
 static_assert(ctx::tileM == sgemm_tile::cfg::tileM && ctx::tileN == sgemm_tile::cfg::tileN
               && ctx::tileK == sgemm_tile::cfg::tileK, "common.h tiles on the context's WMMA tile");
 constexpr uint32_t kThreads   = kWM * kWN * VX_CFG_NUM_THREADS;
-constexpr uint32_t kCtaM      = kWM * ctx::tileM;
-constexpr uint32_t kCtaN      = kWN * ctx::tileN;
+constexpr uint32_t kCtaM      = kWM * kTM * ctx::tileM;
+constexpr uint32_t kCtaN      = kWN * kTN * ctx::tileN;
 constexpr uint32_t kBK        = kKT * ctx::tileK;
 constexpr uint32_t kAK        = kSparse ? kBK / 2 : kBK;           // A elements per staged row
 constexpr uint32_t kLDA       = kAK + PAD;                         // smem row pitches
@@ -82,10 +82,12 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t tile_col = blockIdx.x * kCtaN;
   const uint32_t steps = K / kBK;  // even (host check)
 
-  ctx::fragment_acc fragC;
-  ctx::fragment_a fragA;
-  ctx::fragment_b fragB;
-  ctx::fill_fragment(fragC, 0);
+  ctx::fragment_acc fragC[kTM][kTN];
+  ctx::fragment_a fragA[kTM];
+  ctx::fragment_b fragB[kTN];
+  vt::unroll_for<kTM * kTN>([&](auto t) __attribute__((always_inline)) {
+    ctx::fill_fragment(fragC[t / kTN][t % kTN], 0);
+  });
 
   auto smem = reinterpret_cast<ctx::input_t *>(__local_mem());
 
@@ -108,20 +110,23 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
   const size_t a_lane_off = ctx::lane_offset<ctx::fragment_a>(kLDA);
   const size_t b_lane_off = ctx::lane_offset<ctx::fragment_b, vt::col_major>(kLD);
-  const uint32_t a_warp = wm * ctx::tileM * kLDA;
-  const uint32_t b_warp = kStageA + wn * ctx::tileN * kLD;
+  const uint32_t a_warp = wm * kTM * ctx::tileM * kLDA;
+  const uint32_t b_warp = kStageA + wn * kTN * ctx::tileN * kLD;
 
   // Per k-tile metadata: SPARSE, this warp's A rows' 2:4 metadata; MX, the
   // block scales of its A rows and B columns.
   [[maybe_unused]] const uint32_t num_k_tiles = K / ctx::tileK;
-  [[maybe_unused]] const uint32_t a_tile = tile_row / ctx::tileM + wm;
-  [[maybe_unused]] const uint32_t b_tile = tile_col / ctx::tileN + wn;
+  [[maybe_unused]] const uint32_t a_tile = tile_row / ctx::tileM + wm * kTM;
+  [[maybe_unused]] const uint32_t b_tile = tile_col / ctx::tileN + wn * kTN;
   [[maybe_unused]] auto pSp = reinterpret_cast<const uint32_t *>(arg->sp_meta_addr)
                             + size_t(a_tile) * num_k_tiles * ctx::meta_stride;
   [[maybe_unused]] auto pMxA = reinterpret_cast<const uint32_t *>(arg->mx_A_addr)
                              + size_t(a_tile) * num_k_tiles * VX_CFG_NUM_THREADS;
   [[maybe_unused]] auto pMxB = reinterpret_cast<const uint32_t *>(arg->mx_B_addr)
                              + size_t(b_tile) * num_k_tiles * VX_CFG_NUM_THREADS;
+  // the next tile's metadata, one tile row (A) or column (B) further
+  [[maybe_unused]] const size_t sp_tile = size_t(num_k_tiles) * ctx::meta_stride;
+  [[maybe_unused]] const size_t mx_tile = size_t(num_k_tiles) * VX_CFG_NUM_THREADS;
 
   // The main loop runs two K blocks per iteration, one per stage, so each half
   // has fixed stage addresses; the A and B global row pointers are induction
@@ -141,16 +146,39 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     vt::unroll_for<kKT>([&](auto kt) __attribute__((always_inline)) {
       constexpr uint32_t t = decltype(kt)::value;
       constexpr int32_t k_off = t * ctx::tileK;
-      if constexpr (kSparse) {
-        ctx::load_sp_metadata(fragA, pSp + t * ctx::meta_stride);
+      if constexpr (kTM * kTN == 1) {
+        if constexpr (kSparse) {
+          ctx::load_sp_metadata(fragA[0], pSp + t * ctx::meta_stride);
+        }
+        if constexpr (kMX) {
+          ctx::load_mx_metadata(fragA[0], pMxA + t * VX_CFG_NUM_THREADS);
+          ctx::load_mx_metadata(fragB[0], pMxB + t * VX_CFG_NUM_THREADS);
+        }
       }
-      if constexpr (kMX) {
-        ctx::load_mx_metadata(fragA, pMxA + t * VX_CFG_NUM_THREADS);
-        ctx::load_mx_metadata(fragB, pMxB + t * VX_CFG_NUM_THREADS);
-      }
-      ctx::load_matrix_sync<vt::row_major, kSparse ? k_off / 2 : k_off>(fragA, cur + a_warp, kLDA, a_lane_off);
-      ctx::load_matrix_sync<vt::col_major, k_off>(fragB, cur + b_warp, kLD, b_lane_off);
-      ctx::mma_sync(fragC, fragA, fragB, fragC);
+      vt::unroll_for<kTM>([&](auto i) __attribute__((always_inline)) {
+        ctx::load_matrix_sync<vt::row_major, kSparse ? k_off / 2 : k_off>(
+            fragA[i], cur + a_warp + i * ctx::tileM * kLDA, kLDA, a_lane_off);
+      });
+      vt::unroll_for<kTN>([&](auto j) __attribute__((always_inline)) {
+        ctx::load_matrix_sync<vt::col_major, k_off>(fragB[j], cur + b_warp + j * ctx::tileN * kLD, kLD, b_lane_off);
+      });
+      vt::unroll_for<kTM * kTN>([&](auto ij) __attribute__((always_inline)) {
+        constexpr uint32_t i = decltype(ij)::value / kTN, j = decltype(ij)::value % kTN;
+        // Several tiles: the metadata of tile i (A) and j (B) before their MMA;
+        // the TCU holds one A and one B set, and A changes with the row.
+        if constexpr (kTM * kTN > 1 && kSparse && j == 0) {
+          ctx::load_sp_metadata(fragA[i], pSp + i * sp_tile + t * ctx::meta_stride);
+        }
+        if constexpr (kTM * kTN > 1 && kMX) {
+          if constexpr (j == 0) {
+            ctx::load_mx_metadata(fragA[i], pMxA + i * mx_tile + t * VX_CFG_NUM_THREADS);
+          }
+          if constexpr (kTN > 1 || i == 0) {
+            ctx::load_mx_metadata(fragB[j], pMxB + j * mx_tile + t * VX_CFG_NUM_THREADS);
+          }
+        }
+        ctx::mma_sync(fragC[i][j], fragA[i], fragB[j], fragC[i][j]);
+      });
     });
     if constexpr (kSparse) {
       pSp += kKT * ctx::meta_stride;
@@ -286,13 +314,18 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
   if constexpr (kTensorScale) {
     const float ts = arg->tensor_scale;
-    #pragma unroll
-    for (uint32_t r = 0; r < ctx::fragment_acc::NR; ++r) {
-      fragC.data[r] *= ts;
-    }
+    vt::unroll_for<kTM * kTN>([&](auto t) __attribute__((always_inline)) {
+      #pragma unroll
+      for (uint32_t r = 0; r < ctx::fragment_acc::NR; ++r) {
+        fragC[t / kTN][t % kTN].data[r] *= ts;
+      }
+    });
   }
 
   // each warp stores its tile
-  auto pT = pC + size_t(tile_row + wm * ctx::tileM) * N + tile_col + wn * ctx::tileN;
-  ctx::store_matrix_sync(pT, fragC, N);
+  auto pT = pC + size_t(tile_row + wm * kTM * ctx::tileM) * N + tile_col + wn * kTN * ctx::tileN;
+  vt::unroll_for<kTM * kTN>([&](auto t) __attribute__((always_inline)) {
+    constexpr uint32_t i = decltype(t)::value / kTN, j = decltype(t)::value % kTN;
+    ctx::store_matrix_sync(pT + size_t(i * ctx::tileM) * N + j * ctx::tileN, fragC[i][j], N);
+  });
 }

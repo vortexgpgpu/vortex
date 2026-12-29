@@ -30,6 +30,7 @@ typedef struct {
   uint32_t cp_batch; // K steps of A one tc.cp copies (MODE_A_TMEM), divides slabs
   uint64_t src_addr; // per CTA: A of every slab, then B of every slab
   uint64_t C_addr;
+  uint64_t x0_err_addr; // per thread: the TMEM x0-group check's errors
 } kernel_arg_t;
 
 #endif

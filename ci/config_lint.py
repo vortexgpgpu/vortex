@@ -120,10 +120,6 @@ EXCLUDED = {
                   "need; it turns on with them",
         "measured_by": "the lmem build, the h200 profile builds and cases, the sim_variants "
                        "lmem-rows case and the core cases"},
-    "VX_CFG_ICACHE_L0_FETCH_GROUP": {
-        "category": "exclusive",
-        "reason": "a fetch group of 2 needs no C extension, which fullgpu64 has",
-        "measured_by": "the core and regression cases"},
     "VX_CFG_NOC_GROUP_SIZE": {
         "category": "exclusive",
         "reason": "a socket switch excludes the cluster graphics caches (OM, raster), "
@@ -154,7 +150,6 @@ FEATURE_VALUES = {
     "VX_CFG_DXA_PREFER_IDLE": 0,
     "VX_CFG_DXA_LMEM_ROW": 0,
     "VX_CFG_LMEM_STORE_MERGE_UNIT": 4,
-    "VX_CFG_ICACHE_L0_FETCH_GROUP": 1,
     "VX_CFG_NOC_GROUP_SIZE": 0,
     "VX_CFG_L2_SLICE_BIND": 0,
     "VX_CFG_RTU_MERGE_DEPTH": 0,

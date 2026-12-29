@@ -759,8 +759,8 @@ int main(int argc, char *argv[]) {
     std::cout << "Error: WM x WN warps (" << warps << ") exceeds device's capacity (" << num_warps << ")" << std::endl;
     return -1;
   }
-  uint32_t cta_M = kWM * cfg::tileM;
-  uint32_t cta_N = kWN * cfg::tileN;
+  uint32_t cta_M = kWM * kTM * cfg::tileM;
+  uint32_t cta_N = kWN * kTN * cfg::tileN;
   uint32_t bk = kKT * cfg::tileK;
   // the main loop runs K blocks in pairs, one per stage
   if ((N % cta_N) != 0 || (K % (2 * bk)) != 0 || K == 0) {

@@ -29,6 +29,18 @@ The components covered here are:
 15. [Foldsim](#15-foldsim) — FAME-5 simulator compiler of `hw/syn/foldsim`, built on CIRCT (optional)
 16. [Beacon](#16-beacon) — logic-level and area screen of `ci/logic_gate.py` and the `<dut>-beacon` targets, built on CIRCT (optional)
 
+## Toolchain v3.0.15
+
+`TOOLCHAIN_REV=v3.0.15` (see [VERSION](../VERSION)) is the toolchain this tree's kernels need:
+
+| component | what it carries |
+|---|---|
+| LLVM (`vortex_3.x`, [§3](#3-llvm-for-vortex)) | register windows up to 256 registers, the TCU and wide/matrix register groups, the `.note.vortex` register count, and a scheduling model in issue slots with the structured-CFG TailDuplicator and fetch-parity fixes |
+| musl, compiler-rt ([§4](#4-compiler-rt-for-vortex), [§5](#5-musl-libc-for-vortex)) | Zfinx (ilp32) and Zdinx (lp64) builds, without a register count, so they serve every count |
+| PoCL, chipStar, Mesa ([§6](#6-pocl-for-vortex), [§7](#7-chipstar-hip-host-runtime), [§9](#9-mesa-for-vortex-vulkan)) | the Zfinx ABI (ilp32/lp64) and the device's register count, passed to the compiler and kept in the kernel cache key |
+
+With it the OpenCL, HIP, Vulkan and TFU cases need no known-issue mark.
+
 ---
 
 ## Prerequisites
@@ -113,7 +125,7 @@ export LIBRARY_PATH=$TOOLDIR/gnu/lib
 ../configure \
     --prefix=$TOOLDIR/riscv32-gnu-toolchain \
     --with-cmodel=medany \
-    --with-arch=rv32imaf --with-abi=ilp32f \
+    --with-arch=rv32ima_zfinx --with-abi=ilp32 \
     --enable-multilib
 make -j$(nproc)
 ```
@@ -124,7 +136,7 @@ make -j$(nproc)
 ../configure \
     --prefix=$TOOLDIR/riscv64-gnu-toolchain \
     --with-cmodel=medany \
-    --with-arch=rv64imafd --with-abi=lp64d \
+    --with-arch=rv64ima_zdinx --with-abi=lp64 \
     --enable-multilib
 make -j$(nproc)
 ```
@@ -161,11 +173,18 @@ make -j$(nproc) build-qemu
 > **enable `lld`** so the host link step has a working `ld.lld`.
 
 > **v3.0 pin:** branch `vortex_3.x` (LLVM 20.1.8, commit
-> `16fe15343965` or later). The Vortex-specific `+xvortex` / `+zicond`
-> target-feature flags require this branch — upstream LLVM does
-> not recognize them — and so does `+xvortextfu`, the TFU extension
-> the kernel makefiles add with `VX_CFG_EXT_TFU_ENABLE` (prebuilt
-> v3.0.10 and later).
+> `af63d77436f9` or later, which prebuilt v3.0.15 builds). The
+> Vortex-specific `+xvortex` / `+zicond` target-feature flags require this
+> branch — upstream LLVM does not recognize them — and so do `+xvortextfu`,
+> the TFU extension the kernel makefiles add with `VX_CFG_EXT_TFU_ENABLE`,
+> and `+xvortextcu`, the tensor core's register-named `vx_wmma`/`vx_wgmma`.
+> Since v3.0.14 the branch also allocates up to 256 registers through
+> register windows (`-mllvm -riscv-vortex-max-regs=64|128|256`, which every
+> kernel flow passes from the device's `VX_CFG_NUM_RV_REGS`), allocates the
+> TCU fragments and the wide and matrix load/store groups, and writes the
+> `.note.vortex` register count that `vxbin.py` and the loader read
+> ([register_windows.md](designs/register_windows.md) §2.5–2.8). A
+> compiler without them cannot build kernels for this tree.
 
 ```bash
 git clone --recursive --branch vortex_3.x https://github.com/vortexgpgpu/llvm.git llvm_vortex
@@ -276,9 +295,9 @@ cmake -G "Unix Makefiles" \
     -DCMAKE_C_COMPILER="$LLVM_PREFIX/bin/clang" \
     -DCMAKE_C_COMPILER_TARGET="riscv32-unknown-elf" \
     -DCMAKE_ASM_COMPILER_TARGET="riscv32-unknown-elf" \
-    -DCMAKE_ASM_FLAGS="-march=rv32imaf -mabi=ilp32f -mcmodel=medany" \
+    -DCMAKE_ASM_FLAGS="-march=rv32ima_zfinx -mabi=ilp32 -mcmodel=medany" \
     -DCMAKE_C_FLAGS="--gcc-toolchain=$RISCV_GCC_TOOLCHAIN \
-        -march=rv32imaf -mabi=ilp32f \
+        -march=rv32ima_zfinx -mabi=ilp32 \
         -Xclang -target-feature -Xclang +xvortex \
         -Xclang -target-feature -Xclang +zicond \
         -mcmodel=medany -fno-rtti -fno-exceptions \
@@ -329,7 +348,7 @@ Identical to the 32-bit build except for the substitutions:
 |---|---|
 | `-DCMAKE_INSTALL_PREFIX=$TOOLDIR/libcrt32` | `$TOOLDIR/libcrt64` |
 | `-DCMAKE_C_COMPILER_TARGET` / `-DCMAKE_ASM_COMPILER_TARGET` `"riscv32-unknown-elf"` | `riscv64-unknown-elf` |
-| `-march=rv32imaf -mabi=ilp32f` (C and ASM flags) | `-march=rv64imafd -mabi=lp64d` |
+| `-march=rv32ima_zfinx -mabi=ilp32` (C and ASM flags) | `-march=rv64ima_zdinx -mabi=lp64` |
 | `link32.ld` | `link64.ld` |
 | `riscv32-gnu-toolchain` (sysroot path) | `riscv64-gnu-toolchain` |
 | `riscv32-unknown-elf` (sysroot subdir, default triple) | `riscv64-unknown-elf` |
@@ -367,12 +386,11 @@ CC=$LLVM_PREFIX/bin/clang AR=$LLVM_PREFIX/bin/llvm-ar RANLIB=$LLVM_PREFIX/bin/ll
 CFLAGS="--target=riscv32-unknown-elf \
         --sysroot=$TOOLDIR/riscv32-gnu-toolchain/riscv32-unknown-elf \
         --gcc-toolchain=$TOOLDIR/riscv32-gnu-toolchain \
-        -march=rv32imaf -mabi=ilp32f \
+        -march=rv32ima_zfinx -mabi=ilp32 \
         -Xclang -target-feature -Xclang +xvortex \
         -Xclang -target-feature -Xclang +zicond \
         -mcmodel=medany -fno-rtti -fno-exceptions \
-        -fdata-sections -ffunction-sections \
-        -D__riscv_float_abi_single" \
+        -fdata-sections -ffunction-sections" \
 ../configure --prefix=$TOOLDIR/libc32 --disable-shared
 make -j$(nproc)
 make install
@@ -385,7 +403,7 @@ CC=$LLVM_PREFIX/bin/clang AR=$LLVM_PREFIX/bin/llvm-ar RANLIB=$LLVM_PREFIX/bin/ll
 CFLAGS="--target=riscv64-unknown-elf \
         --sysroot=$TOOLDIR/riscv64-gnu-toolchain/riscv64-unknown-elf \
         --gcc-toolchain=$TOOLDIR/riscv64-gnu-toolchain \
-        -march=rv64imafd -mabi=lp64d \
+        -march=rv64ima_zdinx -mabi=lp64 \
         -Xclang -target-feature -Xclang +xvortex \
         -Xclang -target-feature -Xclang +zicond \
         -mcmodel=medany -fno-rtti -fno-exceptions \
@@ -398,10 +416,17 @@ make install
 `--disable-shared` keeps musl as `.a` archives only — Vortex
 kernels are statically linked.
 
-One local change, in the v3.0.4 libc bundles: **riscv32
-`setjmp`/`longjmp`** save and restore `fs0`-`fs11` with `fsw`/`flw` under
-`ilp32f` (rv32imaf has no D, so musl's `fsd`/`fld` do not assemble); same
-`jmp_buf` offsets.
+FP is Zfinx (Zdinx on RV64), so the ABIs are `ilp32` and `lp64`: musl's
+`setjmp`/`longjmp` save no FP registers and need no local change.
+
+**One build for every register count.** musl, compiler-rt and the
+`libvortex` kernel libraries are built without `-riscv-vortex-max-regs`
+(32 registers, window 0, no register note). Registers `x32` and up are
+caller-saved and never carry arguments or return values, and calls and
+returns run in window 0, so these libraries link into kernels built for 64,
+128 or 256 registers alike
+([register_windows.md §2.5](designs/register_windows.md)). Do not add the
+option to the library builds.
 
 Use llvm-vortex `a0df07abbec2` or later. `a81a5957f406` crashes on
 `src/misc/wordexp.c`, `src/network/lookup_serv.c` and
@@ -426,12 +451,15 @@ target. POCL ingests OpenCL-C (and, with SPIR-V enabled,
 SPIR-V via `clCreateProgramWithIL`) and dispatches to the
 Vortex runtime.
 
-> **Branch:** `vortex_3.1`, which the prebuilt bundles build (v3.0.4 (updated 2026-11-28): `6b98cc8d4f5c`). Since
-> `e6df1d510` it programs the TEX unit in texels (`VX_DCR_TEX_DIM`, DCR `0x042`), as Vortex has
-> read that DCR since `f2d4c7edc`. It also carries `vortex_3.x`'s atomics, fence and
-> TEX-descriptor commits (`49593dcdc`, `7fac914a7`, `471f88096`, forward-ported), so it holds
-> everything `vortex_3.x` has. A PoCL without `e6df1d510` writes log2 dimensions there, so the
-> TEX unit samples a 16x16 image as 4x4.
+> **Branch:** `vortex-v3013-zfinx-max-regs` (`5e1edf49d`), which prebuilts v3.0.14 and v3.0.15 bundle: v3.0.13's PoCL
+> (`7ce9eaadd`) plus the Zfinx kernel library (`rv32ima_zfinx`/`ilp32`, `rv64ima_zdinx`/`lp64`) and the device's
+> register count (`VX_CAPS_NUM_RV_REGS` → `-mllvm -riscv-vortex-max-regs`, ahead of `POCL_VORTEX_CFLAGS`, and part of
+> the program build hash). A PoCL without it builds F-extension kernels, whose FP loads, stores and moves trap on the
+> device. Since `e6df1d510` it programs the TEX unit in texels (`VX_DCR_TEX_DIM`, DCR `0x042`), as Vortex has read
+> that DCR since `f2d4c7edc`. It also carries `vortex_3.x`'s atomics, fence and TEX-descriptor commits (`49593dcdc`,
+> `7fac914a7`, `471f88096`, forward-ported as `92035876f`, `93d6ef97b`, `6b98cc8d4`), so it holds everything
+> `vortex_3.x` has. `vortex_3.1`'s sinpi/cospi/tanpi and exp10 commits (`ce09dd5b0`, `7fc8be86e`) are not in it. A
+> PoCL without `e6df1d510` writes log2 dimensions there, so the TEX unit samples a 16x16 image as 4x4.
 >
 > **v3.0 baseline:** POCL 7.0 derived from
 > `upstream/release_6_0`. Includes the SPIR-V ingestion path
@@ -449,7 +477,7 @@ POCL consumes Vortex through its install tree (`$VORTEX_PATH`) via
 `vortex-kernel.pc` exist under `$VORTEX_PATH/lib/pkgconfig/`.
 
 ```bash
-git clone --branch vortex_3.1 --recursive https://github.com/vortexgpgpu/pocl
+git clone --branch vortex-v3013-zfinx-max-regs --recursive https://github.com/vortexgpgpu/pocl
 cd pocl
 mkdir build && cd build
 
@@ -680,10 +708,10 @@ Vulkan driver is built on. The `vortexpipe` Gallium driver
 > `ci/toolchain_prebuilt.sh --mesa`. This section documents the
 > manual build for maintainers.
 
-> **Branch:** `vortex_3.1` of `github.com/vortexgpgpu/mesa`, which the prebuilt bundles build
-> (v3.0.4 (updated 2026-11-28): `d6393456d15`, not yet published on vortexgpgpu/mesa (vortex_3.1 is
-> `f14e52d6aaf`)). It contains every `vortex_3.x` commit, so it holds everything
-> `vortex_3.x` has.
+> **Branch:** `vortexpipe-v3013-zfinx-only` of `github.com/vortexgpgpu/mesa` (`d43e187`), which
+> prebuilts v3.0.14 and v3.0.15 bundle: the v3.0.13 Mesa (`530f10e`) plus the Zfinx ABI and the device's
+> register count (`-march=rv32ima_zfinx`/`rv64ima_zdinx`, `ilp32`/`lp64`, `-riscv-vortex-max-regs` from
+> `VX_CAPS_NUM_RV_REGS`, the count in the shader cache key), and the RTU ray operands in `a0`–`a7`.
 >
 > **v3.0 baseline:** `github.com/vortexgpgpu/mesa` — a fork of upstream Mesa at tag
 > `mesa-25.1.0`, carrying the `vortexpipe` Gallium driver. Built
@@ -720,7 +748,7 @@ the Vortex build dir first so `vortex-runtime.pc` is on
 `PKG_CONFIG_PATH`.
 
 ```bash
-git clone --branch vortex_3.1 https://github.com/vortexgpgpu/mesa.git mesa_vortex
+git clone --branch vortexpipe-v3013-zfinx-only https://github.com/vortexgpgpu/mesa.git mesa_vortex
 cd mesa_vortex
 
 # Put the Vortex LLVM's llvm-config first so meson selects it.

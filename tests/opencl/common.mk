@@ -16,10 +16,10 @@ else
 endif
 
 ifeq ($(XLEN),64)
-	VX_CFLAGS += -march=rv64imafd$(C_EXT) -mabi=lp64d
+	VX_CFLAGS += -march=rv64ima$(C_EXT)_zdinx -mabi=lp64
 	POCL_CC_FLAGS += POCL_VORTEX_XLEN=64
 else
-	VX_CFLAGS += -march=rv32imaf$(C_EXT) -mabi=ilp32f
+	VX_CFLAGS += -march=rv32ima$(C_EXT)_zfinx -mabi=ilp32
 	POCL_CC_FLAGS += POCL_VORTEX_XLEN=32
 endif
 

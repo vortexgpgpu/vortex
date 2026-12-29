@@ -66,9 +66,12 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 `endif
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     ,
-    // Early-Z committed-depth reads, on the OM's cache.
+    // Early-Z committed-depth reads and owned-draw depth writes, on the OM's cache.
     output wire [OCACHE_NUM_REQS-1:0]       ez_req_valid,
+    output wire [OCACHE_NUM_REQS-1:0]       ez_req_rw,
+    output wire [OCACHE_NUM_REQS-1:0][OCACHE_WORD_SIZE-1:0] ez_req_byteen,
     output wire [OCACHE_NUM_REQS-1:0][OCACHE_ADDR_WIDTH-1:0] ez_req_addr,
+    output wire [OCACHE_NUM_REQS-1:0][OCACHE_WORD_SIZE*8-1:0] ez_req_data,
     output wire [OCACHE_NUM_REQS-1:0][OCACHE_EARLYZ_TAG_WIDTH-1:0] ez_req_tag,
     input  wire [OCACHE_NUM_REQS-1:0]       ez_req_ready,
 
@@ -143,12 +146,12 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
     for (genvar i = 0; i < OCACHE_NUM_REQS; ++i) begin : g_ez
         assign ez_req_valid[i] = ez_bus_if[i].req_valid;
-        assign ez_req_addr[i]  = ez_bus_if[i].req_data.addr;
-        assign ez_req_tag[i]   = ez_bus_if[i].req_data.tag;
+        assign ez_req_rw[i]     = ez_bus_if[i].req_data.rw;
+        assign ez_req_byteen[i] = ez_bus_if[i].req_data.byteen;
+        assign ez_req_addr[i]   = ez_bus_if[i].req_data.addr;
+        assign ez_req_data[i]   = ez_bus_if[i].req_data.data;
+        assign ez_req_tag[i]    = ez_bus_if[i].req_data.tag;
         assign ez_bus_if[i].req_ready = ez_req_ready[i];
-        `UNUSED_VAR (ez_bus_if[i].req_data.rw)
-        `UNUSED_VAR (ez_bus_if[i].req_data.byteen)
-        `UNUSED_VAR (ez_bus_if[i].req_data.data)
         `UNUSED_VAR (ez_bus_if[i].req_data.attr)
 
         assign ez_bus_if[i].rsp_valid     = ez_rsp_valid[i];

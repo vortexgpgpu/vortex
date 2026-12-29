@@ -15,8 +15,13 @@
 
 // One warp's scoreboard table behind a staging register, as VX_scoreboard
 // drives it: the head instruction enters staging when staging is empty or
-// fires, and the staged one fires when it is granted and ready.
-module VX_scoreboard_table_top import VX_gpu_pkg::*; (
+// fires, and the staged one fires when it is granted and ready. The table's
+// shape is the core's unless the test sets it (-G), and the reference model
+// reads it from the shape outputs.
+module VX_scoreboard_table_top import VX_gpu_pkg::*; #(
+    parameter SB_ENTRIES = SB_TABLE_SIZE,
+    parameter SB_SECTOR  = SB_TABLE_SECTOR
+) (
     input wire                      clk,
     input wire                      reset,
 
@@ -42,7 +47,11 @@ module VX_scoreboard_table_top import VX_gpu_pkg::*; (
     // writeback
     input wire                      wb_valid,
     input wire [NUM_REGS_BITS-1:0]  wb_rd,
-    input wire [1:0]                wb_grp
+    input wire [1:0]                wb_grp,
+
+    // the table's entries and registers per entry
+    output wire [31:0]              sb_entries,
+    output wire [31:0]              sb_sector
 );
     ibuffer_t ibf_data, stg_data;
     always @(*) begin
@@ -76,7 +85,6 @@ module VX_scoreboard_table_top import VX_gpu_pkg::*; (
         end
     end
 
-    // wb_rd decoded as VX_scoreboard decodes it for every warp's table
 `ifdef WB_GROUP_ENABLE
     wire [3:0] wb_rd_grp = (wb_grp == 2) ? 4'hf : ((wb_grp == 1) ? 4'h3 : 4'h1);
     wire [NUM_REGS-1:0] wb_rd_onehot = NUM_REGS'(wb_rd_grp) << wb_rd;
@@ -85,7 +93,9 @@ module VX_scoreboard_table_top import VX_gpu_pkg::*; (
 `endif
 
     VX_scoreboard_table #(
-        .INSTANCE_ID ("scoreboard")
+        .INSTANCE_ID ("scoreboard"),
+        .SB_ENTRIES  (SB_ENTRIES),
+        .SB_SECTOR   (SB_SECTOR)
     ) table_i (
         .clk            (clk),
         .reset          (reset),
@@ -111,6 +121,9 @@ module VX_scoreboard_table_top import VX_gpu_pkg::*; (
         .wb_uuid        ('0),
         .operands_ready (operands_ready)
     );
+
+    assign sb_entries = 32'(SB_ENTRIES);
+    assign sb_sector  = 32'(SB_SECTOR);
 
     assign in_ready  = ibf_ready;
     assign stg_valid = stg_valid_r;

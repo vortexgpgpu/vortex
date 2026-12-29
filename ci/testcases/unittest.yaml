@@ -61,6 +61,15 @@ tests:
     needs: [beacon]
     run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/circt/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ram_fold.py"
     touches: [hw/scripts/ram_fold.py, ci/test_ram_fold.py]
+  # sw/kernel/scripts/vxbin.py: the register record from the compiler's
+  # .note.vortex notes (maxima over the linked objects, no note no record), and
+  # the FP register model (Zfinx, F/D, none) from Tag_RISCV_arch or the float
+  # ABI, on ELF files built in memory.
+  - id: vxbin-regs
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_vxbin_regs.py"
+    touches: [sw/kernel/scripts/vxbin.py, ci/test_vxbin_regs.py]
   - id: hw-mmu-park
     via: script
     run: "make -C hw/unittest/mmu_park run"
@@ -144,6 +153,21 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_perf_fingerprint.py"
     touches: [ci/sim_baseline.py, ci/gen_config.py, ci/test_runner.py, ci/test_perf_fingerprint.py]
+  # ci/change_impact.py: the change-impact classes (R0-R3) a diff gets, the
+  # contracts it touches (ABI and toolchain lines of the kernel Makefile,
+  # install lists, workflows), and a diff it cannot classify, on scratch repos.
+  - id: ci-change-impact
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_change_impact.py"
+    touches: [ci/change_impact.py, ci/test_change_impact.py, docs/review/change-impact.yaml]
+  # testcase.py's sweep: expansion: the cartesian product of a case's knob
+  # lists, the configs and shape each point gets, and the ids.
+  - id: ci-testcase-sweep
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_testcase_sweep.py"
+    touches: [ci/testcase.py, ci/test_testcase_sweep.py]
   # PACKAGE_ASSERT stops the build on a false condition under Verilator and
   # CIRCT's importer, and passes a true one.
   - id: ci-package-assert
@@ -210,6 +234,12 @@ tests:
     via: script
     run: "make -C tests/unittest/tlb_issue_order run"
     touches: [sim/simx/mem, tests/unittest/tlb_issue_order]
+  # A device reset returns the KMU's register count, TMEM columns and cluster
+  # shape to their defaults, as VX_kmu's reset does; a launch reset keeps them.
+  - id: simx-kmu-reset
+    via: script
+    run: "make -C tests/unittest/kmu_reset run"
+    touches: [sim/simx/kmu, tests/unittest/kmu_reset]
   # A device reset drops the DRAM reads in flight; the SimX memory model frees
   # the request it kept for each callback, so nothing from before the reset
   # stays alive.
@@ -316,6 +346,18 @@ tests:
     via: script
     run: "make -C tests/unittest/umma_contract run"
     touches: [sim/simx/tcu, tests/unittest/umma_contract, hw/rtl/tcu/VX_tcu_umma.sv]
+  # vx_wgmma legality under register windows from vx_rwin and vx_rpfx.
+  - id: simx-wgmma-decode
+    tier: full
+    via: script
+    run: "make -C tests/unittest/wgmma_decode run"
+    touches: [sim/simx/decode.cpp, sim/simx/decode.h, tests/unittest/wgmma_decode]
+  # vx_wmma legality: bank residues, windows from vx_rwin and vx_rpfx, x0.
+  - id: simx-wmma-decode
+    tier: full
+    via: script
+    run: "make -C tests/unittest/wmma_decode run"
+    touches: [sim/simx/decode.cpp, sim/simx/decode.h, tests/unittest/wmma_decode]
   # TCU_LD's metadata load: every lane written once with its own word before
   # the result releases, through responses in order, split and reversed.
   - id: hw-tcu-agu
@@ -564,10 +606,11 @@ tests:
   # through the wrap, and a draw's kick carries its launch's context even while
   # an engine holds it off: no system test starts the 256 launches of a wrap.
   # A grid's tail bit marks exactly its last wave (the cores times the CTAs a
-  # core holds by LMEM slots and warps), here and on six cores.
+  # core holds by LMEM slots and register-fitting warps), here and on six
+  # cores of a packed 256-register file.
   - id: hw-kmu
     via: script
-    run: "make -C hw/unittest/kmu run && make -C hw/unittest/kmu clean && make -C hw/unittest/kmu run CONFIGS='-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_CLUSTERS=2 -DVX_CFG_NUM_CORES=3'"
+    run: "make -C hw/unittest/kmu run && make -C hw/unittest/kmu clean && make -C hw/unittest/kmu run CONFIGS='-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_CLUSTERS=2 -DVX_CFG_NUM_CORES=3'"
     touches: [hw/rtl/VX_kmu.sv, hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/rtl/raster/VX_raster_launch_if.sv, hw/unittest/kmu]
   # The launch bus's distribute side against its reference, cycle by cycle:
   # messages held to their end, compute round-robin over the outputs that can
@@ -583,14 +626,14 @@ tests:
   # plane (~7 min), the folded ports at the image's 32 ports (~15 min, nightly),
   # the virtual-memory controller over its row widths, cache sizes and instance
   # counts (~28 min), and its grouped instances (~5 min).
-  # The scoreboard's in-use table (VX_scoreboard_table) against a reference
-  # model under random issue and writeback: the staged instruction's operand
-  # readiness every cycle, with and without the FP registers, with register
-  # groups (wide loads), and at 32 warps x 32 threads.
+  # The scoreboard's pending-write table (VX_scoreboard_table) against a
+  # reference model under random issue and writeback: operand readiness and
+  # the staged instruction's stall every cycle, in-use bits and sectored
+  # tables, with wide loads, and a table small enough to fill.
   - id: hw-scoreboard
     via: script
     run: "make -C hw/unittest run-scoreboard"
-    touches: [hw/rtl/core/VX_scoreboard_table.sv, hw/rtl/core/VX_scoreboard.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_define.vh, hw/unittest/scoreboard]
+    touches: [hw/rtl/core/VX_scoreboard_table.sv, hw/rtl/core/VX_scoreboard.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_define.vh, hw/unittest/scoreboard, VX_config.toml]
   # CTA dispatch, every warp's lane record checked: compute launches, then
   # compute and lane-payload launches (header and payload beat) interleaved back
   # to back at 16 threads, so a record written 15 cycles after its warp fires

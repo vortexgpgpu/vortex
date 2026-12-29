@@ -20,6 +20,7 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
 ) (
     input wire              clk,
     input wire              reset,
+    input gpr_layout_t     gpr_layout,
 
 `ifdef PERF_ENABLE
     output wire [PERF_CTR_BITS-1:0] perf_stalls,
@@ -37,10 +38,23 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     localparam BANK_DATA_WIDTH  = `VX_CFG_XLEN * `VX_CFG_SIMD_WIDTH;
     localparam BANK_DATA_SIZE   = BANK_DATA_WIDTH / 8;
 
-    localparam BANK_SIZE        = (NUM_REGS * SIMD_COUNT * PER_OPC_WARPS) / NUM_BANKS;
+    // A warp slot's register set starts at a base row. With a full set for
+    // every warp of the collector (the default VX_CFG_GPR_ROWS) the bases are
+    // static, slot * NUM_RV_REGS, and a bank row is {slot, register}. A smaller
+    // file packs the sets at slot * R (gpr_layout, R from VX_DCR_KMU_NUM_REGS).
+    // R is a multiple of GPR_ALIGN registers (a whole row of every bank), so a
+    // register's bank is still its number's low bits.
+    localparam GPR_FULL         = (`VX_CFG_GPR_ROWS >= RV_REGS * PER_OPC_WARPS);
+    localparam BANK_ROWS        = `VX_CFG_GPR_ROWS / NUM_BANKS;
+    localparam ROW_W            = `CLOG2(BANK_ROWS);
+    localparam BANK_SIZE        = (SIMD_COUNT == 1) ? BANK_ROWS : (SIMD_COUNT << ROW_W);
+    `STATIC_ASSERT (GPR_FULL || ((GPR_ALIGN % NUM_BANKS) == 0), ("register sets must span whole bank rows"))
     localparam BANK_ADDR_WIDTH  = `CLOG2(BANK_SIZE);
 
     localparam REG_REM_BITS     = NUM_REGS_BITS - BANK_SEL_BITS;
+    // a read request's register field from the crossbar on: the bank row with
+    // static bases, the register's upper bits with packed ones
+    localparam RD_REG_W         = GPR_FULL ? ROW_W : REG_REM_BITS;
 
     localparam META_DATAW       = UUID_WIDTH + ISSUE_WIS_W + NCTA_WIDTH + SIMD_IDX_W + `VX_CFG_SIMD_WIDTH + PC_BITS + EX_BITS + INST_OP_BITS + INST_ARGS_BITS + 1 + NUM_XREGS + NUM_REGS_BITS + BYTESEL_BITS + 1 + 1;
     localparam OUT_DATAW        = $bits(operands_t);
@@ -54,7 +68,8 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
 
     wire [NUM_BANKS-1:0] gpr_rd_valid, gpr_rd_ready;
     wire [NUM_BANKS-1:0] gpr_rd_valid_st1, gpr_rd_valid_st2;
-    wire [NUM_BANKS-1:0][REG_REM_BITS-1:0] gpr_rd_reg, gpr_rd_reg_st1;
+    wire [NUM_BANKS-1:0][RD_REG_W-1:0] gpr_rd_reg, gpr_rd_reg_st1;
+    wire [NUM_BANKS-1:0][ROW_W-1:0] gpr_rd_row_st1;
     wire [NUM_BANKS-1:0][`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0] gpr_rd_data_st2;
     wire [NUM_BANKS-1:0][REQ_SEL_WIDTH-1:0] gpr_rd_opd, gpr_rd_opd_st1, gpr_rd_opd_st2;
 
@@ -81,6 +96,70 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
         assign req_addr_in[i] = src_regs[i][NUM_REGS_BITS-1 -: REG_REM_BITS];
     end
 
+    // warps are dealt round-robin across the collectors: slot = wis / NUM_OPCS
+    wire [PER_OPC_NW_W-1:0] req_slot = PER_OPC_NW_W'(scoreboard_if.data.wis / `VX_CFG_NUM_OPCS);
+    wire [PER_OPC_NW_W-1:0] wr_slot  = PER_OPC_NW_W'(writeback_if.data.wis / `VX_CFG_NUM_OPCS);
+    wire [REG_REM_BITS-1:0] wr_rem   = writeback_if.data.rd[NUM_REGS_BITS-1 -: REG_REM_BITS];
+
+    // Bank row of a register: its set base over NUM_BANKS plus its number's
+    // upper bits.
+    wire [NUM_SRC_OPDS-1:0][RD_REG_W-1:0] req_reg_in;
+    wire [ROW_W-1:0] gpr_wr_row;
+    if (GPR_FULL) begin : g_static_base
+        // base = slot * NUM_RV_REGS: the row is {slot, upper bits}, formed
+        // before the crossbar, so the read address is the stage register's
+        localparam FULL_ROW_W = PER_OPC_NW_BITS + REG_REM_BITS;
+        for (genvar i = 0; i < NUM_SRC_OPDS; ++i) begin : g_req_row
+            wire [FULL_ROW_W-1:0] row;
+            `CONCAT(row, req_slot, req_addr_in[i], PER_OPC_NW_BITS, REG_REM_BITS)
+            assign req_reg_in[i] = RD_REG_W'(row);
+        end
+        assign gpr_rd_row_st1 = gpr_rd_reg_st1;
+        wire [FULL_ROW_W-1:0] wr_row;
+        `CONCAT(wr_row, wr_slot, wr_rem, PER_OPC_NW_BITS, REG_REM_BITS)
+        assign gpr_wr_row = ROW_W'(wr_row);
+        if (PER_OPC_NW_BITS == 0) begin : g_slot_unused
+            `UNUSED_VAR ({req_slot, wr_slot})
+        end
+        `UNUSED_VAR (gpr_layout)
+    end else begin : g_packed_base
+        // base = slot * R, in bank rows (R / NUM_BANKS each, whole rows as R
+        // is a multiple of GPR_ALIGN)
+        wire [ROW_W-1:0] set_rows = ROW_W'((32'(gpr_layout.size4) * 4) / NUM_BANKS);
+        reg [PER_OPC_WARPS-1:0][ROW_W-1:0] slot_base_r;
+        always_ff @(posedge clk) begin
+            for (integer i = 0; i < PER_OPC_WARPS; ++i) begin
+                slot_base_r[i] <= ROW_W'(i * set_rows);
+            end
+        end
+        assign req_reg_in = req_addr_in;
+        // the read's base is selected with the request and loads with the
+        // stage register (pipe_reg1), so only the add is left before the RAM
+        reg [ROW_W-1:0] rd_base_st1;
+        always_ff @(posedge clk) begin
+            if (pipe_ready_in) begin
+                rd_base_st1 <= slot_base_r[req_slot];
+            end
+        end
+        for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_rd_row
+            assign gpr_rd_row_st1[b] = rd_base_st1 + ROW_W'(gpr_rd_reg_st1[b]);
+        end
+        assign gpr_wr_row = slot_base_r[wr_slot] + ROW_W'(wr_rem);
+        // A register past the running kernel's set is in the next warp's
+        // rows: the kernel names more registers than its image declares.
+        // (A register group starts aligned inside the set, which is whole
+        // groups, so its first register bounds it.) SimX stops the same way.
+        wire [31:0] set_regs = 32'(gpr_layout.size4) * 4;
+        for (genvar i = 0; i < NUM_SRC_OPDS; ++i) begin : g_set_bound
+            `RUNTIME_ASSERT(~req_valid_in[i] || (32'(src_regs[i]) < set_regs),
+                ("%t: *** %s x%0d read past the warp's %0d-register set, wis=%0d", $time, INSTANCE_ID,
+                    src_regs[i], set_regs, scoreboard_if.data.wis))
+        end
+        `RUNTIME_ASSERT(~writeback_if.valid || (32'(writeback_if.data.rd) < set_regs),
+            ("%t: *** %s x%0d written past the warp's %0d-register set, wis=%0d", $time, INSTANCE_ID,
+                writeback_if.data.rd, set_regs, writeback_if.data.wis))
+    end
+
     for (genvar i = 0; i < NUM_SRC_OPDS; ++i) begin : g_req_bank_idx
         if (NUM_BANKS != 1) begin : g_bn
             assign req_bank_idx[i] = src_regs[i][BANK_SEL_BITS-1:0];
@@ -98,7 +177,7 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     VX_stream_xbar #(
         .NUM_INPUTS  (NUM_SRC_OPDS),
         .NUM_OUTPUTS (NUM_BANKS),
-        .DATAW       (REG_REM_BITS),
+        .DATAW       (RD_REG_W),
         .ARBITER     ("P"), // use priority arbiter
         .OUT_BUF     (0)    // no output buffering
     ) req_xbar (
@@ -106,7 +185,7 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
         .reset     (reset),
         `UNUSED_PIN(collisions),
         .valid_in  (req_valid_in),
-        .data_in   (req_addr_in),
+        .data_in   (req_reg_in),
         .sel_in    (req_bank_idx),
         .ready_in  (req_ready_in),
         .valid_out (gpr_rd_valid),
@@ -171,7 +250,7 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     wire pipe_fire_st2 = pipe_valid_st2 && pipe_ready_st2;
 
     VX_pipe_buffer #(
-        .DATAW  (NUM_BANKS + META_DATAW + 1 + NUM_BANKS * (REG_REM_BITS + REQ_SEL_WIDTH)),
+        .DATAW  (NUM_BANKS + META_DATAW + 1 + NUM_BANKS * (RD_REG_W + REQ_SEL_WIDTH)),
         .RESETW (1)
     ) pipe_reg1 (
         .clk      (clk),
@@ -227,22 +306,11 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
         end
     end
 
-    // warps are dealt round-robin across the collectors: slot = wis / NUM_OPCS
-    wire [PER_OPC_NW_W-1:0] wr_slot = PER_OPC_NW_W'(writeback_if.data.wis / `VX_CFG_NUM_OPCS);
-    wire [PER_OPC_NW_W-1:0] rd_slot = PER_OPC_NW_W'(pipe_mdata_st1[META_DATAW-UUID_WIDTH-1 -: ISSUE_WIS_W] / `VX_CFG_NUM_OPCS);
-    if (PER_OPC_NW_BITS == 0) begin : g_slot_unused
-        `UNUSED_VAR ({wr_slot, rd_slot})
-    end
-
     wire [BANK_ADDR_WIDTH-1:0] gpr_wr_addr;
     if (SIMD_COUNT != 1) begin : g_gpr_wr_addr_sid
-        wire [PER_OPC_NW_BITS + REG_REM_BITS-1:0] tmp;
-        `CONCAT(tmp, wr_slot,
-              writeback_if.data.rd[NUM_REGS_BITS-1 -: REG_REM_BITS], PER_OPC_NW_BITS, REG_REM_BITS)
-        assign gpr_wr_addr = {writeback_if.data.sid, tmp};
+        assign gpr_wr_addr = {writeback_if.data.sid, gpr_wr_row};
     end else begin : g_gpr_wr_addr
-        `CONCAT(gpr_wr_addr, wr_slot,
-              writeback_if.data.rd[NUM_REGS_BITS-1 -: REG_REM_BITS], PER_OPC_NW_BITS, REG_REM_BITS)
+        assign gpr_wr_addr = gpr_wr_row;
     end
 
     wire [BANK_SEL_WIDTH-1:0] gpr_wr_bank_idx;
@@ -261,6 +329,7 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     // to extract simd_pid, which must match writeback_if.data.sid on the write path.
     wire [SIMD_IDX_W-1:0] rd_sid = pipe_mdata_st1[META_DATAW-UUID_WIDTH-ISSUE_WIS_W-NCTA_WIDTH-1 -: SIMD_IDX_W];
 
+
 `ifdef WB_GROUP_ENABLE
     // A register group's result comes in phases, as the LSU's wide-load passes
     // lay it out (VX_lsu_block): word k of thread u (N = 2^count registers,
@@ -272,8 +341,8 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     // lane c * LPC + q % LPC of pass j of packet p, which is part p * S + j of
     // the slice, NP parts to a phase. Register rd + k of the group, rd aligned
     // to N, is in bank (rd + k) % NUM_BANKS, so each bank writes its thread's
-    // word from a fixed lane of the phase that holds it, NaN-boxed at XLEN 64,
-    // and the other banks keep their rows.
+    // word from a fixed lane of the phase that holds it, sign-extended at
+    // XLEN 64 (Zfinx), and the other banks keep their rows.
     localparam RPS = XLENB / 4;
     localparam WB_L   = `VX_CFG_NUM_LSU_LANES;
     localparam WB_NP  = (WB_L < `VX_CFG_SIMD_WIDTH) ? (`VX_CFG_SIMD_WIDTH / WB_L) : 1;
@@ -310,13 +379,9 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
             wire in_phase2 = (wb_phase == WB_PHASE_BITS'(P2));
             wire in_phase4 = (wb_phase == WB_PHASE_BITS'(P4));
             wire [`VX_CFG_XLEN-1:0] box2, box4;
-            if (`VX_CFG_XLEN == 64) begin : g_nan_box
-                assign box2 = `VX_CFG_XLEN'({32'hffffffff, word2});
-                assign box4 = `VX_CFG_XLEN'({32'hffffffff, word4});
-            end else begin : g_no_box
-                assign box2 = `VX_CFG_XLEN'(word2);
-                assign box4 = `VX_CFG_XLEN'(word4);
-            end
+            // Zfinx: a word lands in its x register sign-extended
+            assign box2 = `VX_CFG_XLEN'(signed'(word2));
+            assign box4 = `VX_CFG_XLEN'(signed'(word4));
             reg [`VX_CFG_XLEN-1:0] wdata;
             reg [XLENB-1:0]        wbyteen;
             always @(*) begin
@@ -349,12 +414,14 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     for (genvar b = 0; b < NUM_BANKS; ++b) begin : g_gpr_rams
         VX_opc_gpr_bank #(
             .NUM_BANKS (NUM_BANKS),
-            .BANK_SIZE (BANK_SIZE)
+            .BANK_SIZE (BANK_SIZE),
+            .ROW_W     (ROW_W)
         ) gpr_bank (
             .clk         (clk),
             .reset       (reset),
             .bank_id     (BANK_SEL_WIDTH'(b)),
         `ifdef WB_GROUP_ENABLE
+            // a register group writes every bank
             .wr_valid    (gpr_wr_valid[b]),
             .wr_bank_idx (BANK_SEL_WIDTH'(b)),
             .wr_addr     (gpr_wr_addr),
@@ -369,9 +436,8 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
         `endif
             .rd_fire     (pipe_fire_st1),
             .rd_valid    (gpr_rd_valid_st1[b]),
-            .rd_slot     (rd_slot),
             .rd_sid      (rd_sid),
-            .rd_reg      (gpr_rd_reg_st1[b]),
+            .rd_row      (gpr_rd_row_st1[b]),
             .rd_data     (gpr_rd_data_st2[b])
         );
     end

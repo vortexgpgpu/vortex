@@ -31,12 +31,11 @@
 
   <rect x="40" y="70" width="280" height="150" rx="6" class="core"/>
   <text x="52" y="96" class="num">①</text><text x="78" y="95" class="tb">decode</text>
-  <text x="52" y="120" class="ts">illegal encoding, or FP with FS=Off:</text>
+  <text x="52" y="120" class="ts">illegal encoding (FP load/store/move too):</text>
   <text x="52" y="136" class="ts">trap uop INST_BR_ILLEGAL, no operands</text>
   <text x="52" y="156" class="ts">trap uops, MRET, jumps that can trap</text>
   <text x="52" y="172" class="ts">read XREG_2; every trap-CSR access,</text>
   <text x="52" y="188" class="ts">read or write, writes it</text>
-  <text x="52" y="208" class="ts">CSR access to mstatus stalls the warp</text>
 
   <rect x="360" y="70" width="260" height="150" rx="6" class="core"/>
   <text x="372" y="96" class="num">②</text><text x="398" y="95" class="tb">issue</text>

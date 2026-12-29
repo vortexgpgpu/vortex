@@ -212,7 +212,7 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
-        // PE writes the full XLEN-wide (format-boxed) result; pass through here.
+        // PE writes the full XLEN-wide (format-packed) result; pass through here.
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_result
             assign per_core_result[FPU_FMA][i] = data_out[i][0+:`VX_CFG_XLEN];
             assign fflags_lanes[i] = data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS];
@@ -261,9 +261,9 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .op_type (pe_op),
                 .op_mod  (pe_op_mod),
                 .frm     (pe_frm),
-                .dataa   (fp_unbox_s(64'(pe_data_in[i][0+:`VX_CFG_XLEN]))),
-                .datab   (fp_unbox_s(64'(pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_XLEN]))),
-                .datac   (fp_unbox_s(64'(pe_data_in[i][2*`VX_CFG_XLEN+:`VX_CFG_XLEN]))),
+                .dataa   (pe_data_in[i][0+:32]),
+                .datab   (pe_data_in[i][`VX_CFG_XLEN+:32]),
+                .datac   (pe_data_in[i][2*`VX_CFG_XLEN+:32]),
                 .result  (res32),
                 .fflags  (ff32)
             );
@@ -290,14 +290,10 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                     .fflags  (ff64)
                 );
                 assign pe_data_out[i][0+:`VX_CFG_XLEN] = is_d_fma ? `VX_CFG_XLEN'(res64)
-                                                                  : {{(`VX_CFG_XLEN-32){1'b1}}, res32};
+                                                                  : fp_sext_s(res32);
                 assign pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS] = is_d_fma ? ff64 : ff32;
             end else begin : g_fma_s
-                if (`VX_CFG_XLEN > 32) begin : g_box
-                    assign pe_data_out[i][0+:`VX_CFG_XLEN] = {{(`VX_CFG_XLEN-32){1'b1}}, res32};
-                end else begin : g_no_box
-                    assign pe_data_out[i][0+:`VX_CFG_XLEN] = `VX_CFG_XLEN'(res32);
-                end
+                assign pe_data_out[i][0+:`VX_CFG_XLEN] = fp_sext_s(res32);
                 assign pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS] = ff32;
             end
         end
@@ -483,18 +479,16 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
-        // The merged unit already packs/NaN-boxes the result at the active format.
+        // The merged unit already packs the result at the active format.
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_result
             assign per_core_result[FPU_DIVSQRT][i] = data_out[i][0+:`VX_CFG_XLEN];
             assign fflags_lanes[i] = data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS];
         end
 
-        wire pe_is_s = (pe_shared[INST_FRM_BITS+:INST_FMT_BITS] == INST_FMT_S);
-
         for (genvar i = 0; i < NUM_PES_DIV; ++i) begin : g_units
             if (`VX_CFG_XLEN > FLEN) begin : g_pad
-                // An FP32-only datapath in a FLEN 64 core NaN-boxes its results.
-                assign pe_data_out[i][FLEN +: (`VX_CFG_XLEN-FLEN)] = {(`VX_CFG_XLEN-FLEN){FLEN < `VX_CFG_FLEN}};
+                // An FP32-only datapath on RV64 sign-extends its results (Zfinx).
+                assign pe_data_out[i][FLEN +: (`VX_CFG_XLEN-FLEN)] = {(`VX_CFG_XLEN-FLEN){pe_data_out[i][FLEN-1]}};
             end
             VX_fdivsqrt_unit #(
                 .LATENCY (FDIV_LATENCY),
@@ -506,8 +500,8 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .mask    (pe_mask_out[i]),
                 .fmt     (pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
                 .frm     (pe_shared[0+:INST_FRM_BITS]),
-                .dataa   (FLEN'(fp_unbox_fmt(pe_data_in[i][0+:`VX_CFG_FLEN], pe_is_s))),
-                .datab   (FLEN'(fp_unbox_fmt(pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_FLEN], pe_is_s))),
+                .dataa   (FLEN'(pe_data_in[i][0+:`VX_CFG_FLEN])),
+                .datab   (FLEN'(pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_FLEN])),
                 .is_sqrt (pe_shared[INST_FRM_BITS+INST_FMT_BITS]),
                 .result  (pe_data_out[i][0+:FLEN]),
                 .fflags  (pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
@@ -603,7 +597,6 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             VX_fcvt_unit #(
                 .LATENCY (CVT_LATENCY),
                 .FLEN    (FLEN),
-                .REGW    (`VX_CFG_FLEN),
             `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
                 .HALF_ENABLE (1),
             `endif
@@ -710,7 +703,6 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             VX_fncp_unit #(
                 .LATENCY (`VX_CFG_FNCP_LATENCY),
                 .FLEN    (FLEN),
-                .REGW    (`VX_CFG_FLEN),
                 .OUT_REG (1)
             ) fncp_unit (
                 .clk     (`GATED_CLK(clk, unit_clk)),
@@ -720,8 +712,8 @@ module VX_fpu_std import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .frm     (pe_shared[0+:INST_FRM_BITS]),
                 .fmt     (pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
                 .op_type (pe_shared[INST_FRM_BITS+INST_FMT_BITS+:INST_FPU_BITS]),
-                .dataa   (pe_data_in[i][0+:`VX_CFG_FLEN]),
-                .datab   (pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_FLEN]),
+                .dataa   (pe_data_in[i][0+:FLEN]),
+                .datab   (pe_data_in[i][`VX_CFG_XLEN+:FLEN]),
                 .result  (pe_data_out[i][0+:`VX_CFG_XLEN]),
                 .fflags  (pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
             );

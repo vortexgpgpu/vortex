@@ -133,6 +133,7 @@ tests:
 |---|---|
 | `drivers` | the entry expands to one case per driver |
 | `configs` / `configs+` | replace, or append to, the category default |
+| `sweep` | a map of `VX_CFG_` knobs to value lists: one case per point of their cartesian product, in map order; each point adds its `-D` flags to the configs, sets the shape of a shape knob (`NUM_WARPS`, …) and suffixes the id with each knob's last-word letter and value (`rp_sortnet-r64-w16`) |
 | `via` | how the case executes (below) |
 | `check` | a cross-driver or baseline assertion (§3.3, §3.4) |
 | `known_issue` | a reason string; the case becomes a tracked expected failure |
@@ -245,7 +246,7 @@ the image enables is under test and the build is shared by every case
 | `sim_simt` | `ci/testcases/sim_simt.yaml` | SIMT kernels: GEMM, GEMV, stencil, softmax, atomics, shuffles, the global barrier, pointer chase |
 | `sim_tensor` | `ci/testcases/sim_tensor.yaml` | WMMA, WGMMA (fp16, int8, MX, sparse), DXA copy and multicast |
 | `sim_graphics` | `ci/testcases/sim_graphics.yaml` | the fixed-function pipeline (draw3d, TEX, raster, OM) and ray tracing |
-| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), a memory mechanism it leaves off (the LMEM row engines; DXA ports and row packing through SM groups to a slice-bound L2), or one opt-in mode it leaves off (`VX_CFG_BAR_DRAIN_SCOPE`) |
+| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), a memory mechanism it leaves off (the LMEM row engines; DXA ports and row packing through SM groups to a slice-bound L2), one opt-in mode it leaves off (`VX_CFG_BAR_DRAIN_SCOPE`), or a register file it does not build (256 registers in 512 rows) |
 
 A suite runs when the diff touches what its cases name (`--gate-changed-from`
 on a push or pull request), and always on the weekly full run. `testcase.py
@@ -837,15 +838,15 @@ cache entry, written once per default-branch run:
 |---|---|---|
 | restore | every cell | the newest `fsim-store-<os>-<toolchain>-x86-64-v3-<xlen>-*` and `ccache-<os>-<toolchain>-*` |
 | pack | every default-branch cell | the files the cell wrote into each store after its restore (what it compiled, and the entries it used), as a tar in a 1-day artifact, which counts against no cache budget (`cache_store.py pack`) |
-| merge | `stores` | the tars into the restored store, a newer file over an older one; a tar of another toolchain or XLEN is skipped (`cache_store.py merge`) |
-| trim | `stores` | fsim's store to 2.5 GB, least recently used first by size alone (`fsim cache prune --max`); the ccache to 1 GB (`ccache --cleanup`). A store left over its limit is not saved |
+| merge | `stores` | the tars into the restored store; a tar of another toolchain or XLEN is skipped. A file is replaced by a newer one, but an fsim entry is taken whole from one build: its objects carry the unit index that build gave it, which its `meta.json` records. An entry the store lacks comes from the tar with its newest `meta.json`; one it holds keeps its files, and a newer `meta.json` (a hit) only refreshes its last use; a `meta.json` without its files is dropped (`cache_store.py merge`) |
+| trim | `stores` | fsim's store to 3 GB (xlen 32) or 3.5 GB (xlen 64), over one run's classes (2.5 GB, 3.4 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 1 GB (`ccache --cleanup`). A store left over its limit is not saved |
 | save | `stores` | the store under a new key; the entries it superseded, those of another toolchain or branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`) |
 
 - one store per XLEN, not per cell: per-cell entries of about 480 MB, one per
   cell per run, would overflow the repository's 10 GB cache budget within a
   run, so a cell would mostly restore another cell's store and compile cold. Three
-  entries (2 x 2.5 GB + 1 GB) leave the toolchain (1.4 GB), third_party and
-  the runtimes their share;
+  entries (3 GB + 3.5 GB + 1 GB, about 2.6 GB compressed) leave the toolchain
+  (1.4 GB), third_party and the runtimes their share;
 - fsim checks every entry against the tools that read it, so a store
   decides only how much is reused, never what is built. ccache is content
   addressed, so a union of its directories is a valid cache;

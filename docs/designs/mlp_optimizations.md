@@ -36,7 +36,6 @@ No feature needs compiler support.
 |---|---|---|---|---|---|
 | [Per-slice fetch](#per-slice-fetch) | `FETCH_WIDTH` fetch slices, each with scheduler, fetch, decode and icache port (or fetch L0) | `VX_CFG_FETCH_WIDTH` | lowest set bit of the issue width | sgemm IW4 −31.6%; SimX profiles −29.7% / −40.7% | n/m |
 | [Fetch L0](#fetch-l0) | A 32-line two-way instruction cache per fetch slice in front of one shared icache port; one icache bank | `VX_CFG_ICACHE_L0_ENABLE`, `VX_CFG_ICACHE_L0_LINES` | on, 32 lines | SimX geomean −17.6% (4 warps × 4 threads), −17.5% (16 warps, issue width 4); rtlsim perf_gate geomean −15.8% (2026-12-09) | Beacon core LUT +0.6%, FF +0.9%, BRAM 39 → 40; `core:sgemv-nt16` +1.0% (2026-12-09) |
-| [Fetch groups](#fetch-groups) | A fetch L0 hit hands decode the aligned pair of instructions, one a cycle | `VX_CFG_ICACHE_L0_FETCH_GROUP` | 1 (off) | SimX geomean at 2: −6.5% (2 warps), −2.8% (4 warps), −0.6% (8 warps) (2026-12-17) | mixed from 8 warps per slice up: sgemm at 8 warps up to +2.9%; Beacon `top_vortex` LUT +0.1%, FF +0.1% |
 | [Sectored L2/L3](#sectored-l2-and-l3-caches) | One tag per two bus granules, a valid bit per sector | `VX_CFG_{L2,L3}_SECTOR_SIZE` | one bus granule | LLC tags halved | — |
 | [Dcache banking](#dcache-banks-follow-the-request-count) | Banks follow the dcache request count | `VX_CFG_DCACHE_NUM_BANKS`, `VX_CFG_DCACHE_WORD_SIZE` | derived | banks scale with LSU lanes and blocks | n/m |
 | [Hashed bank select](#hashed-bank-select) | Bank = low line bits XOR an IPOLY fold of the upper bits | `VX_CFG_DCACHE_BANK_HASH`, `VX_CFG_L2_BANK_HASH` | L2 on; dcache on at ≥ 4 banks | sgemv −32.8%, fp16 tensor −13.8%, WGMMA+DXA −13.5% | cache DUT 281.4 vs 278.8 MHz |
@@ -167,70 +166,6 @@ Each mechanism, built and measured on 2026-12-09 unless dated otherwise (SimX ge
 - measured with whole-line fills: the L0 ran 0.4% faster without a next-line prefetch (softmax 1.9%), so it does not prefetch.
 
 **Cost** (2026-12-09, against the L0 off, direct-mapped; the two ways add Beacon `core` LUT +72 and FF +53 on 2026-12-11): rtlsim `core:sgemv-nt16` +1.0% and `core:sgemm-mc-nt4` +0.7% over their baselines, the only perf_gate entries that slow down, and the 8-byte beats' +0.9% above. Beacon `core` (16 warps × 16 threads) LUT 128,713 → 129,471 (+0.6%), FF 145,055 → 146,308 (+0.9%), LUTRAM 7,185 → 7,185, BRAM 39 → 40, deepest path 14 → 14 levels; `top_vortex` LUT +1.6%, FF +2.1%, LUTRAM +2.3%, BRAM 81 → 83, 11 → 11 levels. ASIC `core` cells +0.6%, FF +1.2%, SRAM macros 13 → 14; ASIC `top` cells +1.0%, FF +2.2%, SRAM macros 88 → 74.
-
-### Fetch groups
-
-![Fetch groups](../assets/img/mlp_fetch_groups.svg)
-
-**Problem.** A fetch L0 hit reads an 8-byte row, two instructions, and hands `VX_fetch` one. The warp then waits for decode to release it, is scheduled again and reads the same row for the other.
-
-**Mechanism** (`VX_CFG_ICACHE_L0_FETCH_GROUP` = 2):
-- The L0 returns the aligned pair around the fetched PC. The PC's instruction goes to decode with the response, as with the knob at 1. [`VX_fetch`](../../hw/rtl/core/VX_fetch.sv) keeps the second one for a cycle.
-- `VX_decode` asks for the second instruction (`fetch_if.group_next`, registered) when the first is the low word of its pair, does not stall the warp (as a branch, a warp control or an `mstatus` access does) and the warp's instruction buffer has room for one more. Decode takes it the next cycle, one instruction a cycle as before, and the slice's next response waits for that cycle. Otherwise the warp is released after the first, with no cycle lost.
-- The warp stays stalled from its schedule to the last instruction decoded, so nothing else moves its PC, thread mask or fetch entry. The scheduler steps the PC and counts the buffer slot of the second instruction when decode reports it.
-- The room is read from a registered count that already holds the first instruction, and only the stalled warp can add to it, so the second instruction always finds its slot and nothing waits on it.
-- A fetch into the high word of a pair (a branch target, or after a pair cut short) returns one instruction.
-- It needs the fetch L0 and no C extension; the configuration step refuses other builds.
-- Trace ids count a warp's instructions whatever the pairing, so RTL and SimX traces, and traces at 1 and 2, line up.
-- Group utilization is instructions over `ifetches` (`--perf`'s memory line): 1.0 with no pair used, 2.0 with every one.
-
-**Gain** (2026-12-17, against the knob at 1; the same build otherwise):
-
-| Run | Shape | Cycles, geomean | Best to worst | Slower points |
-|---|---|---|---|---|
-| SimX | 1 warp × 4 threads | −5.7% | softmax −12.6% to bfs −1.7% | 0 of 10 |
-| SimX | 2 warps × 4 threads | −6.5% | stencil3d −14.8% to bfs −1.7% | 0 of 11 |
-| SimX | 4 warps × 4 threads (default) | −2.8% | softmax −5.1% to sgemm −1.7% | 0 of 15 |
-| SimX | 8 warps × 4 threads | −0.6% | softmax −8.6% to sgemm **+2.9%** | 7 of 15 |
-| SimX | 16 warps × 4 threads | −1.5% | softmax −10.3% to sgemm **+0.9%** | 6 of 10 |
-| SimX | `a100` profile, 1 SM | −0.2% | conv3 −3.1% to conv3 **+2.7%** | 18 of 33 |
-| SimX | `h100` profile, 1 SM | −0.1% | conv3 −10.2% to sgemv **+4.5%** | 17 of 33 |
-| SimX | `a100` profile, 16 SMs | −0.7% | jacobi −2.6% to pathfinder **+1.6%** | 3 of 12 |
-| SimX | `h100` profile, 16 SMs | −0.8% | bfs −5.4% to conv3 **+2.6%** | 3 of 10 |
-| rtlsim, `core` perf_gate but `raycast-nt4` | 4 warps, 4 and 16 threads | −2.4% | softmax −4.4% to sgemmx −0.1% | 0 of 14 |
-| rtlsim `sgemm-mc` | 2 cores × 8 warps | +0.3% | 16 threads −0.2% to 4 threads **+0.9%** | 1 of 2 |
-
-The points are vecadd, sgemm, sgemmx, sgemv, softmax, raycast, conv3, stencil3d and bfs, with sgemm or vecadd at several sizes; the profiles add sgemm2, jacobi and pathfinder, and repeat conv3, sgemm2, vecadd, stencil3d and bfs over sizes. Group utilization is 1.3 to 1.9.
-
-**Where it loses.** With few warps the round trip to the next instruction bounds issue, and a group saves it for every second one. At 8 warps it no longer bounds issue: sgemm is slower at each of seven sizes, by 0.6% to 2.9%. Its SimX traces (`-n56`) show more warps ready with groups, yet 13.6% of cycles without an issue against 11.9%; nearly all of the increase is cycles in which every ready warp wants the LSU, where the pairs bunch the warps. At 16 warps softmax and sgemmx carry the average, and sgemm, bfs, raycast, conv3 and stencil3d lose up to 0.9%. The `a100` and `h100` profiles, with 16 warps behind each fetch slice, lose on more than half of their one-SM points and gain little on average; they run with the knob at 1. The knob helps up to 4 warps per fetch slice; from 8 up, measure the workload first.
-
-Measured in SimX and not kept, each against that loss: taking the second instruction only below two or three buffered ones (sgemm at 8 warps still +2.5%), only when no other warp of the slice could be fetched (+0.8%, but vecadd at 4 warps goes from −2.5% to +0.2%), or under both conditions (+0.3%, and vecadd +0.35%).
-
-**The isolated alternative.** The groups need hooks in the shared fetch, decode and scheduler stages. The design without them, a per-warp row buffer in the L0 that answers the pair's second fetch in its request cycle, saves one cycle of the round trip and leaves the rest:
-
-| 2026-12-17 | Knob at 1 | Row buffer in the L0 | Fetch group of 2 |
-|---|---|---|---|
-| rtlsim sgemm `-n64`, 2 warps | 1,020,840 | 999,892 (−2.1%) | 956,619 (−6.3%) |
-| rtlsim softmax `-n16`, issue and fetch width 2 | 232,886 | 222,529 (−4.4%) | 206,724 (−11.2%) |
-| rtlsim softmax `-n64`, 4 warps × 16 threads | 984,656 | 962,252 (−2.3%) | 943,205 (−4.2%) |
-| rtlsim sgemm `-n128`, 4 warps × 16 threads | 1,386,228 | 1,385,089 (−0.08%) | 1,381,381 (−0.35%) |
-| Beacon `top_vortex` LUT | 129,987 | 130,326 | 130,090 |
-| Beacon `top_vortex` FF | 152,306 | 152,502 | 152,444 |
-| Beacon `top_vortex` LUTRAM | 10,802 | 10,942 | 10,802 |
-| Beacon `top_vortex` deepest path | 11 levels | 12 levels | 11 levels |
-
-**Cost.** LUTRAM, BRAM and macros do not change.
-
-| 2026-12-17, knob at 1 to 2 | LUT or cells | FF | Deepest path | Predicted Fmax |
-|---|---|---|---|---|
-| Beacon `core` without the C extension | 127,322 to 127,388 (+0.05%) | 145,052 to 145,123 | 13 to 13 levels | 282 MHz, unchanged |
-| Beacon `top_vortex`, 2 cores | 129,987 to 130,090 (+0.08%) | 152,306 to 152,444 | 11 to 11 levels | 290 MHz, unchanged |
-| Beacon ASIC core without the C extension | 744,579 to 744,946 (+0.05%) | 100,853 to 100,923 | 29 to 29 stages | 1,079 MHz, unchanged |
-| Beacon ASIC `top` | 1,364,374 to 1,365,044 (+0.05%) | 257,028 to 257,166 | 44 to 44 stages | 777 MHz, unchanged |
-
-Paths behind the L0 response get deeper at 2: in `core`, response to decode to instruction buffer goes from 7 to 9 levels at its buffer RAM and from 8 to 9 at its output register and at the scheduler's buffer count; in `top_vortex`, 59 buffer output bits go from 10 to 11 levels, the depth of the design's deepest path. At 1 the hardware is the one without the knob: LUT, FF, LUTRAM, BRAM and depth are equal in Beacon `core` and `top_vortex`, and so are the ASIC flow's flip-flops, macros and stages.
-
-**Tests.** The `parity-l0-fg2-*` cases in [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) hold SimX to rtlsim within 3% (at most 2.0% on 2026-12-17) at two warps, at two fetch slices with four lines, and at one warp with a two-entry buffer; the `l0-fg2-*` cases in [`ci/testcases/regression.yaml`](../../ci/testcases/regression.yaml) run traps, branches, splits and joins at XLEN 32 and 64.
 
 ---
 
@@ -738,19 +673,20 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 **Problem.** A thread that reads consecutive words, such as a row of a matrix tile, fetches and decodes one load per word. At one fetched instruction per cycle, those loads take front-end slots the arithmetic needs.
 
 **Mechanism:**
-- `vx_flw.d` and `vx_flw.q` load 2 or 4 consecutive words into an aligned group of FP registers; `vx_fsw.d` and `vx_fsw.q` store them. Word k goes between address + 4k and register + k, in any memory space, as its `flw`/`fsw` would.
+- `vx_flw.d` and `vx_flw.q` load 2 or 4 consecutive words into an aligned group of x registers (FP values are x registers under Zfinx); `vx_fsw.d` and `vx_fsw.q` store them. Word k goes between address + 4k and register + k, in any memory space, as its `lw`/`sw` would. The register is the field under its register window: the intrinsics put the group at x32 + fd by naming fd under a one-shot `vx_rpfx` ([register_windows.md](register_windows.md)).
 - The register must be even (`.d`) or a multiple of 4 (`.q`), and the immediate a multiple of 8 or 16, so a store's uop k ORs k into the register and into the offset's word bits, with no adder. Decode traps any other register or immediate as an illegal instruction.
-- A wide store is a macro-op. Decode marks it, and the micro-op sequencer (`VX_uop_packld` in `VX_uop_sequencer`) expands it into its 2 or 4 `fsw` micro-ops, each storing the low 32 bits of its register with the 4-byte alignment of `fsw`. They issue like scalar stores, so dispatch, the LSU, memory and commit see nothing new. The operand collector reads three registers, and a quad store would need five. SimX expands it the same way (`LsuUopGen`).
+- A group at `x0` names `x0` for each of its registers, as an `x0` register pair does in RISC-V (Zdinx, and `amocas.d` on RV32) and in the pair atomics: a wide load into it writes no register, and a wide store of it stores zeros. The compiler can give a pair load whose result is unused this group.
+- A wide store is a macro-op. Decode marks it, and the micro-op sequencer (`VX_uop_packld` in `VX_uop_sequencer`) expands it into its 2 or 4 `sw` micro-ops, each storing the low 32 bits of its register with the 4-byte alignment of `sw`. They issue like scalar stores, so dispatch, the LSU, memory and commit see nothing new. The operand collector reads three registers, and a quad store would need five. SimX expands it the same way (`LsuUopGen`).
 - Every uop of a wide store but its last continues its sequence unlocked: it carries neither `fu_lock` nor `fu_unlock`, the code a locked sequence's middle uops carry. When a warp issues one while the FU lock is open and another requesting warp also holds one, the scoreboard leaves it out of the next cycle's arbitration, so the warps' wide stores interleave as their scalar stores do instead of reaching the LSU as one burst per warp.
 - A wide load is one LSU instruction at every XLEN, as NVIDIA's `LDS.64`/`LDS.128` and AMD's `DS_READ_B64`/`DS_READ_B128` are. No path gets wider: the LSU, local memory, the D-cache, the lane gather and the commit port keep their XLEN-bit lanes.
   - **Slots.** The LSU reads the load as XLEN-bit slots, S per thread: a `.q` has 16 / XLENB slots (4 on the 32-bit core, 2 on the 64-bit core), a `.d` 8 / XLENB (2 or 1). Every slot of a thread rides a lane of the thread's own D-cache channel, the group of P = L / channels lanes the coalescer merges into one port (L LSU lanes), as all the thread's other accesses do. Each port keeps its own order up to the banks, and only that orders a thread's wide load behind its older store to the same word, and its younger store behind the load: a thread's words on another channel's port could overtake that store at a bank, or be overtaken by the next one, when the two ports' queues differ. Within a channel the slots are thread-major, slot s of the channel's thread i at index q = i·S + s, and pass j takes the channel's P indices from (j + r)·P, modulo S·P, where r, the channel index divided by channels / S (or the channel index itself when there are fewer channels than S), turns each channel's run to another pass: lane c·P + (q mod P) of channel c reads its thread's address + s·XLENB, the slot offset entering the address unit's third adder input. A pass's lanes thus read P consecutive words in each channel, one coalesced word per port, and its words fall on every residue modulo L words, as unit-stride as one run of L words to the local-memory banks. A packet goes out in up to S passes and ends with its last pass that has an active thread. An empty pass before that costs one bubble cycle, because the pass counter is a register and the address select stays off any priority chain; empty passes after it cost nothing. The passes form at the LSU block's input, ahead of the registered address sum: each pass enters the address stage with its pass index, mask and first/last flags, and the input takes the next packet with the last active pass. Each slot's address goes through the stack interleave on its own, so a pair or quad in a thread's stack frame reads that thread's words.
   - **Phases.** Each pass's response is one result phase. The packet id and a phase field above the group field in the byte select say which part of the warp it completes, so the lane gather and the commit keep their width and their key, and see a phase as one more result.
-  - **Writeback.** Each phase writes registers rd .. rd+N−1 of its threads: GPR bank b of thread u takes word b mod N of the thread, from the lane and the phase its slot falls in by the channel layout above, NaN-boxed on the 64-bit core. Register rd + k sits in GPR bank rd + k, so this needs 4 GPR banks (a static assertion; 4 is the default and no profile changes it).
+  - **Writeback.** Each phase writes registers rd .. rd+N−1 of its threads: GPR bank b of thread u takes word b mod N of the thread, from the lane and the phase its slot falls in by the channel layout above, sign-extended on the 64-bit core. Register rd + k sits in GPR bank rd + k, so this needs 4 GPR banks (a static assertion; 4 is the default and no profile changes it).
   - **Scoreboard.** Decode puts the log2 register count (1 or 2) in a group field above the byte select (`bytesel_grp`). The scoreboard reserves the aligned group at issue, its hazard checks compare a register with the group, and the last phase releases it.
-  - **Alignment.** Each slot is an XLEN-bit access: 4-byte alignment on the 32-bit core, as `flw`'s, and 8 on the 64-bit core. A misaligned slot asserts as any misaligned access does.
+  - **Alignment.** Each slot is an XLEN-bit access: 4-byte alignment on the 32-bit core, as `lw`'s, and 8 on the 64-bit core. A misaligned slot asserts as any misaligned access does.
   - SimX models the same slots, passes, bubbles, phases and group, cycle for cycle (`LsuUnit`).
-- Controlled by `VX_CFG_EXT_LDST_WIDE_ENABLE`, **off by default**; it needs F. The NVIDIA and AMD profiles enable it. Without it the encodings are not decoded.
-- Kernels use it through the `vx_flw_d/q<FD, OFF>()` and `vx_fsw_d/q<FD, OFF>()` intrinsics in `vx_intrinsics.h`, defined only when the knob is set. The FP register group is a template argument, so two groups can be live at once. They are `.insn` encodings and need no compiler support. LLVM can also emit the instructions under its `xvortexldstwide` extension, which is off unless passed.
+- Controlled by `VX_CFG_EXT_LDST_WIDE_ENABLE`, **off by default**; its groups sit at `x32` and up, through the register windows of every build with 64 or more registers (a 32-register build refuses the extension). The NVIDIA and AMD profiles enable it. Without it the encodings are not decoded.
+- Kernels use it through the `vx_flw_d/q<FD, OFF>()` and `vx_fsw_d/q<FD, OFF>()` intrinsics in `vx_intrinsics.h`, defined only when the knob is set. The register group is a template argument, so two groups can be live at once. They are `.insn` encodings and need no compiler support. LLVM can also emit the instructions under its `xvortexldstwide` extension, which is off unless passed.
 - The device reports the extension in its ISA flags (`VX_ISA_EXT_LDST_WIDE`).
 
 **Gain:** the comparison is against a scalar loop unrolled the same way (both step their K loop by 4), so it measures only the instruction. SimX cycles, default core (one fetch per cycle, 4 threads), knob off → on:
@@ -775,15 +711,16 @@ Load order matters where a warp's lanes conflict on local-memory banks. In sgemm
 
 ![Matrix fragment loads and stores](../assets/img/mlp_ldst_matrix.svg)
 
-**Problem.** A tensor kernel loads each matrix fragment with one `flw` per register, plus the per-lane address arithmetic: 4 or 8 fetched loads per fragment and K step. In the K loop those loads take front-end slots the tensor instructions need.
+**Problem.** A tensor kernel loads each matrix fragment with one `lw` per register, plus the per-lane address arithmetic: 4 or 8 fetched loads per fragment and K step. In the K loop those loads take front-end slots the tensor instructions need.
 
 **Mechanism:**
 - `vx_ldm` and `vx_stm` move a whole fragment. The immediate's low 3 bits name the fragment shape (A, B, C, sparse A, symmetric sparse B, WGMMA C), and its upper bits are a byte offset in 8-byte steps, so every K tile of an unrolled loop folds into it.
-- The micro-op sequencer (`VX_uop_packld`) expands the instruction into one `flw` or `fsw` per register, 4 or 8 per fragment, in closed form: each uop's row group and column come from the micro-op counter, column by column, the order the MMA's K-outer steps read them, and its register from the TCU's register permutation. A uop takes its address from register rs1 | its row group and ORs its column into the immediate. The uops issue like scalar loads, each with its own register in the scoreboard; every uop but the last may yield the next issue cycle to another warp holding one, so the warps' fragment accesses interleave as their scalar loads do.
+- The micro-op sequencer (`VX_uop_packld`) expands the instruction into one `lw` or `sw` per register, 4 or 8 per fragment, in closed form: each uop's row group and column come from the micro-op counter, column by column, the order the MMA's K-outer steps read them, and its register from the TCU's register permutation. A uop takes its address from register rs1 | its row group and ORs its column into the immediate. The uops issue like scalar loads, each with its own register in the scoreboard; every uop but the last may yield the next issue cycle to another warp holding one, so the warps' fragment accesses interleave as their scalar loads do.
 - Any kernel can use it: it does not depend on the TCU. The fragment geometry and shape table live in `VX_gpu_pkg`, and SimX's `fragment_layout.h` is shared by the LSU and the TCU model. An elaboration check in `VX_uop_packld` walks every shape and uop through the TCU's register permutation and asserts each uop lands on the register of its element, a distinct one per uop.
+- A fragment at `x0` follows the wide groups' rule: it names `x0` for each of its registers, so `vx_ldm` into it writes no register and `vx_stm` of it stores zeros.
 - Every shape is valid whenever the knob is on, except that the symmetric sparse B shape needs a square TCU block (a thread count that is an even power of two, such as 4 or 16). Asymmetric sparse B and sparse MX fragments have no shape and use scalar loads.
 - Kernels pass one address register per fragment row group. `ldm_group` in `vx_tensor_wmma.h` derives the B fragment's groups, and the A fragment's in sparse and MX kernels, from one live base with adds the compiler cannot turn into induction variables, so the K loop does not run out of registers; the base goes into the group uncopied, and unrolled K tiles share the adds. A dense A pair stays hoisted.
-- Controlled by `VX_CFG_EXT_LDST_MATRIX_ENABLE`, **off by default**; it needs F. Kernels use it through the `vx_ldm`/`vx_stm` intrinsics in `vx_intrinsics.h` (`.insn` encodings, no compiler support needed); `vx_tensor.h` calls them when a context is built with `ldst_matrix`. The device reports it in its ISA flags (`VX_ISA_EXT_LDST_MATRIX`).
+- Controlled by `VX_CFG_EXT_LDST_MATRIX_ENABLE`, **off by default**; it needs register windows, as the fragment registers sit at x32 up. Kernels use it through the `vx_ldm`/`vx_stm` intrinsics in `vx_intrinsics.h` (`.insn` encodings, no compiler support needed); `vx_tensor.h` calls them when a context is built with `ldst_matrix`. The device reports it in its ISA flags (`VX_ISA_EXT_LDST_MATRIX`).
 
 **Gain:**
 - rtlsim: dense, MX and sparse TCU kernels −3.4% to −10.1%, with bit-identical results.
@@ -870,7 +807,7 @@ Load order matters where a warp's lanes conflict on local-memory banks. In sgemm
 ## Appendix: rejected alternatives
 
 **Wide loads as a macro-op or a widened path.** Two other wide-load designs were measured against the one above (SimX cycles, change of the chosen design against each):
-- a macro-op of 2 or 4 `flw` uops on the 32-bit core: it fetches once but issues 2 or 4 uops, each with its own LSU request. The chosen design is up to 11% faster and costs +1,209 LUT and +577 FF more; its deepest path is 14 levels against 15.
+- a macro-op of 2 or 4 `lw` uops on the 32-bit core: it fetches once but issues 2 or 4 uops, each with its own LSU request. The chosen design is up to 11% faster and costs +1,209 LUT and +577 FF more; its deepest path is 14 levels against 15.
 - one 64- or 128-bit access per lane through widened LSU, local-memory and D-cache paths on the 64-bit core: the chosen design takes two LSU passes for a `.q` where this took one, and runs within 0.1% of it except on sgemm (−1.4%), because the local-memory banks and the fetch limit the kernels, not the LSU. It is 10,783 LUT and 13,947 FF smaller (LSU −6,992 LUT, local memory −2,661, lane gather and commit −1,377), at the same 28-level deepest path.
 
 | Kernel | Args | 32-bit vs macro-op | 64-bit vs widened path |
