@@ -150,6 +150,12 @@ typedef VlWide<(VX_CFG_PLATFORM_MEMORY_DATA_SIZE / 4)> Vl_m_data_t;
 #endif
 #endif
 
+// Each AXI port drives its own DRAM channel here. A mixed interleave hashes
+// addresses across channels (DramSim::Config::locate), which only SimX and
+// rtlsim model, so this build would time another memory.
+static_assert(VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE <= VX_CFG_PLATFORM_MEMORY_DATA_SIZE,
+              "xrt_sim does not model a mixed interleave: use rtlsim or simx, or set VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE = VX_CFG_PLATFORM_MEMORY_DATA_SIZE");
+
 using namespace vortex;
 
 static uint64_t timestamp = 0;

@@ -8,7 +8,7 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 # --- compressed-ISA conformance (hand-written rv*uc-p-*): pass on both ---
 - id: isa-32c-1
@@ -54,12 +54,14 @@ tests:
   dir: tests/regression/sgemm
   target: run-{driver}
 - id: rvc-3
+  tier: smoke
   via: make-run
   drivers:
   - simx
   dir: tests/regression/diverge
   target: run-{driver}
 - id: rvc-4
+  tier: smoke
   via: make-run
   drivers:
   - rtlsim

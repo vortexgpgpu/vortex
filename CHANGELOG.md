@@ -282,6 +282,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Graphics and ray tracing drop the case runs whose coverage other runs hold.** 300 of 992 SimX and RTL runs go (39 entries
   removed, 120 narrowed); SimX lines and branch arms, RTL line points, every mode value and value pair stay covered (measured
   at dd4859935). Controls and their twins, smoke, bug-fix and device-software cases stay. *Why:* weekly runs save 1.0 runner-h.
+- **The smoke tier holds a representative per unit, driver and XLEN; every other case is nightly.** It replaces the smoke suites
+  above: sim_gate, unit tests, short whole-suite runs and a cover of each category, suite, knob and source directory (237 of
+  864 entries). *Why:* smoke cost 51.6 runner-h and is now 19.6, held by `ci/smoke_budget.py`.
 - **Vulkan drops the runs other runs repeat.** 4 entries go: two ran a suite test's exact command, and two FF/SW mixes
   route as kept ones do (a software rasterizer merges in software). *Why:* 6 case runs a week fewer.
 - **[Fixed kernel prologue](docs/designs/kernel_entry_and_dispatch.md#36--prologue) (`VX_CSR_STACK_PTR`, `VX_CSR_TLS_PTR`).**
@@ -583,6 +586,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **CI cache poisoning.** `setup-vortex` only restores the toolchain and third_party caches; the prepare job saves each tree
   after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.
+- **SimX staged response network in every cache.** Caches without read merging and with more than two ports on a side use it,
+  as `VX_cache.sv` builds it, with two-entry stream buffers on its links where the cache has no uncached path (`CORE_OUT_BUF` 3).
+  *Why:* only caches with an uncached path did. `sgemm -n32`, 4-port I-cache without read merging, SimX against the RTL:
+  one core -1.11% to -0.20% (RV32), -1.21% to -0.01% (RV64); two cores on one I-cache -1.00% to -0.02%, -5.85% to -0.03%.
+- **Platform beat rule.** `PLATFORM_MEMORY_DATA_SIZE` must hold a memory block too, so SimX and the RTL refuse the same builds.
+- **Mixed interleave on per-port DRAM models.** xrtsim, opaesim and the rtlsim AXI bank model refuse it. *Why:* they ignored it.
 - **`--merge-configs` turns an off boolean (`-DX=0`) off for `ifdef`:** `X_DISABLE` for an `X_ENABLE` knob, no flag for one
   off by default, a refusal for one on by default or in the profile with no `_DISABLE` form (`VX_CFG_TCU_FEDP2K` under
   `fullgpu64`, `h100`, `h200*`, where a later merge would restore it). *Why:* `logic_gate.py --configs

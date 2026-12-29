@@ -1,19 +1,7 @@
 # Test cases for `regression`, drafted from regression.sh.in (review/collapse).
 #
-# Every case is in the nightly tier; the cases marked `tier: smoke` are the
-# smoke suite, each mechanism once per driver. The whole tests/regression suite
-# at the default build on simx (isa-1) and rtlsim (isa-2), the apps outside it
-# (probe, spin, lsu_tail, amo, tex_desc_csr, flash_attn on rtlsim), and one case
-# for each build the default one does not make: SFU packets and the L0 fetch
-# group, local-memory multi-request and store merging, wide and matrix loads
-# (with and without the TCU), narrow ALU, FPU and LSU lanes, the FPnew, DSP and
-# STD FPU backends with their divide, square-root and min/max PEs and FMA64 PEs,
-# global barriers across clusters and on one core, both barrier drain scopes on
-# shared, uncached and multi-port D-caches, flush coherence on replicated and
-# shared last-level caches and with DXA, fences across clusters and release
-# drains, the command processor off the L2, the L2 port-arbiter trees of 17 and
-# 65 ports, relocated modules, device close and exit, and the xrtsim CP paths
-# (indirect launch, flush, cold and warm reopen).
+# Every case is in the nightly tier but those marked `tier: smoke`, the
+# category's representatives per unit, driver and XLEN (ci/smoke_budget.py).
 category: regression
 defaults:
   xlen:
@@ -24,7 +12,6 @@ tests:
 # The suite cases run make with -k: a failing app does not stop the apps after
 # it, and the case still fails.
 - id: isa-1
-  tier: smoke
   via: make-run
   drivers:
   - simx
@@ -32,7 +19,6 @@ tests:
   target: run-{driver}
   env: {MAKEFLAGS: -k}
 - id: isa-2
-  tier: smoke
   via: make-run
   drivers:
   - rtlsim
@@ -61,7 +47,6 @@ tests:
   configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4"
   touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/cache/VX_icache_l0.sv]
 - id: l0-w8-diverge
-  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -85,7 +70,6 @@ tests:
 # MRET of the same warp, and (without C) a misaligned jump: the read must see
 # the value from before the trap, under SFU queueing from many warps.
 - id: trap-war
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -298,7 +282,6 @@ tests:
 # load pass naming its packet and its phase; the 64-bit core's slots split
 # them differently.
 - id: ldst-wide-3
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -361,7 +344,6 @@ tests:
 # Half-width ALU, FPU and LSU: each lane gather commits an instruction's two
 # passes in one beat, and the last block of each row runs half masked.
 - id: mixfu-lanes
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -416,7 +398,6 @@ tests:
 # Two SIMD slices of two packets each: the ALU collects the warp before it
 # shuffles, between shuffles and votes held the same way.
 - id: shfl-simd
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -480,7 +461,6 @@ tests:
 # geometry, local and global memory, row strides that are not powers of two,
 # zero/positive/negative offsets, aligned and unaligned register bases.
 - id: ldst-matrix-1
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -514,7 +494,6 @@ tests:
 # Without the tensor core: the matrix loads and stores of a core that has
 # only them.
 - id: ldst-matrix-notcu
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -575,7 +554,6 @@ tests:
 # sgemmx's C++ pipeline, which a build takes when the generated FP32 main loop
 # does not apply: generation off, and a double GEMM.
 - id: sgemmx-cpp
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -613,7 +591,6 @@ tests:
 # DGEMM: the sgemm kernel in FP64, its FMAs on F64 FMA processing elements
 # serving two lanes each.
 - id: dgemm-fma64
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -779,7 +756,6 @@ tests:
 # synthesizable backends: the lanes reach the units in batches through the
 # serializer's registered batch select, with their masks and fflags.
 - id: dogfood-divsqrt-pe-std
-  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -801,7 +777,6 @@ tests:
 # 2 through a 2-cycle unit, so the serializer's pipeline is exactly as deep as
 # an instruction's batch count and its tag is held in one register.
 - id: dogfood-ncp-pe-std
-  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -845,7 +820,6 @@ tests:
     clusters: 2
     cores: 1
 - id: gbar-phase-cl2-2
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -857,7 +831,6 @@ tests:
     l2cache: true
     l3cache: true
 - id: async-gbarrier-cl2-1
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -924,7 +897,6 @@ tests:
 # One core: no device barrier unit is built (USE_GBAR is 0), so the core
 # completes each global barrier itself, as it does a local one.
 - id: gbar-phase-1c-1
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1012,7 +984,6 @@ tests:
 # another block, and a read issued after the barrier must not be taken ahead of them.
 # The functional kernel's unbounded channels let them queue at the inputs.
 - id: bar-vis-lmem-input
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1044,7 +1015,6 @@ tests:
 # A barrier counts arrivals, not warps: each warp of the checking half arrives
 # three times, so the count (6 on the default 4-warp core) exceeds the warps.
 - id: bar-vis-multi-arrival
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1090,14 +1060,12 @@ tests:
   via: script
   run: "XRTSIM_WARM_OPEN=1 ./ci/blackbox.sh --driver=xrt --app=reopen"
 - id: reopen-3
-  tier: smoke
   via: script
   run: "OPAESIM_WARM_OPEN=1 ./ci/blackbox.sh --driver=opae --app=reopen"
 # The post-mortem probe's default: demo's three buffers, allocated as demo
 # allocates them so the runtime hands back demo's addresses, read through the
 # CP DMA path.
 - id: probe-1
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1120,7 +1088,6 @@ tests:
 # process must exit with that error, the running launch ended before the
 # simulator's static state is destroyed, not crash under the simulation thread.
 - id: spin-exit-1
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1174,7 +1141,6 @@ tests:
   fail_match: 'made a legacy call[\s\S]*CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
 # The same with SimX's worker threads: the close stops and joins them.
 - id: spin-close-mt
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1201,7 +1167,6 @@ tests:
   expect_fail: true
   fail_match: 'CP poll timed out[\s\S]*run-rtlsim\] Error 255'
 - id: spin-close-2
-  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -1226,7 +1191,6 @@ tests:
 # Command-processor indirect launch through the RTL command processor (the
 # xrt path runs VX_cp_core; simx/rtlsim run its C++ model, covered by isa-*).
 - id: indirect-xrt
-  tier: smoke
   via: blackbox
   drivers:
   - xrt
@@ -1256,7 +1220,6 @@ tests:
 # tables (dogfood), AMO kernels, multi-entry images with TLS (multikernel), libc
 # (printf) and the legacy upload path (sgemm_v1).
 - id: module-force-reloc-dogfood
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1264,7 +1227,6 @@ tests:
   env:
     VORTEX_MODULE_FORCE_RELOC: 1
 - id: module-force-reloc-amo
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1306,7 +1268,6 @@ tests:
 # The xrt leg runs the RTL command processor's flush (broadcast write, then
 # per-core reads).
 - id: flush_coherence-2
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1316,7 +1277,6 @@ tests:
     cores: 4
     l2cache: true
 - id: flush_coherence-3
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1347,7 +1307,6 @@ tests:
     cores: 2
     l2cache: true
 - id: fence_mp-3
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1372,7 +1331,6 @@ tests:
 # the flag, in a bank-1 line, overtakes the data in bank-0 lines unless the
 # release fence (-m1) or the .rl atomic (-m2) waits for them.
 - id: fence_mp-5
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1384,7 +1342,6 @@ tests:
     cores: 2
     l2cache: true
 - id: fence_mp-6
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1434,7 +1391,6 @@ tests:
 # without an L3) are not a point of coherence, so a device-scope flush must still
 # invalidate them.
 - id: flush_coherence-chain-4
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1458,7 +1414,6 @@ tests:
 # the single dcache, so that dcache is not a point of coherence and must still
 # be written back on a device-scope flush.
 - id: flush_coherence-chain-6
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1479,7 +1434,6 @@ tests:
     l2cache: true
 # The same with the DMA off the L2, reaching memory on its own path.
 - id: model_parity-dogfood-cp-direct
-  tier: smoke
   driver: rtlsim
   xlen: [32]
   via: blackbox
@@ -1493,7 +1447,6 @@ tests:
 # ports, so each bank's port arbiter is a tree whose last slice has one port:
 # 17 ports on two cores, and 65 on eight, past a 64-bit port mask.
 - id: model_parity-sgemm-cp-llc-17
-  tier: smoke
   driver: rtlsim
   xlen: [32]
   via: blackbox
@@ -1504,7 +1457,6 @@ tests:
     cores: 2
     l2cache: true
 - id: sgemm-cp-llc-65
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1517,7 +1469,6 @@ tests:
 # More dcache banks and memory ports than core requests: the uncached path keeps
 # each core request on its own memory port.
 - id: model_parity-sgemm-dcache-16-banks
-  tier: smoke
   driver: rtlsim
   xlen: [32]
   via: blackbox
@@ -1529,7 +1480,6 @@ tests:
 # memory port or dcache lane while its token on another reaches the next level.
 # Without a token per path these shapes lose those writes.
 - id: flush_coherence-stress-1
-  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -1551,7 +1501,6 @@ tests:
     cores: 2
     l2cache: true
     l3cache: true
-  tier: nightly
 # Cores sharing a dcache: a lost lane store is only visible when it belongs to
 # the core answered last, so this shape needs more rounds to expose it.
 - id: flush_coherence-stress-3
@@ -1564,7 +1513,6 @@ tests:
   shape:
     cores: 4
     l2cache: true
-  tier: nightly
 - id: flush_coherence-chain-stress-1
   via: blackbox
   drivers:
@@ -1602,7 +1550,6 @@ tests:
     threads: 4
   args: -N64 -D32
 - id: flash_attn-rtlsim
-  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -1617,7 +1564,6 @@ tests:
 # per-warp CSR index one bit short (RTL only, must fail at 48 x 4), and the
 # handle read when the request reaches the TEX core instead of at issue.
 - id: tex_desc_csr
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   app: tex_desc_csr
@@ -1652,7 +1598,6 @@ tests:
   expect_fail: true
   est_s: 300
 - id: ctl_tex_desc_csr-late-latch
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   app: tex_desc_csr
@@ -1668,7 +1613,6 @@ tests:
 # packet, while vecadd, sgemm, mstress, uniform_ld, ldst_order, sector_merge,
 # dotproduct, sort and diverge on this machine still pass.
 - id: lsu-tail-1
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1742,7 +1686,6 @@ tests:
     -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
   args: -m3 -w2 -g6 -r64 -x1 -d0 -l128
 - id: bar-vis-warp-scope-link-order
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1752,7 +1695,6 @@ tests:
     -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
   args: -m3 -w2 -g6 -r64 -x1 -d0 -l128
 - id: bar-vis-warp-scope-shared-dcache
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   app: bar_vis
@@ -1773,7 +1715,6 @@ tests:
     -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_DCACHE_BANK_HASH=0 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
   args: -m6 -g1 -w4 -r32 -x16 -d8
 - id: bar-vis-warp-scope-shared-uncached
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   app: bar_vis
@@ -1787,7 +1728,6 @@ tests:
 # into one port's stage or slice can lose the bank to a later load on another
 # port after the barrier releases. Sixteen ports build both.
 - id: bar-vis-warp-scope-port-stage
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   app: bar_vis
@@ -1801,7 +1741,6 @@ tests:
 # core at the D-cache ports is held for as long as they read: an issue timeout
 # at RV32. One that waits for the stores of its warp's blocks ends.
 - id: bar-vis-block-stream
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   app: bar_vis

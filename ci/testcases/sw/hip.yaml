@@ -4,11 +4,12 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 # The suite cases run make with -k: a failing app does not stop the apps after
 # it, and the case still fails.
 - id: hip-1
+  tier: smoke
   via: make-run
   drivers:
   - simx
@@ -16,6 +17,7 @@ tests:
   target: run-{driver}
   env: {MAKEFLAGS: -k}
 - id: hip-4
+  tier: smoke
   via: make-run
   drivers:
   - xrt
@@ -52,6 +54,7 @@ tests:
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/common.mk, tests/hip/fpmath]
 - id: hip-fpmath-intr
+  tier: smoke
   via: make-run
   drivers: [simx]
   dir: tests/hip/fpmath
