@@ -186,6 +186,9 @@ public:
     fe_rr_g_ = fe_rr_init();
     fe_slot_ = 0;
     box_free_at_.fill(0);
+    for (auto &q : feed_take_)
+      q.fill(0);
+    feed_head_.fill(0);
     commit_last_ = 0;
     for (auto &q : commit_done_)
       q.fill(0);
@@ -1553,13 +1556,19 @@ public:
     commit_head_[b] = (commit_head_[b] + 1) % kRtuCommitQueueDepth;
   }
 
+  // A feed lane's queue has room unless its last kRtuFeedQueueDepth jobs are all
+  // still in it: the lane takes a job the cycle before it feeds the job's first
+  // box, and the queue counts it until that cycle ends.
+  bool feed_room(uint32_t b) const { return feed_take_[b][feed_head_[b]] <= now_; }
+
   // The last state of a run does what it does beside advancing, or, with the
-  // commit queue full or no box collector entry free, runs again; false then.
+  // commit queue or its feed lane's queue full, or no box collector entry free,
+  // runs again; false then.
   // Front-end lane b's queue and collector bank (kRtuBoxCollectors /
   // kRtuFeWidth entries).
   bool finish_run(const Context::StepRun &rn, uint32_t b) {
     const bool coll_full = rn.coll_take && !rn.coll_free && coll_used_[b] == kRtuBoxCollectors / kRtuFeWidth;
-    if (coll_full || (rn.rows != 0 && !commit_room(b))) {
+    if (coll_full || (rn.feed_boxes != 0 && !feed_room(b)) || (rn.rows != 0 && !commit_room(b))) {
       return false;
     }
     if (rn.rows != 0) {
@@ -1679,6 +1688,8 @@ public:
     const uint64_t at = now_ + kRtuFeedLatency;
     const uint64_t start = std::max(at, box_free_at_[p]);
     box_free_at_[p] = start + rn.feed_boxes;
+    feed_take_[p][feed_head_[p]] = start;
+    feed_head_[p] = (feed_head_[p] + 1) % kRtuFeedQueueDepth;
     rn.feed_boxes = 0;
     rn.lat += uint32_t(start - at);
   }
@@ -1843,6 +1854,10 @@ private:
   std::vector<uint32_t> fe_rr_g_ = fe_rr_init();
   // the tick each box PE's feed is free
   std::array<uint64_t, kRtuBoxPes> box_free_at_{};
+  // the first-box tick of each of the last kRtuFeedQueueDepth jobs queued on
+  // each feed lane, oldest at feed_head_
+  std::array<std::array<uint64_t, kRtuFeedQueueDepth>, kRtuBoxPes> feed_take_{};
+  std::array<uint32_t, kRtuBoxPes> feed_head_{};
   uint64_t commit_last_ = 0;     // the commit engine's last queued row
   // The tick each of the last kRtuCommitQueueDepth results queued for the commit
   // engine leaves its lane's queue (its last row), oldest at commit_head_.

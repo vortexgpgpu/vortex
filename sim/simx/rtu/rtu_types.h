@@ -394,6 +394,9 @@ constexpr bool kRtuDiet = kRtuFuse;
 // Cycles a fused dispatch's feed lane adds to the box park ahead of a child's
 // PE entry: the queue write, the lane's take, then one per earlier child.
 constexpr uint32_t kRtuFeedLatency = 2;
+// Jobs a feed lane's queue holds (VX_rtu_box_feed DEPTH): a dispatch that finds
+// it full runs again a turn later, as one that finds no collector entry free.
+constexpr uint32_t kRtuFeedQueueDepth = 4;
 // VX_CFG_RTU_FE_WIDTH front-end lanes, as in the scheduler: lane b selects
 // among the contexts whose index is b modulo the lane count, one a cycle, with
 // a round-robin per group of its own.
