@@ -71,6 +71,40 @@ def test_pass_and_known_issue_pass():
     assert gl.evaluate(dict(GOOD, outcome="xfailed"), SIM, "b" * 40, SAME)[0] == "pass"
 
 
+def known(proof=None):
+    entry = dict(GOOD, outcome=gl.KNOWN)
+    if proof is not None:
+        entry["proof"] = str(proof)
+    return entry
+
+
+def test_known_by_construction_passes_with_its_proof(tmp_path):
+    proof = tmp_path / "proof.txt"
+    proof.write_text("the commands are byte-identical\n")
+    assert gl.evaluate(known(proof), SIM, "b" * 40, SAME)[0] == "pass"
+    folder = tmp_path / "proof"
+    folder.mkdir()
+    (folder / "SHA256SUMS").write_text("x\n")
+    assert gl.evaluate(known(folder), SIM, "b" * 40, SAME)[0] == "pass"
+
+
+def test_known_by_construction_without_a_proof_is_not_run(tmp_path):
+    empty_dir = tmp_path / "empty"
+    empty_dir.mkdir()
+    empty_file = tmp_path / "empty.txt"
+    empty_file.write_text("")
+    for entry in (known(), known(""), known(tmp_path / "missing.txt"), known(empty_dir),
+                  known(empty_file)):
+        assert gl.evaluate(entry, SIM, "b" * 40, SAME)[0] == "NOT RUN", entry
+
+
+def test_known_by_construction_on_other_inputs_is_not_run(tmp_path):
+    proof = tmp_path / "proof.txt"
+    proof.write_text("x\n")
+    assert gl.evaluate(known(proof), SIM, "b" * 40, lambda c, p: False)[0] == "NOT RUN"
+    assert gl.evaluate(dict(known(proof), clean=False), SIM, "b" * 40, SAME)[0] == "NOT RUN"
+
+
 def test_rerecord_ignores_only_its_own_baselines():
     seen = []
 
@@ -166,3 +200,17 @@ def test_status_without_a_gate_passes(repo, monkeypatch):
     monkeypatch.setattr(gl.tc, "load_all", lambda: [SIM])
     rc, text = run_status(root)
     assert rc == 0 and "no gate selected" in text
+
+
+def test_status_takes_a_known_result_only_with_its_proof(repo, monkeypatch):
+    root, base = repo
+    monkeypatch.setenv(gl.AGAINST_ENV, base)
+    gl.record(str(root), LOGIC, 32, gl.KNOWN)
+    rc, text = run_status(root)
+    assert rc == 2 and "without its proof" in text
+
+    gl.record(str(root), LOGIC, 32, gl.KNOWN, proof="proof/commands.txt")
+    assert run_status(root)[0] == 2
+    (root / "proof").mkdir()
+    (root / "proof/commands.txt").write_text("identical\n")
+    assert run_status(root)[0] == 0
