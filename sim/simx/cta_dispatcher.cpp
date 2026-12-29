@@ -57,16 +57,11 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     , cta_slice_(0)
     , init_wait_(0)
     , payload_wait_(false)
-    , payload_free_at_(0)
-    , cur_ctx_id_(0)
-    , warp_init_lanes_(num_warps_) {
+    , payload_free_at_(0) {
   thread_idx_[0] = thread_idx_[1] = thread_idx_[2] = 0;
   for (uint32_t i = 0; i < 3; ++i) {
     shape_step_[i] = 0;
     shape_dim_[i]  = 0;
-  }
-  for (auto& lanes : warp_init_lanes_) {
-    lanes.resize(num_threads_);
   }
 }
 
@@ -97,13 +92,7 @@ void CtaDispatcher::on_reset() {
     slice_rr_ = 0;
     idle_usable_ = num_warps_;
   }
-  // The cached block shape is device state, like warp_init_lanes_.
-  // warp_init_lanes_ and cur_ctx_id_ are excluded:
-  // which lanes of a slot have already run the startup is keyed on the context,
-  // and a launch is not a device reset. Clearing them here would make the
-  // context check dead and re-run the startup on every launch, including one
-  // that dispatches no CTAs of its own. A context change in step() remains the
-  // only invalidator, and all are initialized at construction.
+  // The cached block shape is device state.
 }
 
 uint32_t CtaDispatcher::usable_slots(uint32_t stride) const {
@@ -277,10 +266,6 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     VX_ASSERT(base == 0 || stride == 0 || (uint64_t(base) + 1) * stride <= lmem_capacity_,
              "slot " << base << " is outside the capacity for a " << stride << "-byte CTA");
 
-    // A new launch is a new context: every slot owes the startup again. Keyed on
-    // the launch id, not the PC, so relaunching the same kernel still re-inits.
-    enter_ctx(next.ctx_id);
-
     // Accept the CTA into its slot; the pop frees the lane and the admission
     // is reported back to the launch source's accounting.
     cta_ = next;
@@ -388,21 +373,8 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     if (free_wid < 0) {
       break;
     }
-    // Skip the startup only if every lane this launch activates has already run it.
-    uint32_t active = (block_size_rem_ >= num_threads_) ? num_threads_ : block_size_rem_;
-    auto& inited = warp_init_lanes_[free_wid];
-    bool needs_init = false;
-    for (uint32_t t = 0; t < active; ++t) {
-      if (!inited.test(t)) {
-        needs_init = true;
-        break;
-      }
-    }
-    if (!next_warp(needs_init, &recs[count])) {
+    if (!next_warp(&recs[count])) {
       break;
-    }
-    for (uint32_t t = 0; t < active; ++t) {
-      inited.set(t);
     }
     wid_to_slot_[free_wid] = cur_slot_;
     wids[count] = uint32_t(free_wid);
@@ -428,21 +400,9 @@ void CtaDispatcher::warp_done(uint32_t wid) {
   retiring_.emplace_back(slot, SimPlatform::instance().cycles() + 3);
 }
 
-void CtaDispatcher::enter_ctx(uint8_t ctx_id) {
-  // Each accepted launch's context is compared with the last one; a change
-  // clears every slot's startup record.
-  if (ctx_id != cur_ctx_id_) {
-    cur_ctx_id_ = ctx_id;
-    for (uint32_t i = 0; i < num_warps_; ++i) {
-      warp_init_lanes_[i].reset();
-    }
-  }
-}
-
-bool CtaDispatcher::next_warp(bool do_init, cta_warp_record_t* out) {
+bool CtaDispatcher::next_warp(cta_warp_record_t *out) {
   if (!has_cta_ || cta_done_) return false;
 
-  out->do_init  = do_init;
   out->PC       = Word(cta_.PC);
   out->entry    = Word(cta_.entry);
   out->mscratch = Word(cta_.param);

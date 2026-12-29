@@ -1141,14 +1141,14 @@ vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch, uint32_t fl
 }
 
 vx_result_t Device::ensure_mmu_satp() {
-    // Device MMU SATP (shared walker complex) — same value the kernel's
-    // own csrw satp derives at CTA entry. It cannot be written at open
-    // (the ring is not live yet), so it is queue-ordered ahead of the
-    // first launch that could translate, on every launch path.
-    if (!vm_enabled_ || mmu_satp_programmed_.load(std::memory_order_acquire)) {
-        return VX_SUCCESS;
-    }
-    return commit_mmu_satp();
+  // Device MMU SATP (shared walker complex), which the kernel's satp CSR
+  // reads back. It cannot be written at open (the ring is not live yet), so
+  // it is queue-ordered ahead of the first launch that could translate, on
+  // every launch path.
+  if (!vm_enabled_ || mmu_satp_programmed_.load(std::memory_order_acquire)) {
+    return VX_SUCCESS;
+  }
+  return commit_mmu_satp();
 }
 
 vx_result_t Device::commit_mmu_satp() {

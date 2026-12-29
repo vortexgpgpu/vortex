@@ -44,10 +44,8 @@ warp_t::warp_t(uint32_t num_threads)
 
 void warp_t::reset(bool launch) {
   this->tmask.reset();
-  // PC is excluded: a slot that has already run the startup resumes at its
-  // dispatch window, which is derived from where the previous CTA left this
-  // register, and a launch is not a device reset. It is zero-initialized at
-  // construction, and every activation path assigns the PC before it is read.
+  // PC is excluded: it is zero-initialized at construction, and every
+  // activation path assigns it before it is read.
   this->uuid = 0;
   // The trap CSRs are device state, as in the RTL: a device reset clears
   // them and a launch keeps them.
@@ -103,10 +101,8 @@ void Scheduler::on_reset() {
 void Scheduler::activate_warp(uint32_t wid, const cta_warp_record_t& rec) {
   auto& warp = warps_[wid];
 
-  // Reusing a warp for the next CTA skips the one-time prologue and rewinds to
-  // the kernel's per-CTA dispatch window — a fixed 20-byte (5-instruction)
-  // sequence that reloads the entry pointer and kargs before re-calling.
-  warp.PC       = rec.do_init ? rec.PC : (warp.PC - 20);
+  // every launch enters at the image base and runs the fixed prologue
+  warp.PC = rec.PC;
   warp.tmask    = rec.tmask;
   warp.mscratch = rec.mscratch;
 

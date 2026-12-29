@@ -154,6 +154,11 @@ public:
 
   int dcr_write(uint32_t addr, uint32_t value);
 
+#ifdef VX_CFG_VM_ENABLE
+  // the device satp, which the satp CSR reads back
+  void set_satp(uint64_t satp);
+#endif
+
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value);
 
 #ifdef VX_CFG_EXT_TCU_ENABLE

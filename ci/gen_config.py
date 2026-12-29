@@ -285,11 +285,43 @@ class Layout:
   ordered_keys: List[str]
   key_to_section: Dict[str, Optional[str]]
 
+# The MPM counter classes share one CSR range by design (VX_DCR_MPM_CLASS picks
+# the class), so their names alias each other, but nothing else.
+_MPM_CLASS_SECTIONS = frozenset((
+  "csr_mpm_core", "csr_mpm_icache", "csr_mpm_dcache", "csr_mpm_l2cache", "csr_mpm_l3cache",
+  "csr_mpm_mem", "csr_mpm_dxa", "csr_mpm_tcu", "csr_mpm_tex", "csr_mpm_raster", "csr_mpm_om",
+  "csr_mpm_rtu"))
+
+
+def _check_csr_address(csrs: Dict[int, str], mpm: Dict[int, Dict[str, str]], sec: str, key: str,
+                       v: Any) -> None:
+  # The [csr_*] sections are one address space: the RTL decodes each address
+  # with its own compare, so two names on one address would OR their reads.
+  # The MPM classes share one address window, the class selecting which
+  # counters it reads, so only distinct classes may alias each other.
+  # mstatus's field positions (VX_CSR_MSTATUS_<field>) are not addresses.
+  if isinstance(v, bool) or not isinstance(v, int) or key.startswith("VX_CSR_MSTATUS_"):
+    return
+  classes = mpm.get(v, {})
+  if sec in _MPM_CLASS_SECTIONS:
+    other = csrs.get(v) or classes.get(sec)
+  else:
+    other = csrs.get(v) or next(iter(classes.values()), None)
+  if other:
+    raise ValueError(f"[{sec}] {key} = {v:#x} is the address of {other}")
+  if sec in _MPM_CLASS_SECTIONS:
+    mpm.setdefault(v, {})[sec] = f"[{sec}] {key}"
+  else:
+    csrs[v] = f"[{sec}] {key}"
+
+
 def _flatten_with_layout(toml_data: Dict[str, Any]) -> Tuple[Dict[str, Any], Layout]:
   flat: Dict[str, Any] = {}
   sections: List[Tuple[Optional[str], List[str]]] = []
   ordered: List[str] = []
   k2s: Dict[str, Optional[str]] = {}
+  csrs: Dict[int, str] = {}
+  mpm: Dict[int, Dict[str, str]] = {}
 
   root_keys: List[str] = []
   for top_k, top_v in toml_data.items():
@@ -300,6 +332,8 @@ def _flatten_with_layout(toml_data: Dict[str, Any]) -> Tuple[Dict[str, Any], Lay
       for k, v in top_v.items():
         if k in flat:
           raise ValueError(f"TOML key {k!r} is defined in [{k2s.get(k)}] and [{top_k}]")
+        if top_k.startswith("csr_"):
+          _check_csr_address(csrs, mpm, top_k, k, v)
         flat[k] = v
         sec_keys.append(k)
         ordered.append(k)
