@@ -256,10 +256,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
-- **A push plans each CI cell from that cell's last pass** (`ci/last_green.py`, `testcase.py matrix --cell-bases`,
-  `lint-plan`). A red cell or rtl-lint shard re-runs alone. *Why:* one red cell kept the whole run red, so every push
-  diffed from 1db350d55 (254 merges back) and planned every driver (67 jobs at today's shards); a SimX-only push
-  now plans 36.
+- **A push plans each CI cell from that cell's last pass** (`ci/last_green.py`, `matrix --cell-bases`, `lint-plan`).
+  A red cell or rtl-lint shard re-runs alone. *Why:* one red cell kept the whole run red, so every push diffed from
+  1db350d55 (254 merges back) and planned every driver; a SimX-only push now plans 36 jobs, not 67.
 - **Nightly CI legs; the weekly run splits into legs; a PR runs smoke** (`ci_schedule.yml`, `ci/schedules.py`). Each fits
   3 h by `ci/wall_budget.py`; shards hold ≤ 1 h of cases, longest first. *Why:* `nightly` ran weekly, the weekly run took
   13-28 h, and sim_tensor's 1.77 h job bounded every run; now push and PR ≤ 121 min, every leg ≤ 118 min (estimated).
