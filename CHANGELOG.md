@@ -282,6 +282,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Graphics and ray tracing drop the case runs whose coverage other runs hold.** 300 of 992 SimX and RTL runs go (39 entries
   removed, 120 narrowed); SimX lines and branch arms, RTL line points, every mode value and value pair stay covered (measured
   at dd4859935). Controls and their twins, smoke, bug-fix and device-software cases stay. *Why:* weekly runs save 1.0 runner-h.
+- **Vulkan drops the runs other runs repeat.** 4 entries go: two ran a suite test's exact command, and two FF/SW mixes
+  route as kept ones do (a software rasterizer merges in software). *Why:* 6 case runs a week fewer.
 - **[Fixed kernel prologue](docs/designs/kernel_entry_and_dispatch.md#36--prologue) (`VX_CSR_STACK_PTR`, `VX_CSR_TLS_PTR`).**
   One launch prologue (`sp`, `tp` from per-lane CSRs, `satp` from the host); TLS, constructors once per module. Rebuild cached
   kernels: vxbin v2. *Why:* a first-use prologue's count followed warp concurrency; SimX and the RTL now agree on instructions.
