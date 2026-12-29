@@ -12,6 +12,10 @@ calls this instead, and stops the job when nothing is left:
 report job). The run's start is GitHub's `run_started_at`, so a re-run gets a
 fresh budget. Any API failure prints the whole budget less the reserve: the
 job's own timeout-minutes still bounds it.
+
+A weekly run has no wall budget, only its jobs' 3 h each: a workflow sets
+VX_CI_WEEKLY=true on the events that run weekly, and this prints the whole
+budget less the reserve without reading the run's start.
 """
 import argparse
 import datetime
@@ -21,6 +25,7 @@ import subprocess
 import sys
 
 BUDGET_MIN = 180
+WEEKLY_ENV = "VX_CI_WEEKLY"
 
 
 def started_at(repo, run_id):
@@ -54,7 +59,8 @@ def main(argv=None):
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     ap.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
     a = ap.parse_args(argv)
-    start = started_at(a.repo, a.run_id) if a.repo and a.run_id else None
+    weekly = os.environ.get(WEEKLY_ENV, "") == "true"
+    start = started_at(a.repo, a.run_id) if a.repo and a.run_id and not weekly else None
     left = remaining(start, datetime.datetime.now(datetime.timezone.utc), a.budget, a.reserve)
     if left < a.need:
         print("::error::this run has used its {} min wall budget ({} min left, this job needs {}); "
