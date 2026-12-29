@@ -14,12 +14,12 @@
 # column, a build without warp MMAs, FlashAttention-4, four threads, the
 # engine's tc.cp (also over the TCU read port at XLEN 32) and op queue
 # contention, the ahead B fetcher, and the TMEM checks: cluster capacity, the
-# copy bound, a dealloc the CTA does not own, and an allocation that waits for
-# a hole (SimX).
-# Nightly only: the RTL legs of the allocation wait and the dealloc check,
-# UMMA at 16 threads and with one TCU block, metadata past column 511
-# (model_parity-umma-32t-high-side), B fetched one and three blocks ahead, the
-# swizzled gather with store merging, and FlashAttention-2 on RTL.
+# copy bound, a dealloc the CTA does not own (SimX), and an allocation that
+# waits for a hole.
+# Nightly only: the RTL leg of the dealloc check, UMMA at 16 threads and with
+# one TCU block, metadata past column 511 (model_parity-umma-32t-high-side), B
+# fetched one and three blocks ahead, the swizzled gather with store merging,
+# and FlashAttention-2 on RTL.
 category: tensor_wg
 defaults:
   xlen:
@@ -1250,24 +1250,12 @@ tests:
   args: -l1,1,128
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=128 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DEXT_SCHED_STALL_TIMEOUT=5000 -DTMEM_CLUSTER_CHECK=2147483649u
 
-# The SimX leg is smoke; the RTL leg runs 28 minutes, the slowest tensor_wg
-# case, and stays nightly.
 - id: tmem-allocation-wait
   touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
     sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
   tier: smoke
   via: blackbox
-  drivers: [simx]
-  xlen: [64]
-  app: cta_cluster
-  args: -l4,1,128
-  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=256 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DEXT_SCHED_STALL_TIMEOUT=5000 -DTMEM_CLUSTER_CHECK=64 -DTMEM_CLUSTER_FITS -DTMEM_ALLOC_WAIT
-- id: tmem-allocation-wait
-  touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
-    sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
-  tier: nightly
-  via: blackbox
-  drivers: [rtlsim]
+  drivers: [simx, rtlsim]
   xlen: [64]
   app: cta_cluster
   args: -l4,1,128
