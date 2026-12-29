@@ -1445,7 +1445,6 @@ public:
     const bool hdr_step = cx.hdr;
     cx.hdr = false;
     bool req_fused = false;
-    cx.box_owed = 0;
     if (cx.launch) {
       cx.launch = false;
       cx.hdr = kRtuFuse;
@@ -1467,7 +1466,7 @@ public:
         ++steps;
       }
       req_fused = kRtuFuse && !hdr_step;
-      int32_t feed_run = -1;
+      uint32_t fed = 0;
       for (size_t e = cx.chg_events; e < walk_events_.size(); ++e) {
         const WalkEvent &ev = walk_events_[e];
         RTU_CHECK(ev.pass >= pass0 && "RTU: a walk event replayed out of order");
@@ -1493,8 +1492,12 @@ public:
         }
         case WalkEventKind::BOX_PARK:
           add_park(pos, BoxPe::pipe_depth() + ev.feed);
-          if (feed_run < 0) {
-            feed_run = int32_t(cx.runs.size()) - 1;
+          if (kRtuFuse) {
+            // the node's children (or a procedural leaf's one box), handed to
+            // the feed lane by the pass that parks on them
+            const uint32_t n = ev.feed + 1 - kRtuFeedLatency;
+            run_to(pos).feed_boxes += n;
+            fed += n;
           }
           break;
         case WalkEventKind::TRI_PARK:
@@ -1508,11 +1511,8 @@ public:
           break;
         }
       }
-      if (kRtuFuse && parks != 0) {
-        RTU_CHECK(feed_run >= 0 && "RTU: a fused step's box parks with no park run");
-        cx.box_owed = box;
-        cx.feed_run = uint32_t(feed_run);
-      }
+      // the lane takes a node's every child slot, an empty one included
+      RTU_CHECK((!kRtuFuse || fed >= box) && "RTU: a fused step's box parks do not cover its box tests");
     }
     cx.chg_events = walk_events_.size();
     if (r.stalled && !req_fused) {
@@ -1617,11 +1617,11 @@ public:
           continue;
         }
         cx.fe_ready_at = now_ + kRtuStateTurnCycles;
-        if (cx.box_owed != 0) {
-          feed_boxes(cx, b);
-        }
         Context::StepRun &rn = cx.runs[cx.run];
         const bool held = (rn.passes == 1) && !finish_run(rn, b);
+        if (!held && rn.passes == 1 && rn.feed_boxes != 0) {
+          feed_boxes(rn, b);
+        }
         if (!held && --rn.passes == 0) {
           cx.fe_ready_at += rn.lat;
           ++cx.run;
@@ -1670,16 +1670,17 @@ public:
     if (busy) ++perf_stats_.walker_busy_ticks;
   }
 
-  // Fused steps: the step's dispatch hands its boxes to a feed lane, which
-  // feeds one a cycle into its box PE once the boxes queued ahead of them are
-  // fed. Front-end lane b feeds PE b. The wait stretches the step's box park.
-  void feed_boxes(Context &cx, uint32_t fe_lane) {
+  // Fused steps: each pass that dispatches a node (or a procedural leaf's box)
+  // hands its boxes to a feed lane, which feeds one a cycle into its box PE
+  // once the boxes queued ahead of them are fed. Front-end lane b feeds PE b.
+  // The wait stretches that pass's box park.
+  void feed_boxes(Context::StepRun &rn, uint32_t fe_lane) {
     const uint32_t p = fe_lane;
     const uint64_t at = now_ + kRtuFeedLatency;
     const uint64_t start = std::max(at, box_free_at_[p]);
-    box_free_at_[p] = start + cx.box_owed;
-    cx.box_owed = 0;
-    cx.runs.at(cx.feed_run).lat += uint32_t(start - at);
+    box_free_at_[p] = start + rn.feed_boxes;
+    rn.feed_boxes = 0;
+    rn.lat += uint32_t(start - at);
   }
 
   // A context starts over empty, keeping its step-run buffer.

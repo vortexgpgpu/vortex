@@ -1249,6 +1249,10 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         .valid_out  (orph_any)
     );
     wire orph_rel = orph_any && ~ev_commit && ~wait_hit[orph_slot];
+    // nor does a release or an arm's claim: a restarted warp sends no CONTINUE
+    // for the trace it left, and an arm claims a delivered slot, never a parked one
+    `RUNTIME_ASSERT(~(is_cont && ((orph_rel && (orph_slot == cont_slot)) || arm_dlv_hit[cont_slot])),
+        ("%t: *** %s: a CONTINUE beat for slot %0d meets its release or an arm's claim", $time, INSTANCE_ID, cont_slot))
 
     // The copy takes the entry's next value: the launch that hands a slot its
     // entry, else the slot's own entry, with this cycle's FLUSH (sets it) and
@@ -2038,9 +2042,10 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                 end
             end
             // The CONTINUE beats' state writes, after every other one: no other
-            // write lands on a slot parked for its CONTINUE (asserted at ev_commit), so
-            // the order changes nothing, and the beat, decoded off the bus, no
-            // longer runs through the whole chain of later writes to tstate.
+            // write lands on a slot parked for its CONTINUE (asserted at ev_commit
+            // and orph_rel), so the order changes nothing, and the beat, decoded
+            // off the bus, no longer runs through the whole chain of later writes
+            // to tstate.
             if (cont_beat0) begin
                 tstate[cont_slot] <= T_CBATTR;
             end else if (cont_beat1) begin
