@@ -305,6 +305,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Toolchain v3.0.15](docs/building_toolchain.md#toolchain-v3015) (`TOOLCHAIN_REV`).** LLVM with register windows,
   register groups, the register note and an issue-slot scheduling model; frontends for Zfinx. *Why:* SimX geomean cycles vs
   master at 64 registers: -4.6 % (x32) and -3.1 % (x64) on the regression suite, -8.7 % and -5.5 % on OpenCL.
+- **MX formats need the DPI or TFR FEDP in the RTL.** `VX_tcu_pe` refuses MX with the DSP or FPNEW FEDP at elaboration.
+  *Why:* those FEDPs take no scale factors; Verilator stopped on the unused registers. SimX still builds the pair (its
+  `umma_contract` unit test uses the DSP FEDP for its latency).
+- **`WG_COMMIT` counts arrivals up to the local barrier's limit (1 to 2^`BAR_SIZE_W`), on both models.** *Why:* a warp may
+  arrive, or commit a group again, in one generation; the count was held to the core's warps.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.
@@ -583,6 +588,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`PACKAGE_ASSERT` stops the build on a false condition** under Verilator (even with `-Wno-fatal`) and circt-verilog
   (fsim). *Why:* its packed `[-1:0]` range is a legal two-bit type, so the package checks in `VX_gpu_pkg` checked
   nothing under fsim, and Verilator caught one only through a warning.
+- **SimX UMMA scalar port.** As in the RTL, the port's response register is shared by the blocks: while one block's core
+  has not taken its response, the port serves no block and that block starts no TMEM transfer. *Why:* SimX passed the port
+  to another block and let the block's transfers start.
+- **SimX stall watchdog.** The barrier unit drives its activity of the cycle on a latency-0 port, as the RTL's `bar_active`.
+  *Why:* the scheduler read the unit's last-active cycle across units and counted the cycle before as active too.
 - **RTU restore starvation.** While a spilled trace is asked back, its core launches no fresh trace (RTL and SimX).
   *Why:* fresh traces took every freed slot first, so a held CONTINUE stalled its SFU block past the issue watchdog
   (`rt_evict_race -c -t2`, fullgpu64, two slots; new case `rt_evict_race_two_slots_fullgpu64`).
