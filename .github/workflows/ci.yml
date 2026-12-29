@@ -364,6 +364,8 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-22.04
+    outputs:
+      fsim_tools: ${{ steps.fsim.outputs.tools }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -374,6 +376,16 @@ jobs:
           profile: ${{ needs.plan.outputs.profile }}
           toolchain: ${{ needs.plan.outputs.toolchain }}
           prepare: true
+      # The fsim class store is keyed on fsim's own files, not on the
+      # toolchain release: a release that leaves them as they were keeps the
+      # store warm. fsim keys every entry on the digests of the tools it
+      # compiled with, so a store restored across releases only ever misses.
+      - name: Key the fsim class store
+        id: fsim
+        run: |
+          tools=$(python3 ci/cache_store.py tools-id tools/foldsim)
+          echo "fsim tools: $tools"
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
   # build — one build tree per xlen, shared by all that xlen's test cells.
@@ -468,7 +480,7 @@ jobs:
   # timeout; the small cells of one driver and xlen share a job (`a+b+c`).
   # ---------------------------------------------------------------------------
   tests:
-    needs: [plan, build]
+    needs: [plan, setup, build]
     if: needs.plan.outputs.run == 'true'
     name: tests (${{ matrix.category }}, ${{ matrix.driver }}, ${{ matrix.xlen }}${{ matrix.shards && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
     # A pull request's run can be held to CI_PR_MAX_PARALLEL (repository
@@ -606,23 +618,23 @@ jobs:
       - name: List the restored reference builds
         if: steps.mb.outputs.base
         run: python3 -c "import sys; sys.path.insert(0, 'ci'); import synth_gate; print('\n'.join(synth_gate.reference_cache_done('.beacon_ref')))" > "$RUNNER_TEMP/beacon_ref_done"
-      # One fsim store per toolchain and XLEN and one SimX ccache, the newest
-      # the stores job saved. fsim checks every entry against the tools that
-      # read it, so a restore decides only how much is reused, never what is
-      # built.
+      # One fsim store per XLEN on fsim's tools and one SimX ccache, the
+      # newest the stores job saved. fsim checks every entry against the tools
+      # that read it, and ccache every object against its compiler and inputs,
+      # so a restore decides only how much is reused, never what is built.
       - name: Restore the fsim class store
         if: env.VX_SIM_TOOL == 'fsim'
         uses: actions/cache/restore@v4
         with:
           path: .fsim_classes
-          key: fsim-store-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ matrix.xlen }}-
-          restore-keys: fsim-store-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ matrix.xlen }}-
+          key: fsim-store-${{ runner.os }}-${{ needs.setup.outputs.fsim_tools }}-x86-64-v3-${{ matrix.xlen }}-
+          restore-keys: fsim-store-${{ runner.os }}-${{ needs.setup.outputs.fsim_tools }}-x86-64-v3-${{ matrix.xlen }}-
       - name: Restore the SimX ccache
         uses: actions/cache/restore@v4
         with:
           path: .ccache
-          key: ccache-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-
-          restore-keys: ccache-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-
+          key: ccache-${{ runner.os }}-
+          restore-keys: ccache-${{ runner.os }}-
       # What the cell writes into the stores after this stamp is what it packs
       # for the stores job. (Nothing per run goes into an FSIM_* or FOLDSIM_*
       # variable: fsim keys its models on those as build settings.)
@@ -741,15 +753,15 @@ jobs:
       - name: Pack the cell's store changes
         if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         env:
-          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
+          FSIM_TOOLS: ${{ needs.setup.outputs.fsim_tools }}
         run: |
           mkdir -p "$RUNNER_TEMP/stores"
           if [ "$VX_SIM_TOOL" = fsim ]; then
             python3 ci/cache_store.py pack --kind fsim --store .fsim_classes --since "$RUNNER_TEMP/stores_restored" \
-              --toolchain "$TOOLCHAIN" --xlen ${{ matrix.xlen }} --out "$RUNNER_TEMP/stores/fsim.tar"
+              --tools "$FSIM_TOOLS" --xlen ${{ matrix.xlen }} --out "$RUNNER_TEMP/stores/fsim.tar"
           fi
           python3 ci/cache_store.py pack --kind ccache --store .ccache --since "$RUNNER_TEMP/stores_restored" \
-            --toolchain "$TOOLCHAIN" --out "$RUNNER_TEMP/stores/ccache.tar"
+            --out "$RUNNER_TEMP/stores/ccache.tar"
       - uses: actions/upload-artifact@v4
         if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
@@ -774,7 +786,7 @@ jobs:
   # budget. Advisory: a failed merge leaves the previous stores in place.
   # ---------------------------------------------------------------------------
   stores:
-    needs: [plan, tests]
+    needs: [plan, setup, tests]
     if: ${{ !cancelled() && needs.plan.outputs.run == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-22.04
     permissions:
@@ -792,17 +804,20 @@ jobs:
           - {store: ccache, xlen: '', path: .ccache, max: 1G}
     name: stores (${{ matrix.store }}${{ matrix.xlen && format(', {0}', matrix.xlen) || '' }})
     env:
-      TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
+      # fsim's tools, the store's identity; blank for the ccache
+      TOOLS: ${{ matrix.store == 'fsim' && needs.setup.outputs.fsim_tools || '' }}
     steps:
       - uses: actions/checkout@v4
       # The cache key of this store without its run suffix, as the cells
-      # restore it.
+      # restore it, and the key of its family on the current tools.
       - name: Key the store
         run: |
           if [ "${{ matrix.store }}" = fsim ]; then
-            echo "PREFIX=fsim-store-$RUNNER_OS-$TOOLCHAIN-x86-64-v3-${{ matrix.xlen }}-" >> "$GITHUB_ENV"
+            echo "CURRENT=fsim-store-$RUNNER_OS-$TOOLS-" >> "$GITHUB_ENV"
+            echo "PREFIX=fsim-store-$RUNNER_OS-$TOOLS-x86-64-v3-${{ matrix.xlen }}-" >> "$GITHUB_ENV"
           else
-            echo "PREFIX=ccache-$RUNNER_OS-$TOOLCHAIN-" >> "$GITHUB_ENV"
+            echo "CURRENT=ccache-$RUNNER_OS-" >> "$GITHUB_ENV"
+            echo "PREFIX=ccache-$RUNNER_OS-" >> "$GITHUB_ENV"
           fi
       # fsim trims its store; nothing else of the toolchain is used.
       - name: Restore the toolchain
@@ -833,7 +848,7 @@ jobs:
         run: |
           shopt -s nullglob
           TOOLDIR=$GITHUB_WORKSPACE/tools python3 ci/cache_store.py merge --kind ${{ matrix.store }} \
-            --store ${{ matrix.path }} --toolchain "$TOOLCHAIN" --xlen "${{ matrix.xlen }}" --max ${{ matrix.max }} \
+            --store ${{ matrix.path }} --tools "$TOOLS" --xlen "${{ matrix.xlen }}" --max ${{ matrix.max }} \
             "$RUNNER_TEMP"/new/*/*.tar
       - name: Save the store
         if: steps.merge.outputs.save
@@ -850,7 +865,7 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           python3 ci/cache_store.py entries --ref "$REF" --family "$FAMILY" \
-            --current "$FAMILY$TOOLCHAIN-" --keep "$PREFIX" --drop fsim-classes-
+            --current "$CURRENT" --keep "$PREFIX" --drop fsim-classes-
 
   # ---------------------------------------------------------------------------
   # runtimes — a default-branch push records the case times its cells measured,
