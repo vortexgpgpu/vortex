@@ -149,7 +149,12 @@ jobs:
         run: |
           cd build$XLEN
           chmod -R +x .
-          VX_XLEN=$XLEN python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
+          # The cases run one after another, so the limit is what the run's
+          # 3 h budget leaves less the lint's reserve (the deadline step), at
+          # most 100 min of the job's 110.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 105 ? LEFT - 5 : 100 ))
+          VX_XLEN=$XLEN timeout -s INT -k 2m ${LIMIT}m python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
             -m parts --strict-markers -v --junitxml="$GITHUB_WORKSPACE/junit-parts-${CASE_ID}-$XLEN.xml"
 
       # By size, not by last use: a model taken whole from the store does not
@@ -227,9 +232,10 @@ jobs:
           XLEN: ${{ matrix.xlen }}
           SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
           SCOPE: ${{ needs.plan.outputs.lint_scope }}
-          # 15 % over the largest lint_self_hosted lint's data: the fullgpu64
-          # one (regression ldst-wide-order-fullgpu64) held 84.6 GB, still
-          # growing, when a 64 GB memory cap stopped it (2026-12-29)
+          # 15 % over a lower bound, not a measured peak: the largest
+          # lint_self_hosted lint (regression ldst-wide-order-fullgpu64) held
+          # 84.6 GB of data, still growing, when a 64 GB memory cap stopped it
+          # (2026-12-29)
           CAP_GB: 98
         run: |
           cd build$XLEN
@@ -237,7 +243,12 @@ jobs:
             ulimit -d $((CAP_GB << 20))
             set -- --lint-self-hosted-only
           fi
-          VX_XLEN=$XLEN python3 ci/testcase.py rtl-lint --runner self-hosted --jobs 1 "$@" \
+          # The shards run one after another, so the limit is what the run's
+          # 3 h budget leaves (the deadline step), at most 60 min of the
+          # job's 65.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 70 ? LEFT - 5 : 60 ))
+          VX_XLEN=$XLEN timeout -s INT -k 2m ${LIMIT}m python3 ci/testcase.py rtl-lint --runner self-hosted --jobs 1 "$@" \
             --shard "$SHARD" --report "$GITHUB_WORKSPACE/rtl-lint-images-$XLEN-${SHARD%/*}.tsv"
 
       - uses: actions/upload-artifact@v4
