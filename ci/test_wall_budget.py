@@ -110,3 +110,30 @@ def test_no_shard_holds_more_than_an_hour_of_cases(budget):
         _, where = tc.shard_plan(ids, c["xlen"], c["shards"])
         mine = [i for i in ids if where[i] == c["shard"] - 1]
         assert sum(run[i] for i in mine) <= max(budget, max(run[i] for i in mine)), c
+
+
+def test_a_weekly_leg_is_one_on_one_day_of_the_week(capsys):
+    assert {l["name"]: schedules.weekly(l) for l in schedules.LEGS} == {
+        "nightly-rtlsim-64": "false", "nightly-rtlsim-32": "false", "nightly-simx-64": "false",
+        "nightly-simx-32": "false", "weekly-integration": "true", "weekly-smoke": "true"}
+    assert schedules.main(["--cron", "7 7 * * 0", "--field", "weekly"]) == 0
+    assert capsys.readouterr().out.strip() == "true"
+
+
+def test_a_weekly_leg_over_the_budget_passes_a_nightly_one_fails(monkeypatch):
+    """A weekly run has no run budget; a nightly one keeps it (must-fail)."""
+    plan = ("schedule everything", "", "", "", "full")
+    monkeypatch.setattr(wb, "plans", lambda: [plan + (True,)])
+    assert wb.main([]) == 0
+    monkeypatch.setattr(wb, "plans", lambda: [plan + (False,)])
+    assert wb.main([]) == 1
+
+
+def test_ci_yml_lifts_the_run_budget_only_for_a_weekly_dispatch():
+    import yaml
+    with open(os.path.join(wb.ROOT, ".github", "workflows", "ci.yml")) as f:
+        wf = yaml.safe_load(f)
+    assert wf["env"]["VX_CI_WEEKLY"] == (
+        "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}")
+    with open(os.path.join(wb.ROOT, ".github", "workflows", "ci_schedule.yml")) as f:
+        assert '-f weekly="$weekly"' in f.read()

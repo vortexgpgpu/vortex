@@ -45,6 +45,7 @@ jobs:
           drivers=$(python3 ci/schedules.py --cron "$CRON" --field drivers)
           tier=$(python3 ci/schedules.py --cron "$CRON" --field tier)
           xlen=$(python3 ci/schedules.py --cron "$CRON" --field xlen)
-          echo "leg: drivers=${drivers:-all} tier=${tier:-all} xlen=${xlen:-both}"
+          weekly=$(python3 ci/schedules.py --cron "$CRON" --field weekly)
+          echo "leg: drivers=${drivers:-all} tier=${tier:-all} xlen=${xlen:-both} weekly=$weekly"
           gh workflow run ci.yml -R "$GITHUB_REPOSITORY" --ref "$REF_NAME" \
-            -f drivers="$drivers" -f tier="$tier" -f xlen="$xlen"
+            -f drivers="$drivers" -f tier="$tier" -f xlen="$xlen" -f weekly="$weekly"

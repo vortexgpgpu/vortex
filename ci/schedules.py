@@ -5,14 +5,15 @@
 """The scheduled CI legs: what each cron of .github/workflows/ci_schedule.yml
 dispatches ci.yml with.
 
-  python3 ci/schedules.py --cron "<cron>" --field drivers|tier|xlen
+  python3 ci/schedules.py --cron "<cron>" --field drivers|tier|xlen|weekly
 """
 
 import argparse
 import sys
 
-# Each leg fits ci/wall_budget.py's budget on the hosted slots, and the legs
-# are staggered so none competes with another, nor with asic_gate (04:00) and
+# Each nightly leg fits ci/wall_budget.py's budget on the hosted slots; a
+# weekly leg (a cron on one day of the week) has no run budget, only its
+# jobs' 3 h each (ci/run_deadline.py VX_CI_WEEKLY). The legs are staggered so none competes with another, nor with asic_gate (04:00) and
 # sim_parts (05:00). The nightly legs run the simx and rtlsim cases a push or
 # pull request does not (tiers full and nightly), one driver and XLEN each; the
 # weekly legs run every other driver and the host cells at every tier, with
@@ -30,13 +31,19 @@ LEGS = [
 
 
 def leg(cron):
-    return next((l for l in LEGS if l["cron"] == cron), None)
+    got = next((l for l in LEGS if l["cron"] == cron), None)
+    return dict(got, weekly=weekly(got)) if got else None
+
+
+def weekly(leg):
+    """"true" for a leg that runs on one day of the week, else "false"."""
+    return "true" if leg["cron"].split()[4] != "*" else "false"
 
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--cron", required=True)
-    p.add_argument("--field", required=True, choices=("drivers", "tier", "xlen"))
+    p.add_argument("--field", required=True, choices=("drivers", "tier", "xlen", "weekly"))
     args = p.parse_args(argv)
     got = leg(args.cron)
     if got is None:
