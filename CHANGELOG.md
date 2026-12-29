@@ -267,7 +267,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **[RTU geometry-PE FMA depth](docs/designs/ray_tracing_architecture.md) follows the FP32 datapath (`FMA_F32_LATENCY`, at least
   6 + `LATENCY_IMUL` = 9), not `FMA_LATENCY`.** The PEs hold no FP64, so the D extension no longer deepens them (12 → 9 in
-  simulation and ASIC, 26 → 16 on Vivado). *Why:* rtx5080 SimX at 16 SMs: −4.8% trace latency; −16.8K LUT, −17% ASIC FF.
+  simulation and ASIC, 26 → 16 on Vivado). Without the D extension the depth goes 8 → 9: at 8 the multiply would get fewer
+  stages than `LATENCY_IMUL` and build a hand Wallace tree. *Why:* rtx5080 SimX at 16 SMs: −4.8% trace latency; −16.8K LUT,
+  −17% ASIC FF. Builds without D pay one cycle per PE operation: XLEN 32 SimX, rt_raycast +2.5%, rt_prune +3.4% cycles.
 - **The gates a change selects pass before its PR opens ([X-EV-10](docs/guidelines/shared/evidence.md)).** `ci/precheck.sh` lists
   them with their commands, and ends NOT RUN until the gate ledger the gate cases write holds a pass for HEAD.
   *Why:* No rule asked for a passing `sim_gate` or `logic_gate` before review; a PR said only "run".
