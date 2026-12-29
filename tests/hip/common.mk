@@ -137,8 +137,10 @@ RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(SIM_TOOL),SIM_TOOL=$(SIM_TOOL)) $(if 
 
 # FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
 # config stamp); a bare rule would link the first build's library forever.
+# Only the library linked here: its sibling and the disassemblies are not
+# rebuilt on every CONFIGS change.
 $(VORTEX_KN_PATH)/libvortex2.a: FORCE
-	$(VX_KN_LOCK) $(MAKE) -C $(VORTEX_KN_PATH) $(VX_KN_ARGS)
+	$(VX_KN_LOCK) $(MAKE) -C $(VORTEX_KN_PATH) $(VX_KN_ARGS) $(notdir $@)
 
 # FORCE, not a bare rule: a rule with no prerequisites runs only when its target
 # is missing, so once this library exists make never re-enters the sub-make that
