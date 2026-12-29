@@ -93,16 +93,24 @@ module VX_decode import
         `RUNTIME_ASSERT(~fetch_if.valid || (is_rwin0 == is_rwin_instr(instr0)),
             ("%t: *** %s window-write predecode mismatch, wid=%0d, PC=0x%0h, instr=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), instr0))
     `ifndef VX_CFG_EXT_C_ENABLE
-        wire [31:0] instr2 = fetch_if.data.instr2;
-        // The pair fuses unless the window write is the word's upper half or
-        // the word after it is another window write. The PC bit, not the
-        // data, says whether the second word is there, and fetch takes it
-        // from the L0's response tag register, which keeps the drop decision
-        // short.
-        assign rwin_fused = is_rwin0 && ~fetch_if.data.PC[RWIN_WORD_LSB] && ~fetch_if.data.rwin2;
-        `RUNTIME_ASSERT(~fetch_if.valid || (fetch_if.data.rwin2 == is_rwin_instr(instr2)),
-            ("%t: *** %s window-write predecode mismatch (upper word), wid=%0d, PC=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC)))
-        assign instr = rwin_fused ? instr2 : instr0;
+        if (RWIN_FUSED_FETCH) begin : g_fuse
+            wire [31:0] instr2 = fetch_if.data.instr2;
+            // The pair fuses unless the window write is the word's upper half or
+            // the word after it is another window write. The PC bit, not the
+            // data, says whether the second word is there, and fetch takes it
+            // from the L0's response tag register, which keeps the drop decision
+            // short.
+            assign rwin_fused = is_rwin0 && ~fetch_if.data.PC[RWIN_WORD_LSB] && ~fetch_if.data.rwin2;
+            `RUNTIME_ASSERT(~fetch_if.valid || (fetch_if.data.rwin2 == is_rwin_instr(instr2)),
+                ("%t: *** %s window-write predecode mismatch (upper word), wid=%0d, PC=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC)))
+            assign instr = rwin_fused ? instr2 : instr0;
+        end else begin : g_alone
+            // a 4-byte fetch word (an L1 line under 8 bytes): no second word
+            assign rwin_fused = 1'b0;
+            assign instr = instr0;
+            `UNUSED_VAR (fetch_if.data.instr2)
+            `UNUSED_VAR (fetch_if.data.rwin2)
+        end
     `else
         assign rwin_fused = 1'b0;
         assign instr = instr0;

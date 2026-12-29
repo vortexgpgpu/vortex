@@ -514,6 +514,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **An L1 line under 8 bytes builds with register windows.** The fetch word is one line at most: with a 4-byte line it
+  stays 4 bytes and every window write is consumed alone, as with C. *Why:* the 8-byte fused word gave the L1 icache a
+  word wider than its line, and 4-byte-line configs (`mstress-2`, `io_addr-1/2`, `sgemm-5`) failed to build at XLEN 32.
 - **The legacy `vx_dev_close` prints the performance report again when `VORTEX_PROFILING` is set**, after the pending
   launch drains, unless the host printed it with `vx_dump_perf` after its last launch completed. *Why:* a host that left
   the report to close, as the 2.x runtime did, printed no `PERF:` line; `runtime-1` checks the report count.
