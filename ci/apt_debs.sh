@@ -68,6 +68,9 @@ install)
     shopt -s nullglob
     debs=("$dir"/*.deb)
     [ ${#debs[@]} -gt 0 ] || { echo "apt_debs: no .deb in $dir" >&2; exit 1; }
+    # apt fetches a version its lists also hold from the mirror, even when the
+    # .deb is given on the command line, unless the file is in its archive.
+    cp -f "${debs[@]}" /var/cache/apt/archives/
     DEBIAN_FRONTEND=noninteractive apt-get install -y -q --no-download --no-install-recommends "${debs[@]}"
     now=$(installed)
     for f in "${debs[@]}"; do
