@@ -1492,7 +1492,12 @@ def cmd_rtl_lint(args):
     from concurrent.futures import ThreadPoolExecutor, as_completed
 
     xlen = int(args.xlen or os.environ.get("VX_XLEN", 32))
-    points = rtl_lint_plan(load_all(), xlen, args.runner)
+    cases = load_all()
+    if args.lint_self_hosted_only:
+        if args.runner != "self-hosted":
+            sys.exit("rtl-lint: --lint-self-hosted-only takes --runner self-hosted")
+        cases = [c for c in cases if c.lint_self_hosted]
+    points = rtl_lint_plan(cases, xlen, args.runner)
     if args.changed_from:
         # only the builds the test cases at that commit did not have; all of
         # them if its test cases cannot be read. A changed test Makefile or
@@ -1785,6 +1790,9 @@ def main(argv=None):
                         "sim_gate images (sim_parts.yml)")
     r.add_argument("-j", "--jobs", type=int)
     r.add_argument("--shard", help="i/n: lint every n-th build from the i-th")
+    r.add_argument("--lint-self-hosted-only", action="store_true",
+                   help="with --runner self-hosted, only the builds of the cases that say "
+                        "lint_self_hosted, not the sim_gate images")
     r.add_argument("--changed-from", dest="changed_from",
                    help="lint only the builds the test cases at this commit did not have")
     r.add_argument("--mem-gb", type=float, help="the memory the lints share (default: MemAvailable)")
