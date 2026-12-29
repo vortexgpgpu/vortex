@@ -24,10 +24,6 @@ module VX_uuid_gen import VX_gpu_pkg::*; #(
     input wire [CORE_ID_WIDTH-1:0] core_id,
     input wire incr,
     input wire [NW_WIDTH-1:0] wid,
-    // a warp took one more id since its last increment: its fetch group's second
-    // instruction
-    input wire extra,
-    input wire [`LOG2UP(NUM_WARPS)-1:0] extra_lid,
     output wire [UUID_WIDTH-1:0] uuid
 );
     localparam GNW_WIDTH = UUID_WIDTH - 32;
@@ -52,21 +48,7 @@ module VX_uuid_gen import VX_gpu_pkg::*; #(
         end
     end
 
-    reg [NUM_WARPS-1:0] extra_r;
-    always @(posedge clk) begin
-        if (reset) begin
-            extra_r <= '0;
-        end else begin
-            if (incr) begin
-                extra_r[lid] <= 1'b0;
-            end
-            if (extra) begin
-                extra_r[extra_lid] <= 1'b1;
-            end
-        end
-    end
-
-    wire [31:0] uuid_cntr = (has_uuid_cntrs[lid] ? uuid_cntr_r : 32'd0) + 32'(extra_r[lid]);
+    wire [31:0] uuid_cntr = has_uuid_cntrs[lid] ? uuid_cntr_r : 32'd0;
 
     VX_dp_ram #(
         .DATAW  (32),

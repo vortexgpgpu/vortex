@@ -365,6 +365,11 @@ import VX_tcu_pkg::*;
     assign dcr_flush_if.done = dcr_flush_dcache_if.done & dcr_flush_icache_if.done;
 `endif
 
+`ifdef VX_CFG_VM_ENABLE
+    wire [`VX_CFG_XLEN-1:0] dcr_satp;
+`endif
+    wire [`VX_CFG_XLEN-1:0] dcr_tls;
+
     VX_dcr_data #(
         .INSTANCE_ID (`SFORMATF(("%s-dcr_data", INSTANCE_ID)))
     ) dcr_data (
@@ -374,7 +379,11 @@ import VX_tcu_pkg::*;
         .dcr_bus_if (dcr_bus_if),
         .dcr_csr_if (dcr_csr_if),
         .dcr_flush_if(dcr_flush_if),
-        .flush_op   (dcr_flush_op)
+        .flush_op   (dcr_flush_op),
+    `ifdef VX_CFG_VM_ENABLE
+        .satp       (dcr_satp),
+    `endif
+        .tls        (dcr_tls)
     );
 
     wire sched_busy;
@@ -490,17 +499,13 @@ import VX_tcu_pkg::*;
 
     wire [`VX_CFG_NUM_WARPS-1:0] committed_warps;
     wire [`VX_CFG_NUM_WARPS-1:0] sched_active_warps;
-`ifdef VX_CFG_VM_ENABLE
-    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] sched_satp;
-    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] satp_wr_valid;
-    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][INST_SFU_BITS-1:0] satp_wr_op;
-    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_src;
-`endif
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] sched_mtvec;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] mtvec_wr_valid;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] mtvec_wr_data;
 
     cta_bcast_t cta_bcast;
+    gpr_layout_t gpr_layout;
+    wire [NW_WIDTH:0] sched_resident_warps;
 
     VX_scheduler #(
         .INSTANCE_ID (`SFORMATF(("%s-scheduler", INSTANCE_ID)))
@@ -524,17 +529,13 @@ import VX_tcu_pkg::*;
     `endif
         .committed_warps(committed_warps),
         .cta_bcast      (cta_bcast),
+        .gpr_layout     (gpr_layout),
+        .resident_warps (sched_resident_warps),
         .kmu_bus_if     (kmu_bus_if),
         .gbar_bus_if    (gbar_bus_if),
         .cycles         (sched_cycles),
         .instret        (sched_instret),
         .active_warps   (sched_active_warps),
-    `ifdef VX_CFG_VM_ENABLE
-        .satp           (sched_satp),
-        .satp_wr_valid  (satp_wr_valid),
-        .satp_wr_op     (satp_wr_op),
-        .satp_wr_src    (satp_wr_src),
-    `endif
         .mtvec          (sched_mtvec),
         .mtvec_wr_valid (mtvec_wr_valid),
         .mtvec_wr_data  (mtvec_wr_data),
@@ -582,7 +583,6 @@ import VX_tcu_pkg::*;
         assign slice_sched_if[p].cta_PC           = sched_slice_if[p].cta_PC;
         assign slice_sched_if[p].cta_tmask        = sched_slice_if[p].cta_tmask;
         assign slice_sched_if[p].cta_param        = sched_slice_if[p].cta_param;
-        assign slice_sched_if[p].cta_init         = sched_slice_if[p].cta_init;
         assign slice_sched_if[p].warp_write       = sched_slice_if[p].warp_write;
         assign slice_sched_if[p].warp_waddr       = sched_slice_if[p].warp_waddr;
         assign slice_sched_if[p].warp_wdata       = sched_slice_if[p].warp_wdata;
@@ -771,6 +771,7 @@ import VX_tcu_pkg::*;
             `endif
                 .clk                  (clk),
                 .reset                (reset),
+                .gpr_layout (gpr_layout),
                 .core_id              (core_id),
                 .slice_id             (ISSUE_ISW_W'(i)),
             `ifdef PERF_ENABLE
@@ -790,17 +791,16 @@ import VX_tcu_pkg::*;
                 .cycles               (sched_cycles),
                 .instret              (sched_instret),
                 .active_warps         (sched_active_warps),
+                .resident_warps       (sched_resident_warps),
                 .all_lsu_sched_empty  (lsu_sched_empty),
                 .all_lsu_sched_sent   (lsu_sched_sent),
                 .all_lsu_store_empty  (lsu_store_empty),
                 .mmu_empty            (mmu_empty),
                 .cta_bcast            (cta_bcast),
             `ifdef VX_CFG_VM_ENABLE
-                .satp                 (sched_satp[i]),
-                .satp_wr_valid        (satp_wr_valid[i]),
-                .satp_wr_op           (satp_wr_op[i]),
-                .satp_wr_src          (satp_wr_src[i]),
+                .satp                 (dcr_satp),
             `endif
+                .tls                  (dcr_tls),
                 .mtvec                (sched_mtvec[i]),
                 .mtvec_wr_valid       (mtvec_wr_valid[i]),
                 .mtvec_wr_data        (mtvec_wr_data[i]),
@@ -903,16 +903,15 @@ import VX_tcu_pkg::*;
             .cycles               (sched_cycles),
             .instret              (sched_instret),
             .active_warps         (sched_active_warps),
+            .resident_warps       (sched_resident_warps),
             .lsu_sched_empty      (lsu_sched_empty),
             .lsu_sched_sent       (lsu_sched_sent),
             .lsu_store_empty      (lsu_store_empty),
             .mmu_empty            (mmu_empty),
         `ifdef VX_CFG_VM_ENABLE
-            .satp                 (sched_satp),
-            .satp_wr_valid        (satp_wr_valid),
-            .satp_wr_op           (satp_wr_op),
-            .satp_wr_src          (satp_wr_src),
+            .satp                 (dcr_satp),
         `endif
+            .tls                  (dcr_tls),
             .mtvec                (sched_mtvec),
             .mtvec_wr_valid       (mtvec_wr_valid),
             .mtvec_wr_data        (mtvec_wr_data),
@@ -1031,6 +1030,7 @@ import VX_tcu_pkg::*;
                 `endif
                     .clk                  (clk),
                     .reset                (reset),
+                    .gpr_layout (gpr_layout),
                     .core_id              (core_id),
                     .slice_id             (ISSUE_ISW_W'(i)),
                 `ifdef PERF_ENABLE
@@ -1112,6 +1112,7 @@ import VX_tcu_pkg::*;
 
                 .clk            (clk),
                 .reset          (reset),
+                .gpr_layout (gpr_layout),
 
             `ifdef PERF_ENABLE
                 .issue_perf     (pipeline_perf.issue),

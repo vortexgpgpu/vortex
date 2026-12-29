@@ -211,9 +211,9 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
 
   if (producer) {
     // the producer: the consumers' rings, which it waits on to refill a stage
-    ring_t ring0(kBarRing, slot0, kMcast * kWG, kMcast * (kWG + kProd));
+    ring_t ring0(kBarRing, slot0, kMcast * kWG * RING_COMMITS, kMcast * (kWG + kProd));
 #if WG_CONS > 1
-    ring_t ring1(kBarRing + kSTAGES, slot0, kMcast * kWG, kMcast * (kWG + kProd));
+    ring_t ring1(kBarRing + kSTAGES, slot0, kMcast * kWG * RING_COMMITS, kMcast * (kWG + kProd));
 #endif
     // the release of global k-step gp: its consumer's group of it
     auto wait_release = [&](uint32_t gp) {
@@ -313,7 +313,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
   // a consumer: tiles j = c, c + kCons, ... of the CTA's
   const uint32_t c = wg - 1;
   const uint32_t wm = warp_rank % kWG;
-  ring_t ring(kBarRing + c * kSTAGES, slot0, kMcast * kWG, kMcast * (kWG + kProd));
+  ring_t ring(kBarRing + c * kSTAGES, slot0, kMcast * kWG * RING_COMMITS, kMcast * (kWG + kProd));
 #if WG_CONS > 1
   // bit o: the phase order[o]'s first generation opens in
   uint32_t order_ph = 0;
@@ -344,13 +344,11 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
     const uint32_t trow = tile_row(t);
     [[maybe_unused]] const uint32_t tile_m = trow / ctx::xtileM + wm;   // this warp's WGMMA row tile
     [[maybe_unused]] const uint32_t tile_n = (t % tiles_x) * N_TILES;    // the first WGMMA column tile
-    // zeroed from x0: every FP register may hold an accumulator, so a 0.0
-    // constant would have to live on the stack
     #pragma unroll
     for (uint32_t n = 0; n < N_TILES; ++n) {
       #pragma unroll
       for (uint32_t r = 0; r < ctx::fragment_acc::NR; ++r) {
-        __asm__ volatile("fmv.w.x %0, zero" : "=f"(fragC[n].data[r]));
+        fragC[n].data[r] = 0.0f;
       }
     }
     for (uint32_t g = j * psteps; g < (j + 1) * psteps; ++g) {
@@ -413,6 +411,9 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         });
       });
       // the step's group releases its stage once its WGMMAs have read it
+      for (uint32_t r = 1; r < RING_COMMITS; ++r) {
+        ring.commit_again();
+      }
       ring.commit_group();
       ring.wait_group<(kSTAGES > 1) ? 1 : 0>();
     }

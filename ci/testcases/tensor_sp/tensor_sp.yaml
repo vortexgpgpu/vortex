@@ -89,6 +89,14 @@ tests:
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DITYPE=int8 -DOTYPE=int32 -DSPARSE=1
   args: -m 64 -n 64 -k 64
+# A 2 x 4 warp tile: the sparse metadata load per A tile.
+- id: sgemm_tcu-sp-wt24-int8
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm_tcu
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DITYPE=int8 -DOTYPE=int32 -DSPARSE=1 -DWTM=2 -DWTN=4
+  args: -m 64 -n 64 -k 64
 - id: sgemm_tcu-sp-11
   via: blackbox
   drivers:

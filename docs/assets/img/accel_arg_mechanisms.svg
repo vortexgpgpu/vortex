@@ -123,7 +123,7 @@
   <text x="388" y="654" class="ts">cost: one instruction; hoists out of a loop</text>
   <text x="388" y="676" class="tt">in use: DXA launch operand; RTU trace config</text>
   <text x="736" y="654" class="ts">cost: ⌈n ÷ 3⌉ issue cycles, no copies</text>
-  <text x="736" y="676" class="tt">in use: RTU ray in f0–f7; tensor fragments</text>
+  <text x="736" y="676" class="tt">in use: RTU ray in a0–a7; tensor fragments</text>
   <text x="1084" y="654" class="ts">cost: one instruction per block</text>
   <text x="1084" y="676" class="tt">in use: tensor sparse and MX metadata</text>
   <text x="24" y="740" class="tt">A real unit combines several: a copy engine takes its descriptor from DCRs and its per-call operand lane-packed; a tensor core takes fragments from a register window and metadata from a custom load.</text>

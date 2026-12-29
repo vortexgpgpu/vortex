@@ -71,8 +71,7 @@ static inline __attribute__((always_inline)) arrival make_arrival(uint32_t bar_i
 // vx_barrier_wait it does not wait for the warp's own earlier instructions, so
 // it neither drains the warp's MMAs nor orders its global-memory accesses.
 static inline __attribute__((always_inline)) void barrier_wait(uint32_t bar_id, uint32_t phase) {
-  __asm__ volatile(".insn r %0, 4, 2, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(bar_id), "r"(phase)
-                   : "memory");
+  __builtin_riscv_vx_wg_wait(bar_id, phase);
 }
 
 // Complete one generation of a local barrier and return the phase p the next one
@@ -121,6 +120,12 @@ public:
     next_ = make_arrival(first_, members_, open_ & 1);
   }
 
+  // Arrive once more on the open group, without closing it: for a ring whose
+  // `members` counts more than one arrival per member warp.
+  void commit_again() const {
+    Engine::commit(next_);
+  }
+
   // Close the group: every MMA this warp issued since its previous
   // commit_group. Does not block.
   void commit_group() {
@@ -160,6 +165,32 @@ private:
 };
 
 namespace detail {
+
+// A tensor-core register group (an accumulator, a register A fragment, a TMEM
+// transfer) as the compiler's builtins take it: N float lanes, which the
+// compiler allocates to an aligned group of N registers.
+template <uint32_t N>
+using reg_group_t = float __attribute__((ext_vector_type(N)));
+
+// The group holding data[0 .. N-1].
+template <uint32_t N, typename Array>
+__attribute__((always_inline)) inline reg_group_t<N> to_reg_group(const Array &data) {
+  reg_group_t<N> g;
+#pragma unroll
+  for (uint32_t i = 0; i < N; ++i) {
+    g[i] = data[i];
+  }
+  return g;
+}
+
+// data[0 .. N-1] = the lanes of g.
+template <uint32_t N, typename Array>
+__attribute__((always_inline)) inline void from_reg_group(Array &data, reg_group_t<N> g) {
+#pragma unroll
+  for (uint32_t i = 0; i < N; ++i) {
+    data[i] = g[i];
+  }
+}
 
 enum class frag_use_t { matrix_a,
                         matrix_b,

@@ -48,6 +48,8 @@ module VX_kmu_top import VX_gpu_pkg::*;
     output wire                             out_valid,
     output wire                             out_kind,
     output wire                             out_eop,
+    // the merged beat's launch-tail bit (the grid's last wave binds late)
+    output wire                             out_tail,
     output wire [15:0]                      out_tag,
     input  wire                             out_ready,
 
@@ -95,10 +97,10 @@ module VX_kmu_top import VX_gpu_pkg::*;
     assign out_valid = merge_out_if[0].valid;
     assign out_kind  = merge_out_if[0].kind;
     assign out_eop   = merge_out_if[0].eop;
+    assign out_tail  = merge_out_if[0].tail;
     assign out_tag   = merge_out_if[0].data[15:0];
     assign merge_out_if[0].ready = out_ready;
     `UNUSED_VAR (merge_out_if[0].dest)
-    `UNUSED_VAR (merge_out_if[0].tail)
     `UNUSED_VAR (merge_out_if[0].data)
 
 

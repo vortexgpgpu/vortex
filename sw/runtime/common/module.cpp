@@ -17,10 +17,14 @@
 // landed; a fixed image loads only at its link address.
 // ============================================================================
 
+#include "common.h" // CACHE_BLOCK_SIZE
+#include "occupancy.h"
 #include "vortex2_internal.h"
-#include "common.h"    // CACHE_BLOCK_SIZE
+#include <lmem_slot.h> // vortex::lmem_slot_pitch
 
+#include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -38,6 +42,77 @@ bool force_relocation() {
         return s != nullptr && std::atoi(s) != 0;
     }();
     return force;
+}
+
+// An image that names more x registers per thread than the device has would
+// reach registers the device does not decode. One built for more than the
+// device has but naming no more loads: its code fits, though its build flags
+// do not match the device. A kernel whose symbol-table register count exceeds
+// the device's is refused the same way: the launch would hand the dispatcher
+// a count it has no rows for.
+vx_result_t check_kernel_regs(Device *dev, const vortex::VxImage &img) {
+  uint32_t sym_regs = 0;
+  for (const auto &s : img.symbols) {
+    sym_regs = std::max<uint32_t>(sym_regs, uint32_t(s.regs) * 4);
+  }
+  if (img.regs_named <= 32 && img.regs_built_for <= 32 && sym_regs <= 32) {
+    return VX_SUCCESS;
+  }
+  uint64_t dev_regs = 0;
+  auto r = dev->query_caps(VX_CAPS_NUM_RV_REGS, &dev_regs);
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+  if (img.regs_named > dev_regs || sym_regs > dev_regs) {
+    fprintf(stderr, "vortex: kernel needs %u registers per thread, device has %llu\n",
+            std::max(img.regs_named, sym_regs), (unsigned long long)dev_regs);
+    return VX_ERR_KERNEL_REGS;
+  }
+  if (img.regs_built_for > dev_regs) {
+    fprintf(stderr, "vortex: warning: kernel built for %u registers per thread, device has %llu"
+                    " (it names %u, so it runs)\n",
+            img.regs_built_for, (unsigned long long)dev_regs, img.regs_named);
+  }
+  return VX_SUCCESS;
+}
+
+const char *fp_regs_name(vortex::VxFpRegs m) {
+  switch (m) {
+  case vortex::VxFpRegs::F:
+    return "F/D (f registers)";
+  case vortex::VxFpRegs::X:
+    return "Zfinx (x registers)";
+  case vortex::VxFpRegs::None:
+    return "no FP";
+  default:
+    return "unknown";
+  }
+}
+
+// Zfinx shares its encodings with F/D: an image of one model on a device of
+// the other decodes its FP instructions against the wrong registers and
+// computes wrong results, or traps on an f-register load. An image that
+// records its model (vxbin.py, from the ELF's Tag_RISCV_arch) loads only on a
+// device of that model (VX_ISA_EXT_ZFINX, else misa F); one without FP code
+// loads anywhere, as does one written before the record.
+vx_result_t check_kernel_fp_regs(Device *dev, const vortex::VxImage &img) {
+  if (img.fp_regs != vortex::VxFpRegs::F && img.fp_regs != vortex::VxFpRegs::X) {
+    return VX_SUCCESS;
+  }
+  uint64_t isa = 0;
+  auto r = dev->query_caps(VX_CAPS_ISA_FLAGS, &isa);
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+  const auto dev_fp = (isa & VX_ISA_EXT_ZFINX) ? vortex::VxFpRegs::X
+                      : (isa & VX_ISA_STD_F)   ? vortex::VxFpRegs::F
+                                               : vortex::VxFpRegs::None;
+  if (img.fp_regs != dev_fp) {
+    fprintf(stderr, "vortex: kernel was built for %s floating point, device has %s\n",
+            fp_regs_name(img.fp_regs), fp_regs_name(dev_fp));
+    return VX_ERR_KERNEL_ISA;
+  }
+  return VX_SUCCESS;
 }
 } // namespace
 
@@ -73,72 +148,106 @@ vx_result_t Module::load_file(Device* dev, const char* path, Module** out) {
     return load_bytes(dev, all.data(), all.size(), out);
 }
 
-vx_result_t Module::place_image(Device* dev, const vortex::VxImage& img,
-                                Buffer** out_image, uint64_t* out_base) {
-    // Each hart's TLS block follows the image's end, so the image owns them.
-    uint64_t tls_bytes = 0;
-    if (img.tls_block_size != 0) {
-        uint64_t cores = 0, warps = 0, threads = 0;
-        auto r = dev->query_caps(VX_CAPS_NUM_CORES, &cores);
-        if (r == VX_SUCCESS) {
-            r = dev->query_caps(VX_CAPS_NUM_WARPS, &warps);
-        }
-        if (r == VX_SUCCESS) {
-            r = dev->query_caps(VX_CAPS_NUM_THREADS, &threads);
-        }
-        if (r != VX_SUCCESS) {
-            return r;
-        }
-        tls_bytes = cores * warps * threads * img.tls_block_size;
-    }
-    const uint64_t footprint = img.mem_size + tls_bytes;
-
-    Buffer* image = nullptr;
-    uint64_t base = img.link_base;
-    vx_result_t r;
-    if (img.relocatable) {
-        // Room for an align-aligned base wherever the allocation lands.
-        const uint64_t pad = (img.align > CACHE_BLOCK_SIZE) ? img.align - CACHE_BLOCK_SIZE : 0;
-        // Writable: the image's data, bss and TLS blocks share the allocation.
-        r = force_relocation()
-          ? Buffer::create(dev, footprint + pad, VX_MEM_READ_WRITE, &image)
-          : Buffer::place(dev, img.link_base, footprint + pad, VX_MEM_READ_WRITE, &image);
-        if (r == VX_SUCCESS) {
-            base = (image->dev_address() + img.align - 1) & ~uint64_t(img.align - 1);
-        }
-    } else {
-        r = Buffer::reserve(dev, img.link_base, footprint, 0, &image);
-    }
-    if (r != VX_SUCCESS) {
-        return r;
-    }
-
-    const uint64_t off = base - image->dev_address();
-    r = image->access(off, img.bin_size, VX_MEM_READ);
-    if (r == VX_SUCCESS && footprint > img.bin_size) {
-        r = image->access(off + img.bin_size, footprint - img.bin_size, VX_MEM_READ_WRITE);
-    }
-
-    // Synchronously upload the rebased payload + zero the BSS region.
-    // Routed via dev_write (the CP's DMA on a CP-only-DMA backend); still
-    // synchronous, so Module stays a pure synchronous primitive — the
-    // caller doesn't need a queue handy to load a module.
+vx_result_t Module::place_image(Device *dev, const vortex::VxImage &img,
+                                Buffer **out_image, uint64_t *out_base,
+                                vortex::VxTlsLayout *out_tls) {
+  auto rc = check_kernel_regs(dev, img);
+  if (rc == VX_SUCCESS) {
+    rc = check_kernel_fp_regs(dev, img);
+  }
+  if (rc != VX_SUCCESS) {
+    return rc;
+  }
+  // Each hart's TLS block follows the image's end, so the image owns them.
+  uint64_t harts = 0, threads = 0;
+  vortex::VxTlsLayout tls;
+  uint64_t tls_bytes = 0;
+  if (img.tls_block_size != 0) {
+    uint64_t cores = 0, warps = 0;
+    auto r = dev->query_caps(VX_CAPS_NUM_CORES, &cores);
     if (r == VX_SUCCESS) {
-        std::vector<uint8_t> bin(img.bin, img.bin + img.bin_size);
-        vortex::relocate_vx_image(img, base, bin.data());
-        r = dev->dev_write(base, bin.data(), bin.size());
+      r = dev->query_caps(VX_CAPS_NUM_WARPS, &warps);
     }
-    if (r == VX_SUCCESS && img.mem_size > img.bin_size) {
-        std::vector<uint8_t> zeros(img.mem_size - img.bin_size, 0);
-        r = dev->dev_write(base + img.bin_size, zeros.data(), zeros.size());
+    if (r == VX_SUCCESS) {
+      r = dev->query_caps(VX_CAPS_NUM_THREADS, &threads);
     }
     if (r != VX_SUCCESS) {
-        image->release();
-        return r;
+      return r;
     }
-    *out_image = image;
-    *out_base  = base;
-    return VX_SUCCESS;
+    harts = cores * warps * threads;
+    if (img.host_tls) {
+      // the blocks and the most their alignment can skip
+      if (!vortex::vx_tls_layout(img.tls_block_size, 0, harts, uint32_t(threads), &tls)) {
+        return VX_ERR_INVALID_VALUE;
+      }
+      tls_bytes = tls.span + (threads << tls.log2);
+    } else {
+      // a legacy image's startup sets tp = _end + mhartid * __tls_block_size
+      tls_bytes = harts * img.tls_block_size;
+    }
+  }
+  const uint64_t footprint = img.mem_size + tls_bytes;
+
+  Buffer *image = nullptr;
+  uint64_t base = img.link_base;
+  vx_result_t r;
+  if (img.relocatable) {
+    // Room for an align-aligned base wherever the allocation lands.
+    const uint64_t pad = (img.align > CACHE_BLOCK_SIZE) ? img.align - CACHE_BLOCK_SIZE : 0;
+    // Writable: the image's data, bss and TLS blocks share the allocation.
+    r = force_relocation()
+            ? Buffer::create(dev, footprint + pad, VX_MEM_READ_WRITE, &image)
+            : Buffer::place(dev, img.link_base, footprint + pad, VX_MEM_READ_WRITE, &image);
+    if (r == VX_SUCCESS) {
+      base = (image->dev_address() + img.align - 1) & ~uint64_t(img.align - 1);
+    }
+  } else {
+    r = Buffer::reserve(dev, img.link_base, footprint, 0, &image);
+  }
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+
+  const uint64_t off = base - image->dev_address();
+  r = image->access(off, img.bin_size, VX_MEM_READ);
+  if (r == VX_SUCCESS && footprint > img.bin_size) {
+    r = image->access(off + img.bin_size, footprint - img.bin_size, VX_MEM_READ_WRITE);
+  }
+
+  // Synchronously upload the rebased payload + zero the BSS region.
+  // Routed via dev_write (the CP's DMA on a CP-only-DMA backend); still
+  // synchronous, so Module stays a pure synchronous primitive — the
+  // caller doesn't need a queue handy to load a module.
+  std::vector<uint8_t> bin(img.bin, img.bin + img.bin_size);
+  if (r == VX_SUCCESS) {
+    vortex::relocate_vx_image(img, base, bin.data());
+    r = dev->dev_write(base, bin.data(), bin.size());
+  }
+  if (r == VX_SUCCESS && img.mem_size > img.bin_size) {
+    std::vector<uint8_t> zeros(img.mem_size - img.bin_size, 0);
+    r = dev->dev_write(base + img.bin_size, zeros.data(), zeros.size());
+  }
+  if (r == VX_SUCCESS && img.host_tls) {
+    // Every hart's block starts as the template: the initialized thread-locals
+    // (.tdata, rebased with the image), then zeros (.tbss).
+    vortex::vx_tls_layout(img.tls_block_size, base + img.mem_size, harts, uint32_t(threads), &tls);
+    const uint64_t stride = uint64_t(1) << tls.log2;
+    std::vector<uint8_t> blocks(harts * stride, 0);
+    for (uint64_t h = 0; h < harts; ++h) {
+      std::memcpy(blocks.data() + h * stride, bin.data() + img.tdata_off, img.tdata_size);
+    }
+    r = dev->dev_write(tls.base, blocks.data(), blocks.size());
+  }
+  if (r != VX_SUCCESS) {
+    image->release();
+    return r;
+  }
+  *out_image = image;
+  *out_base = base;
+  if (out_tls) {
+    *out_tls = tls;
+  }
+  return VX_SUCCESS;
 }
 
 vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
@@ -153,30 +262,73 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
 
     Buffer* image = nullptr;
     uint64_t base = 0;
-    auto r = place_image(dev, img, &image, &base);
+    vortex::VxTlsLayout tls;
+    auto r = place_image(dev, img, &image, &base, &tls);
     if (r != VX_SUCCESS) {
         return r;
     }
 
     // Symbol table from the footer when present; otherwise a single "main"
-    // entry at the image base.
+    // entry at the image base, which runs with the registers the image names.
     const uint64_t delta = base - img.link_base;
     Module* m = new Module(dev, image, base);
+    m->tls_ = tls;
     for (const auto& s : img.symbols) {
-        m->symbols_.push_back({s.name, s.pc + delta});
+      // Rx in units of 4 registers (the parser refuses a field above 63),
+      // to VX_DCR_KMU_NUM_REGS; 0 runs with every register
+      const uint32_t num_regs = uint32_t(s.regs) * 4;
+      m->symbols_.push_back({s.name, s.pc + delta, num_regs});
     }
     // A single-kernel vxbin (the regression tests) carries exactly one
     // entry stub. Expose "main" @ base too — the same launch entry used for
     // stub-less single-entry images — so callers using the conventional
     // entry name resolve it whether or not the compiler emitted a per-kernel
     // entry stub. Multi-kernel images keep their explicit names.
-    if (m->symbols_.empty()
-     || (m->symbols_.size() == 1 && m->symbols_[0].name != "main")) {
-        m->symbols_.push_back({"main", base});
+    if (m->symbols_.empty()) {
+      m->symbols_.push_back({"main", base, img.regs_named});
+    } else if (m->symbols_.size() == 1 && m->symbols_[0].name != "main") {
+      m->symbols_.push_back({"main", base, m->symbols_[0].num_regs});
+    }
+
+    if (img.has_module_init) {
+      // the constructors are the image's code: they run with the registers
+      // the image names, as its kernels do
+      r = m->run_init(base + img.module_init_off, img.regs_named);
+      if (r != VX_SUCCESS) {
+        m->release();
+        return r;
+      }
     }
 
     *out = m;
     return VX_SUCCESS;
+}
+
+vx_result_t Module::run_init(uint64_t init_pc, uint32_t num_regs) {
+  Queue *q = device_->legacy_default_queue();
+  if (!q) {
+    return VX_ERR_OUT_OF_HOST_MEMORY;
+  }
+  Kernel *k = nullptr;
+  auto r = Kernel::create(this, init_pc, num_regs, &k);
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+  vx_launch_info_t li = {};
+  li.struct_size = sizeof(li);
+  li.kernel = to_handle(k);
+  li.ndim = 1;
+  li.grid_dim[0] = 1;
+  li.block_dim[0] = 1;
+  vx_event_h ev = nullptr;
+  r = q->enqueue_launch(&li, 0, nullptr, &ev);
+  k->release();
+  if (r != VX_SUCCESS) {
+    return r;
+  }
+  r = to_event(ev)->wait(VX_TIMEOUT_INFINITE);
+  to_event(ev)->release();
+  return r;
 }
 
 vx_result_t Module::get_kernel(const char* name, Kernel** out) {
@@ -191,7 +343,7 @@ vx_result_t Module::get_kernel(const char* name, Kernel** out) {
     for (const auto& s : symbols_) {
         if (s.name == name) {
             Kernel* k = nullptr;
-            auto r = Kernel::create(this, s.pc, &k);
+            auto r = Kernel::create(this, s.pc, s.num_regs, &k);
             if (r != VX_SUCCESS) return r;
             // Cache holds a non-owning reference — Kernel's destructor
             // removes itself from the cache.
@@ -209,9 +361,11 @@ vx_result_t Module::get_kernel(const char* name, Kernel** out) {
 // Kernel
 // ----------------------------------------------------------------------------
 
-Kernel::Kernel(Module* mod, uint64_t pc)
-    : module_(mod), pc_(pc) {
-    module_->retain();
+Kernel::Kernel(Module *mod, uint64_t pc, uint32_t num_regs)
+    : module_(mod)
+    , pc_(pc)
+    , num_regs_(num_regs) {
+  module_->retain();
 }
 
 Kernel::~Kernel() {
@@ -232,23 +386,114 @@ Kernel::~Kernel() {
     }
 }
 
-vx_result_t Kernel::create(Module* mod, uint64_t pc, Kernel** out) {
-    if (!mod || !out) return VX_ERR_INVALID_VALUE;
-    *out = new Kernel(mod, pc);
-    return VX_SUCCESS;
+vx_result_t Kernel::create(Module *mod, uint64_t pc, uint32_t num_regs, Kernel **out) {
+  if (!mod || !out)
+    return VX_ERR_INVALID_VALUE;
+  *out = new Kernel(mod, pc, num_regs);
+  return VX_SUCCESS;
+}
+
+// The warps of this kernel whose registers the register file holds: the CTA
+// dispatcher's rule (vx::gpr_fit_warps) at the kernel's register count, where
+// 0 is every register the device has (VX_CAPS_NUM_RV_REGS).
+vx_result_t Kernel::max_resident_warps(uint32_t *out) {
+  if (!out)
+    return VX_ERR_INVALID_VALUE;
+  auto *dev = module_->device();
+  uint64_t nw = 0, rows = 0, parts = 0, align = 0, set_regs = 0;
+  vx_result_t r;
+  if ((r = dev->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_REG_FILE_ROWS, &rows)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_REG_FILE_PARTS, &parts)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_REG_FILE_ALIGN, &align)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_NUM_RV_REGS, &set_regs)) != VX_SUCCESS)
+    return r;
+  *out = (uint32_t)gpr_fit_warps(nw, rows, parts, set_regs, align, num_regs_);
+  return VX_SUCCESS;
+}
+
+vx_result_t Kernel::max_active_ctas(uint32_t block_size, uint32_t lmem_size, uint32_t *out) {
+  if (!out || block_size == 0)
+    return VX_ERR_INVALID_VALUE;
+  auto *dev = module_->device();
+  uint64_t nt = 0, nw = 0, lmem_cap = 0;
+  vx_result_t r;
+  if ((r = dev->query_caps(VX_CAPS_NUM_THREADS, &nt)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS)
+    return r;
+  if ((r = dev->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap)) != VX_SUCCESS)
+    return r;
+  uint32_t fit = 0;
+  if ((r = this->max_resident_warps(&fit)) != VX_SUCCESS)
+    return r;
+  const uint64_t cta_warps = (block_size + nt - 1) / nt;
+  uint64_t ctas = (cta_warps <= fit) ? fit / cta_warps : 0;
+  // The dispatcher gives each CTA a fixed local-memory slot of this pitch
+  // (the KMU's aligned footprint, SimX's CtaDispatcher).
+  const uint64_t stride = vortex::lmem_slot_pitch(lmem_size);
+  const uint64_t slots = (stride != 0) ? std::min<uint64_t>(nw, lmem_cap / stride) : nw;
+  *out = (uint32_t)std::min(ctas, slots);
+  return VX_SUCCESS;
+}
+
+// Like cudaOccupancyMaxPotentialBlockSize: the largest power-of-two block that
+// keeps the most warps resident.
+vx_result_t Kernel::max_occupancy_grid(uint32_t ndim, const uint32_t *global_dim,
+                                       uint32_t lmem_size, uint32_t *grid_out,
+                                       uint32_t *block_out) {
+  if (ndim == 0 || ndim > 3 || !global_dim || !grid_out || !block_out)
+    return VX_ERR_INVALID_VALUE;
+  uint64_t nt = 0;
+  vx_result_t r;
+  if ((r = module_->device()->query_caps(VX_CAPS_NUM_THREADS, &nt)) != VX_SUCCESS)
+    return r;
+  uint32_t fit = 0;
+  if ((r = this->max_resident_warps(&fit)) != VX_SUCCESS)
+    return r;
+  uint32_t best_occ = 0, warps = 0;
+  for (uint32_t w = 1; w <= fit; w *= 2) {
+    uint32_t ctas = 0;
+    if ((r = this->max_active_ctas(w * (uint32_t)nt, lmem_size, &ctas)) != VX_SUCCESS)
+      return r;
+    if (ctas * w >= best_occ && ctas != 0) {
+      best_occ = ctas * w;
+      warps = w;
+    }
+  }
+  if (warps == 0)
+    return VX_ERR_INVALID_VALUE;
+  uint32_t block[3];
+  if (ndim == 1) {
+    block[0] = warps * (uint32_t)nt;
+    block[1] = 1;
+    block[2] = 1;
+  } else {
+    block[0] = (uint32_t)nt;
+    block[1] = warps;
+    block[2] = 1;
+  }
+  for (uint32_t i = 0; i < ndim; ++i) {
+    block_out[i] = block[i];
+    grid_out[i] = (global_dim[i] + block[i] - 1) / block[i];
+  }
+  return VX_SUCCESS;
 }
 
 vx_result_t Kernel::get_max_block_size(uint32_t* x, uint32_t* y, uint32_t* z) {
     if (!x || !y || !z) return VX_ERR_INVALID_VALUE;
-    // Default block size: full warp width × num_warps × 1.
-    uint64_t nt = 0, nw = 0;
-    auto* dev = module_->device();
-    auto r = dev->query_caps(VX_CAPS_NUM_THREADS, &nt);
+    uint64_t nt = 0;
+    auto r = module_->device()->query_caps(VX_CAPS_NUM_THREADS, &nt);
     if (r != VX_SUCCESS) return r;
-    r = dev->query_caps(VX_CAPS_NUM_WARPS, &nw);
-    if (r != VX_SUCCESS) return r;
+    uint32_t fit = 0;
+    if ((r = this->max_resident_warps(&fit)) != VX_SUCCESS)
+      return r;
     *x = (uint32_t)nt;
-    *y = (uint32_t)nw;
+    *y = fit;
     *z = 1;
     return VX_SUCCESS;
 }
@@ -334,4 +579,21 @@ extern "C" vx_result_t vx_kernel_get_max_block_size(vx_kernel_h k,
                                                     uint32_t* z) {
     if (!k) return VX_ERR_INVALID_HANDLE;
     return to_kernel(k)->get_max_block_size(x, y, z);
+}
+
+extern "C" vx_result_t vx_kernel_max_active_ctas(vx_kernel_h k, uint32_t block_size,
+                                                 uint32_t lmem_size, uint32_t *out) {
+  if (!k)
+    return VX_ERR_INVALID_HANDLE;
+  return to_kernel(k)->max_active_ctas(block_size, lmem_size, out);
+}
+
+extern "C" vx_result_t vx_kernel_max_occupancy_grid(vx_kernel_h k, uint32_t ndim,
+                                                    const uint32_t *global_dim,
+                                                    uint32_t lmem_size,
+                                                    uint32_t *grid_out,
+                                                    uint32_t *block_out) {
+  if (!k)
+    return VX_ERR_INVALID_HANDLE;
+  return to_kernel(k)->max_occupancy_grid(ndim, global_dim, lmem_size, grid_out, block_out);
 }

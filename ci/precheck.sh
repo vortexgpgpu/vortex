@@ -1,7 +1,8 @@
 #!/bin/bash
 # The author's self-check before asking for review (docs/guidelines/README.md).
-# Runs the mechanical checks CI runs, plus the change-impact class, in seconds
-# and without a build:
+# Runs the mechanical checks CI runs, plus the change-impact class, and reads
+# whether the gates the diff selects passed for HEAD, in seconds and without a
+# build:
 #
 #   ci/precheck.sh [base]          # base defaults to origin/master
 #
@@ -81,6 +82,20 @@ record ci/check_comment_history.py $? findings
 section "change impact (docs/review/code-review-policy.md)"
 python3 ci/change_impact.py --repo . classify --base "$(git merge-base "$BASE" HEAD)" --head HEAD
 record ci/change_impact.py $? fail
+
+section "gates the diff selects (X-EV-10)"
+# The gates are not run here: the gate cases record their results in the
+# checkout's gate ledger (ci/gate_ledger.py), and a selected case without a
+# pass for HEAD's inputs is NOT RUN, with the command that runs it.
+python3 ci/gate_ledger.py status --base "$BASE"
+record ci/gate_ledger.py $? fail
+
+section "smoke tier budget (X-EV-9)"
+python3 ci/smoke_budget.py
+record ci/smoke_budget.py $? fail
+
+section "cases the diff adds to smoke (X-EV-9, report only)"
+python3 ci/change_impact.py --repo . smoke --base "$(git merge-base "$BASE" HEAD)" --head HEAD
 
 section "reminders the tools cannot check"
 cat <<'EOF'

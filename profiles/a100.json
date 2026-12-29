@@ -6,6 +6,8 @@
     "VX_CFG_NUM_WARPS": 64,
     "VX_CFG_NUM_THREADS": 32,
     "VX_CFG_ISSUE_WIDTH": 4,
+    "VX_CFG_NUM_RV_REGS": 256,
+    "VX_CFG_GPR_ROWS": 512,
     "VX_CFG_NUM_ALU_LANES": 16,
     "VX_CFG_NUM_FPU_LANES": 16,
     "VX_CFG_NUM_LSU_LANES": 8,
@@ -74,6 +76,7 @@
   },
   "sources": {
     "NUM_CORES, NUM_WARPS, NUM_THREADS, ISSUE_WIDTH": "108 SMs, 64 resident warps/SM, 4 schedulers x 32 lanes (NVIDIA A100 Tensor Core GPU Architecture whitepaper, Table 3)",
+    "NUM_RV_REGS, GPR_ROWS": "65,536 32-bit registers per SM, at most 255 per thread, 64 resident warps (NVIDIA A100 Tensor Core GPU Architecture whitepaper, Table 3; CUDA C++ Programming Guide, technical specifications per compute capability, compute capability 8.0). Registers per thread are a per-kernel count, and the warps resident are what the register file holds: 65536 / 32 threads = 2048 warp registers, split over the 4 processing blocks (one operand collector each, ISSUE_WIDTH=4, NUM_OPCS=1) = 512 rows per collector. NUM_RV_REGS=256 gives kernels the part's full per-thread budget (x0-x255: the 255 of PTX plus the zero register RZ), so a tensor kernel keeps its fragments and accumulators in registers as on the part; Vortex reaches the registers above x31 through register windows. Resident warps = min(64, (512 / regs) x 4): 256 (or 255) registers 8 warps, 128 16, 64 32, 32 64, the part's occupancy table (CUDA Occupancy Calculator). A Vortex register is XLEN (64) bits, twice the part's, but the count of registers, not their width, sets occupancy",
     "FDIV_PE_RATIO, FSQRT_PE_RATIO, FCVT_PE_RATIO": "The SM has no divider: an IEEE FP32 divide or square root is a MUFU reciprocal or reciprocal-square-root seed plus a few FMAs, so it runs at most at the MUFU rate, 16 results per clock per SM, 4 per processing block (CUDA C++ Programming Guide, arithmetic instruction throughput, compute capability 8.0). The Vortex divider and square-root PEs are a stand-in sized to that rate: 16 FPU lanes / 4. All type conversions not to or from 8/16-bit integers run on the same unit at the same rate. FP64 divide and square root take these rates too, above the part's, which bounds them by its FP64 FMA rate",
     "DCACHE_NUM_BANKS": "128 B per clock of L1 data per SM (A100 whitepaper): 4 banks of the 32 B dcache word. The default (one bank per LSU request channel) gives 8, twice the part",
     "DCACHE_SIZE": "192 KB combined L1/shared per SM (whitepaper): 6 ways over power-of-two sets",

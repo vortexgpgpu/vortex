@@ -102,7 +102,7 @@ Vortex has one maintainer. No rule below asks for a second human.
 |---|---|---|---|
 | R0 | none | CI | none |
 | R1 | author | the change's own tests | none |
-| R2 | a review of every changed hunk against the rules, with the `rtl-review` or `simx-review` skill for the areas touched | named in the PR: what ran, what did not and why; Beacon (`logic_gate`) for RTL that can move timing; a `sim_gate` case for a change that moves cycles | maintainer |
+| R2 | before the PR opens, the author runs the `code-review` skill (and `rtl-review` or `simx-review` for the areas touched) and fixes every finding rated 3 or more | named in the PR: what ran, what did not and why; the gates the diff selects PASS before the PR opens, each with the command that ran it ([X-EV-10](../guidelines/shared/evidence.md)) | maintainer |
 | R3 | R2, plus a review agent that did not write the change | R2, plus the obligation of the contract (§3) | maintainer, recorded in the PR |
 
 An R3 change from an outside contributor needs the maintainer's approval;
@@ -139,7 +139,7 @@ These report; they never raise a change above R2.
 - **SimX/RTL lockstep** (X-EV-3).
 - **Golden-data provenance** (X-EV-1).
 - **Silenced tests** (X-EV-2).
-- **New tests** (X-EV-9): a new app or case names the existing tests it
+- **New tests** (X-EV-9): a new app or case names what only it reaches, and the existing tests it
   considered.
 - **Toolchain pin** (H-1).
 - **configure-copied files.** A Makefile, `*.mk` or `*.in` changed; tests ran

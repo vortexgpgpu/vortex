@@ -1,0 +1,257 @@
+#!/usr/bin/env python3
+# Copyright © 2019-2026
+#
+# Licensed under the Apache License, Version 2.0 (the "License").
+"""ci/cache_store.py: what a cell packs, what the merge job keeps and saves,
+and which cache entries it deletes.
+
+  python3 -m pytest -p no:xdist ci/test_cache_store.py
+"""
+
+import io
+import json
+import os
+import sys
+import tarfile
+import time
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import cache_store as cs  # noqa: E402
+
+TC = "v3-abc"
+
+
+def write(root, rel, data, mtime=None):
+    path = os.path.join(root, rel)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write(data)
+    if mtime is not None:
+        os.utime(path, (mtime, mtime))
+
+
+def run_pack(tmp_path, store, since, out, toolchain=TC, xlen="64"):
+    return cs.main(["pack", "--kind", "fsim", "--store", str(store), "--since", str(since),
+                    "--toolchain", toolchain, "--xlen", xlen, "--out", str(out)])
+
+
+def run_merge(tmp_path, store, tars, limit="1M", toolchain=TC, xlen="64"):
+    out = tmp_path / "gh_output"
+    rc = cs.main(["merge", "--kind", "fsim", "--store", str(store), "--toolchain", toolchain,
+                  "--xlen", xlen, "--max", limit, "--output", str(out)] + [str(t) for t in tars])
+    return rc, out.read_text() if out.exists() else ""
+
+
+@pytest.fixture
+def no_trim(monkeypatch):
+    monkeypatch.setattr(cs, "trim", lambda kind, store, limit: 0)
+
+
+def test_a_cell_packs_only_what_it_wrote(tmp_path):
+    store = tmp_path / "s"
+    old = time.time() - 3600
+    write(store, "o/00/aa/m.o", "restored", old)
+    write(store, "lock", "", None)
+    stamp = tmp_path / "stamp"
+    stamp.write_text("")
+    os.utime(stamp, (old + 10, old + 10))
+    write(store, "o/01/bb/m.o", "compiled")
+    write(store, "o/00/aa/meta.json", "used")
+    run_pack(tmp_path, store, stamp, tmp_path / "new.tar")
+    with tarfile.open(tmp_path / "new.tar") as tar:
+        names = sorted(tar.getnames())
+    assert names == [cs.MANIFEST, "o/00/aa/meta.json", "o/01/bb/m.o"]
+
+
+def test_merge_unites_the_cells_and_saves(tmp_path, no_trim):
+    store = tmp_path / "merged"
+    tars = []
+    for k, rel in enumerate(["o/01/bb/m.o", "o/02/cc/m.o"]):
+        cell = tmp_path / ("cell%d" % k)
+        stamp = tmp_path / ("stamp%d" % k)
+        stamp.write_text("")
+        os.utime(stamp, (time.time() - 60, time.time() - 60))
+        write(cell, rel, "class %d" % k)
+        write(cell, os.path.join(os.path.dirname(rel), "meta.json"), "{}")
+        run_pack(tmp_path, cell, stamp, tmp_path / ("c%d.tar" % k))
+        tars.append(tmp_path / ("c%d.tar" % k))
+    rc, out = run_merge(tmp_path, store, tars)
+    assert rc == 0 and out == "save=true\n"
+    assert (store / "o/01/bb/m.o").read_text() == "class 0"
+    assert (store / "o/02/cc/m.o").read_text() == "class 1"
+
+
+def tar_of(tmp_path, name, files, ident):
+    path = tmp_path / name
+    with tarfile.open(path, "w") as tar:
+        blob = json.dumps(ident).encode()
+        info = tarfile.TarInfo(cs.MANIFEST)
+        info.size = len(blob)
+        tar.addfile(info, io.BytesIO(blob))
+        for rel, (data, mtime) in files.items():
+            info = tarfile.TarInfo(rel)
+            info.size, info.mtime = len(data), mtime
+            tar.addfile(info, io.BytesIO(data.encode()))
+    return path
+
+
+def test_a_store_of_another_toolchain_is_not_merged(tmp_path, no_trim):
+    store = tmp_path / "merged"
+    bad = tar_of(tmp_path, "old.tar", {"o/01/bb/m.o": ("stale", time.time())},
+                 {"kind": "fsim", "toolchain": "v3-old", "xlen": "64"})
+    other_xlen = tar_of(tmp_path, "x32.tar", {"o/02/cc/m.o": ("rv32", time.time())},
+                        {"kind": "fsim", "toolchain": TC, "xlen": "32"})
+    rc, out = run_merge(tmp_path, store, [bad, other_xlen])
+    assert rc == 0 and out == "save=\n"
+    assert not (store / "o").exists()
+
+
+def test_a_tar_without_its_identity_is_not_merged(tmp_path, no_trim):
+    path = tmp_path / "bare.tar"
+    with tarfile.open(path, "w") as tar:
+        info = tarfile.TarInfo("o/01/bb/m.o")
+        tar.addfile(info, io.BytesIO(b""))
+    rc, out = run_merge(tmp_path, tmp_path / "merged", [path])
+    assert out == "save=\n"
+
+
+def test_an_older_file_does_not_replace_a_newer_one(tmp_path, no_trim):
+    store = tmp_path / "merged"
+    now = time.time()
+    write(store, "a/00/aa", "newer", now)
+    ident = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+    old = tar_of(tmp_path, "old.tar", {"a/00/aa": ("older", now - 100)}, ident)
+    run_merge(tmp_path, store, [old])
+    assert (store / "a/00/aa").read_text() == "newer"
+    new = tar_of(tmp_path, "new.tar", {"a/00/aa": ("newest", now + 100)}, ident)
+    run_merge(tmp_path, store, [new])
+    assert (store / "a/00/aa").read_text() == "newest"
+
+
+FSIM = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+
+
+def test_a_use_of_an_entry_the_store_lacks_leaves_no_orphan(tmp_path, no_trim):
+    # A cell's hit touches only the entry's meta.json, so its tar carries that
+    # file alone; written into a store without the entry, it makes a meta.json
+    # without files: every later fetch misses and fsim never stores it again.
+    store = tmp_path / "merged"
+    write(store, "o/00/aa/meta.json", "{}", time.time() - 100)
+    write(store, "o/00/aa/m.o", "class", time.time() - 100)
+    used = tar_of(tmp_path, "used.tar", {"o/01/bb/meta.json": ("{}", time.time())}, FSIM)
+    rc, _ = run_merge(tmp_path, store, [used])
+    assert rc == 0
+    assert not (store / "o/01/bb").exists()
+
+
+def test_a_use_of_an_entry_the_store_holds_refreshes_its_last_use(tmp_path, no_trim):
+    store = tmp_path / "merged"
+    write(store, "o/00/aa/meta.json", '{"seconds": 1}', time.time() - 100)
+    write(store, "o/00/aa/m.o", "class", time.time() - 100)
+    now = int(time.time())
+    used = tar_of(tmp_path, "used.tar", {"o/00/aa/meta.json": ('{"seconds": 2}', now)}, FSIM)
+    rc, out = run_merge(tmp_path, store, [used])
+    assert rc == 0 and out == "save=true\n"
+    assert (store / "o/00/aa/meta.json").read_text() == '{"seconds": 1}'
+    assert int(os.path.getmtime(store / "o/00/aa/meta.json")) == now
+
+
+def test_two_builds_of_one_entry_are_never_mixed(tmp_path, no_trim):
+    # Two cells built entry dd with their own unit index, which its objects'
+    # symbols and its meta.json carry: newest-file-wins would pair one cell's
+    # meta.json with the other's object, and the rename on fetch then misses.
+    t = int(time.time())
+    a = tar_of(tmp_path, "a.tar", {"o/03/dd/meta.json": ('{"k": 3}', t + 1),
+                                   "o/03/dd/m.o": ("fscpu_b3", t + 3)}, FSIM)
+    b = tar_of(tmp_path, "b.tar", {"o/03/dd/meta.json": ('{"k": 9}', t + 2),
+                                   "o/03/dd/m.o": ("fscpu_b9", t + 1)}, FSIM)
+    for order in ([a, b], [b, a]):
+        store = tmp_path / ("merged%d" % (order[0] == b))
+        rc, _ = run_merge(tmp_path, store, order)
+        assert rc == 0
+        # the copy with the newest meta.json, whatever the tar order
+        pair = ((store / "o/03/dd/meta.json").read_text(), (store / "o/03/dd/m.o").read_text())
+        assert pair == ('{"k": 9}', "fscpu_b9")
+
+
+def test_an_entry_the_store_holds_keeps_its_files(tmp_path, no_trim):
+    store = tmp_path / "merged"
+    t = int(time.time())
+    write(store, "o/03/dd/meta.json", '{"k": 3}', t - 100)
+    write(store, "o/03/dd/m.o", "fscpu_b3", t - 100)
+    b = tar_of(tmp_path, "b.tar", {"o/03/dd/meta.json": ('{"k": 9}', t),
+                                   "o/03/dd/m.o": ("fscpu_b9", t)}, FSIM)
+    rc, out = run_merge(tmp_path, store, [b])
+    assert rc == 0 and out == "save=true\n"
+    assert (store / "o/03/dd/meta.json").read_text() == '{"k": 3}'
+    assert (store / "o/03/dd/m.o").read_text() == "fscpu_b3"
+    assert int(os.path.getmtime(store / "o/03/dd/meta.json")) == t
+
+
+def test_a_built_entry_is_written_whole(tmp_path, no_trim):
+    store = tmp_path / "merged"
+    now = time.time()
+    built = tar_of(tmp_path, "built.tar", {"o/02/cc/meta.json": ("{}", now),
+                                           "o/02/cc/mt/m.o": ("class", now)}, FSIM)
+    rc, _ = run_merge(tmp_path, store, [built])
+    assert rc == 0
+    assert (store / "o/02/cc/meta.json").read_text() == "{}"
+    assert (store / "o/02/cc/mt/m.o").read_text() == "class"
+
+
+def test_a_path_out_of_the_store_is_not_written(tmp_path, no_trim):
+    ident = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+    evil = tar_of(tmp_path, "evil.tar", {"../outside": ("x", time.time())}, ident)
+    run_merge(tmp_path, tmp_path / "merged", [evil])
+    assert not (tmp_path / "outside").exists()
+
+
+def test_an_oversized_store_is_not_saved(tmp_path, no_trim):
+    # the trim left the store over its limit: the job must save nothing
+    store = tmp_path / "merged"
+    write(store, "o/00/aa/m.o", "x" * (2 << 20), time.time() - 100)
+    ident = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+    new = tar_of(tmp_path, "new.tar", {"o/01/bb/m.o": ("class", time.time())}, ident)
+    rc, out = run_merge(tmp_path, store, [new], limit="1M")
+    assert rc == 3 and "save=true" not in out
+
+
+def test_a_failed_trim_saves_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(cs, "trim", lambda kind, store, limit: 1)
+    ident = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+    new = tar_of(tmp_path, "new.tar", {"o/01/bb/m.o": ("class", time.time())}, ident)
+    rc, out = run_merge(tmp_path, tmp_path / "merged", [new])
+    assert rc == 3 and "save=true" not in out
+
+
+def test_sizes_parse():
+    assert cs.parse_size("2.5G") == int(2.5 * (1 << 30))
+    assert cs.parse_size("512m") == 512 << 20
+
+
+MASTER = "refs/heads/master"
+FAM = "fsim-store-Linux-"
+CUR = FAM + TC + "-"
+KEEP = CUR + "x86-64-v3-64-"
+
+
+def entry(i, key, ref=MASTER):
+    return {"id": i, "key": key, "ref": ref, "size_in_bytes": 1 << 20,
+            "created_at": "2026-12-28T%02d:00:00Z" % i}
+
+
+def doomed(entries):
+    return {e["id"]: why for e, why in cs.select(entries, MASTER, FAM, CUR, KEEP, ["fsim-classes-"])}
+
+
+def test_the_newest_store_stays_and_the_rest_goes():
+    got = doomed([entry(1, KEEP + "100-1"), entry(3, KEEP + "102-1"), entry(2, KEEP + "101-1"),
+                  entry(4, CUR + "x86-64-v3-32-102-1"),
+                  entry(5, FAM + "v3-old-x86-64-v3-64-90-1"),
+                  entry(6, KEEP + "103-1", ref="refs/pull/9/merge"),
+                  entry(7, "fsim-classes-Linux-" + TC + "-x86-64-v3-isa-rtlsim-64-100-1"),
+                  entry(8, "Linux-toolchain-" + TC + "-lite")])
+    assert got == {1: "superseded", 2: "superseded", 5: "another toolchain",
+                   6: "not on " + MASTER, 7: "legacy"}

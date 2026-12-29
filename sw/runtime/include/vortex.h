@@ -79,10 +79,12 @@ int vx_mpm_query(vx_device_h hdevice, uint32_t mpm_class, uint32_t addr, uint32_
 
 ////////////////////////////// UTILITY FUNCTIONS //////////////////////////////
 
-// upload bytes to device
+// upload a kernel image to device; it is checked as vx_module_load_bytes
+// checks it, returning VX_ERR_KERNEL_REGS or VX_ERR_KERNEL_ISA for an image
+// the device cannot run, -1 for a malformed one
 int vx_upload_kernel_bytes(vx_device_h hdevice, const void* content, uint64_t size, vx_buffer_h* hbuffer);
 
-// upload file to device
+// upload a kernel image file to device, as vx_upload_kernel_bytes
 int vx_upload_kernel_file(vx_device_h hdevice, const char* filename, vx_buffer_h* hbuffer);
 
 // upload bytes to device

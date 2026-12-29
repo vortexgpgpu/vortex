@@ -60,6 +60,7 @@ uint32_t grid  = 1;
 vx_device_h device = nullptr;
 vx_buffer_h src_buffer = nullptr;
 vx_buffer_h C_buffer = nullptr;
+vx_buffer_h x0_buffer = nullptr;
 vx_queue_h  queue = nullptr;
 vx_module_h module_ = nullptr;
 vx_kernel_h kernel = nullptr;
@@ -96,6 +97,7 @@ void cleanup() {
   if (device) {
     if (src_buffer) vx_buffer_release(src_buffer);
     if (C_buffer) vx_buffer_release(C_buffer);
+    if (x0_buffer) vx_buffer_release(x0_buffer);
     if (kernel)  vx_kernel_release(kernel);
     if (module_) vx_module_release(module_);
     if (queue)   vx_queue_release(queue);
@@ -171,6 +173,9 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_buffer_address(src_buffer, &kernel_arg.src_addr));
   RT_CHECK(vx_buffer_create(device, sizeC * sizeof(float), VX_MEM_WRITE, &C_buffer));
   RT_CHECK(vx_buffer_address(C_buffer, &kernel_arg.C_addr));
+  const size_t x0_words = size_t(grid) * warps * NT;
+  RT_CHECK(vx_buffer_create(device, x0_words * sizeof(uint32_t), VX_MEM_WRITE, &x0_buffer));
+  RT_CHECK(vx_buffer_address(x0_buffer, &kernel_arg.x0_err_addr));
 
   // A slab: row-major [m][k], or for tc.cp in TMEM storage order (column
   // group, block, M step, then lane i and column j of the fragment row).
@@ -238,6 +243,10 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_enqueue_read(queue, h_C.data(), C_buffer, 0, sizeC * sizeof(float), 1, &launch_ev, &read_ev));
   RT_CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
   vx_event_release(read_ev);
+  std::vector<uint32_t> h_x0(x0_words);
+  RT_CHECK(vx_enqueue_read(queue, h_x0.data(), x0_buffer, 0, x0_words * sizeof(uint32_t), 0, nullptr, &read_ev));
+  RT_CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
+  vx_event_release(read_ev);
   vx_event_release(launch_ev);
 
   std::cout << "verify result" << std::endl;
@@ -260,6 +269,16 @@ int main(int argc, char *argv[]) {
           ++errors;
         }
       }
+    }
+  }
+
+  // a TMEM group at x0: the load writes nothing, the store stores zeros
+  for (size_t t = 0; t < x0_words; ++t) {
+    if (h_x0[t] != 0) {
+      if (errors < MAX_ERRORS) {
+        printf("*** error: thread %zu: TMEM x0 group, %u wrong\n", t, h_x0[t]);
+      }
+      ++errors;
     }
   }
 

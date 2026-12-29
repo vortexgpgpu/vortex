@@ -6,18 +6,22 @@ defaults:
   - 64
   tier: smoke
 tests:
+# The suite cases run make with -k: a failing app does not stop the apps after
+# it, and the case still fails.
 - id: opencl-1
   via: make-run
   drivers:
   - simx
   dir: tests/opencl
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: opencl-2
   via: make-run
   drivers:
   - rtlsim
   dir: tests/opencl
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 # hybridsort uses atomic_add (RVA amo*.w), so it needs the A extension and is
 # excluded from the default run-{driver} sweep above. Runs on both simx and
 # rtlsim (its bucket counters share one cache line, exercising the same-line

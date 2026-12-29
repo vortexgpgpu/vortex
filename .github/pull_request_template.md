@@ -17,14 +17,16 @@ changed with it -->
 | evidence | status | detail |
 |---|---|---|
 | functional tests (simx / rtlsim / xrt) | run / not run | |
-| `sim_gate` | run / not run / n/a | suites; cycle gap; baseline regenerated with `--update-baselines`? |
-| Beacon `logic_gate` | run / not run / n/a | DUTs; deeper units and why |
+| `sim_gate` (X-EV-10) | PASS / FAIL / not run / n/a | the suites `ci/precheck.sh` lists and the command that passed each; cycle gap; baseline regenerated with `--update-baselines`? |
+| Beacon `logic_gate` (X-EV-10) | PASS / FAIL / not run / n/a | the command that passed, against the merge base; deeper units and why |
 | synthesis (`fpga_gate` / `asic_gate`) | run / not run / n/a | |
 | XLEN 64 build | run / not run | |
 
 A `not run` is not a pass. Say why it was not run. The minimum per kind of change is the evidence matrix in [docs/guidelines/shared/evidence.md](../docs/guidelines/shared/evidence.md#what-to-run).
 
-**Self-check:** `ci/precheck.sh` summary: <!-- paste its last line, e.g. "precheck: 7 pass, 0 with findings, 0 fail, 0 not run" -->
+**Self-check:** `ci/precheck.sh` summary, 0 fail and 0 not run, the gates included (X-EV-10): <!-- paste its last line, e.g. "precheck: 7 pass, 0 with findings, 0 fail, 0 not run" -->
+
+**Self-review:** N findings ≥3 fixed; open: none <!-- R2/R3: the code-review skill before opening (code-review-policy §2); R0/R1: n/a -->
 
 **Departures from SHOULD rules:** none <!-- rule ID and the one-line reason, e.g. "V-STY-3: generated port list" -->
 

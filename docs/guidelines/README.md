@@ -55,7 +55,7 @@ The ID is stable: `<area>-<topic>-<n>`, where the area is X (shared), V (Verilog
 
 ## Before asking for review
 
-`ci/precheck.sh [base]` runs the mechanical checks CI runs: the layering and model boundaries, Verilog and C++ style and history references in comments on the lines the change adds, and the change-impact class. Each check ends as pass, findings, FAIL or NOT RUN, and the run fails on FAIL or NOT RUN: the C++ check needs clang-format 20, the release of the pinned toolchain (`TOOLDIR` or `PATH`). It lists the reminders no tool can check. It takes seconds and needs no build.
+`ci/precheck.sh [base]` runs the mechanical checks CI runs: the layering and model boundaries, Verilog and C++ style and history references in comments on the lines the change adds, and the change-impact class. Each check ends as pass, findings, FAIL or NOT RUN, and the run fails on FAIL or NOT RUN: the C++ check needs clang-format 20, the release of the pinned toolchain (`TOOLDIR` or `PATH`). It lists the gate cells the diff selects, with the command of each, and ends NOT RUN until the gate ledger holds a pass for HEAD (X-EV-10); it never runs a gate. It lists the cases the diff adds to smoke (X-EV-9) and the reminders no tool can check. It takes seconds and needs no build.
 
 ## Changing a rule
 

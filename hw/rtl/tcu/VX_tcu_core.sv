@@ -1022,13 +1022,9 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `RUNTIME_ASSERT (~fedp_done || result_if.ready, ("%t: %s: a result stalled with no landing queue", $time, INSTANCE_ID))
 `endif
 
-    // NaN-box the fp32 results for XLEN=64: upper 32 bits must be all-1s per RVF spec.
+    // Zfinx: a 32-bit result sits in its x register sign-extended to XLEN.
     for (genvar e = 0; e < TCU_TC_M * TCU_TC_N; ++e) begin : g_result
-        if (`VX_CFG_XLEN > 32) begin : g_nanbox
-            assign result_if.data.data[e] = {32'hffffffff, result_data[e * 32 +: 32]};
-        end else begin : g_passthrough
-            assign result_if.data.data[e] = result_data[e * 32 +: 32];
-        end
+        assign result_if.data.data[e] = `VX_CFG_XLEN'(signed'(result_data[e * 32 +: 32]));
     end
 
 endmodule

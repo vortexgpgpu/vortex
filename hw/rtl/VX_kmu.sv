@@ -49,6 +49,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
 `ifdef VX_CFG_TCU_UMMA_ENABLE
     reg [31:0] dcr_tmem_cols;
 `endif
+    reg [KMU_NUM_REGS_BITS-1:0] dcr_num_regs;
     reg [2:0][CTA_TID_WIDTH-1:0] dcr_warp_step;
     // Cluster shape: CTAs in the same cluster are guaranteed
     // co-resident on the same core. Default (1,1,1) reproduces the
@@ -182,6 +183,8 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
             // a launch that never programs it reserves no TMEM
             dcr_tmem_cols   <= '0;
         `endif
+            // a launch that never programs it takes a full register set
+            dcr_num_regs    <= KMU_NUM_REGS_BITS'(GPR_SET_REGS);
         end else if (dcr_req_valid && dcr_req_rw) begin
             case(dcr_req_addr)
                 // Program startup PC
@@ -211,6 +214,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
                 // TMEM columns a CTA may allocate
                 `VX_DCR_KMU_TMEM_COLS:   dcr_tmem_cols  <= dcr_req_data;
             `endif
+                `VX_DCR_KMU_NUM_REGS:    dcr_num_regs   <= kmu_num_regs(32'(dcr_req_data));
                 // Block size (total threads per CTA)
                 `VX_DCR_KMU_BLOCK_SIZE:  dcr_block_size <= dcr_req_data[CTA_TID_WIDTH:0];
                 // Warp steps
@@ -318,15 +322,104 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     `RUNTIME_ASSERT(~kmu_bus_if_fire || (is_last_r == group_complete),
         ("%t: %s: cluster eop out of step with the grid walk", $time, INSTANCE_ID))
 
-    // Launch tail: the grid's last TAIL_CTAS CTAs, as many as the device has
-    // warp slots, carry `tail`, and the launch fan-out binds them only to a core
-    // that can start them now (VX_kmu_bus_arb). The grid size is the product of
-    // the grid DCRs, built one shift-add per cycle (x*y, then *z, each pass
-    // ending when the multiplier runs out of ones) after every grid-dimension
-    // write, so it is settled a few cycles after the write, long before
-    // `start`. A start that finds it still busy marks the whole launch as tail,
-    // which only binds every CTA late.
-    localparam TAIL_CTAS = `VX_CFG_NUM_CLUSTERS * `VX_CFG_NUM_CORES * `VX_CFG_NUM_WARPS;
+    // Launch tail: the grid's last wave, the CTAs the device holds at once,
+    // carries `tail`, and the launch fan-out binds it only to a core that can
+    // start a CTA now (VX_kmu_bus_arb). Earlier CTAs bind to any core with room
+    // and wait there for its warps, which hides the bind round trip while every
+    // core has work queued; the last wave instead goes where it starts first,
+    // so none waits on a busy core while another idles.
+    // The grid size is the product of the grid DCRs, built one shift-add per
+    // cycle (x*y, then *z, each pass ending when the multiplier runs out of
+    // ones) after every grid-dimension write, so it is settled a few cycles
+    // after the write, long before `start`. A start that finds it still busy
+    // marks the whole launch as tail, which only binds every CTA late.
+    localparam NUM_CORES_ALL = `VX_CFG_NUM_CLUSTERS * `VX_CFG_NUM_CORES;
+    localparam TAIL_CTAS = NUM_CORES_ALL * `VX_CFG_NUM_WARPS;
+
+    // The wave: NUM_CORES_ALL times the CTAs a core holds at once, the most
+    // whose LMEM slots (and TMEM budgets) and warps fit, counted one CTA per
+    // cycle after a write to any DCR they depend on. A warp's registers fit by
+    // the dispatcher's test (VX_cta_dispatch warp_fits): warps interleave over
+    // the GPR_NC operand collectors, so warp w takes set w / GPR_NC. A
+    // cluster's CTAs are counted singly, which can only lengthen the tail.
+    localparam GPR_NC  = `VX_CFG_ISSUE_WIDTH * `VX_CFG_NUM_OPCS;
+    localparam WAVE_W  = NW_WIDTH + 2;
+    localparam TAIL_W  = `CLOG2(TAIL_CTAS + 2);
+    // The bound falls with the set, so the sets that fit come first and the
+    // warps that fit are GPR_NC per fitting set, at most NUM_WARPS.
+    localparam GPR_SETS = (`VX_CFG_NUM_WARPS + GPR_NC - 1) / GPR_NC;
+    reg [NW_WIDTH:0] kmu_fit_warps;
+    always @(*) begin
+        kmu_fit_warps = '0;
+        for (integer s = 0; s < GPR_SETS; ++s) begin
+            if (32'(dcr_num_regs) <= 32'((`VX_CFG_GPR_ROWS / (s + 1)) & ~(GPR_ALIGN - 1))) begin
+                kmu_fit_warps = (NW_WIDTH+1)'(((s + 1) * GPR_NC < `VX_CFG_NUM_WARPS) ? ((s + 1) * GPR_NC) : `VX_CFG_NUM_WARPS);
+            end
+        end
+    end
+    // the warps a CTA takes, saturated past the core's
+    wire [CTA_TID_WIDTH:0] cta_warps_w;
+    if (NT_BITS > 0) begin : g_cta_warps
+        assign cta_warps_w = (CTA_TID_WIDTH+1)'(dcr_block_size[CTA_TID_WIDTH:NT_BITS])
+                           + (CTA_TID_WIDTH+1)'(|dcr_block_size[NT_BITS-1:0]);
+    end else begin : g_cta_warps_1
+        assign cta_warps_w = dcr_block_size;
+    end
+    wire wave_write = dcr_req_valid && dcr_req_rw
+                   && ((dcr_req_addr == `VX_DCR_KMU_LMEM_SIZE)
+                `ifdef VX_CFG_TCU_UMMA_ENABLE
+                    || (dcr_req_addr == `VX_DCR_KMU_TMEM_COLS)
+                `endif
+                    || (dcr_req_addr == `VX_DCR_KMU_NUM_REGS)
+                    || (dcr_req_addr == `VX_DCR_KMU_BLOCK_SIZE));
+    reg               wave_load;   // a wave DCR was written in the last cycle
+    reg               wave_busy;
+    reg [WAVE_W-1:0]  wave_cta_warps;
+    reg [NW_WIDTH:0]  wave_fit_warps;  // the warps whose registers fit
+    reg [NW_WIDTH:0]  wave_ctas;   // CTAs counted
+    reg [WAVE_W-1:0]  wave_warps;  // their warps
+    reg [TAIL_W-1:0]  wave_end;    // the wave plus one: NUM_CORES_ALL x wave_ctas + 1
+    wire [WAVE_W-1:0] wave_warps_n = wave_warps + wave_cta_warps;
+    // the next CTA fits: its slot (thermometer bit = CTAs counted) and its warps
+    wire wave_more = (32'(wave_ctas) < 32'(`VX_CFG_NUM_WARPS)) && lmem_slots_r[NW_WIDTH'(wave_ctas)]
+                  && (32'(wave_warps_n) <= 32'(wave_fit_warps));
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            wave_load      <= 1'b0;
+            wave_busy      <= 1'b0;
+            wave_cta_warps <= '0;
+            wave_fit_warps <= '0;
+            wave_ctas      <= '0;
+            wave_warps     <= '0;
+            wave_end       <= TAIL_W'(TAIL_CTAS + 1);
+        end else begin
+            wave_load <= wave_write;
+            if (wave_load) begin
+                // lmem_slots_r settles with this cycle's edge, read from the next
+                wave_busy      <= 1'b1;
+                wave_cta_warps <= (32'(cta_warps_w) > 32'(`VX_CFG_NUM_WARPS)) ? WAVE_W'(`VX_CFG_NUM_WARPS + 1)
+                                                                              : WAVE_W'(cta_warps_w);
+                wave_fit_warps <= kmu_fit_warps;
+                wave_ctas      <= '0;
+                wave_warps     <= '0;
+                wave_end       <= TAIL_W'(1);
+            end else if (wave_busy) begin
+                if (wave_more && (wave_cta_warps != '0)) begin
+                    wave_ctas  <= wave_ctas + (NW_WIDTH+1)'(1);
+                    wave_warps <= wave_warps_n;
+                    wave_end   <= wave_end + TAIL_W'(NUM_CORES_ALL);
+                end else begin
+                    wave_busy <= 1'b0;
+                    // a CTA that fits nowhere (refused by the runtime) still
+                    // binds late
+                    if (wave_ctas == '0) begin
+                        wave_end <= TAIL_W'(TAIL_CTAS + 1);
+                    end
+                end
+            end
+        end
+    end
+    wire wave_ready = ~(wave_busy || wave_load || wave_write);
     wire grid_dim_write = dcr_req_valid && dcr_req_rw
                        && ((dcr_req_addr == `VX_DCR_KMU_GRID_DIM_X)
                         || (dcr_req_addr == `VX_DCR_KMU_GRID_DIM_Y)
@@ -371,7 +464,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
             end
         end
     end
-    wire size_ready = ~(size_busy || size_load || grid_dim_write);
+    wire size_ready = ~(size_busy || size_load || grid_dim_write) && wave_ready;
 
     // rem_r counts the CTAs left including the one presented (zero when the
     // size was not ready), and tail_r is registered like every bus field.
@@ -383,10 +476,10 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
             tail_r <= 1'b1;
         end else if (start) begin
             rem_r  <= size_ready ? size_acc : '0;
-            tail_r <= ~size_ready || (size_acc <= 32'(TAIL_CTAS));
+            tail_r <= ~size_ready || (size_acc < 32'(wave_end));
         end else if (kmu_bus_if_fire) begin
             rem_r  <= (rem_r != '0) ? (rem_r - 32'd1) : '0;
-            tail_r <= (rem_r <= 32'(TAIL_CTAS + 1));
+            tail_r <= (rem_r <= 32'(wave_end));
         end
     end
 
@@ -402,8 +495,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
             cta_id    <= 0;
             group_origin <= '0;
             intra_offset <= '0;
-            // Every launch, compute or draw, takes the next context: VX_cta_dispatch
-            // keys a slot's startup record on it.
+            // every launch, compute or draw, takes the next context
             ctx_id_r  <= ctx_id_r + KMU_CTX_ID_BITS'(1);
             block_idx_r <= '0;        // CTA0 = (0,0,0)
             is_first_r  <= 1'b1;      // first CTA is the first of its cluster
@@ -506,6 +598,7 @@ module VX_kmu import VX_gpu_pkg::*; import VX_trace_pkg::*; #(
     assign kmu_req.param     = `VX_CFG_MEM_ADDR_WIDTH'(dcr_param);
     assign kmu_req.ctx_id    = ctx_id_r;
     assign kmu_req.aligned_lmem_size = aligned_lmem_size_r;
+    assign kmu_req.num_regs  = dcr_num_regs;
     assign kmu_req.lmem_slots = lmem_slots_r;
     assign kmu_req.args      = kmu_comp;
 `ifdef KMU_LANE_PAYLOAD_ENABLE

@@ -71,6 +71,10 @@ int main(int argc, char* argv[]) {
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_CORES,   &num_cores));
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_WARPS,   &num_warps));
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_THREADS, &num_threads));
+  uint64_t isa;
+  RT_CHECK(vx_device_query(device, VX_CAPS_ISA_FLAGS, &isa));
+  // an RV32 register has no upper word: it reads back zero
+  bool xlen64 = (VX_ISA_ARCH(isa) == 64);
 
   uint32_t num_tasks = (uint32_t)(num_cores * num_warps * num_threads);
 
@@ -106,7 +110,7 @@ int main(int argc, char* argv[]) {
   std::cout << "start device\n";
   vx_event_h launch_ev = nullptr, read_ev_lb = nullptr, read_ev_lh = nullptr;
   uint32_t grid_dim[1], block_dim[1];
-  RT_CHECK(vx_device_max_occupancy_grid(device, 1, &num_tasks, grid_dim, block_dim));
+  RT_CHECK(vx_kernel_max_occupancy_grid(kernel, 1, &num_tasks, 0, grid_dim, block_dim));
   {
     vx_launch_info_t li = {};
     li.struct_size  = sizeof(li);
@@ -129,9 +133,9 @@ int main(int argc, char* argv[]) {
   vx_event_release(read_ev_lb);
   vx_event_release(launch_ev);
 
-  // verify. The packed VALUE (low 32 bits) and the NaN-BOX (upper 32 bits)
-  // are counted as separate error classes, so a box-only failure is
-  // unambiguous and cannot be confused with a mis-packed value.
+  // verify. The packed VALUE (low 32 bits) and the sign extension (upper 32
+  // bits on RV64, Zfinx) are counted as separate error classes, so an extension-only
+  // failure is unambiguous and cannot be confused with a mis-packed value.
   int value_errors = 0;
   int box_errors = 0;
   for (uint32_t t = 0; t < num_tasks; ++t) {
@@ -151,10 +155,11 @@ int main(int argc, char* argv[]) {
                  t, p, ref_lb, (uint32_t)got_lb);
         ++value_errors;
       }
-      if ((uint32_t)(got_lb >> 32) != 0xffffffffu) {
+      uint32_t ext_lb = (xlen64 && (ref_lb >> 31)) ? 0xffffffffu : 0u;
+      if ((uint32_t)(got_lb >> 32) != ext_lb) {
         if (box_errors < 4)
-          printf("PACKLB NANBOX error t=%u p=%u: upper32 expected=0xffffffff got=0x%08x (full=0x%016llx)\n",
-                 t, p, (uint32_t)(got_lb >> 32), (unsigned long long)got_lb);
+          printf("PACKLB SEXT error t=%u p=%u: upper32 expected=0x%08x got=0x%08x (full=0x%016llx)\n",
+                 t, p, ext_lb, (uint32_t)(got_lb >> 32), (unsigned long long)got_lb);
         ++box_errors;
       }
 
@@ -170,10 +175,11 @@ int main(int argc, char* argv[]) {
                  t, p, ref_lh, (uint32_t)got_lh);
         ++value_errors;
       }
-      if ((uint32_t)(got_lh >> 32) != 0xffffffffu) {
+      uint32_t ext_lh = (xlen64 && (ref_lh >> 31)) ? 0xffffffffu : 0u;
+      if ((uint32_t)(got_lh >> 32) != ext_lh) {
         if (box_errors < 4)
-          printf("PACKLH NANBOX error t=%u p=%u: upper32 expected=0xffffffff got=0x%08x (full=0x%016llx)\n",
-                 t, p, (uint32_t)(got_lh >> 32), (unsigned long long)got_lh);
+          printf("PACKLH SEXT error t=%u p=%u: upper32 expected=0x%08x got=0x%08x (full=0x%016llx)\n",
+                 t, p, ext_lh, (uint32_t)(got_lh >> 32), (unsigned long long)got_lh);
         ++box_errors;
       }
     }
@@ -181,7 +187,7 @@ int main(int argc, char* argv[]) {
 
   cleanup();
 
-  printf("value errors = %d, nanbox errors = %d\n", value_errors, box_errors);
+  printf("value errors = %d, sign-extension errors = %d\n", value_errors, box_errors);
   int errors = value_errors + box_errors;
   if (errors != 0) {
     std::cout << "Found " << errors << " errors!\nFAILED!\n";

@@ -89,6 +89,8 @@ runs:
       shell: bash
       run: echo "TOOLDIR=$GITHUB_WORKSPACE/tools" >> "$GITHUB_ENV"
 
+    # The Vulkan group too: `make tests` builds unittest/gfx_tex_fmt, which
+    # takes Vulkan's format enums from tests/vulkan/tex_fmt.
     - name: Install dependencies
       shell: bash
       run: |

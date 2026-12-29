@@ -63,13 +63,20 @@ Check: review against the PR template.
 Why: the gates see only a change's net delta, and a new unit has no baseline at all, so a mechanism bundled with a real gain, or measured where it is not built, lands on argument (principles 1 and 5).
 Check: review of the PR's evidence table; the `rtl-review` skill.
 
-### X-EV-9 · MUST · Cover a change by extending existing tests first
-- A feature, knob or fix is covered first by the tests already in the tree: existing kernels moved onto the new operation or API, a new check or round inside an existing kernel, a new argument, or a `configs` variant of an existing CI case.
-- A new regression app, or a new CI case for an app, is added only when no existing test can reach the behaviour without losing what it already checks. The PR names the existing tests it considered and why none fits.
-- A kernel written only to measure a mechanism (X-EV-8) stays out of the tree; the measurement and its numbers go in the PR and the design doc.
+### X-EV-9 · MUST · Extend an existing test before adding one
+- A feature, knob or fix extends an existing test (its kernel, a check, an argument).
+- A new case or `configs` variant names what it reaches that no existing case does (a SimX branch, an RTL line, a bug); otherwise it extends one.
+- A new case starts `nightly`; promotion to `smoke` states a reason and fits `ci/smoke_budget.py`.
+- A measurement-only kernel (X-EV-8) stays out of the tree.
 
-Why: every app and case is built and run by CI for the life of the repository, so a near-duplicate costs on every change after it; an existing kernel moved onto the new operation also tests it on code that already matters.
-Check: review of the PR's test list; the `code-review` skill.
+Why: every case costs CI on every later change.
+Check: `ci/smoke_budget.py` (every plan); `ci/precheck.sh` lists cases added to smoke; review.
+
+### X-EV-10 · MUST · The gates a change selects pass before its PR opens
+Every `sim_gate` suite and `logic_gate` cell the diff selects passes on HEAD (`logic_gate` against the merge base; a re-record per X-EV-1, a deeper unit per X-EV-5); the PR gives each as PASS with its command.
+
+Why: a gate first run after the PR opens stalls review on a red cell.
+Check: `ci/precheck.sh` (gate ledger, `ci/gate_ledger.py`).
 
 ## What to run
 
@@ -79,7 +86,7 @@ Before running anything, read the diff and decide what it can break. The table g
 | Change | Minimum evidence | Not needed (known by construction) |
 |---|---|---|
 | RTL that can move depth or area | Beacon on every DUT the change reaches; with the knob off, identical (X-CFG-4) | synthesis, except once to confirm a depth move |
-| RTL or SimX that moves cycles | the `sim_gate` suites the diff selects | unaffected suites |
+| RTL or SimX that moves cycles | the `sim_gate` suites the diff selects, passing (X-EV-10) | unaffected suites |
 | SimX framework or speed only | host Ir or wall time on the reference kernels (C-EFF-3); parity and perf cycle-identical (C-EFF-4) | Beacon, rtlsim |
 | `hw/rtl/libs/` | an equivalence argument for every existing user, or a new parameter defaulting to the old behaviour (V-LIB-3); Beacon on the DUTs that instantiate it | — |
 | Bug fix | the case that failed before and passes after, shown failing on the parent (B-2) | sibling cases that cannot reach the change |
