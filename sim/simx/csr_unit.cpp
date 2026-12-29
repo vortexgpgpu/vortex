@@ -49,6 +49,10 @@ static bool is_mpm_csr(uint32_t addr) {
     case (addr + (VX_CSR_MPM_BASE_H-VX_CSR_MPM_BASE)) : return ((value >> 32) & 0xFFFFFFFF)
 #endif
 
+uint32_t CsrUnit::hart_id(uint32_t wid, uint32_t tid) const {
+  return (core_->id() * VX_CFG_NUM_WARPS + wid) * VX_CFG_NUM_THREADS + tid;
+}
+
 Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   auto &warp = sched_.warp(wid);
   switch (addr) {
@@ -90,7 +94,12 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   case VX_CSR_FCSR:
     return fcsr_.at(wid);
 
-  case VX_CSR_MHARTID:    return (core_->id() * VX_CFG_NUM_WARPS + wid) * VX_CFG_NUM_THREADS + tid;
+  case VX_CSR_MHARTID:
+    return hart_id(wid, tid);
+  case VX_CSR_STACK_PTR:
+    return Word(VX_MEM_STACK_BASE_ADDR) - (Word(hart_id(wid, tid)) << VX_MEM_STACK_LOG2_SIZE);
+  case VX_CSR_TLS_PTR:
+    return (tls_ & ~Word(kTlsLog2Mask)) + (Word(hart_id(wid, tid)) << (tls_ & kTlsLog2Mask));
   case VX_CSR_THREAD_ID:  return tid;
   case VX_CSR_WARP_ID:    return wid;
   case VX_CSR_CORE_ID:    return core_->id();
@@ -426,13 +435,7 @@ void CsrUnit::set_csr(uint32_t addr, Word value, uint32_t wid, uint32_t tid) {
   } break;
 #endif
   case VX_CSR_SATP:
-#ifdef VX_CFG_VM_ENABLE
-    // Readback mirror only. The translation satp is device-programmed through
-    // the MMU DCR (VX_DCR_MMU_SATP_*) and fanned to every MMU from the cluster;
-    // `csrw satp` no longer drives translation (single DCR source of truth,
-    // matching the RTL where all TLBs source satp from the DCR broadcast).
-    satp_ = value;
-#endif
+    // the host programs satp through the MMU DCRs: a write is ignored
     break;
   case VX_CSR_MTVEC:
     mtvec_ = value & MTVEC_WMASK;

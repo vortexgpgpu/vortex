@@ -1623,8 +1623,7 @@ package VX_gpu_pkg;
     endfunction
 `endif
 
-    // Launch context: the KMU numbers every launch, compute or draw, and a core's
-    // CTA dispatcher reruns the startup stub on a lane when the number changes.
+    // Launch context: the KMU numbers every launch, compute or draw.
     localparam KMU_CTX_ID_BITS = 8;
 
     // A launch that supplies its lanes' launch words (KMU_LANE_PAYLOAD_ENABLE):

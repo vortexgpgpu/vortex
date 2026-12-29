@@ -725,12 +725,12 @@ already drained, so no completion handshake crosses the socket boundary. This
 is what keeps `satp`, flush, and fault ports off the socket interface — only
 the miss/fill bus crosses it.
 
-### 8.3 The kernel's `csrw satp`
+### 8.3 The `satp` CSR
 
-`__vx_cta_entry` in [`vx_start.S`](../../sw/kernel/src/vx_start.S) still
-writes the `satp` CSR with the page-table base and mode. In RTL
-`sched_csr_if.csr_satp` is a readback mirror that `VX_core` explicitly
-ignores; in SimX `CsrUnit` stores it for `csrr` and drives nothing. The DCR
+The kernel does not write `satp`: the host programs the DCR pair, and every
+core's `VX_dcr_data` keeps a copy that the `satp` CSR reads back
+(`sched_csr_if.csr_satp`, a stable CSR value). A `csrw satp` is ignored. SimX
+fans the DCR value to every core's `CsrUnit` from `Socket::set_satp`. The DCR
 pair is the single source of truth on both targets, which is what makes a
 launch-time root change atomic across every TLB level.
 
@@ -1013,7 +1013,7 @@ Grades: ✅ done · ⚠️ partial · ❌ pending.
 | Multi-walker, level-counted PTW with walk cache | ✅ | Sv32 and Sv39 from one RTL |
 | Superpage fills preserved at every level | ✅ | level stored, splice on hit |
 | Structural fault kill + first-fault DCR report | ✅ | walker faults only |
-| Single DCR translation root, flush done-tree, socket snoop | ✅ | `csrw satp` is a mirror |
+| Single DCR translation root, flush done-tree, socket snoop | ✅ | the `satp` CSR reads the DCR value back |
 | Host-shadowed page tables, batched PT flush, randomized VA | ✅ | `VMManager` |
 | Emulation CP MMU-aware DMA | ✅ | `cp_translate_page`, per page |
 | Null translations for sparse reservations | ✅ | RTL + SimX + CP; `VX_MEM_SPARSE`, `vx_buffer_bind` |
