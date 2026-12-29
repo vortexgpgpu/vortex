@@ -4,7 +4,7 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 - id: demo-1
   via: blackbox
@@ -52,6 +52,7 @@ tests:
   app: io_addr
   configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_ICACHE_L0_DISABLE
 - id: io_addr-2
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -70,6 +71,7 @@ tests:
   app: sgemm
   configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_LMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-6
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -383,6 +385,7 @@ tests:
 # round, so the bank queues fill with reads and writebacks while the responses
 # wait; a bank that refused its fills until its queue had room deadlocked.
 - id: wb_drain-1
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
@@ -480,6 +483,7 @@ tests:
 # than hit the line ahead of it. The delay sweep lands the load across that
 # window.
 - id: raw_order-wt
+  tier: smoke
   via: blackbox
   drivers:
   - simx

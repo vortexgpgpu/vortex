@@ -4,9 +4,10 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 - id: diverge-1
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -128,6 +129,7 @@ tests:
     clusters: 2
   args: -n1
 - id: diverge-12
+  tier: smoke
   via: blackbox
   drivers:
   - simx
