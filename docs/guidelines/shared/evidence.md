@@ -66,11 +66,11 @@ Check: review of the PR's evidence table; the `rtl-review` skill.
 ### X-EV-9 · MUST · Extend an existing test before adding one
 - A feature, knob or fix extends an existing test (its kernel, a check, an argument).
 - A new case or `configs` variant names what it reaches that no existing case does (a SimX branch, an RTL line, a bug); otherwise it extends one.
-- A new case starts `nightly`; promotion to `smoke` states a reason and fits `SMOKE_BUDGET_H`.
+- A new case starts `nightly`; promotion to `smoke` states a reason and fits `ci/smoke_budget.py`.
 - A measurement-only kernel (X-EV-8) stays out of the tree.
 
 Why: every case costs CI on every later change.
-Check: `testcase.py lint` (smoke budget); `ci/precheck.sh` lists cases added to smoke; review.
+Check: `ci/smoke_budget.py` (every plan); `ci/precheck.sh` lists cases added to smoke; review.
 
 ### X-EV-10 · MUST · The gates a change selects pass before its PR opens
 Every `sim_gate` suite and `logic_gate` cell the diff selects passes on HEAD (`logic_gate` against the merge base; a re-record per X-EV-1, a deeper unit per X-EV-5); the PR gives each as PASS with its command.

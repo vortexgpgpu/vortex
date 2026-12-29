@@ -233,7 +233,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Changed
 
 - **R2/R3 PRs are self-reviewed with the `code-review` skill before opening; new CI cases start `nightly`** (X-EV-9).
-  `testcase.py lint` holds the smoke tier to `SMOKE_BUDGET_H` per driver; precheck lists cases added to smoke.
+  `ci/smoke_budget.py` holds the smoke tier to a runner-hour budget per driver; precheck lists cases added to smoke.
   *Why:* review found what the author could have; smoke grew with every case.
 - **The gates a change selects pass before its PR opens ([X-EV-10](docs/guidelines/shared/evidence.md)).** `ci/precheck.sh` lists
   them with their commands, and ends NOT RUN until the gate ledger the gate cases write holds a pass for HEAD.

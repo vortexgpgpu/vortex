@@ -90,6 +90,10 @@ section "gates the diff selects (X-EV-10)"
 python3 ci/gate_ledger.py status --base "$BASE"
 record ci/gate_ledger.py $? fail
 
+section "smoke tier budget (X-EV-9)"
+python3 ci/smoke_budget.py
+record ci/smoke_budget.py $? fail
+
 section "cases the diff adds to smoke (X-EV-9, report only)"
 python3 ci/change_impact.py --repo . smoke --base "$(git merge-base "$BASE" HEAD)" --head HEAD
 

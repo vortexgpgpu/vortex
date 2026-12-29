@@ -161,14 +161,14 @@ check's cell gathers cases from every category.
 
 #### Lint rules
 
-`ci/testcase.py lint` runs in every plan. Three of its rules exist because of
-a specific failure:
+`ci/testcase.py lint` runs in every plan, and `ci/smoke_budget.py` beside it.
+Three of their rules exist because of a specific failure:
 
 | rule | what it prevents |
 |---|---|
 | a file's name equals its `category:` | a renamed file silently changing which cell a case lands in |
 | a file may not be named after a check | the planner once emitted the check's cell as a side effect of a category *named* after it; renaming that category deleted the cell and every `check:` case with it, and the gate went away **green** |
-| each driver's smoke tier fits its runner-hours in `SMOKE_BUDGET_H`, weighed as the planner weighs cells (the run's `ci/runtimes.json`) | the smoke tier growing with every case; recorded times that grow count too |
+| each driver's smoke tier fits its runner-hours in `ci/smoke_budget.py`, weighed as the planner weighs cells (the run's `ci/runtimes.json`) | the smoke tier growing with every case; recorded times that grow count too |
 
 ### 3.2 The harness
 

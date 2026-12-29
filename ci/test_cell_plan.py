@@ -8,7 +8,6 @@ cells of one driver and xlen share jobs.
   python3 -m pytest -p no:xdist ci/test_cell_plan.py
 """
 
-import copy
 import os
 import sys
 
@@ -78,35 +77,3 @@ def test_matrix_cells_run_only_their_tiers(capsys):
     planned = {n for c in cells for n in c["category"].split("+")}
     assert planned == {c.category for c in tc.load_all()
                        if c.driver == "simx" and c.tier == "smoke" and 32 in c.xlens}
-
-
-def test_smoke_tier_fits_its_budget():
-    assert tc.lint_smoke_budget(tc.load_all()) == []
-
-
-def test_smoke_growth_fails_the_budget():
-    cases = tc.load_all()
-    smoke = [c for c in cases if c.tier == "smoke" and (c.marker_driver or "host") == "simx"]
-    extra = []
-    for k in range(400):
-        c = copy.copy(smoke[k % len(smoke)])
-        c.id = "{}-copy{}".format(c.id, k)
-        extra.append(c)
-    errors = tc.lint_smoke_budget(cases + extra)
-    assert any(e.startswith("smoke tier: simx takes") for e in errors), errors
-
-
-def test_smoke_budget_names_an_unbudgeted_driver():
-    budget = {d: h for d, h in tc.SMOKE_BUDGET_H.items() if d != "rtlsim"}
-    assert "smoke tier: rtlsim has no budget in SMOKE_BUDGET_H" in tc.lint_smoke_budget(
-        tc.load_all(), budget)
-
-
-def test_nightly_cases_cost_no_smoke_budget():
-    cases = tc.load_all()
-    extra = []
-    for c in cases[:400]:
-        n = copy.copy(c)
-        n.id, n.tier = n.id + "-nightly", "nightly"
-        extra.append(n)
-    assert tc.smoke_cost(cases + extra) == tc.smoke_cost(cases)
