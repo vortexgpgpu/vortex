@@ -683,7 +683,8 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
     constexpr uint32_t L = VX_CFG_NUM_LSU_LANES;
     constexpr uint32_t LPC = L / DCACHE_CHANNELS;
     const uint32_t chunk = L * slots;
-    std::vector<mem_addr_size_t> passes(state.addr_list.size());
+    auto &passes = state.wide_passes;
+    passes.assign(state.addr_list.size(), mem_addr_size_t{});
     for (uint32_t f = 0; f < state.addr_list.size(); ++f) {
       uint32_t p = f / chunk;
       uint32_t v = (f % chunk) / slots; // the thread's lane in its packet
