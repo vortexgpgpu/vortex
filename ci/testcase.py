@@ -20,7 +20,7 @@ never expanded here (build32/ and build64/ are separate trees).
       JSON (category x driver x xlen) cells for the GitHub matrix
   testcase.py select --changed-from=REF
       categories whose touches[] intersect the diff (path-scaling)
-  testcase.py expr --cell=CATEGORY --driver=DRIVER
+  testcase.py expr --cell=CATEGORY[+CATEGORY...] --driver=DRIVER [--tier=smoke,full]
       the pytest -m expression a matrix cell runs
 """
 
@@ -136,6 +136,14 @@ SHARD_BUDGET_S = 90 * 60
 CELL_SHARD_BUDGET_S = dict.fromkeys(SIM_GATE_SUITES + (SIM_GATE_VARIANTS,), 120 * 60)
 # Weight of a case with no recorded time (new, or not yet run on that xlen).
 DEFAULT_CASE_S = 120
+# A cell planned under PACK_BELOW_S shares one job with the other small cells
+# of its driver and xlen, up to SHARD_BUDGET_S a job: each job pays its setup
+# (checkout, toolchain, stores, the build tree), and the cells of one driver
+# often build the same sim. Not packed: a sim_gate suite (its own job, budget
+# and gate summary), and the categories ci.yml gives steps of their own
+# (PACK_EXEMPT).
+PACK_BELOW_S = 30 * 60
+PACK_EXEMPT = SIM_GATE_SUITES + (SIM_GATE_VARIANTS, "vulkan", "logic_gate")
 
 
 def driver_marker(driver):
@@ -225,10 +233,11 @@ class Spec:
         # A measured, triaged parity failure is named here: the parity checks
         # still run and are reported, but do not fail CI.
         self.parity_known_issue = entry.get("parity_known_issue", "")
-        # `report`: a parity case's cycles are printed, not checked -- legs whose
-        # host paces the device by wall-clock time (xrtsim's free-running ticker)
-        # differ in cycles from run to run on any engine; instructions and the
-        # result stay exact.
+        # `report`: the SimX/RTL cycle gap of a parity case is printed, not
+        # checked -- legs whose host paces the device by wall-clock time
+        # (xrtsim's free-running ticker) differ in cycles from run to run on any
+        # engine. Instructions and the result stay exact, and an rtlsim
+        # reference leg is still checked against its baseline (gates_perf).
         self.parity_cycles = entry.get("parity_cycles", defaults.get("parity_cycles", "gate"))
         # `perf_varies: <reason>`: the run's PERF totals (instructions, cycles)
         # differ from run to run on any engine, so they cannot be gated or
@@ -259,10 +268,11 @@ class Spec:
         reference leg is the rtlsim run, the cycle truth the baseline records,
         its cycles are gated, and it is not a negative control (whose legs must
         disagree, so its numbers are no reference) or a check of one simulator
-        against another (SIM_TOOL_PARITY), which measures the tool."""
+        against another (SIM_TOOL_PARITY), which measures the tool.
+        `parity_cycles: report` relaxes only the SimX/RTL cycle gap, never this."""
         return (self.check == "sim_gate" and not self.expect_fail
                 and self.category not in SIM_TOOL_PARITY
-                and split_leg(self.legs[-1])[0] == "rtlsim" and self.parity_cycles == "gate")
+                and split_leg(self.legs[-1])[0] == "rtlsim")
 
     @property
     def marker_driver(self):
@@ -910,23 +920,78 @@ def shard_plan(case_ids, xlen, shards=None):
     return n, {i: where[k] for k, p in pieces.items() for i in p}
 
 
-def cell_expr(name, driver):
+def _tiers(tier):
+    """The tiers a `--tier` list names, or None for every tier (an empty list)."""
+    return set(tier.split(",")) if tier else None
+
+
+def in_cell_tiers(case, tiers):
+    """Whether a cell planned for `tiers` (None: every tier) runs `case`. An
+    opt-in tier runs only where the list names it; the matrix never plans one."""
+    if tiers is None:
+        return case.tier not in OPT_IN_TIERS
+    return case.tier in tiers
+
+
+def cell_expr(name, driver, tiers=None):
     """The pytest -m expression a matrix cell runs.
 
-    A host cell holds a category's driverless cases only: its driver cases run in
-    their own driver's cell, and without the exclusion a host cell re-ran all of
-    them. An opt-in tier's cases are never planned into a cell, and naming the
-    category opts them in at collection, so the cell excludes them.
+    `name` is a category, or several joined by '+' (a packed cell: the small
+    cells of one driver and xlen in one job, _pack). A host cell holds a
+    category's driverless cases only: its driver cases run in their own
+    driver's cell, and without the exclusion a host cell re-ran all of them. A
+    cell runs only the cases of the tiers it was planned for (`tiers`, None for
+    every tier), so a smoke run does not run the full and nightly cases of the
+    categories it plans. An opt-in tier's cases are never planned into a cell,
+    and naming the category opts them in at collection, so the cell excludes
+    them.
     """
-    expr = name
+    names = name.split("+")
+    expr = names[0] if len(names) == 1 else "({})".format(" or ".join(names))
     if driver == "host":
         expr += " and not ({})".format(" or ".join(DRIVER_MARKERS))
     else:
         expr += " and " + driver
     # Only tiers some case uses are registered markers (--strict-markers).
-    for tier in sorted(OPT_IN_TIERS & {c.tier for c in load_all()}):
+    used = {c.tier for c in load_all()}
+    if tiers is not None:
+        named = sorted(tiers & used)
+        expr += " and ({})".format(" or ".join(named)) if named else " and not ({})".format(
+            " or ".join(sorted(used)))
+    for tier in sorted((OPT_IN_TIERS & used) - (tiers or set())):
         expr += " and not " + tier
     return expr
+
+
+def _pack(cells, cost):
+    """Pack the small cells of one driver and xlen into shared jobs.
+
+    `cells`: the planned cells, `cost`: {(category, driver, xlen): planned
+    seconds} of the single-shard ones. A cell planned under PACK_BELOW_S, and
+    not PACK_EXEMPT, goes into the first job of its driver and xlen that stays
+    within SHARD_BUDGET_S, longest first; a job of one cell keeps its name. A
+    packed job is named by its categories joined with '+', and its needs are
+    the union of theirs."""
+    keep, bins = [], {}
+    for cell in cells:
+        key = (cell["category"], cell["driver"], cell["xlen"])
+        if key not in cost or cell["category"] in PACK_EXEMPT or cost[key] >= PACK_BELOW_S:
+            keep.append(cell)
+            continue
+        bins.setdefault(key[1:], []).append((cost[key], cell))
+    for group in bins.values():
+        jobs = []
+        for secs, cell in sorted(group, key=lambda sc: (-sc[0], sc[1]["category"])):
+            job = next((j for j in jobs if j[0] + secs <= SHARD_BUDGET_S), None)
+            if job is None:
+                job = [0, []]
+                jobs.append(job)
+            job[0] += secs
+            job[1].append(cell)
+        for _, members in jobs:
+            keep.append(dict(members[0], category="+".join(sorted(c["category"] for c in members)),
+                             needs=sorted({n for c in members for n in c["needs"]})))
+    return keep
 
 
 def cmd_matrix(args):
@@ -942,8 +1007,13 @@ def cmd_matrix(args):
     # A cell whose recorded runtime exceeds its budget is emitted as `shards`
     # cells, each running shard `shard` of the split (shard_plan). The split is
     # over every case the cell's -m expression selects, not only those this
-    # event's filters planned the cell for, because that is what the cell runs.
+    # event's filters planned the cell for, because that is what the cell runs:
+    # its category, driver and xlen at the tiers the cell is planned for (its
+    # `tier`, cell_expr). The small cells of one driver and xlen then share
+    # jobs (_pack).
     xfilter = {int(x) for x in args.xlen.split(",")} if getattr(args, "xlen", None) else None
+    tier = getattr(args, "tier", None) or ""
+    tiers = _tiers(tier)
     cases = load_all()
     cells = {}
     for c in _filter(cases, args):
@@ -953,34 +1023,38 @@ def cmd_matrix(args):
                 continue
             name = cell_name(c)
             cells.setdefault((name, drv, xlen), {
-                "category": name, "driver": drv, "xlen": xlen,
+                "category": name, "driver": drv, "xlen": xlen, "tier": tier,
             })
     # A cell's needs are those of every case its -m expression runs, not only of
     # the cases this event's filters planned it for.
     members, needs = {}, {}
     for c in cases:
-        if c.tier in OPT_IN_TIERS:
+        if not in_cell_tiers(c, tiers):
             continue
         for xlen in c.xlens:
             key = (cell_name(c), c.marker_driver or "host", xlen)
             members.setdefault(key, []).append(c.id)
             needs.setdefault(key, set()).update(c.needs)
-    out = []
+    out, cost = [], {}
     for key, cell in cells.items():
         cell["needs"] = sorted(needs.get(key, ()))
-        shards, _ = shard_plan(members.get(key, []), key[2])
+        ids = members.get(key, [])
+        shards, _ = shard_plan(ids, key[2])
         if shards == 1:
+            run, _, build, _ = case_costs(ids, key[2])
+            cost[key] = sum(run.values()) + sum(build.values())
             out.append(cell)
             continue
         for k in range(shards):
             out.append(dict(cell, shard=k + 1, shards=shards))
+    out = _pack(out, cost)
     out.sort(key=lambda c: (c["category"], c["driver"], c["xlen"], c.get("shard", 0)))
     print(json.dumps(out))
     return 0
 
 
 def cmd_expr(args):
-    print(cell_expr(args.cell, args.driver))
+    print(cell_expr(args.cell, args.driver, _tiers(args.tier)))
     return 0
 
 
@@ -1635,8 +1709,9 @@ def main(argv=None):
     d.set_defaults(func=cmd_drivers)
 
     e = sub.add_parser("expr", help="the pytest -m expression a matrix cell runs")
-    e.add_argument("--cell", required=True, help="category or check name")
+    e.add_argument("--cell", required=True, help="category, or categories joined with +")
     e.add_argument("--driver", required=True, help="driver marker, or host")
+    e.add_argument("--tier", help="the tiers the cell was planned for (blank: every tier)")
     e.set_defaults(func=cmd_expr)
 
     sub.add_parser("lint", help="validate the test cases").set_defaults(func=cmd_lint)

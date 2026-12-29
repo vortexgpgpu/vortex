@@ -18,6 +18,7 @@ module VX_generic_arbiter #(
     parameter NUM_REQS     = 1,
     parameter `STRING TYPE = "P", // P: priority, R: round-robin, M: matrix, C: cyclic, G: GTO
     parameter STICKY       = 0,   // hold the grant until its request is deasserted
+    parameter OR_TREE      = (NUM_REQS <= 8), // round-robin only: see VX_rr_arbiter
     parameter LOG_NUM_REQS = `LOG2UP(NUM_REQS)
 ) (
     input  wire                     clk,
@@ -53,7 +54,8 @@ module VX_generic_arbiter #(
 
         VX_rr_arbiter #(
             .NUM_REQS (NUM_REQS),
-            .STICKY   (STICKY)
+            .STICKY   (STICKY),
+            .OR_TREE  (OR_TREE)
         ) rr_arbiter (
             .clk          (clk),
             .reset        (reset),

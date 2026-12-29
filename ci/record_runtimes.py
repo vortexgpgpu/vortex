@@ -62,18 +62,22 @@ def artifacts(repo, run):
 
 
 def xml_times(xml):
-    """{case id: (seconds, passed)} from one junit report."""
+    """{case id: (seconds, passed, build seconds or None)} from one junit
+    report. The build is the case's `build_s` property (conftest), absent from
+    a report written without VX_BUILD_TIMES."""
     times = {}
     for case in ET.fromstring(xml).iter("testcase"):
         m = CASE_RE.match(case.get("name", ""))
         if m and case.find("skipped") is None:
             passed = case.find("failure") is None and case.find("error") is None
-            times[m.group(1)] = (round(float(case.get("time", 0))), passed)
+            build = next((round(float(p.get("value", 0))) for p in case.iter("property")
+                          if p.get("name") == "build_s"), None)
+            times[m.group(1)] = (round(float(case.get("time", 0))), passed, build)
     return times
 
 
 def case_times(blob):
-    """{case id: (seconds, passed)} from one junit artifact zip."""
+    """{case id: (seconds, passed, build)} from one junit artifact zip."""
     times = {}
     with zipfile.ZipFile(io.BytesIO(blob)) as zf:
         for name in zf.namelist():
@@ -83,7 +87,7 @@ def case_times(blob):
 
 
 def run_times(repo, run):
-    """[(xlen, {case id: (seconds, passed)})] from a run's junit artifacts, by API."""
+    """[(xlen, {case id: (seconds, passed, build)})] from a run's junit artifacts, by API."""
     found = []
     for art in artifacts(repo, run):
         m = ARTIFACT_RE.match(art["name"])
@@ -96,7 +100,7 @@ def run_times(repo, run):
 
 
 def dir_times(directory):
-    """[(xlen, {case id: (seconds, passed)})] from junit-<cell>.xml files on disk."""
+    """[(xlen, {case id: (seconds, passed, build)})] from junit-<cell>.xml files on disk."""
     found = []
     for name in sorted(os.listdir(directory)):
         m = ARTIFACT_RE.match(name[:-len(".xml")]) if name.endswith(".xml") else None
@@ -107,21 +111,26 @@ def dir_times(directory):
 
 
 def split_builds(xlen, reports):
-    """({case id: seconds}, {case id: build seconds}, {case id: seconds}) of one
-    xlen's reports: the passed cases' times and builds, then the failed cases'
-    times.
+    """({case id: seconds}, {case id: build seconds}, {case id: seconds},
+    {case id: build seconds}) of one xlen's reports: the passed cases' times
+    and inferred builds, the failed cases' times, then the builds the passed
+    cases measured.
 
-    `reports` holds one {case id: (seconds, passed)} per shard, in the order it
-    ran its cases. The first case of each sim group in a shard paid the group's
-    build: over the run, the build is the median time of those cases less the
-    median of the group's other cases. A group with no other case keeps its
-    builds in its times. A failed case may have stopped at any point, so its
-    time enters neither median; it still paid the build if it ran first.
+    `reports` holds one {case id: (seconds, passed, build)} per shard, in the
+    order it ran its cases. A case that measured its build (`build` not None)
+    has it taken out of its time. For the others, the first case of each sim
+    group in a shard paid the group's build: over the run, the build is the
+    median time of those cases less the median of the group's other cases. A
+    group with no other case keeps its builds in its times. A failed case may
+    have stopped at any point, so its time enters neither median; it still
+    paid the build if it ran first.
     """
     first, rest, paid = {}, {}, set()
     for times in reports:
         seen = set()
-        for i, (t, passed) in times.items():
+        for i, (t, passed, measured) in times.items():
+            if measured is not None:
+                continue
             g = tc.sim_group(i, xlen)
             if g in seen:
                 if passed:
@@ -133,17 +142,19 @@ def split_builds(xlen, reports):
                     first.setdefault(g, []).append(t)
     build = {g: max(0, statistics.median(first[g]) - statistics.median(rest[g]))
              for g in first if g in rest}
-    runs, builds, failed = {}, {}, {}
+    runs, builds, failed, measured = {}, {}, {}, {}
     for times in reports:
-        for i, (t, passed) in times.items():
+        for i, (t, passed, b) in times.items():
             g = tc.sim_group(i, xlen)
             if not passed:
                 failed[i] = t
+            elif b is not None:
+                runs[i], measured[i] = max(0, t - b), b
             elif i in paid and g in build:
                 runs[i], builds[i] = round(max(0, t - build[g])), round(build[g])
             else:
                 runs[i] = t
-    return runs, builds, failed
+    return runs, builds, failed, measured
 
 
 def main():
@@ -168,11 +179,22 @@ def main():
 
     updated = 0
     for xlen in sorted({x for x, _ in found}):
-        runs, builds, failed = split_builds(int(xlen), [t for x, t in found if x == xlen])
+        runs, builds, failed, measured = split_builds(int(xlen), [t for x, t in found if x == xlen])
         times = table.setdefault(xlen, {})
-        times.update(runs)
         recorded = table.setdefault("build", {}).setdefault(xlen, {})
+        # A measured build is recorded at its cold cost, the most any run took
+        # since the committed table: a run whose class cache was warm builds in
+        # seconds, and a plan sized on that fails when the cache is gone. A
+        # case recorded with no build held it in its time, which seeds it.
+        for i, b in measured.items():
+            seed = times[i] - runs[i] if i in times and i not in recorded else 0
+            cold = max(recorded.get(i, 0), b, seed)
+            if cold:
+                recorded[i] = cold
+        times.update(runs)
         for i in runs:
+            if i in measured:
+                continue
             if i in builds:
                 recorded[i] = builds[i]
             else:

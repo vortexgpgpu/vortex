@@ -90,6 +90,9 @@ private:
   // A free slot among the last admitted launch's usable ones.
   bool idle_slot_free() const;
 
+  // The warp slots that hold no warp.
+  uint32_t free_warps(const WarpMask& active_warps) const;
+
   bool next_warp(bool is_init, cta_warp_record_t* out);
 
   // A launch of context `ctx_id` is accepted: a context other than the last
@@ -130,6 +133,8 @@ private:
   bool admitted_;
   bool idle_ready_;
   bool idle_ready_sent_;
+  // The last cycle's free warps cover a CTA of the last admitted size.
+  bool idle_warps_r_;
 
   // Currently-in-flight CTA (being dispatched warp-rank by warp-rank)
   bool      has_cta_;

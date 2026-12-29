@@ -19,6 +19,8 @@
 #include <cassert>
 #include <cstdio>
 #include <random>
+#include <algorithm>
+#include <lmem_slot.h>
 
 #ifndef TRACE_START_TIME
 #define TRACE_START_TIME 0ull
@@ -215,7 +217,62 @@ int main(int argc, char **argv) {
     }
   }
 
+  // The launch tail is the grid's last wave: the cores times the CTAs a core
+  // holds at once, by LMEM slots and by warps (every warp slot if a CTA fits
+  // none). Each grid's CTAs carry `tail` exactly from that many before its
+  // end; a start right after a wave DCR write marks the whole grid.
+  int waves = 0;
+  {
+    sim->pm_valid  = 0;
+    sim->out_ready = 1;
+    sim->kick_ready = 1;
+    const int nc = VX_CFG_NUM_CLUSTERS * VX_CFG_NUM_CORES;
+    const int nw = VX_CFG_NUM_WARPS, nt = VX_CFG_NUM_THREADS;
+    std::mt19937 rng(5);
+    for (int t = 0; t < 40; ++t) {
+      int warps = 1 + int(rng() % ((t % 7 == 0) ? 2 * nw : nw));
+      int bsize = (warps - 1) * nt + 1 + int(rng() % nt);
+      int lmem  = (t % 3 == 0) ? 0 : int(rng() % VX_CFG_LMEM_SIZE);
+      int grid  = 1 + int(rng() % (3 * nw));
+      bool hurry = (t % 11 == 10);
+      tick = write_dcr(sim, VX_DCR_KMU_GRID_DIM_X, grid, tick);
+      tick = write_dcr(sim, VX_DCR_KMU_LMEM_SIZE, lmem, tick);
+      tick = write_dcr(sim, VX_DCR_KMU_BLOCK_SIZE, bsize, tick);
+      if (!hurry) {
+        tick = sim.step(tick, 2 * (nw + 8));
+      }
+      uint32_t stride = vortex::lmem_slot_pitch(lmem);
+      int slots = (stride == 0) ? nw : std::max(1, std::min(nw, int(VX_CFG_LMEM_SIZE / stride)));
+      int cta_warps = (bsize + nt - 1) / nt;
+      int ctas = std::min(slots, nw / cta_warps);
+      int wave = hurry ? grid : nc * ((ctas == 0) ? nw : ctas);
+      sim->start = 1;
+      tick = sim.step(tick, 2);
+      sim->start = 0;
+      int seen = 0;
+      for (int c = 0; c < 10 * grid + 100 && seen < grid; ++c) {
+        sim->eval();
+        if (sim->out_valid && sim->out_ready && sim->out_kind == 0) {
+          bool exp = (grid - seen) <= wave;
+          if (bool(sim->out_tail) != exp) {
+            std::printf("FAILED: grid %d, %d warps, %d B: CTA %d tail %d, expected %d (wave %d)\n",
+                        grid, cta_warps, lmem, seen, int(sim->out_tail), int(exp), wave);
+            return 1;
+          }
+          ++seen;
+        }
+        tick = sim.step(tick, 2);
+      }
+      if (seen != grid) {
+        std::printf("FAILED: grid %d sent %d CTAs\n", grid, seen);
+        return 1;
+      }
+      ++waves;
+    }
+  }
+
   std::printf("PASSED: 600 launches (%d draws, half held off), each in the next context; "
-              "200 header-payload messages merged with a 64-CTA grid, never split\n", draws);
+              "200 header-payload messages merged with a 64-CTA grid, never split; "
+              "%d grids tail-marked from their last wave\n", draws, waves);
   return 0;
 }

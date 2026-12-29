@@ -547,7 +547,8 @@ per register: a pass enters the filter when its taps are in, holds it
   [`tests/graphics/gfx_tex`](../../tests/graphics/gfx_tex) (formats, filters,
   gather, compare, layouts, descriptor mode, FPGA cuts), against reference
   images;
-- SimX/RTL timing: `model_parity-tex` and `perf_gate-tex` (cycle tolerance), and
+- SimX/RTL timing: the `tex` case of the `sim_graphics` gate suite
+  ([`ci/testcases/sim_graphics.yaml`](../../ci/testcases/sim_graphics.yaml)), and
   the cross-unit [`graphics_parity.yaml`](../../ci/testcases/graphics_parity.yaml)
   matrix (image match on both drivers).
 
