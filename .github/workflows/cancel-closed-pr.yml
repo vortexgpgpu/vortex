@@ -29,9 +29,7 @@ on:
         type: boolean
         default: false
 
-permissions:
-  actions: write
-  pull-requests: read
+permissions: {}
 
 # One scheduled sweep at a time. A sweep whose job waits for a hosted slot holds
 # the group (the job waits in the same queue as every other); the next sweep
@@ -61,6 +59,9 @@ jobs:
       || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-22.04
     timeout-minutes: 5
+    permissions:
+      actions: write
+      pull-requests: read
     steps:
       - name: Cancel the runs of closed pull requests
         env:
