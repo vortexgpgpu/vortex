@@ -234,7 +234,7 @@ int main(int argc, char **argv) {
     const int rv_regs = VX_CFG_NUM_RV_REGS;
     std::mt19937 rng(5);
     for (int t = 0; t < 40; ++t) {
-      int regs  = (t % 5 == 0) ? 0 : 1 + int(rng() % rv_regs);
+      int regs = (t % 5 == 0) ? 0 : 1 + int(rng() % rv_regs);
       int warps = 1 + int(rng() % ((t % 7 == 0) ? 2 * nw : nw));
       int bsize = (warps - 1) * nt + 1 + int(rng() % nt);
       int lmem  = (t % 3 == 0) ? 0 : int(rng() % VX_CFG_LMEM_SIZE);

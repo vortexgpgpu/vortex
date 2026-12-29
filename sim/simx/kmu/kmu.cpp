@@ -13,11 +13,11 @@
 
 #include "kmu.h"
 #include "cta_dispatcher.h"
-#include <lmem_slot.h>
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
 #include <iostream>
+#include <lmem_slot.h>
 
 using namespace vortex;
 
@@ -141,8 +141,7 @@ uint32_t Kmu::wave_ctas() const {
     slots = std::min<uint32_t>(slots, std::max<uint64_t>(VX_CFG_TCU_TMEM_COLS / budget, 1));
   }
 #endif
-  uint32_t fit = std::min<uint32_t>(VX_CFG_NUM_WARPS, (VX_CFG_GPR_ROWS / CtaDispatcher::set_regs(num_regs_))
-                                                    * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS));
+  uint32_t fit = std::min<uint32_t>(VX_CFG_NUM_WARPS, (VX_CFG_GPR_ROWS / CtaDispatcher::set_regs(num_regs_)) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS));
   uint32_t cta_warps = (block_size_ + VX_CFG_NUM_THREADS - 1) / VX_CFG_NUM_THREADS;
   uint32_t ctas = (cta_warps == 0) ? 0 : std::min(slots, fit / cta_warps);
   return num_cores * ((ctas == 0) ? VX_CFG_NUM_WARPS : ctas);
