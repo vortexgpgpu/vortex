@@ -61,7 +61,7 @@ Follow [docs/bug_fixes.md](docs/bug_fixes.md): fix the root cause (B-1), add the
 - **`make tests` builds with default macros.** There is no `--rebuild` option.
 - **`ci/regression.sh` lists the tested configurations**; start from it, not from ad hoc ones.
 - **xrt covers the integration layer** (CP, AFU, host memory); rtlsim covers unit RTL.
-- **Before opening a PR: `ci/precheck.sh` passes, including the gates it lists** ([X-EV-10](docs/guidelines/shared/evidence.md)).
+- **Before opening a PR: `ci/precheck.sh` passes, including the gates it lists** ([X-EV-10](docs/guidelines/shared/evidence.md)); an R2/R3 change is self-reviewed with the `code-review` skill ([policy §2](docs/review/code-review-policy.md)).
 - **Tests check correctness, gates check cost.** A red `sim_gate`, `logic_gate`, `fpga_gate` or `asic_gate` is a measured change: see [evidence.md](docs/guidelines/shared/evidence.md).
 
 ---
