@@ -13,7 +13,7 @@
 # and a multiview capture. On rtlsim: ray query and trace pipelines, blend,
 # depth, stencil, sRGB blend, descriptor TEX, indirect draw, atomics,
 # rasterization order and the geometry front end. On xrtsim: the integration
-# set and an indirect dispatch.
+# set.
 category: vulkan
 defaults:
   xlen:
@@ -197,8 +197,8 @@ tests:
 # A non-opaque query whose candidate decision opens a shadow query (the shape of
 # a ray query inside an any-hit shader), so the warp holds two traces at once.
 # 32x32 so every launch runs on the device under STRICT.
-- {id: rt-rtquery-anyhit-wide, via: make-run, drivers: [simx], dir: tests/vulkan/rtquery_anyhit, target: "run-{driver}",
-   vars: {WIDE: 1}, touches: [hw/rtl/rtu/, hw/rtl/libs/VX_fp_, sw/common/tfu, sim/simx/rtu/, tests/vulkan/rtquery_anyhit]}
+# rt-rtquery-anyhit-wide: on simx in isa-1 (tests/vulkan/rtquery_anyhit run-simx,
+# the same command: its Makefile sets WIDE := 1)
 # Two ray queries open at once and proceeded in turn, each query's records
 # passing through the hit window between the other's.
 # rt-rqmulti: on simx in isa-1 (tests/vulkan/rqmulti run-simx, the same command)
@@ -311,8 +311,8 @@ tests:
 # record, a large grid) and dispatches under conditional rendering: the command
 # processor reads the counts and the predicate, so simx runs its C++ model and
 # xrt the RTL command processor.
-- {id: cp-dispatchindirect, tier: smoke, via: make-run, drivers: [xrt], dir: tests/vulkan/dispatchindirect, target: "run-{driver}",
-   touches: [sim/common/cmd_processor, hw/rtl/cp/, sw/runtime/, sw/common/cp_launch_abi.h, tests/vulkan/dispatchindirect]}
+# cp-dispatchindirect: on xrtsim in isa-4-integ (tests/vulkan/dispatchindirect
+# run-xrt, the same command)
 
 # Input assembly on the device: index buffers of every width read in place,
 # strips, fans and lists cut by primitive restart (ia_k), instancing, both
@@ -818,14 +818,18 @@ tests:
 # FF/SW-mix matrix — the full 3D pipeline (draw3d) with fixed-function units
 # selectively dropped to SIMT software. Combos that need SW-TEX or SW-RASTER
 # routing depend on vortexpipe wiring those stages (the gfx_*_sw ABI already
-# exists). Kept on simx to bound the mesa build cost.
+# exists). Kept on simx to bound the mesa build cost. A software rasterizer
+# merges in software (vortexpipe forces SW-OM with SW-RASTER), so the five
+# routings below and ff-all-sw are the six TEX/OM/RASTER states vortexpipe has.
+# ff-tex-only (NO_RASTER NO_OM) routes as ff-tex-om, and ff-om-only (NO_TEX
+# NO_RASTER) as ff-all-sw; the SimX memory paths their builds have (OM steering
+# on or off, with or without TEX) are held by ff-tex-om, ff-raster-tex,
+# ff-raster-om and ff-all-sw.
 # ff-raster-tex-om: on simx in isa-1 (tests/vulkan/draw3d run-simx, the same command)
 - {id: ff-raster-tex, tier: smoke, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_OM: 1}}
 - {id: ff-raster-om, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1}}
 - {id: ff-tex-om, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_RASTER: 1}}
-- {id: ff-tex-only, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_RASTER: 1, NO_OM: 1}}
 - {id: ff-raster-only, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1, NO_OM: 1}}
-- {id: ff-om-only, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1, NO_RASTER: 1}}
 
 # All fixed-function disabled — the whole 3D pipeline emulated in SIMT software.
 - {id: ff-all-sw, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1},
