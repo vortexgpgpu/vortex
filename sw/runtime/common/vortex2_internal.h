@@ -259,6 +259,10 @@ public:
     Queue*    legacy_default_queue();
     Event*    legacy_take_last_event();
     void      legacy_remember_last_event(Event* ev);
+    // Whether the host printed the performance report (vx_dump_perf) after
+    // its last vx_start; vx_dev_close does not print it a second time.
+    void      legacy_set_perf_dumped(bool dumped);
+    bool      legacy_perf_dumped();
 
     // Tracks live queues / buffers so destruction at device close can
     // be ordered.
@@ -573,6 +577,7 @@ private:
 
     Queue*                         legacy_q_     = nullptr;
     Event*                         legacy_last_  = nullptr;
+    bool                           legacy_perf_dumped_ = false;
 
     // CP state — populated only when cp_enabled_ == true. The ring / head /
     // completion buffers are CP-visible host memory (HostMem): the runtime

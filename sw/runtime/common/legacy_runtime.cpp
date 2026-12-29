@@ -62,12 +62,10 @@ extern "C" int vx_dev_close(vx_device_h hdevice) {
         last->wait(VX_TIMEOUT_INFINITE);
         last->release();
     }
-    // Restore the automatic counter dump that 2.3's stub performed here
-    // (runtime/stub/vortex.cpp:100). Gated on VORTEX_PROFILING so the default
-    // output is unchanged. Reads the MPM counters after the kernel has
-    // completed and the pending event has been waited on, so it cannot
-    // perturb the measurement it reports.
-    if (getenv("VORTEX_PROFILING")) {
+    // With VORTEX_PROFILING set, close prints the performance report unless
+    // the host printed it after its last vx_start. The launch has drained
+    // above, so the counters are final.
+    if (getenv("VORTEX_PROFILING") && !dev->legacy_perf_dumped()) {
         vx_device_dump_perf(hdevice, stdout);
     }
     return to_int(vx_device_release(hdevice));
@@ -179,6 +177,7 @@ extern "C" int vx_start(vx_device_h hdevice, vx_buffer_h hkernel,
         prev->wait(VX_TIMEOUT_INFINITE);
         prev->release();
     }
+    dev->legacy_set_perf_dumped(false);
 
     uint64_t num_cores = 0, num_threads = 0, num_warps = 0;
     if (vx_device_query(hdevice, VX_CAPS_NUM_CORES,   &num_cores)   != VX_SUCCESS) return -1;
