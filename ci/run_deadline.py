@@ -24,8 +24,12 @@ BUDGET_MIN = 180
 
 
 def started_at(repo, run_id):
-    out = subprocess.run(["gh", "api", "repos/{}/actions/runs/{}".format(repo, run_id)],
-                         capture_output=True, text=True)
+    try:
+        out = subprocess.run(["gh", "api", "repos/{}/actions/runs/{}".format(repo, run_id)],
+                             capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        sys.stderr.write("run_deadline: {}\n".format(exc))
+        return None
     if out.returncode != 0:
         sys.stderr.write("run_deadline: {}\n".format(out.stderr.strip()))
         return None
