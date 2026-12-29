@@ -474,6 +474,13 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A grid's last wave binds only to a core that can start it.** A core's idle ready, which the launch routers bind tail
+  CTAs by, also needs a free fitting warp for each warp of the last CTA, not only a free LMEM slot; and the tail is the
+  grid's last wave (the cores times the CTAs a core holds by LMEM slots, TMEM and register-fitting warps), not the
+  device's warp slots (RTL and SimX). *Why:* a core whose warps were all taken kept taking tail CTAs while another
+  idled: `sim_parts a100-sgemm_tcu` (packed 256-register file) ran 5/4/4/3 CTAs on its cores, 61,621 rtlsim cycles
+  against SimX 48,810; now 48,868 against 48,961. The wave keeps a grid of one CTA per core from going all tail
+  (sgemm_tcu 128³, 4 cores: 64,334 cycles before, 66,422 with the warp test alone, 65,168 with both).
 - **A wide load (`vx_flw.d`/`.q`) keeps every word of a thread on the thread's own D-cache channel.** *Why:* its
   words rode other channels' ports, which a same-thread store could pass at a bank, so a store then a wide load of the
   same word read the old value (ldst_wide on one fullgpu64 core, SimX and RTL). A fixed lane map: no logic, no stall.

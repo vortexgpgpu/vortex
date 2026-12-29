@@ -206,6 +206,8 @@ int main(int argc, char **argv) {
 
   // warp state: 0 free, >0 cycles to live, -1 retired but not yet reported
   std::vector<int> life(NW, 0);
+  // launched last cycle: active from the next
+  std::vector<bool> fresh(NW, false);
   std::deque<int> done_q;
   std::vector<int> warp_cta(NW, -1);
   std::vector<uint64_t> warp_tmask(NW, 0);
@@ -222,6 +224,9 @@ int main(int argc, char **argv) {
   bool payload_beat = false; // the header of a payload launch was taken
   int payload_ctas = 0;
   int accepted = 0, completed_warps = 0, total_warps = 0;
+  // the last admitted CTA's warps and register fit, the fitting warps free in
+  // the last cycle, and the cycles the idle ready was high
+  int last_nwarps = 0, last_fit = NW, prev_free = NW, idle_ready_cycles = 0, quiet_cycles = 0;
   const uint64_t all_t = (NT >= 64) ? ~0ull : ((1ull << NT) - 1);
   // the running kernel: its DCR register count, the count the dispatcher
   // takes from it, the warps that fit, and the CTAs it has left
@@ -335,12 +340,37 @@ int main(int argc, char **argv) {
       life[w] = 0;
       ++completed_warps;
     }
+    // as in the core, a launched warp shows active two cycles after its pick:
+    // not in the cycle its launch is seen
     for (int w = 0; w < NW; ++w) {
-      set_bits(sim->active_warps, w, 1, life[w] != 0);
+      set_bits(sim->active_warps, w, 1, (life[w] != 0) && !fresh[w]);
+      fresh[w] = false;
     }
 
     sim->eval();
     bool accept = sim->task_in_valid && sim->task_in_ready;
+    // With nothing presented, ready is the idle ready a launch router binds a
+    // grid's tail CTA by: it may be high only where a CTA of the last admitted
+    // size could start now. The dispatcher registers its free-warp count, so
+    // it answers from the last cycle's free fitting warps.
+    if (!sim->task_in_valid && sim->task_in_ready) {
+      CHECK(prev_free >= last_nwarps, "idle ready with " << prev_free << " free warps for a CTA of " << last_nwarps);
+      ++idle_ready_cycles;
+    }
+    // and a drained core, every warp exited and reported a few cycles ago,
+    // can start one
+    bool quiet = !sim->busy && done_q.empty();
+    for (int w = 0; w < NW; ++w) {
+      quiet &= (life[w] == 0);
+    }
+    quiet_cycles = quiet ? (quiet_cycles + 1) : 0;
+    if (!sim->task_in_valid && quiet_cycles > 8) {
+      CHECK(sim->task_in_ready, "a drained core's idle ready is low");
+    }
+    prev_free = 0;
+    for (int w = 0; w < last_fit; ++w) {
+      prev_free += (life[w] == 0);
+    }
     tick = sim.step(tick, 2);
     ++timestamp;
     if (accept && ctas.back().payload && !payload_beat) {
@@ -360,6 +390,8 @@ int main(int argc, char **argv) {
       sim->task_in_valid = 0;
       pending = false;
       ++accepted;
+      last_nwarps = ctas.back().nwarps;
+      last_fit = k_fit;
       if (req_ctx != cur_ctx) {
         cur_ctx = req_ctx;
         std::fill(init_lanes.begin(), init_lanes.end(), 0);
@@ -398,6 +430,7 @@ int main(int argc, char **argv) {
       init_lanes[w] |= tm;
       // a warp outlives its record's write (TID_STAGES <= NUM_THREADS cycles)
       life[w] = NT + 2 + rng() % ((rng() % 4 == 0) ? 300 : 40);
+      fresh[w] = true;
       warp_cta[w] = c;
       warp_tmask[w] = tm;
       fire_group[w] = next_group;
@@ -499,6 +532,7 @@ int main(int argc, char **argv) {
   }
 
   CHECK(accepted == num_ctas, "only " << accepted << " of " << num_ctas << " CTAs accepted");
+  CHECK(idle_ready_cycles > 0, "the idle ready was never high");
   // a register file that holds fewer warps of a full set than of a small one
   // ran kernels at more than one fit
   if (fit_warps(SET_REGS) < fit_warps(1)) {

@@ -232,24 +232,24 @@ Both rules are the same idea: affinity that must not be load-balanced is
 expressed as message length, and the arb never has to unpack `data` to
 honour it.
 
-**Binding.** A COMPUTE header goes to any ready output, so a busy core's
-skid holds up to two CTAs bound to it ahead of admission. That is free while
-other CTAs remain for any core that frees a slot, but not at a grid's end:
-the last CTAs waited in a busy core's skid for a full CTA while another core
-idled (`perf_gate-fp16-mc-nt16`: one CTA waited 1,322 cycles on master). So
-the grid's last CTAs, as many as the device has warp slots, carry `tail`
-(VX_kmu, §3.3) and bind late: only to an output whose skid is empty and whose
+**Binding.** A COMPUTE header goes to any ready output, so a busy core's skid
+holds up to two CTAs bound to it ahead of admission. That is free while other
+CTAs remain for any core that frees a slot, but not at a grid's end: the last
+CTAs waited in a busy core's skid for a full CTA while another core idled
+(`perf_gate-fp16-mc-nt16`: one CTA waited 1,322 cycles on master). So the
+grid's last wave, the CTAs the device holds at once, carries `tail` (VX_kmu,
+§3.3) and binds late: only to an output whose skid is empty and whose
 consumer's `ready`, sampled while nothing was presented to it
 (`idle_ready_r`), was high. With no launch presented, the dispatcher's `ready`
-says whether a CTA alone in its cluster would be admitted now (§4.4), and a
-router's own `ready` says whether any of its outputs could take a tail CTA (an
-idle link reads `tail` set), so the rule holds at every fan-out level. A
-router acts on `tail` as it registered it a cycle earlier, which keeps its
-`ready` a function of its own registers; `tail` only rises within a launch,
-so the lag moves the boundary by one CTA. Late binding for every CTA would pay
-the bind round trip on each refill for no gain (`rt_raycast-mc` +1.3–1.9 %).
-A cluster's followers, locked behind its first member, and FRAGMENT beats
-fill the skid by room.
+says whether a CTA alone in its cluster would be admitted and started now
+(§4.4), and a router's own `ready` says whether any of its outputs could take
+a tail CTA (an idle link reads `tail` set), so the rule holds at every fan-out
+level. A router acts on `tail` as it registered it a cycle earlier, which
+keeps its `ready` a function of its own registers; `tail` only rises within a
+launch, so the lag moves the boundary by one CTA. Late binding for every CTA
+would pay the bind round trip on each refill for no gain (`rt_raycast-mc`
++1.3–1.9 %). A cluster's followers, locked behind its first member, and
+FRAGMENT beats fill the skid by room.
 
 ---
 
@@ -318,15 +318,29 @@ are therefore two contexts at the dispatcher (§5.6).
 
 ### 3.3 The launch tail
 
-The KMU marks the grid's last `TAIL_CTAS` CTAs (`NUM_CLUSTERS × NUM_CORES ×
-NUM_WARPS`, the device's warp slots) with the bus's `tail` bit, which the
-fan-out binds late (§2.4). It counts the CTAs left from the grid size, a
+The KMU marks the grid's last wave with the bus's `tail` bit, which the
+fan-out binds late (§2.4): `NUM_CLUSTERS × NUM_CORES` times the CTAs a core
+holds at once, the most whose LMEM slots (`lmem_slots_r`, TMEM budgets
+included) and warps fit, a warp counting only if its registers fit
+(`dcr_num_regs` against the dispatcher's `warp_fits` test). A small counter
+recounts it one CTA per cycle after a write to the LMEM size, TMEM columns,
+register count or block size, and a `start` waits on it like the grid size
+below; a cluster's CTAs are counted singly, which can only lengthen the tail.
+A CTA that fits no core (refused by the runtime) falls back to the device's
+warp slots, `NUM_CLUSTERS × NUM_CORES × NUM_WARPS`. Earlier CTAs bind to any
+core with skid room and wait there for its warps, which hides the bind round
+trip while every core has work queued. The last wave instead binds where it
+starts first (§4.4): with only the free-warp rule, a grid of one CTA per core
+lost that queueing at every refill (sgemm_tcu 128³, 8 warps a CTA, 4 cores:
+64,334 → 66,422 rtlsim cycles), as with the device's warp slots as the tail
+nearly every such grid was all tail; with the wave it pays the bind round trip
+on its last CTAs only (65,168). It counts the CTAs left from the grid size, a
 product of the grid DCRs that it builds one shift-add per cycle after each
 grid-dimension write (`x·y`, then `·z`, each pass ending when the multiplier
 has no ones left): a few cycles for any real grid, settled long before
 `start`. A `start` that finds it still busy marks every CTA of that launch
 `tail`, which costs only the bind round trip on each refill. SimX takes the
-same count from its grid dimensions.
+same counts from its DCRs (`Kmu::wave_ctas()` at `start`).
 
 ---
 
@@ -462,10 +476,24 @@ keeps the RAM read port to itself. What remains on the handshake is a mask
 compare against `slot_valid_r`.
 
 With `valid` low, `ready` is the idle ready the launch routers bind tail CTAs
-by (§2.4): `state == IDLE`, no retirement write, and a free slot in the slot map
-of the last admitted launch (`idle_usable_r`, all slots after reset). It reads
-registers only, as an idle beat's data is arbitrary. It is a placement hint: a
-launch that then needs a slot the map did not show waits as before.
+by (§2.4): `state == IDLE`, no retirement write, a free slot in the slot map
+of the last admitted launch (`idle_usable_r`, all slots after reset), and a
+free warp whose registers fit for each warp of a CTA of the last admitted
+size (`idle_warps_r`: `cta_size_r` against the count of `free_warps`). A slot
+alone does not say the CTA can start: slots are counted by LMEM, up to
+`NUM_WARPS`, and a CTA of several warps runs out of warps (or, with a packed
+register file, of register sets) first. A core that accepts a CTA it has no
+warps for holds it until one of its own CTAs retires, and as a CTA's warps
+exit one by one, the waiting CTA launches and the core goes back to IDLE
+before any slot frees, so the slot test alone kept binding tail CTAs to the
+same busy core: `sim_parts a100-sgemm_tcu` (4 cores, 2 CTAs resident each)
+ran 5, 4, 4 and 3 CTAs on its cores, 61,621 cycles against 48,868 once every
+core ran 4. The warp count is registered, a cycle old: the dispatcher returns
+to IDLE a cycle after its last pick, when the count holds it
+(`dispatched_warps`, which keeps clearing in IDLE as the launched warps turn
+active), and an exit shows a cycle late. It reads registers only, as an idle
+beat's data is arbitrary. It is a placement hint: a launch that then needs a
+slot or warps the hint did not show waits as before.
 
 `payload_inflight` and the second term exist only with a lane-payload
 master. After a header with `has_lane_payload`, `payload_beat` is set and
