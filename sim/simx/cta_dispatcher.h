@@ -24,7 +24,6 @@ namespace vortex {
 class Core; // forward declaration
 
 struct cta_warp_record_t {
-  bool       do_init;
   Word       PC;
   Word       entry;
   ThreadMask tmask;
@@ -80,6 +79,24 @@ public:
   // leave every piece of state as it is and send nothing.
   bool settled() const;
 
+  // Warp slots whose register sets fit: num_regs is VX_DCR_KMU_NUM_REGS
+  // (the x registers a warp uses, 0 for every register); warps interleave
+  // across the operand collectors, so each collector holds GPR_ROWS / R of them.
+  uint32_t fitting_warps(uint32_t num_regs) const;
+
+  // A warp's register set for VX_DCR_KMU_NUM_REGS: 0, or a count above every
+  // register, is every register (the KMU saturates it); a set takes whole
+  // units of GPR_ALIGN registers.
+  static uint32_t set_regs(uint32_t num_regs);
+
+  // The running kernel's set: with fewer rows than a full set per warp, the
+  // registers a warp may name.
+  uint32_t cur_set_regs() const { return set_regs(cur_num_regs_); }
+
+  // Warp slots whose register sets fit the running kernel: the first this many.
+  // wspawn activates none past them, and VX_CSR_RESIDENT_WARPS reads it.
+  uint32_t resident_warps() const { return usable_warps_; }
+
 protected:
   void on_reset();
 
@@ -90,24 +107,25 @@ private:
   // A free slot among the last admitted launch's usable ones.
   bool idle_slot_free() const;
 
-  bool next_warp(bool is_init, cta_warp_record_t* out);
+  // The fitting warp slots that hold no warp.
+  uint32_t free_warps(const WarpMask& active_warps) const;
 
-  // A launch of context `ctx_id` is accepted: a context other than the last
-  // one's clears every slot's startup record.
-  void enter_ctx(uint8_t ctx_id);
+  bool next_warp(cta_warp_record_t *out);
 
   // Usable slot count for a given per-CTA stride: floor(capacity/stride) capped
   // at NUM_WARPS (all slots when stride is 0). This is the occupancy bound that
   // replaces the byte ring's free_size — slots at index >= this never fit.
   uint32_t usable_slots(uint32_t stride) const;
 
-  Core*     core_;
   uint32_t  num_threads_;
   uint32_t  num_warps_;
   uint64_t  lmem_base_;
   uint32_t  lmem_capacity_;
   // One-shot latch so an over-capacity kernel reports once instead of per CTA.
   mutable bool lmem_overrun_reported_;
+  uint32_t usable_warps_;
+  // VX_DCR_KMU_NUM_REGS of the running kernel (0 = every register)
+  uint32_t cur_num_regs_;
 
   // Fixed-stride slot allocation. Every resident CTA gets LMEM base
   // slot × stride, where stride = lmem_slot_pitch(lmem_size) is uniform
@@ -130,6 +148,8 @@ private:
   bool admitted_;
   bool idle_ready_;
   bool idle_ready_sent_;
+  // The last cycle's free fitting warps cover a CTA of the last admitted size.
+  bool idle_warps_r_;
 
   // Currently-in-flight CTA (being dispatched warp-rank by warp-rank)
   bool      has_cta_;
@@ -160,11 +180,6 @@ private:
   // payload_free_at_; the payload beat behind a header is taken at once.
   bool payload_wait_;
   uint64_t payload_free_at_;
-  uint8_t   cur_ctx_id_;
-  // Which lanes of each warp slot have run the startup stub. Per LANE, not per
-  // warp: the stub derives a lane's stack from its hart id, so a slot relaunched
-  // with lanes it has not run before must run it again.
-  std::vector<ThreadMask> warp_init_lanes_;
 
   // Cluster co-residency: the first CTA of a cluster reserves K consecutive
   // usable slots (pre-wrapping the tail to 0 if the window would overrun the

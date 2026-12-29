@@ -207,7 +207,7 @@ all:
 """
 
 KERNEL_MK = """export TOOLDIR ?= $(HOME)/tools
-CFLAGS += -march=rv32imaf -mabi=ilp32f
+CFLAGS += -march=rv32ima_zfinx -mabi=ilp32
 CFLAGS += -O3 -Wall
 
 all: libvortex2.a
@@ -941,6 +941,13 @@ def test_tolerance_widened_warns(scratch):
     assert "tolerance widened 0.03 -> 0.08" in details(r, "test-silencing")
 
 
+@pytest.mark.parametrize("line", ["parity_cycles: report", "parity_known_issue: \"gap swings with K\""])
+def test_parity_relaxed_warns(scratch, line):
+    r = run(scratch, {"ci/testcases/demo.yaml": TESTCASES.replace(
+        "    tolerance: 0.03", "    tolerance: 0.03\n    " + line)})
+    assert "parity relaxed (0 -> 1" in details(r, "test-silencing")
+
+
 def test_tolerance_tightened_is_r3_without_silencing(scratch):
     r = run(scratch, {"ci/testcases/demo.yaml": TESTCASES.replace("tolerance: 0.03", "tolerance: 0.02")})
     assert "test-silencing" not in checks(r)
@@ -1000,7 +1007,7 @@ def test_args_changed_is_r3(scratch):
 def test_driver_dropped_is_r3(scratch):
     r = run(scratch, {"ci/testcases/demo.yaml": TESTCASES.replace("[simx, rtlsim]", "[simx]")})
     assert r["class"] == "R3"
-    assert "case vecadd: drivers [simx, rtlsim] -> [simx]" in contract(r, "test-coverage")
+    assert 'case vecadd: drivers ["simx", "rtlsim"] -> ["simx"]' in contract(r, "test-coverage")
 
 
 def test_case_removed_is_r3(scratch):
@@ -1012,7 +1019,7 @@ def test_case_removed_is_r3(scratch):
 def test_defaults_changed_is_r3(scratch):
     r = run(scratch, {"ci/testcases/demo.yaml": TESTCASES.replace("  tier: smoke", "  tier: nightly")})
     assert r["class"] == "R3"
-    assert "file defaults: defaults tier: smoke -> tier: nightly" in contract(r, "test-coverage")
+    assert 'file defaults: defaults.tier "smoke" -> "nightly"' in contract(r, "test-coverage")
 
 
 def test_case_added_is_r1(scratch):
@@ -1024,7 +1031,96 @@ def test_case_added_is_r1(scratch):
 def test_case_moved_between_files_unchanged_is_quiet(scratch):
     head, tail = TESTCASES.split("  - id: vecadd")
     r = run(scratch, {"ci/testcases/demo.yaml": head,
-                      "ci/testcases/demo2.yaml": "category: demo2\ntests:\n  - id: vecadd" + tail})
+                      "ci/testcases/demo2.yaml": "category: demo2\ndefaults:\n  tier: smoke\n"
+                                                 "tests:\n  - id: vecadd" + tail})
+    assert "test-coverage" not in detectors(r)
+
+
+def test_case_moved_under_other_defaults_is_r3(scratch):
+    head, tail = TESTCASES.split("  - id: vecadd")
+    r = run(scratch, {"ci/testcases/demo.yaml": head,
+                      "ci/testcases/demo2.yaml": "category: demo2\ndefaults:\n  tier: nightly\n"
+                                                 "tests:\n  - id: vecadd" + tail})
+    assert r["class"] == "R3"
+    assert 'case vecadd moved and changed: tier "smoke" -> "nightly"' in contract(r, "test-coverage")
+
+
+FLOW = """category: flow
+defaults:
+  tier: smoke
+tests:
+- {id: tri, app: gfx_tri, args: -w 64 -h 64}
+- {id: cube, app: gfx_cube, tier: full, tolerance: 0.03}
+"""
+
+MIXED = FLOW + """- id: blend
+  app: gfx_blend
+  args: -n 32
+"""
+
+
+def test_flow_case_removed_is_r3(scratch):
+    repo, _ = scratch
+    base = repo.commit({"ci/testcases/flow.yaml": FLOW}, "flow")
+    r = run((repo, base), {"ci/testcases/flow.yaml": FLOW.replace("- {id: tri, app: gfx_tri, args: -w 64 -h 64}\n", "")})
+    assert r["class"] == "R3"
+    assert "case tri removed" in contract(r, "test-coverage")
+    assert "cases removed: tri" in details(r, "test-silencing")
+
+
+def test_flow_tier_move_is_r3(scratch):
+    repo, _ = scratch
+    base = repo.commit({"ci/testcases/flow.yaml": FLOW}, "flow")
+    r = run((repo, base), {"ci/testcases/flow.yaml": FLOW.replace("tier: full", "tier: long")})
+    assert r["class"] == "R3"
+    assert 'case cube: tier "full" -> "long"' in contract(r, "test-coverage")
+
+
+def test_defaults_tier_of_a_flow_file_is_r3(scratch):
+    repo, _ = scratch
+    base = repo.commit({"ci/testcases/flow.yaml": FLOW}, "flow")
+    r = run((repo, base), {"ci/testcases/flow.yaml": FLOW.replace("  tier: smoke", "  tier: long")})
+    assert r["class"] == "R3"
+    text = contract(r, "test-coverage")
+    assert 'file defaults: defaults.tier "smoke" -> "long"' in text
+    assert 'case tri: tier "smoke" -> "long"' in text
+    assert "case cube" not in text
+
+
+def test_mixed_style_file_sees_both_styles(scratch):
+    repo, _ = scratch
+    base = repo.commit({"ci/testcases/flow.yaml": MIXED}, "mixed")
+    r = run((repo, base), {"ci/testcases/flow.yaml": MIXED.replace("-w 64 -h 64", "-w 32 -h 32")
+                           .replace("tolerance: 0.03", "tolerance: 0.08")
+                           .replace("  args: -n 32", "  args: -n 16")})
+    text = contract(r, "test-coverage")
+    assert 'case tri: args "-w 64 -h 64" -> "-w 32 -h 32"' in text
+    assert 'case cube: tolerance 0.03 -> 0.08' in text
+    assert 'case blend: args "-n 32" -> "-n 16"' in text
+    silenced = details(r, "test-silencing")
+    assert "case tri: args shrunk [64, 64] -> [32, 32]" in silenced
+    assert "case cube: tolerance widened 0.03 -> 0.08" in silenced
+    assert "case blend: args shrunk [32] -> [16]" in silenced
+
+
+def test_flow_known_issue_added_warns(scratch):
+    repo, _ = scratch
+    base = repo.commit({"ci/testcases/flow.yaml": FLOW}, "flow")
+    r = run((repo, base), {"ci/testcases/flow.yaml": FLOW.replace(
+        "app: gfx_cube,", "app: gfx_cube, known_issue: \"hangs\",")})
+    assert "known_issue added (0 -> 1)" in details(r, "test-silencing")
+
+
+def test_repeated_id_is_kept_apart(scratch):
+    text = "category: rep\ntests:\n- {id: a, xlen: [32]}\n- {id: a, xlen: [64], args: -n 8}\n"
+    repo, _ = scratch
+    base = repo.commit({"ci/testcases/rep.yaml": text}, "rep")
+    r = run((repo, base), {"ci/testcases/rep.yaml": text.replace("-n 8", "-n 4")})
+    assert 'case a#2: args "-n 8" -> "-n 4"' in contract(r, "test-coverage")
+
+
+def test_new_flow_file_is_not_a_finding(scratch):
+    r = run(scratch, {"ci/testcases/flow.yaml": FLOW})
     assert "test-coverage" not in detectors(r)
 
 
@@ -1151,7 +1247,7 @@ def test_install_rule_added_is_r3(scratch):
 
 
 def test_abi_flag_change_is_r3(scratch):
-    r = run(scratch, {"sw/kernel/Makefile": KERNEL_MK.replace("rv32imaf", "rv32imafc")})
+    r = run(scratch, {"sw/kernel/Makefile": KERNEL_MK.replace("rv32ima_zfinx", "rv32imac_zfinx")})
     assert "abi lines changed" in r["contracts"][0]["detail"]
 
 
@@ -1171,7 +1267,7 @@ def test_other_makefile_edit_is_r2(scratch):
 
 
 def test_test_makefile_flag_is_not_r3(scratch):
-    r = run(scratch, {"tests/demo/Makefile": KERNEL_MK.replace("rv32imaf", "rv32imafc")})
+    r = run(scratch, {"tests/demo/Makefile": KERNEL_MK.replace("rv32ima_zfinx", "rv32imac_zfinx")})
     assert r["class"] in ("R1", "R2")
 
 

@@ -41,6 +41,8 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     input  wire [CTA_TID_WIDTH-1:0]     in_warp_step_y,
     input  wire [CTA_TID_WIDTH-1:0]     in_warp_step_z,
     input  wire [7:0]                   in_ctx_id,
+    // the launch's VX_DCR_KMU_NUM_REGS value, as the KMU latches it
+    input  wire [31:0]                  in_num_regs,
 
 `ifdef KMU_LANE_PAYLOAD_ENABLE
     // a header with a lane payload, and the payload beat that follows it
@@ -57,7 +59,6 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     output wire [NUM_LANES-1:0]         cta_fire,
     output wire [NUM_LANES-1:0][NW_WIDTH-1:0] cta_wid,
     output wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0] cta_tmask,
-    output wire [NUM_LANES-1:0]         cta_init,
 
     // The warp lane records as they are written, per launch lane: the warp's
     // CTA rank and each lane's launch word (its thread indices {z, y, x}, or a
@@ -66,6 +67,10 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     output wire [NUM_LANES-1:0][NW_WIDTH-1:0] rec_wid,
     output wire [NUM_LANES-1:0][NW_WIDTH-1:0] rec_rank,
     output wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0][LANE_LAUNCH_BITS-1:0] rec_lane,
+    // the register layout and fit the dispatcher latched for the running kernel
+    output wire [GPR_SET_W-1:0]         layout_size4,
+    output wire [`VX_CFG_NUM_WARPS-1:0] resident_mask,
+    output wire [NW_WIDTH:0]            resident_warps,
     output wire                         busy
 );
 
@@ -90,6 +95,7 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
         kmu_req.entry             = in_PC;
         kmu_req.param             = in_param;
         kmu_req.ctx_id            = in_ctx_id;
+        kmu_req.num_regs          = kmu_num_regs(in_num_regs);
         kmu_req.aligned_lmem_size = aligned_lmem_size_w;
         kmu_req.lmem_slots        = lmem_slots_fit(aligned_lmem_size_w);
         kmu_req.args.grid_dim[0]  = in_grid_dim_x;
@@ -133,6 +139,8 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     // warp record is checked.
     cta_bcast_t                       cta_bcast;
     cta_lane_bcast_t [NUM_LANES-1:0]  cta_lane_bcast;
+    gpr_layout_t                      gpr_layout;
+    assign layout_size4 = gpr_layout.size4;
 
     `UNUSED_VAR (cta_PC)
     `UNUSED_VAR (cta_param)
@@ -160,9 +168,11 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
         .cta_PC        (cta_PC),
         .cta_tmask     (cta_tmask),
         .cta_param     (cta_param),
-        .cta_init      (cta_init),
         .cta_bcast     (cta_bcast),
         .cta_lane_bcast(cta_lane_bcast),
+        .gpr_layout    (gpr_layout),
+        .resident_mask (resident_mask),
+        .resident_warps(resident_warps),
         .busy          (busy)
     );
 

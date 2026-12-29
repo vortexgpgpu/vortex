@@ -1141,14 +1141,14 @@ vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch, uint32_t fl
 }
 
 vx_result_t Device::ensure_mmu_satp() {
-    // Device MMU SATP (shared walker complex) — same value the kernel's
-    // own csrw satp derives at CTA entry. It cannot be written at open
-    // (the ring is not live yet), so it is queue-ordered ahead of the
-    // first launch that could translate, on every launch path.
-    if (!vm_enabled_ || mmu_satp_programmed_.load(std::memory_order_acquire)) {
-        return VX_SUCCESS;
-    }
-    return commit_mmu_satp();
+  // Device MMU SATP (shared walker complex), which the kernel's satp CSR
+  // reads back. It cannot be written at open (the ring is not live yet), so
+  // it is queue-ordered ahead of the first launch that could translate, on
+  // every launch path.
+  if (!vm_enabled_ || mmu_satp_programmed_.load(std::memory_order_acquire)) {
+    return VX_SUCCESS;
+  }
+  return commit_mmu_satp();
 }
 
 vx_result_t Device::commit_mmu_satp() {
@@ -1840,13 +1840,13 @@ vx_result_t Device::query_caps(uint32_t caps_id, uint64_t* out_value) {
             auto rd = [this](uint32_t off, uint32_t* v) -> int {
                 return platform_->cp_reg_read(off, v) == VX_SUCCESS ? 0 : -1;
             };
-            if (vortex::load_caps(rd, &dev_caps_, &dev_caps_ext_, &isa_caps_) != 0)
-                return VX_ERR_DEVICE_LOST;
+            if (vortex::load_caps(rd, &dev_caps_, &dev_caps_ext_, &isa_caps_, &rf_caps_) != 0)
+              return VX_ERR_DEVICE_LOST;
             caps_loaded_ = true;
         }
     }
-    if (vortex::decode_caps(dev_caps_, dev_caps_ext_, isa_caps_, caps_id, out_value))
-        return VX_SUCCESS;
+    if (vortex::decode_caps(dev_caps_, dev_caps_ext_, isa_caps_, rf_caps_, caps_id, out_value))
+      return VX_SUCCESS;
     // Caps not encoded in the CP words — platform/runtime constants.
     switch (caps_id) {
     case VX_CAPS_CACHE_LINE_SIZE: *out_value = CACHE_BLOCK_SIZE;             break;

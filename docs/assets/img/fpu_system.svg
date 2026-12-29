@@ -37,7 +37,7 @@
   <rect x="260" y="60" width="200" height="100" rx="6" class="core"/>
   <text x="272" y="106" class="ts">operands rs1, rs2, rs3,</text>
   <text x="272" y="122" class="ts">XLEN wide per lane;</text>
-  <text x="272" y="138" class="ts">FS gates FP instructions</text>
+  <text x="272" y="138" class="ts">FP operands are x registers</text>
 
   <rect x="500" y="56" width="360" height="110" rx="6" class="unit"/>
   <text x="512" y="102" class="ts">one request path per issue slot;</text>
@@ -50,7 +50,7 @@
   <text x="512" y="268" class="ts">runs beside the FPU</text>
 
   <rect x="900" y="56" width="316" height="110" rx="6" class="core"/>
-  <text x="912" y="102" class="ts">FP or integer register file;</text>
+  <text x="912" y="102" class="ts">the x register file;</text>
   <text x="912" y="118" class="ts">fflags OR-ed into the warp's fcsr</text>
 
   <rect x="900" y="190" width="316" height="110" rx="6" class="box"/>

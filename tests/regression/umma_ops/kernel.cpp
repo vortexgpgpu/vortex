@@ -41,8 +41,58 @@ static inline __attribute__((always_inline)) uint32_t cycle_now() {
 // mcycle once `dep` is written: the move waits for it, and the read issues after the move.
 static inline __attribute__((always_inline)) uint32_t cycle_after(float dep) {
   uint32_t t, x;
-  __asm__ volatile("fmv.x.w %1, %2\n\tcsrr %0, mcycle" : "=r"(t), "=&r"(x) : "f"(dep) : "memory");
+  __asm__ volatile("mv %1, %2\n\tcsrr %0, mcycle" : "=r"(t), "=&r"(x) : "r"(dep) : "memory");
   return t;
+}
+
+// A TMEM register group at x0 names x0 for each register, as the wide and
+// matrix groups do: a tmem.ld into it writes nothing, and a tmem.st of it
+// stores zeros. taddr is the warp's lanes at columns that hold C. Returns the
+// thread's errors: x1..x7 changed by the load, or a loaded word not zero.
+static inline __attribute__((always_inline)) uint32_t check_tmem_x0(uint32_t taddr) {
+  // vx_tmem_ld.f x0, (taddr), 8 between two snapshots of x1..x7
+  uintptr_t d, s1, s2, s3, s4;
+  __asm__ volatile(
+    "li t0, 0x51\n\t"
+    "li t1, 0x52\n\t"
+    "li t2, 0x53\n\t"
+    "mv %[s1], ra\n\t"
+    "mv %[s2], sp\n\t"
+    "mv %[s3], gp\n\t"
+    "mv %[s4], tp\n\t"
+    ".insn r 0x0b, 4, 5, x0, %[ta], x7\n\t"
+    "xor %[d], ra, %[s1]\n\t"
+    "xor %[s1], sp, %[s2]\n\t"
+    "or %[d], %[d], %[s1]\n\t"
+    "xor %[s1], gp, %[s3]\n\t"
+    "or %[d], %[d], %[s1]\n\t"
+    "xor %[s1], tp, %[s4]\n\t"
+    "or %[d], %[d], %[s1]\n\t"
+    "addi %[s1], t0, -0x51\n\t"
+    "or %[d], %[d], %[s1]\n\t"
+    "addi %[s1], t1, -0x52\n\t"
+    "or %[d], %[d], %[s1]\n\t"
+    "addi %[s1], t2, -0x53\n\t"
+    "or %[d], %[d], %[s1]"
+    : [d] "=&r"(d), [s1] "=&r"(s1), [s2] "=&r"(s2), [s3] "=&r"(s3), [s4] "=&r"(s4)
+    : [ta] "r"(taddr)
+    : "x1", "t0", "t1", "t2", "memory");
+  uint32_t errors = (d != 0);
+  // vx_tmem_st.f x0, (taddr), 8 (x1..x7 hold nonzero values), then load back
+  __asm__ volatile(
+    "li t0, 0x51\n\t"
+    "li t1, 0x52\n\t"
+    "li t2, 0x53\n\t"
+    ".insn r 0x0b, 5, 5, x0, %[ta], x7"
+    :
+    : [ta] "r"(taddr)
+    : "t0", "t1", "t2", "memory");
+  tm::wait_st();
+  auto g = __builtin_riscv_vx_tmem_ld_8(taddr, 1);
+  for (uint32_t r = 0; r < 8; ++r) {
+    errors += (__builtin_bit_cast(uint32_t, float(g[r])) != 0);
+  }
+  return errors;
 }
 
 // The run itself. kContend adds MODE_CONTEND's two warps; the other modes
@@ -80,7 +130,21 @@ static inline __attribute__((always_inline)) void run(kernel_arg_t* __UNIFORM__ 
       *tmem_slot = col;
     }
   }
-  for (uint32_t i = tid; i < src_words; i += num_threads) {
+  // Stage the slabs four words per thread at a time: the four loads issue
+  // before the first store, so their latencies overlap instead of each word
+  // waiting for its own load.
+  uint32_t i = tid;
+  for (; i + 3 * num_threads < src_words; i += 4 * num_threads) {
+    const uint32_t w0 = src[i];
+    const uint32_t w1 = src[i + num_threads];
+    const uint32_t w2 = src[i + 2 * num_threads];
+    const uint32_t w3 = src[i + 3 * num_threads];
+    smem[i] = w0;
+    smem[i + num_threads] = w1;
+    smem[i + 2 * num_threads] = w2;
+    smem[i + 3 * num_threads] = w3;
+  }
+  for (; i < src_words; i += num_threads) {
     smem[i] = src[i];
   }
   vx_barrier(sync_bar, num_warps);
@@ -178,6 +242,8 @@ static inline __attribute__((always_inline)) void run(kernel_arg_t* __UNIFORM__ 
     tm::load<tm::FRAGMENT>(fragC, tm::make_taddr(lane, taddr + c));
     ctx::store_matrix_sync(pC + c, fragC, N);
   }
+  // The drained columns still hold C (nonzero): the x0-group check reuses them.
+  reinterpret_cast<uint32_t*>(arg->x0_err_addr)[cta * num_threads + tid] = check_tmem_x0(tm::make_taddr(lane, taddr));
 
   vx_barrier(sync_bar, num_warps);
   if (warp_rank == 0) {

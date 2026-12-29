@@ -1,0 +1,110 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 560" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="The scoreboard's per-warp record of registers with a write in flight. Up to 128 registers it is a busy bit per register, read by register number. At 256 registers it is a table of 12 entries; each entry covers an aligned sector of 8 registers with a tag and a pending bit per register. Writes to one sector share its entry: a tensor accumulator chain, a wide load and nearby scalar results each take one entry. An operand compares its sector with the 12 tags and reads its own pending bit. A write to a sector without an entry takes a free one, or waits if none is free.">
+  <title>Scoreboard: busy bits up to 128 registers, a 12-entry sectored pending-write table at 256.</title>
+  <defs>
+    <marker id="sbt_arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <style>
+    .box   { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit  { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .fld   { fill:#fbfcfd; stroke:#5a7184; stroke-width:1.1; }
+    .on    { fill:#f6d5d0; stroke:#c0392b; stroke-width:1.1; }
+    .tag   { fill:#fdf6e3; stroke:#b58900; stroke-width:1.1; }
+    .tb    { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .t     { fill:#1b2733; font-size:14px; }
+    .ts    { fill:#44525f; font-size:12.5px; }
+    .tt    { fill:#5a6772; font-size:12px; font-style:italic; }
+    .mono  { fill:#1b2733; font-size:12px; font-family:Menlo, Consolas, monospace; }
+    .flow  { stroke:#444; stroke-width:1.6; fill:none; marker-end:url(#sbt_arr); }
+    .lbl   { fill:#1c6ca8; font-size:12px; }
+  </style>
+
+  <rect x="0" y="0" width="1300" height="560" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Scoreboard — a warp's registers with a write in flight, by register count</text>
+
+  <!-- left: busy bits -->
+  <rect x="24" y="56" width="400" height="480" rx="8" class="box"/>
+  <text x="40" y="82" class="tb">64 and 128 registers: busy bits</text>
+  <text x="40" y="104" class="ts">SB_TABLE_SIZE × SB_TABLE_SECTOR = NUM_RV_REGS:</text>
+  <text x="40" y="120" class="ts">the table covers every register, so it is direct-</text>
+  <text x="40" y="136" class="ts">mapped: one bit per register, set at issue,</text>
+  <text x="40" y="152" class="ts">cleared at writeback</text>
+  <g>
+    <rect x="40"  y="172" width="22" height="22" class="fld"/><rect x="62"  y="172" width="22" height="22" class="on"/>
+    <rect x="84"  y="172" width="22" height="22" class="fld"/><rect x="106" y="172" width="22" height="22" class="fld"/>
+    <rect x="128" y="172" width="22" height="22" class="fld"/><rect x="150" y="172" width="22" height="22" class="fld"/>
+    <rect x="172" y="172" width="22" height="22" class="fld"/><rect x="194" y="172" width="22" height="22" class="fld"/>
+    <rect x="216" y="172" width="22" height="22" class="on"/><rect x="238" y="172" width="22" height="22" class="on"/>
+    <rect x="260" y="172" width="22" height="22" class="fld"/><rect x="282" y="172" width="22" height="22" class="fld"/>
+    <rect x="304" y="172" width="22" height="22" class="fld"/><rect x="326" y="172" width="22" height="22" class="fld"/>
+    <rect x="348" y="172" width="22" height="22" class="fld"/><rect x="370" y="172" width="22" height="22" class="fld"/>
+  </g>
+  <text x="40" y="212" class="mono">x0 … x15  (… up to x127)</text>
+  <text x="40" y="244" class="ts">An operand reads its bit by register number.</text>
+  <text x="40" y="262" class="ts">Cost grows with the registers: a bit and a read</text>
+  <text x="40" y="278" class="ts">mux input per register, per warp, for each of the</text>
+  <text x="40" y="294" class="ts">staged instruction's 4 operands.</text>
+  <text x="40" y="330" class="t">Readiness (every count)</text>
+  <text x="40" y="350" class="ts">The staged instruction's 4 busy bits are latched;</text>
+  <text x="40" y="366" class="ts">only the instruction entering staging reads the</text>
+  <text x="40" y="382" class="ts">table, and its readiness is computed for both</text>
+  <text x="40" y="398" class="ts">outcomes of the issue grant, which only selects.</text>
+  <text x="40" y="420" class="ts">The issue arbiter finds the next request with</text>
+  <text x="40" y="436" class="ts">OR trees, so the grant reaches the readiness</text>
+  <text x="40" y="452" class="ts">flop in a few levels.</text>
+  <text x="40" y="490" class="mono">VX_scoreboard_table.sv</text>
+  <text x="40" y="508" class="mono">sim/simx/scoreboard.cpp</text>
+
+  <!-- right: sectored table -->
+  <rect x="450" y="56" width="826" height="480" rx="8" class="unit"/>
+  <text x="466" y="82" class="tb">256 registers: 12 entries, each an aligned sector of 8 registers</text>
+  <text x="466" y="104" class="ts">any 12 of the 32 sectors; an entry is {valid, tag = register / 8 (5 bits), 8 pending bits}</text>
+
+  <text x="486" y="138" class="tt">entry</text><text x="546" y="138" class="tt">tag</text><text x="646" y="138" class="tt">pending bits (register tag·8 + 0 … 7)</text><text x="920" y="138" class="tt">held by</text>
+
+  <!-- entry 0 -->
+  <text x="496" y="166" class="mono">0</text>
+  <rect x="530" y="148" width="80" height="26" class="tag"/><text x="570" y="166" class="mono" text-anchor="middle">5 (x40)</text>
+  <rect x="630" y="148" width="30" height="26" class="on"/><rect x="660" y="148" width="30" height="26" class="on"/><rect x="690" y="148" width="30" height="26" class="on"/><rect x="720" y="148" width="30" height="26" class="on"/>
+  <rect x="750" y="148" width="30" height="26" class="on"/><rect x="780" y="148" width="30" height="26" class="on"/><rect x="810" y="148" width="30" height="26" class="on"/><rect x="840" y="148" width="30" height="26" class="on"/>
+  <text x="920" y="166" class="ts">a WMMA accumulator chain on x40 … x47</text>
+  <!-- entry 1 -->
+  <text x="496" y="204" class="mono">1</text>
+  <rect x="530" y="186" width="80" height="26" class="tag"/><text x="570" y="204" class="mono" text-anchor="middle">8 (x64)</text>
+  <rect x="630" y="186" width="30" height="26" class="on"/><rect x="660" y="186" width="30" height="26" class="on"/><rect x="690" y="186" width="30" height="26" class="on"/><rect x="720" y="186" width="30" height="26" class="on"/>
+  <rect x="750" y="186" width="30" height="26" class="fld"/><rect x="780" y="186" width="30" height="26" class="fld"/><rect x="810" y="186" width="30" height="26" class="fld"/><rect x="840" y="186" width="30" height="26" class="fld"/>
+  <text x="920" y="204" class="ts">a quad wide load into x64 … x67</text>
+  <!-- entry 2 -->
+  <text x="496" y="242" class="mono">2</text>
+  <rect x="530" y="224" width="80" height="26" class="tag"/><text x="570" y="242" class="mono" text-anchor="middle">1 (x8)</text>
+  <rect x="630" y="224" width="30" height="26" class="fld"/><rect x="660" y="224" width="30" height="26" class="on"/><rect x="690" y="224" width="30" height="26" class="on"/><rect x="720" y="224" width="30" height="26" class="fld"/>
+  <rect x="750" y="224" width="30" height="26" class="fld"/><rect x="780" y="224" width="30" height="26" class="fld"/><rect x="810" y="224" width="30" height="26" class="fld"/><rect x="840" y="224" width="30" height="26" class="fld"/>
+  <text x="920" y="242" class="ts">two scalar results, x9 and x10</text>
+  <!-- free entries -->
+  <text x="490" y="280" class="mono">3–11</text>
+  <rect x="530" y="262" width="340" height="26" class="fld"/><text x="700" y="280" class="tt" text-anchor="middle">free</text>
+
+  <rect x="466" y="312" width="394" height="206" rx="6" class="box"/>
+  <text x="480" y="336" class="t">An operand x_r</text>
+  <text x="480" y="356" class="ts">compares r / 8 with the 12 valid tags and reads</text>
+  <text x="480" y="372" class="ts">pending bit r mod 8 of the match: waits only on its</text>
+  <text x="480" y="388" class="ts">own register (the busy-bit rule, exactly).</text>
+  <text x="480" y="414" class="t">A write to x_r at issue</text>
+  <text x="480" y="434" class="ts">sets its bit(s) in its sector's entry, or takes a</text>
+  <text x="480" y="450" class="ts">free entry; with none free, the instruction waits.</text>
+  <text x="480" y="476" class="t">A writeback</text>
+  <text x="480" y="496" class="ts">clears its bit(s); the entry frees with its last bit.</text>
+
+  <rect x="880" y="312" width="380" height="206" rx="6" class="box"/>
+  <text x="894" y="336" class="t">Why 12 entries of 8</text>
+  <text x="894" y="356" class="ts">Related values sit in neighbouring registers</text>
+  <text x="894" y="372" class="ts">(fragments, groups, consecutive temporaries), so</text>
+  <text x="894" y="388" class="ts">one sector entry serves a whole group writer.</text>
+  <text x="894" y="412" class="ts">The regression suite (4–64 warps, 8 and 32</text>
+  <text x="894" y="428" class="ts">threads) holds at most 10 sectors of a warp in</text>
+  <text x="894" y="444" class="ts">flight at 256 registers, 12 at 128: the table</text>
+  <text x="894" y="460" class="ts">never fills. At 128, 12 entries would cost more</text>
+  <text x="894" y="476" class="ts">than the 128 bits, so the bits stay.</text>
+  <text x="894" y="500" class="mono">SIZE = R/8 (R ≤ 128), else 12</text>
+</svg>

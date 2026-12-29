@@ -18,6 +18,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[RTU front-end lanes](docs/designs/ray_tracing_architecture.md#411-front-end-lanes-vx_cfg_rtu_fe_width).** Width 2
   (`VX_CFG_RTU_FE_WIDTH`, with the pool and a BVH scene) runs two banked walker pipelines, each with its own box PE. *Why:* one
   walk step per cycle bounds fused walks; RTL at 1 SM runs 1.70–1.94× fewer cycles per ray for +24.5% LUT and +41 BRAM.
+- **sim_gate at 256 registers (`sim_variants`: `r256-sgemm`, `r256-wgmma-int8`).** fullgpu64 at 256 registers in its
+  512-row file: packed sets, the resident-warp bound and the sectored scoreboard table. *Why:* no gate compared SimX
+  with the RTL above 64 registers.
 - **Descriptor-mode depth compare (`VX_CFG_TEX_DESC_CMP_ENABLE`, default on).** A `vx_tex_cmp` may name the warp's descriptor;
   the compare function rides in three free texstate filter bits. No added state.
   *Why:* shadow samples of any shader stage stay on the TEX unit (texbench `o_cmp`); ≈0 LUT (Beacon tex).
@@ -29,6 +32,21 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[2 MB entries in the cluster TLB set array](docs/designs/virtual_memory_subsystem.md#5-the-cluster-tlb--vx_tlb_l2)
   (`VX_CFG_L2_TLB_MEGA_IN_SET`, off).** *Why:* Past the 8-entry superpage array every 2 MB miss walked. A 4096² random
   texture fetch at 16 SMs (rtx5080, SimX, 2026-12-25) ran 19.7× faster, for +1.0K LUT (Beacon `vm`).
+- **[Register count check at kernel load](docs/designs/register_windows.md#26-loading-a-kernel-on-a-device-with-fewer-registers)
+  (`VX_CAPS_NUM_RV_REGS`, `VX_ERR_KERNEL_REGS`).** `ld.lld` counts the linked code's registers into `.note.vortex`, `vxbin.py`
+  keeps it, the runtime refuses a kernel naming more than the device has. *Why:* Such a kernel aliased registers silently.
+- **[FP register model check at kernel load](docs/designs/floating_point_unit.md) (`VX_ERR_KERNEL_ISA`).** `vxbin.py`
+  records Zfinx, F/D or no FP from `Tag_RISCV_arch` in the `VXLAYOUT` flags; the runtime refuses an image of the other
+  model than the device's. *Why:* the two share encodings, so a Zfinx image on an F/D bitstream computed wrong results.
+- **[Warp occupancy](docs/designs/register_file.md) (`VX_CFG_GPR_ROWS`, `VX_DCR_KMU_NUM_REGS`, `VX_CSR_RESIDENT_WARPS`).**
+  A smaller file keeps resident the warps whose registers fit at the kernel's count; `VX_ERR_OUT_OF_RESOURCES`, occupancy APIs.
+  *Why:* Occupancy follows registers per thread, as on a GPU: `h100`/`a100` hold 8 to 64 warps in the parts' 64K registers.
+- **Register-file caps (`VX_CAPS_REG_FILE_ROWS`, `VX_CAPS_REG_FILE_PARTS`, `VX_CAPS_REG_FILE_ALIGN`; `GPU_RF_CAPS` 0x038).**
+  Rows per partition, partitions per core and the allocation unit: a set takes whole rows of every bank, `max(4, banks)`.
+  *Why:* The runtime sizes occupancy as the dispatcher does; 8-bank files (`h200s`, 256 registers, 512 rows) elaborate again.
+- **SimX register hazard check (debug builds).** A debug SimX aborts when an instruction issues while a register it names
+  has a write in flight; release builds skip it, with no knob. *Why:* A check on the sectored scoreboard and the register-group
+  paths; no RTL.
 - **[U55C image gate](docs/synthesis_analysis.md#direct-mode-image-gate) (`ci/fpga_image_gate.py`).** Builds the `u55c` profile at
   300 MHz without frequency scaling, runs its workloads on the card and bands their cycles; weekly in `fpga_gate.yml`.
   *Why:* Gate the image the card ships, not only its components.
@@ -114,9 +132,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Local-memory store merging (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default; on in the `a100` and `h100` profiles).**
   At XLEN 64, store lanes writing the two halves of one 8-byte bank word share its access. *Why:* sgemm2 -n128, 531,159 ->
   469,364 cycles (`h100`, 1 core, SimX, 2026-12-17) for +1.4% LMEM LUTs (Beacon). See [lsu_pipeline_design.md](docs/designs/lsu_pipeline_design.md#52-local-path) §5.2.
-- **Fetch groups (`VX_CFG_ICACHE_L0_FETCH_GROUP`, 1 by default).** At 2, an L0 hit feeds decode two instructions. *Why:*
-  -2.8% cycles at 4 warps (SimX, 2026-12-17). Mixed from 8 up: sgemm to +2.9%, over half of `a100`/`h100` 1-SM runs slower.
-  `--perf` also prints `ifetches`. See [mlp_optimizations.md](docs/designs/mlp_optimizations.md#fetch-groups).
 - **Fast math on the TFU.** With `VX_CFG_EXT_TFU_ENABLE`, the Vortex kernel makefiles add `xvortextfu`: `-ffast-math` lowers
   f32 exp/log/sin/cos/tanh to the TFU, `-mrecip` also `/`, `1/sqrtf`. *Why:* `expf` 6,327,678 -> 125,082 cycles per 4096 points;
   divide stays `fdiv.s`, 109,096 vs 155,616 on rcp (SimX, 2026-12-17). See [FPU doc](docs/designs/floating_point_unit.md) §2.3.
@@ -238,15 +253,65 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Tests for the drivers' TFU use (`tests/opencl/fpmath`, `tests/hip/fpmath`, `tests/vulkan/{transc,trig}`).** They check the
   f32 math of PoCL, chipStar and Mesa against the API's error limits, and the instructions it compiles to. *Why:* a driver that
   drops the TFU, or uses it for exact math, fails. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
+- **[Register windows](docs/designs/register_windows.md) (`VX_CFG_NUM_RV_REGS` 64/128/256).** `vx_rwin`, `vx_rpfx`
+  name up to 256 registers in 32-bit instructions; 64 by default. Every kernel flow compiles for the count, without a clean.
+  *Why:* More state in registers: SimX regression at 64 registers vs master, Σ cycles -15.9% (XLEN 32), -17.6% (XLEN 64).
+- **CI: `sweep:` in the test catalog, and `rwin_sweep`.** A case per point of its knobs' cartesian product; `rwin_sweep` runs
+  `rp_sortnet` at every register count by 1 to 64 warps (112 runs, weekly). *Why:* each count and warp count built and run
+  on both drivers. It covers `rwin-icache-miss` (code larger than the I-cache at 256 registers), now removed.
+- **32 registers (`VX_CFG_NUM_RV_REGS=32`), without register windows.** 4-byte fetch, no window state; `vx_rwin`/`vx_rpfx`
+  trap as illegal. TCU, wide and matrix loads/stores need 64 or more. *Why:* -583 LUT, -331 FF vs 64 registers (Beacon `core`);
+  SimX regression vs master, Σ cycles -2.0% (XLEN 32), -0.3% (XLEN 64); int and FP share registers (`intfp_mix` 2.7x the cycles).
 
 ### Changed
 
 - **[RTU geometry-PE FMA depth](docs/designs/ray_tracing_architecture.md) follows the FP32 datapath (`FMA_F32_LATENCY`, at least
   6 + `LATENCY_IMUL` = 9), not `FMA_LATENCY`.** The PEs hold no FP64, so the D extension no longer deepens them (12 → 9 in
   simulation and ASIC, 26 → 16 on Vivado). *Why:* rtx5080 SimX at 16 SMs: −4.8% trace latency; −16.8K LUT, −17% ASIC FF.
+- **The gates a change selects pass before its PR opens ([X-EV-10](docs/guidelines/shared/evidence.md)).** `ci/precheck.sh` lists
+  them with their commands, and ends NOT RUN until the gate ledger the gate cases write holds a pass for HEAD.
+  *Why:* No rule asked for a passing `sim_gate` or `logic_gate` before review; a PR said only "run".
+- **Vulkan moves to the nightly tier, with a smoke suite of 44 entries.** It runs each Vulkan path once per driver (70 of 314
+  cases; the weekly xrtsim shards stay `long`); no case is removed. *Why:* a push ran 306 of them and a PR all 313; a push
+  saves 6.4 runner-h (SimX) to 9.1 (all drivers), a PR 10.2.
+- **Graphics, ray tracing and the graphics parity matrix move to the nightly tier, with a smoke suite of 35 entries.** It runs
+  each unit and path once per driver (100 of 1032 cases); 20 rtlsim cases that repeated another case's run exactly are removed.
+  *Why:* a push ran 1034 of these cases and a PR all 1052; a push saves 3.2 runner-h (SimX) to 7.3 (all drivers), a PR 8.0.
+- **CI lints the RTL on a default-branch push only when `lint-scope` asks; `setup-vortex` installs the baseline apt group.**
+  *Why:* A push diffs from its last green commit, so the lint it passed ran again; Vulkan packages delayed every job's setup.
+- **Regression moves to the nightly tier, with a smoke suite of 54 entries.** It runs each mechanism once per driver (150 of
+  430 cases); 2 rtlsim cases that repeated another case's run exactly are removed. *Why:* 428 of the 432 cases were smoke and a
+  PR ran all 432; a push saves 2.8 runner-h (SimX) to 6.8 (all drivers), a PR 6.8.
+- **DXA moves to the nightly tier, with a smoke suite of 33 entries.** It runs each DXA path once per driver (108 of 261
+  cases); no case is removed. *Why:* all 261 were smoke and a PR ran them all; a push saves 1.6 runner-h (SimX) to 4.1 (all
+  drivers), a PR 4.1.
+- **`tensor_wg` moves to the nightly tier, with a smoke suite of 40 entries.** It runs each WGMMA and UMMA/TMEM path once per
+  driver (103 of 266 cases); no case is removed. *Why:* 139 were smoke and a PR ran all 266; a push saves 1.0 runner-h (SimX)
+  to 1.6 (all drivers), a PR 6.6.
+- **Graphics and ray tracing drop the case runs whose coverage other runs hold.** 300 of 992 SimX and RTL runs go (39 entries
+  removed, 120 narrowed); SimX lines and branch arms, RTL line points, every mode value and value pair stay covered (measured
+  at dd4859935). Controls and their twins, smoke, bug-fix and device-software cases stay. *Why:* weekly runs save 1.0 runner-h.
+- **[Fixed kernel prologue](docs/designs/kernel_entry_and_dispatch.md#36--prologue) (`VX_CSR_STACK_PTR`, `VX_CSR_TLS_PTR`).**
+  One launch prologue (`sp`, `tp` from per-lane CSRs, `satp` from the host); TLS, constructors once per module. Rebuild cached
+  kernels: vxbin v2. *Why:* a first-use prologue's count followed warp concurrency; SimX and the RTL now agree on instructions.
 - **Round-robin arbiters of up to 8 requests find the next request with OR trees** (`VX_rr_arbiter` `OR_TREE`, now the default
   there); same grants. *Why:* two carry chains put ~8 levels before the grant: issue scoreboard 16 → 10, CP crossbar arbiters
   17 → 12 levels (Beacon `core`, `cp`); the CP completion's shove address is now a register, off the AXI write address.
+- **[Zfinx is the only FP model](docs/designs/floating_point_unit.md) (Zdinx at XLEN 64, Zhinxmin).** FP values live in x
+  registers; RV64 singles sign-extend; `mstatus.FS` reads 0; kernels and drivers build for ilp32/lp64. *Why:* One register
+  file, which windows extend to 256; the f registers' rows become general registers. The F/D ISA tests run on x registers.
+- **[`vx_wmma` and `vx_wgmma` name their register groups](docs/designs/tensor_core_wgmma_engine.md#21-instructions).** They
+  replace the fixed-register forms (`funct7` 2, `funct3` 0/1, now illegal); the compiler allocates the fragments. *Why:*
+  SimX at 64 registers vs master: `sgemm_tcu_wg` -24.7% (XLEN 32) and -25.5% (XLEN 64) cycles; `sgemm_tcu` within 2%.
+- **`h100` and `a100` model the 64K-register file** (`VX_CFG_NUM_RV_REGS=256`, `VX_CFG_GPR_ROWS=512`; the `h200` profiles too).
+  8, 16, 32 or 64 warps are resident at 256, 128, 64 or 32 registers. *Why:* The parts' occupancy; 1-SM `sgemm` at 64
+  registers keeps 32 warps and takes 8% to 16% more cycles, as on the parts.
+- **[Sectored scoreboard](docs/designs/register_file.md#37--scoreboard).** At 256 registers a warp tracks writes in flight in
+  12 entries of 8 registers; up to 128, busy bits. The table is sized from the register count, with no knob. *Why:* 241 um^2
+  per warp against 337 for 256 busy bits (ASAP7), same rtlsim cycles; the bits were about 90% of the 256-register area.
+- **[Toolchain v3.0.15](docs/building_toolchain.md#toolchain-v3015) (`TOOLCHAIN_REV`).** LLVM with register windows,
+  register groups, the register note and an issue-slot scheduling model; frontends for Zfinx. *Why:* SimX geomean cycles vs
+  master at 64 registers: -4.6 % (x32) and -3.1 % (x64) on the regression suite, -8.7 % and -5.5 % on OpenCL.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.
@@ -433,8 +498,56 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The TFU returns subnormal results instead of zero.** rcp of |x| > 2^126 and ex2 of x in [−150, −126) were flushed to zero;
   they now round at 2^−149 (subnormal inputs still read as zero). Case: `isa:tfu-nt16` (simx, rtlsim).
 
+### Removed
+
+- **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
+  illegal instruction; Zfinx and Zdinx replace them: `LW`/`SW` move FP values. *Why:* One register file for integer and FP
+  values, so register windows extend a single file; the F/D ISA tests run on x registers.
+- **Double precision at XLEN 32 (`VX_CFG_EXT_D_ENABLE`).** Zdinx keeps a double in one x register, so D needs XLEN 64; a config
+  check rejects it at XLEN 32. *Why:* Neither model builds the RV32 register pairs: D at XLEN 32 computed in 32-bit registers.
+- **Fetch groups (`VX_CFG_ICACHE_L0_FETCH_GROUP`, added earlier in this release)** and their paths are gone. *Why:* Windows
+  fetch an 8-byte word that fuses a window write with the next instruction; group pairs cannot share it; no profile used it.
+
 ### Fixed
 
+- **A case env's make flags no longer split an RTL build's lint.** `rtl-lint` keys a build without `MAKEFLAGS`, `MFLAGS` and
+  `MAKELEVEL`. *Why:* cases with `MAKEFLAGS: -k` linted three `sim/rtlsim` and `sim/xrtsim` builds twice at each XLEN.
+- **SimX's L1 MMUs drain the miss station on the RTL's registered schedule.** Drain pick, pointer, entry free and lane
+  state lag a cycle, as in `VX_tlb_mshr`. *Why:* hot-page hits parked behind the drain: SimX sgemmx 1.40 % → 0.95 % from
+  rtlsim (sim_gate); a 256-register softmax parked 1,878 vs the RTL's 210, 8.3 % → 0.04 %.
+- **fsim store limits fit one run's classes: 3 GB (xlen 32), 3.5 GB (xlen 64).** The first merged store needed 2.5 GB and
+  3.4 GB; 2.5 GB trimmed 868 MB of 64-bit classes. *Why:* each run rebuilt what the trim dropped; ~0.4 GB more cache.
+- **`regression:ldst-wide-order-fullgpu64:rtlsim` lints on the self-hosted runner.** Its lint peaks over 40 GB.
+  *Why:* on a 16 GB hosted runner it took `rtl-lint (64, 1/2)` down with it.
+- **The stores merge takes an fsim entry whole from one build.** Two builds of one key may number its unit apart.
+  *Why:* a `meta.json` from one build beside another's objects broke every RTL cell's link (`undefined symbol: fscpu_*`).
+- **`setup-vortex` installs the Vulkan group again.** `make tests` builds `unittest/gfx_tex_fmt`, which needs
+  Vulkan's headers. *Why:* without them every build job failed.
+- **A grid's last wave binds only to a core that can start it.** Idle ready also needs free warps for the last CTA, and
+  the tail is the grid's last wave, not the device's warp slots (RTL and SimX). *Why:* a core whose warps were taken
+  kept taking tail CTAs while another idled (a100 4-core: 61,621 -> 48,868 cycles).
+- **A closed pull request's CI run is cancelled on the close.** `cancel-closed-pr.yml` joins the run's concurrency group, and
+  force-cancels the rest on the close too. *Why:* The sweep ran hours late; merged PRs' queued runs starved master.
+- **The change-impact classifier sees flow-style test cases and defaults moves.** It parses each catalog file as YAML
+  and compares every case with its file's defaults overlaid. *Why:* `- {id: ...}` cases had no tier or removal detection.
+- **A wide load (`vx_flw.d`/`.q`) keeps every word of a thread on the thread's own D-cache channel.** *Why:* its
+  words rode other channels' ports, which a same-thread store could pass at a bank, so a store then a wide load of the
+  same word read the old value (ldst_wide on one fullgpu64 core, SimX and RTL). A fixed lane map: no logic, no stall.
+- **SimX: a write-back cache admits core requests as the RTL does.** A parked chain keeps its fill's writeback reservation, and
+  the push bound and the queue's almost-full flag see the RTL's register delays. *Why:* SimX admitted requests the RTL holds:
+  demo at 256 registers in a packed file ran 4.6 % fast (24,098 vs 25,260 rtlsim cycles), now 25,257.
+- **A CI cell runs only the tiers its run plans, and small cells share a job.** A push no longer runs `full` and
+  `nightly` cases. Cells under 30 minutes of one driver and XLEN pack into jobs of up to 90 (`debug+scope+stress`).
+  *Why:* the tier filter only chose which cells to plan; a full run drops from 149 to 90 jobs.
+- **CI build stores: one fsim class store per XLEN and a shared SimX ccache.** Cells pack what they compiled as
+  artifacts; a master-only `stores` job merges, trims (2.5 GB, 1 GB) and saves them. *Why:* ~77 per-cell stores of 480 MB a
+  run overflowed the 10 GB cache, so 21 cold fsim builds cost 11.3 runner-h and SimX rebuilt 856 times from empty.
+- **CI shards are planned on cold sim builds.** Each case reports its sim build time (junit `build_s`), and
+  `record_runtimes.py` records it apart at the most any run took. *Why:* a warm class cache made a run's builds 3x
+  faster, so the next plan merged `tensor_wg` rtlsim-64 from 3 shards into 1; it then ran cold and hit the job timeout.
+- **Aggregate test targets under `make -j`.** An app with its own `CONFIGS` builds its runtime and kernel library in a
+  directory of that configuration, under a lock. *Why:* siblings relinked the shared libraries while one loaded them,
+  and could load another configuration's simulator (`regression:isa-1:simx`, `sw:hip-1:simx`, ...).
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
   (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
@@ -469,6 +582,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **CI cache poisoning.** `setup-vortex` only restores the toolchain and third_party caches; the prepare job saves each tree
   after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.
+- **`--merge-configs` turns an off boolean (`-DX=0`) off for `ifdef`:** `X_DISABLE` for an `X_ENABLE` knob, no flag for one
+  off by default, a refusal for one on by default or in the profile with no `_DISABLE` form (`VX_CFG_TCU_FEDP2K` under
+  `fullgpu64`, `h100`, `h200*`, where a later merge would restore it). *Why:* `logic_gate.py --configs
+  -DVX_CFG_TCU_FEDP2K=0` built FEDP2K. Flows that take CONFIGS raw (`sim/rtlsim`, direct SimX builds, the Altera, XRT
+  and OPAE flows) still need the `X_DISABLE` form.
+- **`PACKAGE_ASSERT` stops the build on a false condition** under Verilator (even with `-Wno-fatal`) and circt-verilog
+  (fsim). *Why:* its packed `[-1:0]` range is a legal two-bit type, so the package checks in `VX_gpu_pkg` checked
+  nothing under fsim, and Verilator caught one only through a warning.
 - **RTU restore starvation.** While a spilled trace is asked back, its core launches no fresh trace (RTL and SimX).
   *Why:* fresh traces took every freed slot first, so a held CONTINUE stalled its SFU block past the issue watchdog
   (`rt_evict_race -c -t2`, fullgpu64, two slots; new case `rt_evict_race_two_slots_fullgpu64`).
@@ -487,6 +608,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   mean 1.06% to 1.01%, worst 4.13% to 4.13% (`rt_evict`); `mixfu-div` 3.56% to 0.00%.
 - **[OM colour/depth pairing across warps](docs/designs/output_merger_architecture.md#34--ingress).** Keyed by pixel and warp.
   *Why:* Two warps holding one pixel open could pair a depth word with the other's colour (`two open colour records share index`).
+- **[No decode stall on an `mstatus` access](docs/designs/trap_and_exception_foundation.md#32--issue).** `XREG_2` orders it
+  against a younger trap or MRET, as it orders the other trap CSRs. *Why:* with Zfinx `mstatus` holds only MIE/MPIE, and the
+  stall served only that ordering.
+- **Regression apps rebuild when only compiler flags change.** An app's config stamp now includes `LLVM_CFLAGS`. *Why:* A changed
+  `-mllvm` option, such as the register count, reused a kernel built with the old flags.
 - **Resolved data cache shape (`VX_CFG_DCACHE_NUM_REQS`).** The toml derives the request ports SimX and the RTL build.
   *Why:* Resolved as 0, it gave 1 bank and 1 L1 port, so fullgpu64 with 1 core rejected `VX_CFG_DXA_MEM_PORTS=2`.
 - **SimX cluster L2 inputs (`VX_CFG_L2_NUM_REQS`, `VX_CFG_L2_BANK_REQS`).** The graphics caches and the walker take their own
