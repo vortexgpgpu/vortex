@@ -493,7 +493,8 @@ same bytes.
   [`ci/testcases/graphics.yaml`](../../ci/testcases/graphics.yaml) on
   [`tests/graphics/gfx_om`](../../tests/graphics/gfx_om) (formats, sRGB, blend
   modes, stencil, attachments, samples) against reference images;
-- SimX/RTL timing: `model_parity-om` and `perf_gate-om`; byte-exact images on
+- SimX/RTL timing: the `om` case of the `sim_graphics` gate suite
+  ([`ci/testcases/sim_graphics.yaml`](../../ci/testcases/sim_graphics.yaml)); byte-exact images on
   both drivers in the [`graphics_parity.yaml`](../../ci/testcases/graphics_parity.yaml)
   matrix.
 

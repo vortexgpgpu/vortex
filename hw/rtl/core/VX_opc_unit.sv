@@ -262,15 +262,22 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
     wire [SIMD_IDX_W-1:0] rd_sid = pipe_mdata_st1[META_DATAW-UUID_WIDTH-ISSUE_WIS_W-NCTA_WIDTH-1 -: SIMD_IDX_W];
 
 `ifdef WB_GROUP_ENABLE
-    // A register group's result comes in phases. Its words are numbered thread-major
-    // across the SIMD slice, word k of thread u being word u * N + k
-    // (N = 2^count registers), and a phase brings SIMD_WIDTH slots of XLEN bits:
-    // the slot of word F sits on lane (F / RPS) % SIMD_WIDTH of phase
-    // F / (RPS * SIMD_WIDTH), RPS words to a slot. Register rd + k of the
-    // group, rd aligned to N, is in bank (rd + k) % NUM_BANKS, so each bank
-    // writes its thread's word from a fixed lane of the phase that holds it,
-    // NaN-boxed at XLEN 64, and the other banks keep their rows.
+    // A register group's result comes in phases, as the LSU's wide-load passes
+    // lay it out (VX_lsu_block): word k of thread u (N = 2^count registers,
+    // RPS words to an XLEN-bit slot) is word k % RPS of the thread's slot
+    // w = k / RPS, S = N / RPS slots to a thread. The thread is lane v of its
+    // LSU packet p, in D-cache channel c = v / LPC; the channel's slots are
+    // thread-major, the thread's slot being q = (v % LPC) * S + w of them, and
+    // pass j takes the channel's LPC slots (j + rot) % S. Slot q is thus on
+    // lane c * LPC + q % LPC of pass j of packet p, which is part p * S + j of
+    // the slice, NP parts to a phase. Register rd + k of the group, rd aligned
+    // to N, is in bank (rd + k) % NUM_BANKS, so each bank writes its thread's
+    // word from a fixed lane of the phase that holds it, NaN-boxed at XLEN 64,
+    // and the other banks keep their rows.
     localparam RPS = XLENB / 4;
+    localparam WB_L   = `VX_CFG_NUM_LSU_LANES;
+    localparam WB_NP  = (WB_L < `VX_CFG_SIMD_WIDTH) ? (`VX_CFG_SIMD_WIDTH / WB_L) : 1;
+    localparam WB_LPC = WB_L / DCACHE_CHANNELS;
     `STATIC_ASSERT (NUM_BANKS >= 4, ("a register group's 4 registers need 4 GPR banks"))
     wire [WB_CNT_BITS-1:0]   wb_cnt   = writeback_if.data.grp[WB_CNT_BITS-1:0];
     wire [WB_PHASE_BITS-1:0] wb_phase = writeback_if.data.grp[WB_CNT_BITS +: WB_PHASE_BITS];
@@ -284,14 +291,22 @@ module VX_opc_unit import VX_gpu_pkg::*; #(
                               && ((bank_off & ~BANK_SEL_BITS'(wb_grp_mask)) == '0);
         for (genvar u = 0; u < `VX_CFG_SIMD_WIDTH; ++u) begin : g_lanes
             // the word, its lane and its phase, for 2 and 4 registers
-            localparam F2 = u * 2 + (b % 2);
-            localparam F4 = u * 4 + (b % 4);
-            localparam L2 = (F2 / RPS) % `VX_CFG_SIMD_WIDTH;
-            localparam L4 = (F4 / RPS) % `VX_CFG_SIMD_WIDTH;
-            localparam P2 = F2 / (RPS * `VX_CFG_SIMD_WIDTH);
-            localparam P4 = F4 / (RPS * `VX_CFG_SIMD_WIDTH);
-            wire [31:0] word2 = writeback_if.data.data[L2][32 * (F2 % RPS) +: 32];
-            wire [31:0] word4 = writeback_if.data.data[L4][32 * (F4 % RPS) +: 32];
+            localparam WB_P  = u / WB_L;
+            localparam WB_C  = (u % WB_L) / WB_LPC;
+            localparam S2    = `MAX(2 / RPS, 1);
+            localparam S4    = 4 / RPS;
+            localparam ROT2  = (DCACHE_CHANNELS >= S2) ? (WB_C / (DCACHE_CHANNELS / S2)) : WB_C;
+            localparam ROT4  = (DCACHE_CHANNELS >= S4) ? (WB_C / (DCACHE_CHANNELS / S4)) : WB_C;
+            localparam Q2    = ((u % WB_L) % WB_LPC) * S2 + ((b % 2) / RPS);
+            localparam Q4    = ((u % WB_L) % WB_LPC) * S4 + ((b % 4) / RPS);
+            localparam PART2 = WB_P * S2 + ((Q2 / WB_LPC) + S2 - (ROT2 % S2)) % S2;
+            localparam PART4 = WB_P * S4 + ((Q4 / WB_LPC) + S4 - (ROT4 % S4)) % S4;
+            localparam L2 = (PART2 % WB_NP) * WB_L + WB_C * WB_LPC + (Q2 % WB_LPC);
+            localparam L4 = (PART4 % WB_NP) * WB_L + WB_C * WB_LPC + (Q4 % WB_LPC);
+            localparam P2 = PART2 / WB_NP;
+            localparam P4 = PART4 / WB_NP;
+            wire [31:0] word2 = writeback_if.data.data[L2][32 * ((b % 2) % RPS) +: 32];
+            wire [31:0] word4 = writeback_if.data.data[L4][32 * ((b % 4) % RPS) +: 32];
             wire in_phase2 = (wb_phase == WB_PHASE_BITS'(P2));
             wire in_phase4 = (wb_phase == WB_PHASE_BITS'(P4));
             wire [`VX_CFG_XLEN-1:0] box2, box4;

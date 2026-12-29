@@ -150,6 +150,21 @@ A default-true knob is turned off with `-DVX_CFG_X_DISABLE`. The generator
 rewrites it to `VX_CFG_X_ENABLE = false`; the unresolved header guards the
 default on `` `ifndef VX_CFG_X_DISABLE ``.
 
+The RTL and the unresolved header test a boolean with `` `ifdef ``, so a raw
+`-DX=0` (or `=false`) defines the macro and reads as on, while the generator
+resolves it as off. `--merge-configs` (§6) therefore rewrites an off boolean
+into the form `` `ifdef `` reads: `X_DISABLE` for an `X_ENABLE` knob, no flag
+for a knob that is off by default (`VX_CFG_TCU_FEDP2K` and the tool defines
+`SYNTHESIS`, `VIVADO`, `SV_DPI`, ...). A knob that is on, by default or in the
+profile the flags are merged under, and has no `_DISABLE` form cannot be
+turned off by a flag, and the merge refuses it: a dropped flag would come back
+from the profile at the next merge (`config.mk`, then
+`tests/regression/common.mk` and each sub-make, fold the profile in again).
+`VX_CFG_TCU_FEDP2K` under `fullgpu64`, `h100` and the `h200` profiles is one.
+The flows that take `CONFIGS` raw (`sim/rtlsim`, direct SimX, xrtsim and
+opaesim builds, the Altera, XRT and OPAE flows) do not rewrite it and need the
+`X_DISABLE` form.
+
 ### 4.2 Enum knobs and their companions
 
 A key listed under `[[enum]]` emits its value **and** a per-value companion:
@@ -287,7 +302,8 @@ override CONFIGS := $(shell python3 $(VORTEX_HOME)/ci/gen_config.py --config=...
 
 `--merge-configs` drops every profile entry for a knob the caller already sets
 (recognising `X_DISABLE`/`X_ENABLE` and `X_<v>`/`X=<v>` as one knob), so
-explicit flags win, then appends the caller's `CONFIGS` verbatim. The
+explicit flags win, then appends the caller's `CONFIGS`, verbatim except for an
+off boolean given with a value, which takes the form `` `ifdef `` reads (§4.1). The
 generator validates a profile against the TOML: every key must be a public
 knob, enum values must be declared, values are literals (expressions belong in
 the TOML), and `sources` is required.

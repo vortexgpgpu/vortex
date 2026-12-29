@@ -4,14 +4,20 @@
 # model_parity-rt_raycast names xlen [32, 64] itself: on RV64 the D extension
 # deepens the FMA pipes of the RTU's box, triangle and transform PEs
 # (VX_CFG_FMA_LATENCY 12).
+#
+# Every case is in the nightly tier; the smoke suite is rt_perlane_restore
+# (per-lane traces evicted and restored) and rt_nested_counters (nested traces)
+# on both models, and model_parity-rt_raycast and -rt_smoke_proc_flags
+# (procedural intersection) on rtlsim.
 category: raytracing
 defaults:
   xlen:
   - 32
-  tier: smoke
+  tier: nightly
   configs: -DVX_CFG_EXT_RTU_ENABLE
-  # Re-run on any change to the RTU model, its RTL (the reciprocal's library
-  # units and golden table included), the ray tests, or the host raytrace library.
+  # The paths whose changes these cases cover: the RTU model, its RTL (the
+  # reciprocal's library units and golden table included), the ray tests, and
+  # the host raytrace library.
   touches:
   - sim/simx/rtu/
   - hw/rtl/rtu/
@@ -69,6 +75,7 @@ tests:
 # one's took the window (-c checks it on the RTU counters: a refetch counts
 # also when the trace was spilled in between).
 - id: rt_nested_counters
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -82,6 +89,7 @@ tests:
 # from staging -- on RV64 the scene's high word too, where scene 0 sits above
 # 4 GiB -- and the oracle checks what each lane then walked.
 - id: rt_perlane_restore
+  tier: smoke
   via: blackbox
   xlen:
   - 32
@@ -374,6 +382,7 @@ tests:
 # The RTU on rtlsim (rt_raycast: full CW-BVH4 build + per-pixel closest-hit
 # traversal, single-trace so rtlsim-eligible).
 - id: model_parity-rt_raycast
+  tier: smoke
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox
@@ -405,6 +414,7 @@ tests:
   app: rt_smoke_abort
   configs: -DVX_CFG_EXT_RTU_ENABLE
 - id: model_parity-rt_smoke_proc_flags
+  tier: smoke
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox
