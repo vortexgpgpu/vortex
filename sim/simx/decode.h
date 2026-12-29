@@ -29,9 +29,19 @@ public:
   // 32-bit RV32I encoding (low2 == 0b11) or a 16-bit RVC in the low half
   // (low2 != 0b11); the decoder detects RVC, calls rvc_decompress, and
   // stamps IntrBrArgs.is_rvc accordingly.
-  // An illegal encoding, or an F/D instruction while fs_off (mstatus.FS is
-  // Off), decodes to an illegal-instruction trap.
-  Instr::Ptr decode(uint32_t code, uint64_t uuid, bool fs_off);
+  // An illegal encoding decodes to an illegal-instruction trap. `rwin` holds
+  // the register windows (RWIN_BITS per field) this instruction decodes under.
+  Instr::Ptr decode(uint32_t code, uint64_t uuid, uint32_t rwin = 0);
+
+  // A vx_rwin and the windows it sets, or (prefix) a vx_rpfx: the windows of
+  // the warp's next instruction only. A window above the configured registers
+  // drops its high bits.
+  struct RwinOp {
+    bool valid;
+    bool prefix;
+    uint32_t win;
+  };
+  static RwinOp decode_rwin(uint32_t code);
 
 private:
   Instr::Ptr illegal(uint64_t uuid, bool is_rvc);

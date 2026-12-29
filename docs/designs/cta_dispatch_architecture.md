@@ -320,18 +320,20 @@ their envelopes (`VX_raster_launch`).
 The KMU marks the grid's last wave with the bus's `tail` bit, which the
 fan-out binds late (§2.4): `NUM_CLUSTERS × NUM_CORES` times the CTAs a core
 holds at once, the most whose LMEM slots (`lmem_slots_r`, TMEM budgets
-included) and warps fit. A small counter recounts it one CTA per cycle after a
-write to the LMEM size, TMEM columns or block size, and a `start` waits on it
-like the grid size below; a cluster's CTAs are counted singly, which can only
-lengthen the tail. A CTA that fits no core (refused by the runtime) falls back
-to the device's warp slots, `NUM_CLUSTERS × NUM_CORES × NUM_WARPS`. Earlier
-CTAs bind to any core with skid room and wait there for its warps, which hides
-the bind round trip while every core has work queued. The last wave instead
-binds where it starts first (§4.4): with the device's warp slots as the tail,
-a grid of one CTA per core was nearly all tail and, under the free-warp rule,
+included) and warps fit, a warp counting only if its registers fit
+(`dcr_num_regs` against the dispatcher's `warp_fits` test). A small counter
+recounts it one CTA per cycle after a write to the LMEM size, TMEM columns,
+register count or block size, and a `start` waits on it like the grid size
+below; a cluster's CTAs are counted singly, which can only lengthen the tail.
+A CTA that fits no core (refused by the runtime) falls back to the device's
+warp slots, `NUM_CLUSTERS × NUM_CORES × NUM_WARPS`. Earlier CTAs bind to any
+core with skid room and wait there for its warps, which hides the bind round
+trip while every core has work queued. The last wave instead binds where it
+starts first (§4.4): with only the free-warp rule, a grid of one CTA per core
 lost that queueing at every refill (sgemm_tcu 128³, 8 warps a CTA, 4 cores:
-68,105 → 70,691 rtlsim cycles); with the wave it pays the bind round trip on
-its last CTAs only (68,516). It counts the CTAs left from the grid size, a
+64,334 → 66,422 rtlsim cycles), as with the device's warp slots as the tail
+nearly every such grid was all tail; with the wave it pays the bind round trip
+on its last CTAs only (65,168). It counts the CTAs left from the grid size, a
 product of the grid DCRs that it builds one shift-add per cycle after each
 grid-dimension write (`x·y`, then `·z`, each pass ending when the multiplier
 has no ones left): a few cycles for any real grid, settled long before
@@ -475,20 +477,22 @@ compare against `slot_valid_r`.
 With `valid` low, `ready` is the idle ready the launch routers bind tail CTAs
 by (§2.4): `state == IDLE`, no retirement write, a free slot in the slot map
 of the last admitted launch (`idle_usable_r`, all slots after reset), and a
-free warp for each warp of a CTA of the last admitted size (`idle_warps_r`:
-`cta_size_r` against the count of `free_warps`). A slot alone does not say the
-CTA can start: slots are counted by LMEM, up to `NUM_WARPS`, and a CTA of
-several warps runs out of warps first. A core that accepts a CTA it has no
+free warp whose registers fit for each warp of a CTA of the last admitted
+size (`idle_warps_r`: `cta_size_r` against the count of `free_warps`). A slot
+alone does not say the CTA can start: slots are counted by LMEM, up to
+`NUM_WARPS`, and a CTA of several warps runs out of warps (or, with a packed
+register file, of register sets) first. A core that accepts a CTA it has no
 warps for holds it until one of its own CTAs retires, and as a CTA's warps
 exit one by one, the waiting CTA launches and the core goes back to IDLE
 before any slot frees, so the slot test alone kept binding tail CTAs to the
-same busy core while another idled. The warp count is registered, a cycle
-old: the dispatcher returns to IDLE a cycle after its last pick, when the
-count holds it (`dispatched_warps`, which keeps clearing in IDLE as the
-launched warps turn active), and an exit shows a cycle late. It reads
-registers only, as an idle beat's data is arbitrary. It is a placement hint: a
-launch that then needs a slot or warps the hint did not show waits as
-before.
+same busy core: `sim_parts a100-sgemm_tcu` (4 cores, 2 CTAs resident each)
+ran 5, 4, 4 and 3 CTAs on its cores, 61,621 cycles against 48,868 once every
+core ran 4. The warp count is registered, a cycle old: the dispatcher returns
+to IDLE a cycle after its last pick, when the count holds it
+(`dispatched_warps`, which keeps clearing in IDLE as the launched warps turn
+active), and an exit shows a cycle late. It reads registers only, as an idle
+beat's data is arbitrary. It is a placement hint: a launch that then needs a
+slot or warps the hint did not show waits as before.
 
 `payload_inflight` and the second term exist only with a lane-payload
 master. After a header with `has_lane_payload`, `payload_beat` is set and
@@ -584,6 +588,36 @@ clusters of 2 per core, computes wrong results that way).
 
 Verified on `cta_cluster` (K = `NUM_WARPS` = 4), which hangs at `--cores=2`
 without the message lock and passes with it, on both SimX and rtlsim. §11.
+
+### 4.6 Register-file occupancy
+
+The register file need not hold a full register set for every warp slot
+([register_file.md](register_file.md) is the home of this mechanism; this
+section gives the dispatcher's part). Each of the core's NC =
+`ISSUE_WIDTH × NUM_OPCS` operand collectors holds `VX_CFG_GPR_ROWS`
+warp-registers; warp `w` takes register set `w / NC` of collector `w mod NC`
+and fits iff `(w / NC + 1) · R ≤ GPR_ROWS`, where R is the launch's register
+count (`VX_DCR_KMU_NUM_REGS`; 0 is every register) rounded up to a multiple
+of `GPR_ALIGN` (register_file.md §3.8). The fitting slots are a
+prefix, the first `min(NUM_WARPS, (GPR_ROWS / R) · NC)`. On the `h100` and
+`a100` profiles (512 rows per collector) that is 8, 16, 32 or 64 warps at
+256, 128, 64 or 32 registers per thread, the parts' own occupancy.
+
+- **Admission.** When it accepts a CTA from idle, the dispatcher latches the
+  fit mask (`warp_fits_r`) and the register layout (`gpr_layout`), and places
+  warps only in fitting slots. A CTA's warps, and a cluster's CTAs, must fit
+  together: the runtime refuses a larger launch with
+  `VX_ERR_OUT_OF_RESOURCES` (`check_launch_admission`), and the dispatcher
+  asserts it. A grid-less draw kick admits no CTA and is not checked; its
+  fragment warps are single-warp CTAs.
+- **Spawned warps.** `resident_mask` (the latched fit) gates `wspawn`, and
+  `VX_CSR_RESIDENT_WARPS` (`0xFC5`) reads the count, so the legacy
+  `vx_start` and `vx_spawn_threads` start only warps whose registers fit.
+- **Drained core.** The layout reloads only at a new launch, and the command
+  processor's launch sequencer starts a launch only after the previous one
+  has drained, so two kernels with different register counts are never
+  resident together. `VX_scheduler` (simulation) and SimX's dispatcher
+  assert it; `kernel-regs-256-b2b` alternates register counts back to back.
 
 ---
 

@@ -23,14 +23,15 @@
 `endif
 
 // One GPR bank of an operand collector: a register is in bank rd % NUM_BANKS,
-// at {sid, warp slot, rd / NUM_BANKS}. The bank's index is an input, so every
+// at {sid, row}, where the row is the warp's register-set base over NUM_BANKS
+// plus rd / NUM_BANKS (VX_opc_unit). The bank's index is an input, so every
 // bank is the same module.
 module VX_opc_gpr_bank import VX_gpu_pkg::*; #(
     parameter NUM_BANKS = 4,
     parameter BANK_SIZE = 1,
+    parameter ROW_W     = 1,
     parameter SEL_W     = `UP(`CLOG2(NUM_BANKS)),
-    parameter ADDRW     = `CLOG2(BANK_SIZE),
-    parameter REG_W     = NUM_REGS_BITS - `CLOG2(NUM_BANKS)
+    parameter ADDRW     = `CLOG2(BANK_SIZE)
 ) (
     input wire              clk,
     input wire              reset,
@@ -47,9 +48,8 @@ module VX_opc_gpr_bank import VX_gpu_pkg::*; #(
     // read port
     input wire              rd_fire,
     input wire              rd_valid,
-    input wire [PER_OPC_NW_W-1:0] rd_slot,
     input wire [SIMD_IDX_W-1:0] rd_sid,
-    input wire [REG_W-1:0]  rd_reg,
+    input wire [ROW_W-1:0]  rd_row,
     output wire [`VX_CFG_SIMD_WIDTH-1:0][`VX_CFG_XLEN-1:0] rd_data
 );
     localparam BANK_SEL_BITS   = `CLOG2(NUM_BANKS);
@@ -64,17 +64,11 @@ module VX_opc_gpr_bank import VX_gpu_pkg::*; #(
         `UNUSED_VAR ({wr_bank_idx, bank_id})
     end
 
-    if (PER_OPC_NW_BITS == 0) begin : g_slot_unused
-        `UNUSED_VAR (rd_slot)
-    end
-
     wire [ADDRW-1:0] gpr_rd_addr;
     if (SIMD_COUNT != 1) begin : g_gpr_rd_addr_sid
-        wire [PER_OPC_NW_BITS + REG_W-1:0] tmp;
-        `CONCAT(tmp, rd_slot, rd_reg, PER_OPC_NW_BITS, REG_W)
-        assign gpr_rd_addr = {rd_sid, tmp};
+        assign gpr_rd_addr = {rd_sid, rd_row};
     end else begin : g_gpr_rd_addr
-        `CONCAT(gpr_rd_addr, rd_slot, rd_reg, PER_OPC_NW_BITS, REG_W)
+        assign gpr_rd_addr = rd_row;
         `UNUSED_VAR (rd_sid)
     end
 

@@ -254,21 +254,25 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     // The sample whose candidates are registered next: a waiting response's, else
     // the oldest sample still to be compared after this cycle -- or, with none
     // in flight, the one being read (a request issued this cycle is younger
-    // than every sample already in flight).
+    // than every sample already in flight). At the last sample it is sample 0,
+    // the first write's: the reads end there with none in flight, and a read
+    // issued there is in flight the cycle after, before its response. Without
+    // MSAA issue_k stays at sample 0.
     wire [RASTER_SAMPLES-1:0] rsp_done  = mrsp_fire ? (RASTER_SAMPLES'(1) << mrsp_k) : '0;
     wire [RASTER_SAMPLES-1:0] in_flight = pending_r & ~rsp_done;
     wire [RASTER_SAMPLES-1:0] pending_n = in_flight | (mreq_fire ? (RASTER_SAMPLES'(1) << issue_k) : '0);
     reg [SAMPLE_BITS-1:0] next_k;
     always @(*) begin
-        next_k = issue_k;
+        next_k = (issue_k == SAMPLE_BITS'(RASTER_SAMPLES - 1)) ? '0 : issue_k;
         for (integer k = RASTER_SAMPLES - 1; k >= 0; --k) begin
             if (in_flight[k]) begin
                 next_k = SAMPLE_BITS'(k);
             end
         end
     end
-    // A write takes the candidates of the sample it writes.
-    wire [SAMPLE_BITS-1:0] cand_k_n = (state == STATE_WRITE) ? issue_k
+    // A write sends registered candidates, so the depth adders feed no request:
+    // in WRITE they compute the next sample's, ready when the cursor steps.
+    wire [SAMPLE_BITS-1:0] cand_k_n = (state == STATE_WRITE) ? (issue_k + SAMPLE_BITS'(1))
                                     : (state != STATE_RUN) ? '0
                                     : (mrsp_valid && ~rsp_hit) ? mrsp_k : next_k;
 
@@ -376,13 +380,26 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     assign mrsp_ready = run && rsp_hit;
 
     // sample_base follows issue_k: sample 0's image when a wave's reads or
-    // writes start, one sample stride further per step. The select comes
-    // before the add, so the stride add is the last operation into the register.
+    // writes start, one sample stride further per step. The stride add reads
+    // the register alone and the step selects after it: the step decision is
+    // deep (the request handshake over every pixel's coverage).
     wire sample_rewind = (state == STATE_EVAL1) || (run && issue_done_n && (pending_n == '0));
     wire sample_step   = issue_step && ~issue_last && ~sample_rewind;
     always @(posedge clk) begin
-        sample_base <= (sample_rewind ? {dcrs.zbuf_addr, 4'b0} : sample_base)
-                     + (sample_step ? W_ADDR_BITS'(dcrs.zbuf_sample_stride) : W_ADDR_BITS'(0));
+        sample_base <= sample_rewind ? W_ADDR_BITS'({dcrs.zbuf_addr, 4'b0})
+                     : sample_step ? (sample_base + W_ADDR_BITS'(dcrs.zbuf_sample_stride))
+                     : sample_base;
+    end
+
+    // A write's depth: the next sample's candidates the cycle after the cursor
+    // steps (and at the first write, sample 0's from the last read cycle), else
+    // the depth it held, while the scheduler stalls it.
+    reg cand_fresh_r;
+    reg [NUM_PIX-1:0][23:0] wdata_held_r;
+    wire [NUM_PIX-1:0][23:0] wdata = cand_fresh_r ? wave_cand : wdata_held_r;
+    always @(posedge clk) begin
+        cand_fresh_r <= ~write || (issue_step && ~issue_last);
+        wdata_held_r <= wdata;
     end
 
     always @(posedge clk) begin
@@ -439,6 +456,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
                 end
             end
             STATE_WRITE: begin
+                wave_cand <= pix_cand_n;
                 if (issue_step && ~issue_last) begin
                     issue_k    <= issue_k + SAMPLE_BITS'(1);
                 end
@@ -482,7 +500,7 @@ module VX_raster_earlyz import VX_gpu_pkg::*; import VX_raster_pkg::*; import VX
     for (genvar p = 0; p < NUM_PIX; ++p) begin : g_mreq
         assign mreq_addr[p]   = OCACHE_ADDR_WIDTH'(pix_waddr_n[p]);
         assign mreq_byteen[p] = write ? OCACHE_WORD_SIZE'(4'b0111) : {OCACHE_WORD_SIZE{1'b1}};
-        assign mreq_data[p]   = (OCACHE_WORD_SIZE*8)'(pix_cand_n[p]);
+        assign mreq_data[p]   = (OCACHE_WORD_SIZE*8)'(wdata[p]);
     end
 
     VX_lsu_mem_if #(

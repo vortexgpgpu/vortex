@@ -50,10 +50,13 @@ void warp_t::reset(bool launch) {
   // The trap CSRs are device state, as in the RTL: a device reset clears
   // them and a launch keeps them.
   if (!launch) {
-    this->mstatus = MSTATUS_FS_RESET;
+    this->mstatus = 0;
     this->mepc    = 0;
     this->mcause  = 0;
   }
+  this->rwin = 0;
+  this->rpfx = -1;
+  this->rwin_save = 0;
   // Register files live in OpcUnit and are reset there.
 }
 
@@ -105,6 +108,10 @@ void Scheduler::activate_warp(uint32_t wid, const cta_warp_record_t& rec) {
   warp.PC = rec.PC;
   warp.tmask    = rec.tmask;
   warp.mscratch = rec.mscratch;
+  // each warp life starts in window 0 (the RTL's decode_sched_if.rwin_clr)
+  warp.rwin = 0;
+  warp.rpfx = -1;
+  warp.rwin_save = 0;
 
   warp.cta_csrs.cta_id        = rec.cta_id;
   warp.cta_csrs.cta_rank      = rec.cta_rank;
@@ -160,9 +167,12 @@ void Scheduler::schedule_begin() {
   // active one, as of the cycle before. The spawned warps are schedulable the
   // cycle after they launch, when the spawning warp is released.
   if (wspawn_.valid && single_warp_r_) {
-    DP(3, "*** Activate " << (wspawn_.num_warps-1) << " warps at PC: " << std::hex << wspawn_.nextPC << std::dec);
+    // A spawn activates only warps whose register sets fit the running
+    // kernel: one past the fit would share another warp's registers.
+    uint32_t spawn_warps = std::min(wspawn_.num_warps, cta_dispatcher_->resident_warps());
+    DP(3, "*** Activate " << (spawn_warps - 1) << " warps at PC: " << std::hex << wspawn_.nextPC << std::dec);
     auto spawning_mscratch = warps_.at(wspawn_.wid).mscratch;
-    for (uint32_t i = 0; i < wspawn_.num_warps; ++i) {
+    for (uint32_t i = 0; i < spawn_warps; ++i) {
       if (i == wspawn_.wid) {
         continue;
       }
@@ -170,6 +180,9 @@ void Scheduler::schedule_begin() {
       warp.PC = wspawn_.nextPC;
       warp.tmask.set(0);
       warp.mscratch = spawning_mscratch;
+      warp.rwin = 0;
+      warp.rpfx = -1;
+      warp.rwin_save = 0;
       active_warps_.set(i);
       stalled_warps_.set(i);
       stalled_warps_next_.reset(i);
@@ -313,6 +326,23 @@ void Scheduler::advance_pc(const instr_trace_t* trace, uint32_t inc) {
   warps_.at(trace->wid).PC += inc;
 }
 
+uint32_t Scheduler::reg_window(uint32_t wid) const {
+  return warps_.at(wid).rwin;
+}
+
+void Scheduler::set_reg_window(uint32_t wid, uint32_t win) {
+  warps_.at(wid).rwin = win;
+  DT(3, core_->name() << " warp-state: wid=" << wid << ", rwin=0x" << std::hex << win << std::dec);
+}
+
+int32_t &Scheduler::reg_prefix(uint32_t wid) {
+  return warps_.at(wid).rpfx;
+}
+
+void Scheduler::set_dec_prefix(uint32_t wid, bool pfx) {
+  warps_.at(wid).dec_pfx = pfx;
+}
+
 void Scheduler::set_tmask(uint32_t wid, const ThreadMask &tmask) {
   auto& warp = warps_.at(wid);
   if (warp.tmask != tmask) {
@@ -435,9 +465,20 @@ void Scheduler::raise_trap(uint32_t wid, Word cause, Word trap_pc) {
   auto& warp = warps_.at(wid);
   warp.mstatus = (warp.mstatus & ~(MSTATUS_MIE | MSTATUS_MPIE))
                | ((warp.mstatus & MSTATUS_MIE) ? MSTATUS_MPIE : 0);
+  // an instruction under a vx_rpfx restarts at the prefix, so that mret
+  // re-executes it in the prefix's windows
+  if (warp.dec_pfx) {
+    trap_pc -= 4;
+  }
   warp.mepc   = trap_pc & MEPC_WMASK;
   warp.mcause = cause & TRAP_CAUSE_MASK;
   warp.PC = csr_unit_->mtvec();
+  // The handler runs in window 0; mret restores the windows. A pending
+  // vx_rpfx is dropped: the trapping instruction consumed it, and mepc
+  // restarts at that prefix.
+  warp.rwin_save = warp.rwin;
+  warp.rwin = 0;
+  warp.rpfx = -1;
   DT(3, core_->name() << " trap: wid=" << wid << ", cause=" << cause
                       << ", mepc=0x" << std::hex << trap_pc << ", mtvec=0x" << csr_unit_->mtvec() << std::dec);
 }
@@ -447,6 +488,7 @@ void Scheduler::mret(uint32_t wid) {
   warp.mstatus = (warp.mstatus & ~MSTATUS_MIE) | MSTATUS_MPIE
                | ((warp.mstatus & MSTATUS_MPIE) ? MSTATUS_MIE : 0);
   warp.PC    = warp.mepc;
+  warp.rwin = warp.rwin_save;
   DT(3, core_->name() << " mret: wid=" << wid
      << ", mepc=0x" << std::hex << warp.mepc << std::dec);
 }

@@ -57,7 +57,7 @@ Follow [docs/bug_fixes.md](docs/bug_fixes.md): fix the root cause (B-1), add the
 ## 4. Testing
 
 - **Run every test command from `build/`**; the generated `ci/` scripts assume it.
-- **`CONFIGS` must match on both sides.** `blackbox.sh` rebuilds only the driver, so rebuild the app with the same `CONFIGS` first ([testing.md](docs/testing.md#architecture-overrides)).
+- **`CONFIGS` reach the app through its config stamp.** `blackbox.sh` builds the driver and the app with the run's `CONFIGS`, and the test makefiles rebuild a kernel when its flags (the register count included) change; an app built outside a makefile with a config stamp must be rebuilt by hand ([testing.md](docs/testing.md#architecture-overrides)).
 - **`make tests` builds with default macros.** There is no `--rebuild` option.
 - **`ci/regression.sh` lists the tested configurations**; start from it, not from ad hoc ones.
 - **xrt covers the integration layer** (CP, AFU, host memory); rtlsim covers unit RTL.

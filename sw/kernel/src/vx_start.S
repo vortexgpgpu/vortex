@@ -86,7 +86,7 @@ __vx_module_init:
 #else
 
   # initialize per-thread registers
-  csrr  t0, VX_CSR_NUM_WARPS  # get num warps
+  csrr  t0, VX_CSR_RESIDENT_WARPS  # get the warps whose registers fit
   la    t1, init_regs_all
   .insn r RISCV_CUSTOM0, 1, 0, x0, t0, t1  # wspawn t0, t1
   li    t0, -1
@@ -100,7 +100,7 @@ __vx_module_init:
   lui   t1, %hi(__tls_block_size)
   addi  t1, t1, %lo(__tls_block_size)
   beqz  t1, 3f
-  csrr  t0, VX_CSR_NUM_WARPS  # get num warps
+  csrr  t0, VX_CSR_RESIDENT_WARPS  # get the warps whose registers fit
   la    t1, init_tls_all
   .insn r RISCV_CUSTOM0, 1, 0, x0, t0, t1  # wspawn t0, t1
   li    t0, -1

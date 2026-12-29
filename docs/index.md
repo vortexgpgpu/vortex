@@ -46,6 +46,8 @@ Detailed architectural specifications for Vortex subsystems live under
   - [LSU Pipeline](designs/lsu_pipeline_design.md)
   - [Floating-Point Unit and Transcendental Function Unit](designs/floating_point_unit.md)
   - [Compressed Instruction Support](designs/compressed_instruction_support.md)
+  - [Register Windows](designs/register_windows.md)
+  - [Register File: Allocation, Occupancy and the Scoreboard](designs/register_file.md)
   - [Trap and Exception Foundation](designs/trap_and_exception_foundation.md)
   - [Custom Accelerator ISA Extensions](designs/custom_accelerator_isa_extensions.md)
 - **Memory system**

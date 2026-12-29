@@ -1,9 +1,9 @@
 ROOT_DIR := $(realpath ../../..)
 
 ifeq ($(XLEN),64)
-CFLAGS += -march=rv64imafd -mabi=lp64d
+CFLAGS += -march=rv64ima_zdinx -mabi=lp64
 else
-CFLAGS += -march=rv32imaf -mabi=ilp32f
+CFLAGS += -march=rv32ima_zfinx -mabi=ilp32
 endif
 STARTUP_ADDR ?= 0x80000000
 
@@ -33,6 +33,15 @@ CFLAGS += -DNDEBUG $(CONFIGS) -D__VORTEX__
 XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
 CFLAGS += $(XCONFIGS)
 
+# Kernels are compiled for the device's registers per thread
+# (VX_CFG_NUM_RV_REGS): the compiler allocates up to that many through the
+# register windows and records the count in the image, which the loader checks
+# against the device. The flag is in the config stamp, so a new count rebuilds
+# the kernel. The libraries a kernel links (libc, libcrt, the kernel library)
+# stay in x0-x31 and window 0 and serve every count.
+NUM_RV_REGS := $(patsubst -DVX_CFG_NUM_RV_REGS=%,%,$(filter -DVX_CFG_NUM_RV_REGS=%,$(XCONFIGS)))
+CFLAGS += -mllvm -riscv-vortex-max-regs=$(NUM_RV_REGS)
+
 # The TFU as a compiler extension (see tests/regression/common.mk).
 ifneq (,$(filter -DVX_CFG_EXT_TFU_ENABLE, $(XCONFIGS)))
 	CFLAGS += -Xclang -target-feature -Xclang +xvortextfu
@@ -60,13 +69,25 @@ $(PROJECT).vxbin: $(PROJECT).elf
 $(VORTEX_KN_PATH)/libvortex.a: FORCE
 	$(VX_KN_LOCK) $(MAKE) -C $(VORTEX_KN_PATH) $(VX_KN_ARGS)
 
-vx_start.o: $(SRCS) $(VORTEX_KN_PATH)/libvortex.a
+# The kernel is compiled with CONFIGS: a stamp of the flags makes a change
+# (a register count among them) rebuild it.
+CONFIG_STAMP = config.stamp
+$(CONFIG_STAMP): FORCE
+	@TMP=$@.tmp.$$$$ ; \
+	 printf '%s\n' '$(LLVM_CFLAGS)' '$(CFLAGS)' '$(LDFLAGS)' > $$TMP ; \
+	 if ! cmp -s $$TMP $@ 2>/dev/null; then \
+	   mv -f $$TMP $@ ; \
+	 else \
+	   rm -f $$TMP ; \
+	 fi
+
+vx_start.o: $(SRCS) $(VORTEX_KN_PATH)/libvortex.a $(CONFIG_STAMP)
 	$(CC) $(CFLAGS) -c $(SRCS)
 	$(CC) $(CFLAGS) -DNEED_GP -DNEED_TLS -DNEED_INITFINI -c $(VX_STARTUP_SRC) -o $@
 	$(CC) $(CFLAGS) $@ $(APP_OBJS) $(LDFLAGS) -o $@.elf
 	$(CC) $(CFLAGS) $$($(KERNEL_STARTUP) $(DP) $@.elf) -c $(VX_STARTUP_SRC) -o $@ && rm -f $@.elf
 
-$(PROJECT).elf: vx_start.o $(SRCS) $(VORTEX_KN_PATH)/libvortex.a
+$(PROJECT).elf: vx_start.o $(SRCS) $(VORTEX_KN_PATH)/libvortex.a $(CONFIG_STAMP)
 	$(CC) $(CFLAGS) vx_start.o $(APP_OBJS) $(LDFLAGS) -o $@
 
 SIMX_BIN   := $(ROOT_DIR)/sim/simx/simx
@@ -90,6 +111,6 @@ run-simx: $(PROJECT).vxbin $(SIMX_BIN)
 	$(CC) $(CFLAGS) -MM $^ > .depend;
 
 clean:
-	rm -rf *.elf *.bin *.dump *.o *.log .depend
+	rm -rf *.elf *.bin *.dump *.o *.log .depend $(CONFIG_STAMP)
 
 FORCE:

@@ -31,12 +31,13 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     : SimObject<CtaDispatcher>(ctx, name)
     , bus_in(core, 1)
     , credit_out(core)
-    , core_(core)
     , num_threads_(VX_CFG_NUM_THREADS)
     , num_warps_(VX_CFG_NUM_WARPS)
     , lmem_base_(VX_MEM_LMEM_BASE_ADDR)
     , lmem_capacity_(VX_CFG_LMEM_SIZE)
     , lmem_overrun_reported_(false)
+    , usable_warps_(num_warps_)
+    , cur_num_regs_(0)
     , slot_rem_warps_(num_warps_, 0)
     , wid_to_slot_(num_warps_, num_warps_) // num_warps_ = invalid/unassigned
     , tail_slot_(0)
@@ -78,6 +79,9 @@ void CtaDispatcher::on_reset() {
   }
   payload_wait_ = false;
   payload_free_at_ = 0;
+  // every slot fits until a launch names its register count
+  usable_warps_ = num_warps_;
+  cur_num_regs_ = 0;
   // Idle with every slot free, as the KMU assumes after its own reset.
   admitted_ = false;
   idle_ready_ = true;
@@ -119,6 +123,30 @@ uint32_t CtaDispatcher::usable_slots(uint32_t stride) const {
   return fit;
 }
 
+// rows of a warp that runs with every register
+static constexpr uint32_t GPR_SET_REGS = MAX_NUM_REGS;
+
+// A warp's set is allocated in units of GPR_ALIGN registers: a whole row of
+// every register bank, and at least a register group of 4 (VX_gpu_pkg).
+static constexpr uint32_t GPR_ALIGN = (VX_CFG_NUM_GPR_BANKS > 4) ? VX_CFG_NUM_GPR_BANKS : 4;
+
+static_assert(VX_CFG_GPR_ROWS >= GPR_SET_REGS && VX_CFG_GPR_ROWS % GPR_ALIGN == 0 && GPR_SET_REGS % GPR_ALIGN == 0, "invalid VX_CFG_GPR_ROWS");
+
+uint32_t CtaDispatcher::set_regs(uint32_t num_regs) {
+  if (num_regs == 0 || num_regs > GPR_SET_REGS) {
+    return GPR_SET_REGS;
+  }
+  return (num_regs + GPR_ALIGN - 1) / GPR_ALIGN * GPR_ALIGN;
+}
+
+uint32_t CtaDispatcher::fitting_warps(uint32_t num_regs) const {
+  uint32_t fit = (VX_CFG_GPR_ROWS / set_regs(num_regs)) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS);
+  if (fit > num_warps_) {
+    fit = num_warps_;
+  }
+  return fit;
+}
+
 uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_warp_record_t* recs) {
   admitted_ = false;
   uint32_t count = this->launch(active_warps, wids, recs);
@@ -144,7 +172,7 @@ bool CtaDispatcher::settled() const {
 
 uint32_t CtaDispatcher::free_warps(const WarpMask& active_warps) const {
   uint32_t count = 0;
-  for (uint32_t wid = 0; wid < num_warps_; ++wid) {
+  for (uint32_t wid = 0; wid < usable_warps_; ++wid) {
     count += active_warps.test(wid) ? 0 : 1;
   }
   return count;
@@ -178,9 +206,9 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
 
   // The ready the launch routers sample while no launch is presented: a CTA
   // alone in its cluster would be admitted now, and started: a free slot and a
-  // free warp for each warp of a CTA sized as the last admitted one. The RTL
-  // registers the warp count, so it reads last cycle's active set (which holds
-  // the warps picked the cycle before) against last cycle's size.
+  // free fitting warp for each warp of a CTA sized as the last admitted one.
+  // The RTL registers the warp count, so it reads last cycle's active set
+  // (which holds the warps picked the cycle before) against last cycle's size.
   idle_ready_ = !cta_done_ && !has_cta_ && !retire_write && now >= payload_free_at_ && bus_in.empty() && this->idle_slot_free()
              && idle_warps_r_;
   idle_warps_r_ = this->free_warps(active_warps) >= cta_size_;
@@ -213,10 +241,36 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     if (next.slot_limit != 0) {
       max_slots = std::min(max_slots, next.slot_limit);
     }
-
     uint32_t k = next.cluster_dim[0]
                * next.cluster_dim[1]
                * next.cluster_dim[2];
+
+    // A CTA's warps, and its cluster's CTAs' together, are resident at once, so
+    // they must fit the register file: the runtime refuses a larger launch, and
+    // the dispatcher never places a warp past the fit, where its registers
+    // would overlap another warp's (the RTL asserts the same).
+    // A new register layout (the set, and with it the fit) takes effect only
+    // on a drained core (the command processor drains the GPU between
+    // launches): a warp of the previous kernel still running would keep
+    // registers the new layout gives away. The core checks that no
+    // instruction is in flight when the set changes.
+    VX_ASSERT(set_regs(next.num_regs) == set_regs(cur_num_regs_) || active_warps.none(),
+              "the register set changed from " << set_regs(cur_num_regs_) << " to " << set_regs(next.num_regs)
+                                               << " registers with a warp active");
+    cur_num_regs_ = next.num_regs;
+    usable_warps_ = fitting_warps(next.num_regs);
+    {
+      uint32_t cta_warps = (next.block_size + num_threads_ - 1) / num_threads_;
+      uint64_t launch_warps = uint64_t(cta_warps) * std::max<uint32_t>(k, 1);
+      if (launch_warps > usable_warps_) {
+        std::cerr << "Error: a launch of " << launch_warps << " warps (CTA of "
+                  << cta_warps << ", cluster of " << k << ") at "
+                  << set_regs(next.num_regs)
+                  << " registers exceeds the " << usable_warps_
+                  << " warps the register file holds" << std::endl;
+        std::abort();
+      }
+    }
     uint32_t k_full = k;
     bool is_single = (k <= 1);
     uint32_t base = 0;
@@ -345,7 +399,7 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
   // last cycle, so none is offered twice, and a slot freed by an earlier warp
   // of this CTA is free for its later ranks.
   auto slice_free_wid = [&](uint32_t slice) -> int {
-    for (uint32_t wid = slice; wid < num_warps_; wid += VX_CFG_ISSUE_WIDTH) {
+    for (uint32_t wid = slice; wid < usable_warps_; wid += VX_CFG_ISSUE_WIDTH) {
       if (!active_warps.test(wid)) {
         return int(wid);
       }

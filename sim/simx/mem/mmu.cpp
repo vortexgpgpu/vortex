@@ -83,6 +83,7 @@ void Mmu::on_reset() {
   next_park_port_ = 0;
   rr_miss_ = 0;
   rr_drain_ = 0;
+  drain_sel_ = -1;
   reserved_port_ = num_ports_;
   reports_.clear();
   client_idle_sent_.assign(client_idle_sent_.size(), true);
@@ -312,29 +313,24 @@ void Mmu::on_tick() {
 
   // 2) The miss station. A filled entry stays live while requests remain
   // parked on it, so a same-page miss that arrives meanwhile joins it and
-  // takes its result rather than walking again; it frees the cycle after its
-  // queue empties. A client stays on an entry until the cycle after its last
-  // parked request there drains, as the RTL's per-lane parked count does.
+  // takes its result rather than walking again. A client stays on an entry
+  // until the cycle after its last parked request there drains, as the RTL's
+  // per-lane parked count does.
   for (auto &e : mshr_) {
-    if (e.valid && e.filled && e.parked.empty()) {
-      e = MshrEntry();
-      continue;
-    }
     e.clients = 0;
     for (auto &pr : e.parked) {
       e.clients |= uint64_t(1) << client_of(pr.first);
     }
   }
-  // 2b) Drain one parked request a cycle across the filled entries,
-  // round-robin: a translation replays, a fault or an unbound page kills.
-  // It runs ahead of the fill below: the drain selection and the payload
-  // reads are registered, so an entry drains from the cycle after its fill.
-  for (size_t n = 0; n < mshr_.size(); ++n) {
-    size_t i = (rr_drain_ + n) % mshr_.size();
-    auto &e = mshr_[i];
-    if (!e.valid || !e.filled || e.parked.empty()) {
-      continue;
-    }
+  // 2b) Drain one parked request a cycle from the entry selected last cycle:
+  // a translation replays, a fault or an unbound page kills. The selection
+  // and the payload reads are registered, so an entry drains from the cycle
+  // after its fill, and a selected entry with an empty queue is a dead cycle.
+  int drained = -1;
+  uint32_t drained_port = num_ports_;
+  int drain_sel = drain_sel_;
+  if (drain_sel >= 0 && !mshr_[drain_sel].parked.empty()) {
+    auto &e = mshr_[drain_sel];
     auto [port, req] = e.parked.front();
     e.parked.pop_front();
     if (e.fault) {
@@ -342,8 +338,8 @@ void Mmu::on_tick() {
     } else {
       replay_or_kill(port, req, e.ppn, e.flags, e.level);
     }
-    rr_drain_ = uint32_t((i + 1) % mshr_.size());
-    break;
+    drained = drain_sel;
+    drained_port = port;
   }
 
   // 2c) Consume a fill: install the translation and mark its entry filled.
@@ -370,6 +366,23 @@ void Mmu::on_tick() {
     e.level = rsp.level;
     TlbFillIn.pop();
   }
+
+  // 2d) Next cycle's drain selection: the filled entries, the fill landing
+  // this cycle included, round-robin from a pointer that moves past each
+  // drained entry a cycle late, so an entry can win two drains in a row.
+  // An entry freeing this cycle still counts, as in the RTL.
+  int next_sel = -1;
+  for (size_t n = 0; n < mshr_.size(); ++n) {
+    size_t i = (rr_drain_ + n) % mshr_.size();
+    if (mshr_[i].valid && mshr_[i].filled) {
+      next_sel = (int)i;
+      break;
+    }
+  }
+  if (drained >= 0) {
+    rr_drain_ = uint32_t((drained + 1) % mshr_.size());
+  }
+  drain_sel_ = next_sel;
 
   // 3) Issue pending miss requests (one per tick over the shared link),
   // round-robin from the entry after the last issued one: while the link
@@ -431,12 +444,15 @@ void Mmu::on_tick() {
       continue;
     }
     MemReq req = stage.front().req;
+    // The port's parked state as the cycle started, as the RTL's registered
+    // per-lane count: a request draining this cycle still counts.
+    bool lane_parked = (p == drained_port) || port_parked(p);
 
     if (!needs_translation(req)) {
       // A flush token reaches the cache behind its port's parked requests
       // (data-side clients that write and forward flush tokens only: an
       // overtaken read is still correct).
-      if (req.flags.flush && flush_order_ && !exec_side_ && port_parked(p)) {
+      if (req.flags.flush && flush_order_ && !exec_side_ && lane_parked) {
         continue;
       }
       if (!replaying && ReqOut.at(p).try_send(req)) {
@@ -451,7 +467,7 @@ void Mmu::on_tick() {
     // port has requests parked (or always, with always_join), so it cannot
     // overtake an older same-page request: a superpage fill for another page
     // can make the entry's page hit before its own fill lands.
-    bool ordered = !exec_side_ && (always_join_ || (write_enable_ && port_parked(p)));
+    bool ordered = !exec_side_ && (always_join_ || (write_enable_ && lane_parked));
     if (res.hit && !(ordered && mshr_find(vpn) >= 0)) {
       // A cached translation still has to satisfy the access: the entry
       // was installed for whichever intent first missed on this page.
@@ -494,6 +510,7 @@ void Mmu::on_tick() {
   }
   // A miss no entry can take holds the arbitration for the next cycle.
   bool held = false;
+  int parked_into = -1;
   if (port != num_ports_) {
     const auto &req = stage_.at(port).front().req;
     uint64_t vpn = req.addr >> VX_VM_PAGE_LOG2_SIZE;
@@ -501,8 +518,11 @@ void Mmu::on_tick() {
     if (id < 0) {
       id = mshr_alloc(vpn);
     }
-    held = (id < 0 || mshr_[id].parked.size() >= MAX_PARKED_PER_ENTRY);
+    // The queue's room is its count as the cycle started: a drain this
+    // cycle frees its slot for the next one.
+    held = (id < 0 || mshr_[id].parked.size() + (id == drained ? 1 : 0) >= MAX_PARKED_PER_ENTRY);
     if (!held) {
+      parked_into = id;
       mshr_[id].parked.emplace_back(port, req);
       mshr_[id].clients |= uint64_t(1) << client_of(port);
       tlb_.miss();
@@ -518,6 +538,16 @@ void Mmu::on_tick() {
     }
     if (reserve) {
       reserved_port_ = selected;
+    }
+  }
+
+  // 4b) The entry selected for this cycle's drain frees once its queue is
+  // empty and no request parked on it this cycle; its slot takes a new miss
+  // from the next cycle.
+  if (drain_sel >= 0 && drain_sel != parked_into) {
+    auto &e = mshr_[drain_sel];
+    if (e.valid && e.filled && e.parked.empty()) {
+      e = MshrEntry();
     }
   }
 

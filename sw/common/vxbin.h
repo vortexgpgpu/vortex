@@ -21,14 +21,26 @@
 //     [relocs : N x u32 image offset][init_off : u32, with flags bit 2]
 //     [tdata_off : u32][tdata_size : u32, with a tls_size]
 //     [N : u32][tls_size : u32][align : u32][flags : u32]['VXLAYOUT']
+//     flags: bit 0 relocatable, bit 1 relocated words are 8 bytes, bit 2 the
+//     module needs its init launch, bit 3 the loader fills the TLS blocks,
+//     bits 4-5 the registers the FP code computes on (VxFpRegs, from the
+//     ELF's Tag_RISCV_arch); 0 in an image written before the field.
 //   [VXSYMTAB trailer]                                         optional
-//     [names][N x {name_off : u32, name_len : u16, pad : u16, pc : u64}]
+//     [names][N x {name_off : u32, name_len : u16, regs : u16, pc : u64}]
+//     regs: the kernel's x registers per thread in units of 4 ({Rx:6},
+//     so at most 252); 0 = every register. A value above 63 is invalid.
 //     [N : u32]['VXSYMTAB']
+//   [VXREGS trailer]                                           optional
+//     [named : u32][built_for : u32][version : u32]['VXREGS\0\0']
 //
 // An image without a VXLAYOUT trailer, or whose flags do not mark it
-// relocatable, runs only at min_vma. An image without the magic carries the
-// earlier 16-byte header, [min_vma][max_vma]; the magic reads as a min_vma
-// above any max_vma there, so a loader of that format refuses this one.
+// relocatable, runs only at min_vma. The VXREGS trailer, from the compiler's
+// .note.vortex, gives the x registers per thread the code names and the count
+// it was built for; an image without it names x0-x31 only. An image with it
+// is version 3, which a loader that predates the trailer refuses (an image
+// without it is version 2). An image without the magic carries the earlier
+// 16-byte header, [min_vma][max_vma]; the magic reads as a min_vma above any
+// max_vma there, so a loader of that format refuses this one.
 
 #include <cstddef>
 #include <cstdint>
@@ -38,10 +50,21 @@
 
 namespace vortex {
 
+// The registers an image's FP code computes on. Zfinx shares its encodings
+// with F/D, so an image of one model on a device of the other decodes and
+// computes wrong results; the loader refuses the pair.
+enum class VxFpRegs : uint8_t {
+  Unknown = 0, // an image written before the field
+  None = 1,    // no FP extension: runs on any device
+  F = 2,       // F/D/Q: the f registers
+  X = 3,       // Zfinx/Zdinx: the x registers
+};
+
 struct VxImage {
   struct Symbol {
     std::string name;
     uint64_t    pc;
+    uint16_t regs;
   };
 
   uint64_t link_base = 0;
@@ -66,6 +89,10 @@ struct VxImage {
   // Image offsets of the reloc_word-sized words that hold link-time addresses.
   std::vector<uint32_t> relocs;
   std::vector<Symbol> symbols;
+  // x registers per thread the code names, and the count it was built for.
+  uint32_t regs_named = 32;
+  uint32_t regs_built_for = 32;
+  VxFpRegs fp_regs = VxFpRegs::Unknown;
 };
 
 namespace vxbin_detail {
@@ -82,15 +109,21 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
   static const char kImageMagic[6]  = {'V','X','B','I','N','\0'};
   static const char kSymtabMagic[8] = {'V','X','S','Y','M','T','A','B'};
   static const char kLayoutMagic[8] = {'V','X','L','A','Y','O','U','T'};
+  static const char kRegsMagic[8] = {'V', 'X', 'R', 'E', 'G', 'S', '\0', '\0'};
   constexpr uint16_t kVersion = 2;
+  constexpr uint16_t kVersionRegs = 3;
+  constexpr uint32_t kRegsVersion = 1;
   constexpr uint32_t kFlagRelocatable = 1u << 0;
   constexpr uint32_t kFlagReloc64     = 1u << 1;
   constexpr uint32_t kFlagModuleInit = 1u << 2;
   constexpr uint32_t kFlagHostTls = 1u << 3;
+  constexpr uint32_t kFpRegsShift = 4;
 
   size_t header_size = 16;
+  uint16_t version = 0;
   if (size >= 8 && std::memcmp(bytes, kImageMagic, 6) == 0) {
-    if (load<uint16_t>(bytes + 6) != kVersion) {
+    version = load<uint16_t>(bytes + 6);
+    if (version != kVersion && version != kVersionRegs) {
       return false;
     }
     header_size = 24;
@@ -108,6 +141,18 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
   img->mem_size  = max_vma - min_vma;
 
   size_t end = size;
+
+  if (version == kVersionRegs) {
+    if (end < header_size + 20 || std::memcmp(bytes + end - 8, kRegsMagic, 8) != 0 || load<uint32_t>(bytes + end - 12) != kRegsVersion) {
+      return false;
+    }
+    img->regs_named = load<uint32_t>(bytes + end - 20);
+    img->regs_built_for = load<uint32_t>(bytes + end - 16);
+    if (img->regs_named < 32 || img->regs_built_for < 32) {
+      return false;
+    }
+    end -= 20;
+  }
 
   if (end >= header_size + 12 && std::memcmp(bytes + end - 8, kSymtabMagic, 8) == 0) {
     const uint32_t n_syms = load<uint32_t>(bytes + end - 12);
@@ -132,11 +177,14 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
     const uint8_t* names = bytes + end;
     for (uint32_t i = 0; i < n_syms; ++i) {
       const uint8_t* e = entries + size_t(i) * 16;
-      img->symbols.push_back({
-        std::string(reinterpret_cast<const char*>(names + load<uint32_t>(e + 0)),
-                    load<uint16_t>(e + 4)),
-        load<uint64_t>(e + 8)
-      });
+      // a register count the field cannot hold, never read as another
+      if (load<uint16_t>(e + 6) > 63) {
+        return false;
+      }
+      img->symbols.push_back({std::string(reinterpret_cast<const char *>(names + load<uint32_t>(e + 0)),
+                                          load<uint16_t>(e + 4)),
+                              load<uint64_t>(e + 8),
+                              load<uint16_t>(e + 6)});
     }
   }
 
@@ -165,6 +213,7 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
     img->align          = align;
     img->tls_block_size = tls_size;
     img->host_tls = (flags & kFlagHostTls) != 0;
+    img->fp_regs = VxFpRegs((flags >> kFpRegsShift) & 3);
     img->relocs.resize(n_relocs);
     if (n_relocs != 0) {
       std::memcpy(img->relocs.data(), bytes + end, size_t(n_relocs) * 4);
