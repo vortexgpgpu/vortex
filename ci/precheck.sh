@@ -94,6 +94,10 @@ section "smoke tier budget (X-EV-9)"
 python3 ci/smoke_budget.py
 record ci/smoke_budget.py $? fail
 
+section "every CI plan within 3 h of wall time"
+python3 ci/wall_budget.py
+record ci/wall_budget.py $? fail
+
 section "cases the diff adds to smoke (X-EV-9, report only)"
 python3 ci/change_impact.py --repo . smoke --base "$(git merge-base "$BASE" HEAD)" --head HEAD
 

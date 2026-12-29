@@ -126,18 +126,20 @@ PARITY_DRIVERS = VALID_DRIVERS | {"foldsim"}
 
 # Per-case wall times (seconds, per xlen) measured by a CI run, recorded by
 # ci/record_runtimes.py from the run's junit reports. A cell whose recorded total
-# exceeds SHARD_BUDGET_S is split into shards balanced on them, so no cell runs
-# into the 170-minute interrupt of its pytest (ci.yml). The same cases run up to
-# 1.8x slower on one runner than on another, so a shard is planned 1.8x under it.
+# is split into shards balanced on them, under two budgets. SHARD_BUDGET_S
+# holds a shard's cases with each sim build at its cold cost, so no shard runs
+# into the 170-minute interrupt of its pytest (ci.yml): the same cases run up to
+# 1.8x slower on one runner than on another, so a shard is planned 1.8x under
+# it. SHARD_RUN_BUDGET_S holds the cases' own time, the job's length once the
+# class store is warm, as it is on every run after the first: the longest job
+# bounds a run's wall time.
 RUNTIMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtimes.json")
 SHARD_BUDGET_S = 90 * 60
-# A sim_gate suite is one job of at most two hours on a hosted runner; only a
-# suite that outgrows it is split.
-CELL_SHARD_BUDGET_S = dict.fromkeys(SIM_GATE_SUITES + (SIM_GATE_VARIANTS,), 120 * 60)
+SHARD_RUN_BUDGET_S = 60 * 60
 # Weight of a case with no recorded time (new, or not yet run on that xlen).
 DEFAULT_CASE_S = 120
 # A cell planned under PACK_BELOW_S shares one job with the other small cells
-# of its driver and xlen, up to SHARD_BUDGET_S a job: each job pays its setup
+# of its driver and xlen, up to SHARD_RUN_BUDGET_S a job: each job pays its setup
 # (checkout, toolchain, stores, the build tree), and the cells of one driver
 # often build the same sim. Not packed: a sim_gate suite (its own job, budget
 # and gate summary), and the categories ci.yml gives steps of their own
@@ -742,8 +744,10 @@ def _filter(cases, args):
     out = []
     for c in cases:
         # A triggered case is planned with its trigger's driver, or by name.
+        # A driverless case without one runs in its category's host cell,
+        # planned by the name `host`.
         if drivers and (c.trigger not in drivers and TRIGGERS.get(c.trigger) not in drivers
-                        if c.trigger else c.marker_driver not in drivers):
+                        if c.trigger else (c.marker_driver or "host") not in drivers):
             continue
         # An opt-in tier is never swept in by the "everything" default (an empty
         # --tier): it needs hardware or a licensed tool a hosted runner lacks.
@@ -844,9 +848,8 @@ def _case_index():
 
 
 def shard_budget(case_ids):
-    """The per-shard budget of the cell `case_ids` make up."""
-    case = next((_case_index().get(i) for i in case_ids), None)
-    return CELL_SHARD_BUDGET_S.get(cell_name(case), SHARD_BUDGET_S) if case else SHARD_BUDGET_S
+    """The per-shard budget, cold builds included, of the cell `case_ids` make up."""
+    return SHARD_BUDGET_S
 
 
 def sim_group(case_id, xlen):
@@ -953,26 +956,34 @@ def shard_plan(case_ids, xlen, shards=None):
     if not case_ids:
         return 1, {}
     run, group, build, cut = case_costs(case_ids, xlen)
-    budget = shard_budget(case_ids)
+    budget, run_budget = shard_budget(case_ids), SHARD_RUN_BUDGET_S
     members = {}
     for i in sorted(case_ids):
         members.setdefault(group[i], []).append(i)
-    pieces, cost = {}, {}
+    pieces, cost, runs = {}, {}, {}
     for g, ids in members.items():
+        # A piece holds at least the group's longest case, so the budgets
+        # stretch to it: past them a group would split into one piece per
+        # case, each paying the build again.
+        top = max(run[i] for i in ids)
         n, b = 1, build[g]
         while True:
             where, load = _lpt({i: run[i] for i in ids}, n)
-            if n >= len(ids) or b + max(load) <= budget:
+            if n >= len(ids) or (b + max(load) <= max(budget, cut[g] + top)
+                                 and max(load) <= max(run_budget, top)):
                 break
             n, b = n + 1, cut[g]
         for k in range(n):
             piece = [i for i in ids if where[i] == k]
             if piece:
-                pieces[piece[0]], cost[piece[0]] = piece, b + load[k]
-    n = shards or max(1, math.ceil(sum(cost.values()) / budget))
+                pieces[piece[0]], cost[piece[0]], runs[piece[0]] = piece, b + load[k], load[k]
+    n = shards or max(1, math.ceil(sum(cost.values()) / budget),
+                      math.ceil(sum(runs.values()) / run_budget))
     while True:
         where, load = _lpt(cost, n)
-        if shards or n >= len(cost) or max(load) <= max(budget, max(cost.values())):
+        run_load = [sum(runs[k] for k in where if where[k] == s) for s in range(n)]
+        if shards or n >= len(cost) or (max(load) <= max(budget, max(cost.values()))
+                                        and max(run_load) <= max(run_budget, max(runs.values()))):
             break
         n += 1
     return n, {i: where[k] for k, p in pieces.items() for i in p}
@@ -1027,7 +1038,7 @@ def _pack(cells, cost):
     `cells`: the planned cells, `cost`: {(category, driver, xlen): planned
     seconds} of the single-shard ones. A cell planned under PACK_BELOW_S, and
     not PACK_EXEMPT, goes into the first job of its driver and xlen that stays
-    within SHARD_BUDGET_S, longest first; a job of one cell keeps its name. A
+    within SHARD_RUN_BUDGET_S, longest first; a job of one cell keeps its name. A
     packed job is named by its categories joined with '+', and its needs are
     the union of theirs."""
     keep, bins = [], {}
@@ -1040,7 +1051,7 @@ def _pack(cells, cost):
     for group in bins.values():
         jobs = []
         for secs, cell in sorted(group, key=lambda sc: (-sc[0], sc[1]["category"])):
-            job = next((j for j in jobs if j[0] + secs <= SHARD_BUDGET_S), None)
+            job = next((j for j in jobs if j[0] + secs <= SHARD_RUN_BUDGET_S), None)
             if job is None:
                 job = [0, []]
                 jobs.append(job)
@@ -1106,9 +1117,36 @@ def cmd_matrix(args):
         for k in range(shards):
             out.append(dict(cell, shard=k + 1, shards=shards))
     out = _pack(out, cost)
+    # Longest first: GitHub starts a matrix's jobs in its order as slots free
+    # up, so a long job queued last would end the run alone.
     out.sort(key=lambda c: (c["category"], c["driver"], c["xlen"], c.get("shard", 0)))
+    out.sort(key=lambda c: -job_cost(c, members))
     print(json.dumps(out))
     return 0
+
+
+def _cell_cost(ids, xlen, shard=None, shards=None):
+    """Planned seconds of a cell, or of one shard of it: its cases, and each
+    sim build once at its cold cost (a cut group's piece cost when the group
+    spans shards)."""
+    run, group, build, cut = case_costs(ids, xlen)
+    if not shards:
+        return sum(run.values()) + sum(build[g] for g in set(group.values()))
+    _, where = shard_plan(ids, xlen, shards)
+    mine = [i for i in ids if where[i] == shard - 1]
+    spans = {}
+    for i in ids:
+        spans.setdefault(group[i], set()).add(where[i])
+    return sum(run[i] for i in mine) + sum(
+        cut[g] if len(spans[g]) > 1 else build[g] for g in {group[i] for i in mine})
+
+
+def job_cost(cell, members):
+    """Planned seconds of a matrix job (a cell, a shard or a packed job);
+    `members` is {(category, driver, xlen): [case ids]} at the job's tiers."""
+    return sum(_cell_cost(members.get((cat, cell["driver"], cell["xlen"]), []), cell["xlen"],
+                          cell.get("shard"), cell.get("shards"))
+               for cat in cell["category"].split("+"))
 
 
 def cmd_expr(args):

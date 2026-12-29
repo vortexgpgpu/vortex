@@ -54,7 +54,7 @@ def test_pack_stays_within_the_budget():
     secs = tc.PACK_BELOW_S - 1
     cost = {(c["category"], "simx", 32): secs for c in cells}
     out = tc._pack(cells, cost)
-    per_job = tc.SHARD_BUDGET_S // secs
+    per_job = tc.SHARD_RUN_BUDGET_S // secs
     assert all(len(c["category"].split("+")) <= per_job for c in out)
     assert sorted(n for c in out for n in c["category"].split("+")) == list("abcd")
 

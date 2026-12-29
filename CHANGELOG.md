@@ -256,6 +256,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Nightly CI legs; the weekly run splits into legs; a PR runs smoke** (`ci_schedule.yml`, `ci/schedules.py`). Each fits
+  3 h by `ci/wall_budget.py`; shards hold ≤ 1 h of cases, longest first. *Why:* `nightly` ran weekly, the weekly run took
+  13-28 h, and sim_tensor's 1.77 h job bounded every run; now push and PR ≤ 121 min, every leg ≤ 118 min (estimated).
 - **R2/R3 PRs are self-reviewed with the `code-review` skill before opening; new CI cases start `nightly`** (X-EV-9).
   `ci/smoke_budget.py` holds the smoke tier to a runner-hour budget per driver; precheck lists cases added to smoke.
   *Why:* review found what the author could have; smoke grew with every case.

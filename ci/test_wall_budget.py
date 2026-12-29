@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+# Copyright © 2019-2026
+#
+# Licensed under the Apache License, Version 2.0 (the "License").
+"""ci/wall_budget.py: every CI plan fits three hours of wall time, the
+scheduled legs together run what the single weekly run did, and the checks
+fail on plans that do not fit.
+
+  python3 -m pytest -p no:xdist ci/test_wall_budget.py
+"""
+
+import os
+import sys
+import textwrap
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import schedules  # noqa: E402
+import testcase as tc  # noqa: E402
+import wall_budget as wb  # noqa: E402
+
+
+def _args(drivers, tier):
+    return type("A", (), dict(drivers=drivers or None, tier=tier or None, changed_from=None,
+                              gate_changed_from=None))
+
+
+def _planned(drivers, tier, xlen=""):
+    return {(c.id, x) for c in tc._filter(tc.load_all(), _args(drivers, tier)) for x in c.xlens
+            if not xlen or x == int(xlen)}
+
+
+def test_every_plan_fits_the_budget():
+    assert wb.main([]) == 0
+
+
+def test_the_legs_run_everything_the_weekly_run_did():
+    weekly = _planned("", "")
+    legs = set().union(*(_planned(l["drivers"], l["tier"], l["xlen"]) for l in schedules.LEGS))
+    assert weekly - legs == set()
+
+
+def test_the_crons_match_the_legs():
+    assert wb.schedule_mismatch() == []
+    assert len({l["cron"] for l in schedules.LEGS}) == len(schedules.LEGS)
+
+
+def test_a_leg_is_named_by_its_cron(capsys):
+    leg = schedules.LEGS[0]
+    assert schedules.main(["--cron", leg["cron"], "--field", "drivers"]) == 0
+    assert capsys.readouterr().out.strip() == leg["drivers"]
+    assert schedules.main(["--cron", "1 2 3 4 5", "--field", "tier"]) == 1
+
+
+def test_must_fail_everything_in_one_run():
+    """Must-fail: the single weekly run (every driver, every tier) does not
+    fit, which is why the schedule runs as legs."""
+    cells = wb._matrix("", "")
+    assert wb.wall(wb.lint_costs("full") + wb.job_costs(cells, "")) > wb.WALL_BUDGET_S - wb.CASE_RESERVE_S
+
+
+def test_must_fail_a_forced_plan_of_every_tier(tmp_path):
+    ci = tmp_path / "ci.yml"
+    ci.write_text(textwrap.dedent('''\
+        jobs:
+          plan:
+            steps:
+              - name: Plan matrix
+                run: |
+                  case "$EVENT" in
+                    push)              DRIVERS="simx"; TIER="smoke" ;;
+                  esac
+                  if [ "$MISS" ]; then DRIVERS=""; TIER=""; fi
+        '''))
+    assert wb.forced_every_tier(str(ci)) == ['if [ "$MISS" ]; then DRIVERS=""; TIER=""; fi']
+    assert wb.event_policy(str(ci)) == {"push": ("simx", "smoke")}
+
+
+def test_the_wall_waits_for_the_longest_job():
+    assert wb.wall([("a", 100 * 60)]) == wb.HEAD_S + 100 * 60 + wb.JOB_OVERHEAD_S
+    many = [("j{}".format(i), 60 * 60) for i in range(wb.SLOTS + 1)]
+    assert wb.wall(many) == wb.HEAD_S + 2 * (60 * 60 + wb.JOB_OVERHEAD_S)
+
+
+def test_a_group_with_a_long_case_does_not_split_into_singletons(monkeypatch):
+    """One sim group (a sim_gate image: 47 min cold build) with a 50 min case
+    and five of 12: no split holds the long case and its build within 90
+    minutes, so the budgets stretch to it (long case and build per piece)
+    instead of planning six shards that each pay the build."""
+    ids = ["s/long"] + ["s/c{}".format(i) for i in range(5)]
+    run = dict({"s/long": 50 * 60}, **{i: 12 * 60 for i in ids[1:]})
+    group = dict.fromkeys(ids, "img")
+    monkeypatch.setattr(tc, "case_costs", lambda i, x: (run, group, {"img": 47 * 60}, {"img": 47 * 60}))
+    monkeypatch.setattr(tc, "shard_budget", lambda i: tc.SHARD_BUDGET_S)
+    n, _ = tc.shard_plan(ids, 64)
+    assert n == 3
+
+
+@pytest.mark.parametrize("budget", [tc.SHARD_RUN_BUDGET_S])
+def test_no_shard_holds_more_than_an_hour_of_cases(budget):
+    """The cases of each shard the planner splits, a warm job's length."""
+    for c in wb._matrix("", ""):
+        if not c.get("shards"):
+            continue
+        ids = [x.id for x in tc.load_all() if tc.cell_name(x) == c["category"]
+               and (x.marker_driver or "host") == c["driver"] and c["xlen"] in x.xlens
+               and tc.in_cell_tiers(x, None)]
+        run, _, _, _ = tc.case_costs(ids, c["xlen"])
+        _, where = tc.shard_plan(ids, c["xlen"], c["shards"])
+        mine = [i for i in ids if where[i] == c["shard"] - 1]
+        assert sum(run[i] for i in mine) <= max(budget, max(run[i] for i in mine)), c

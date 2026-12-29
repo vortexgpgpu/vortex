@@ -13,7 +13,7 @@ tree writes the same one and nothing is tracked:
   $(git rev-parse --git-path vortex_gate_results.json)
 
 `status` takes the gate cells the diff from the merge base selects, as the
-pull-request plan does (ci.yml: tiers smoke and full, a sim_gate suite or
+pull-request plan does (ci.yml: tier smoke, a sim_gate suite or
 logic_gate case whose `touches` the diff hits, an indeterminate diff
 selecting all), and checks every case of those cells:
 
@@ -47,7 +47,7 @@ LEDGER = "vortex_gate_results.json"
 LOGIC_GATE = "logic_gate"
 GATE_CATEGORIES = tc.SIM_GATE_SUITES + (tc.SIM_GATE_VARIANTS, LOGIC_GATE)
 # The tiers a pull request plans (ci.yml).
-PR_TIERS = {"smoke", "full"}
+PR_TIERS = {"smoke"}
 AGAINST_ENV = "BEACON_AGAINST_REV"
 SIM_BASELINES = "ci/baselines/sim_gate/"
 # What a case's verdict also reads besides its `touches`: the baselines it is

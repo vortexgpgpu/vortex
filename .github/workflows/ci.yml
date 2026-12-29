@@ -17,15 +17,19 @@ on:
   push:
     branches: [master]
   pull_request:
-  schedule:
-    - cron: '0 6 * * 1'        # Mondays 06:00 UTC — full suite
+  # The nightly and weekly runs are dispatches, one per leg of
+  # ci/schedules.py, from ci_schedule.yml: no run fits three hours with
+  # everything in it (ci/wall_budget.py).
   workflow_dispatch:
     inputs:
       drivers:
-        description: "comma list: simx,rtlsim,xrtsim,opaesim,rtl,profile (blank = all; rtl: the logic gate alone; profile: every hardware profile on SimX)"
+        description: "comma list: simx,rtlsim,xrtsim,opaesim,kriasim,host,rtl,profile (blank = all; host: the driverless cases; rtl: the logic gate alone; profile: every hardware profile on SimX)"
         default: ""
       tier:
-        description: "comma list: smoke,full,nightly (blank = all)"
+        description: "comma list: smoke,full,nightly (blank = all; every tier of every driver does not fit 3 h)"
+        default: ""
+      xlen:
+        description: "32 or 64 (blank = both)"
         default: ""
       sim_tool:
         description: "RTL engine of the rtlsim, xrtsim and opaesim cases: fsim or verilator (blank = the repository variable VX_SIM_TOOL, else fsim)"
@@ -54,9 +58,11 @@ on:
 # queue behind a backlog of master runs. Nothing escapes the skipped commits:
 # a push plans from the last commit CI passed (ci/last_green.py), so the newest
 # run covers every change since. The default branch's other events keep a group
-# per commit. The branch is named, as on.push and the ASIC-gate arming name it.
+# per commit, and a dispatch per commit and leg (its inputs), so two scheduled
+# legs on one commit never replace each other. The branch is named, as on.push
+# and the ASIC-gate arming name it.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref != 'refs/heads/master' && github.ref || (github.event_name == 'push' && 'default-branch' || github.sha) }}
+  group: ci-${{ github.event_name }}-${{ github.ref != 'refs/heads/master' && github.ref || (github.event_name == 'push' && 'default-branch' || github.sha) }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-{1}-{2}', github.event.inputs.drivers, github.event.inputs.tier, github.event.inputs.xlen) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
@@ -171,6 +177,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           IN_DRIVERS: ${{ github.event.inputs.drivers }}
           IN_TIER: ${{ github.event.inputs.tier }}
+          IN_XLEN: ${{ github.event.inputs.xlen }}
           TOOLCHAIN_CACHE_HIT: ${{ steps.tc.outputs.cache-matched-key != '' }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           GH_TOKEN: ${{ github.token }}
@@ -180,22 +187,22 @@ jobs:
           set -euo pipefail
           # Driver/tier policy by event (workflow_dispatch overrides).
           case "$EVENT" in
-            schedule)          DRIVERS=""; TIER="" ;;                        # everything
-            pull_request)      DRIVERS="simx,rtlsim"; TIER="smoke,full" ;;
+            pull_request)      DRIVERS="simx,rtlsim"; TIER="smoke" ;;
             push)              DRIVERS="simx"; TIER="smoke" ;;
             workflow_dispatch) DRIVERS="$IN_DRIVERS"; TIER="$IN_TIER" ;;
             *)                 DRIVERS="simx"; TIER="smoke" ;;
           esac
-          # Toolchain (re)built -> 100% coverage. If the toolchain cache missed
+          # Toolchain (re)built -> every driver. If the toolchain cache missed
           # (deleted / out-of-date / evicted / key changed / first run) the build
           # will rebuild the toolchain, which affects EVERY driver — so validate
-          # them all (drivers="" tier="" = everything) instead of the event
-          # default. schedule is already full; workflow_dispatch is an explicit
-          # manual choice, so leave those.
+          # them all at the event's tiers; the scheduled legs run the other
+          # tiers within the day (nightly) and the week. Every tier of every
+          # driver does not fit one run's three hours (ci/wall_budget.py). A
+          # workflow_dispatch is an explicit choice, so leave it.
           if [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; then
             if [ "${TOOLCHAIN_CACHE_HIT:-}" != "true" ]; then
-              echo "toolchain cache miss -> rebuild -> forcing 100% full coverage"
-              DRIVERS=""; TIER=""
+              echo "toolchain cache miss -> rebuild -> every driver at tiers $TIER, all of rtl-lint"
+              DRIVERS=""; TOOLCHAIN_REBUILT=true
             fi
           fi
           # Change-aware driver escalation: simx is a separate C++ model and cannot
@@ -212,7 +219,7 @@ jobs:
           # diffs from its last green commit like any other push, so a change
           # the lint already passed is not linted again.
           RTL_LINT=false; RTL_LINT_FROM=""
-          if [ "$EVENT" = "schedule" ] || [ -z "$TIER" ]; then
+          if [ -z "$TIER" ] || [ "${TOOLCHAIN_REBUILT:-}" = true ]; then
             RTL_LINT=true
           fi
           if { [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; } && [ -n "$DRIVERS" ]; then
@@ -244,6 +251,7 @@ jobs:
           fi
           [ -n "$DRIVERS" ] && F="$F --drivers=$DRIVERS"
           [ -n "$TIER" ] && F="$F --tier=$TIER"
+          [ "$EVENT" = "workflow_dispatch" ] && [ -n "$IN_XLEN" ] && F="$F --xlen=$IN_XLEN"
           cells=$(python3 ci/testcase.py matrix $F)
           echo "cells=$cells" >> "$GITHUB_OUTPUT"
           echo "rtl_lint=$RTL_LINT" >> "$GITHUB_OUTPUT"
@@ -923,9 +931,11 @@ jobs:
   # ---------------------------------------------------------------------------
   runtimes:
     needs: [tests]
-    # A push measures the smoke cells and the weekly full run the gate cells;
-    # each run's times are merged into the newest recorded table.
-    if: always() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.tests.result == 'success' || needs.tests.result == 'failure')
+    # A push measures the smoke cells, the scheduled legs (dispatches) the
+    # others; each run's times are merged into the newest recorded table. A
+    # dispatch onto another engine (sim_tool) records nothing: the table holds
+    # the fsim times the planner shards on.
+    if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.sim_tool == '')) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.tests.result == 'success' || needs.tests.result == 'failure')
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
