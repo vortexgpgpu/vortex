@@ -495,6 +495,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX's L1 MMUs drain the miss station on the RTL's registered schedule.** Drain pick, pointer, entry free and lane
+  state lag a cycle, as in `VX_tlb_mshr`. *Why:* hot-page hits parked behind the drain: SimX sgemmx 1.40 % → 0.95 % from
+  rtlsim (sim_gate); a 256-register softmax parked 1,878 vs the RTL's 210, 8.3 % → 0.04 %.
+- **fsim store limits fit one run's classes: 3 GB (xlen 32), 3.5 GB (xlen 64).** The first merged store needed 2.5 GB and
+  3.4 GB; 2.5 GB trimmed 868 MB of 64-bit classes. *Why:* each run rebuilt what the trim dropped; ~0.4 GB more cache.
+- **`regression:ldst-wide-order-fullgpu64:rtlsim` lints on the self-hosted runner.** Its lint peaks over 40 GB.
+  *Why:* on a 16 GB hosted runner it took `rtl-lint (64, 1/2)` down with it.
+- **The stores merge takes an fsim entry whole from one build.** Two builds of one key may number its unit apart.
+  *Why:* a `meta.json` from one build beside another's objects broke every RTL cell's link (`undefined symbol: fscpu_*`).
 - **`setup-vortex` installs the Vulkan group again.** `make tests` builds `unittest/gfx_tex_fmt`, which needs
   Vulkan's headers. *Why:* without them every build job failed.
 - **A grid's last wave binds only to a core that can start it.** Idle ready also needs free warps for the last CTA, and

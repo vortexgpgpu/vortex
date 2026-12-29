@@ -102,34 +102,106 @@ def pack(a):
     return 0
 
 
-def merge_tar(path, store, want):
-    """Extract one cell's tar into `store` if it is of the identity `want`:
-    a file the store holds is replaced only by a newer one. Returns the files
-    written, or None for a tar of another identity."""
+def _fsim_entry(rel):
+    """The fsim entry directory (o/<kk>/<key>) a store path lies in, or None."""
+    parts = os.path.normpath(rel).split(os.sep)
+    return "/".join(parts[:3]) if len(parts) > 3 and parts[0] == "o" else None
+
+
+def _read(tar, want):
+    """A tar's files of identity `want`, as (files, entries): the files outside
+    an fsim entry, [(rel, member)], and each entry's, {entry: {rel: member}};
+    None for a tar of another identity."""
+    try:
+        got = json.load(tar.extractfile(MANIFEST))
+    except (KeyError, ValueError):
+        got = None
+    if got != want:
+        return None
+    files, entries = [], {}
+    for m in tar.getmembers():
+        if not m.isfile() or m.name == MANIFEST:
+            continue
+        rel = os.path.normpath(m.name)
+        if rel.startswith("..") or os.path.isabs(rel) or SKIP.search(rel):
+            continue
+        entry = _fsim_entry(rel) if want["kind"] == "fsim" else None
+        if entry:
+            entries.setdefault(entry, {})[rel] = m
+        else:
+            files.append((rel, m))
+    return files, entries
+
+
+def _built(entry, members):
+    """The entry's meta.json member if `members` hold a build of it (its
+    meta.json and its files), else None."""
+    meta = members.get(os.path.join(entry, "meta.json"))
+    return meta if meta is not None and len(members) > 1 else None
+
+
+def entry_owners(paths, want):
+    """{entry: tar path}: of the tars that carry a build of an fsim entry, the
+    one whose copy the merge writes: the newest meta.json, then the last path."""
+    best = {}
+    for path in paths:
+        with tarfile.open(path) as tar:
+            read = _read(tar, want)
+        for entry, members in (read[1] if read else {}).items():
+            meta = _built(entry, members)
+            if meta is not None:
+                best[entry] = max(best.get(entry, (meta.mtime, path)), (meta.mtime, path))
+    return {entry: path for entry, (_, path) in best.items()}
+
+
+def merge_tar(path, store, want, owners=None):
+    """Extract one cell's tar into `store` if it is of the identity `want`.
+    Returns the files written, or None for a tar of another identity.
+
+    A file the store holds is replaced only by a newer one, except inside an
+    fsim entry (o/<kk>/<key>/), which is taken whole from one build or not at
+    all: its objects carry the unit index its build gave it, which its
+    meta.json records, and two cells that built one key may differ in it, so
+    files of two builds in one entry break the rename on fetch. An entry the
+    store lacks is written from the tar `owners` names for it (entry_owners;
+    this tar when None). One the store holds keeps its files, and a newer
+    meta.json (a hit, or another build) only refreshes its last use. A
+    meta.json without its files is dropped: fsim misses on it and never stores
+    that entry again."""
     with tarfile.open(path) as tar:
-        try:
-            got = json.load(tar.extractfile(MANIFEST))
-        except (KeyError, ValueError):
-            got = None
-        if got != want:
+        read = _read(tar, want)
+        if read is None:
             return None
+        files, entries = read
         written = 0
-        for m in tar.getmembers():
-            if not m.isfile() or m.name == MANIFEST:
-                continue
-            rel = os.path.normpath(m.name)
-            if rel.startswith("..") or os.path.isabs(rel) or SKIP.search(rel):
-                continue
+        for rel, m in files:
             dest = os.path.join(store, rel)
             if os.path.exists(dest) and os.lstat(dest).st_mtime >= m.mtime:
                 continue
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            with tar.extractfile(m) as src, open(dest + ".merge", "wb") as dst:
-                dst.write(src.read())
-            os.utime(dest + ".merge", (m.mtime, m.mtime))
-            os.replace(dest + ".merge", dest)
+            _extract(tar, m, dest)
             written += 1
+        for entry, members in entries.items():
+            meta = os.path.join(entry, "meta.json")
+            dest = os.path.join(store, meta)
+            if os.path.exists(dest):
+                if meta in members and os.lstat(dest).st_mtime < members[meta].mtime:
+                    os.utime(dest, (members[meta].mtime, members[meta].mtime))
+                    written += 1
+                continue
+            if _built(entry, members) is None or (owners is not None and owners.get(entry) != path):
+                continue
+            for rel, m in sorted(members.items(), key=lambda kv: kv[0] == meta):
+                _extract(tar, m, os.path.join(store, rel))
+                written += 1
         return written
+
+
+def _extract(tar, m, dest):
+    os.makedirs(os.path.dirname(dest), exist_ok=True)
+    with tar.extractfile(m) as src, open(dest + ".merge", "wb") as dst:
+        dst.write(src.read())
+    os.utime(dest + ".merge", (m.mtime, m.mtime))
+    os.replace(dest + ".merge", dest)
 
 
 def trim(kind, store, limit):
@@ -149,9 +221,10 @@ def trim(kind, store, limit):
 def merge(a):
     os.makedirs(a.store, exist_ok=True)
     want = identity(a)
+    owners = entry_owners(a.tars, want)
     merged = 0
     for path in a.tars:
-        n = merge_tar(path, a.store, want)
+        n = merge_tar(path, a.store, want, owners)
         if n is None:
             print("::warning::%s: not a %s store of %s/%s; skipped" % (path, a.kind, a.toolchain, a.xlen))
         else:
