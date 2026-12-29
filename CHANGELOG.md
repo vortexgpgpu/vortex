@@ -501,6 +501,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **CI cache poisoning.** `setup-vortex` only restores the toolchain and third_party caches; the prepare job saves each tree
   after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.
+- **`--merge-configs` turns an off boolean (`-DX=0`) off for `ifdef`:** `X_DISABLE` for an `X_ENABLE` knob, no flag for one
+  off by default, a refusal for one on by default or in the profile with no `_DISABLE` form (`VX_CFG_TCU_FEDP2K` under
+  `fullgpu64`, `h100`, `h200*`, where a later merge would restore it). *Why:* `logic_gate.py --configs
+  -DVX_CFG_TCU_FEDP2K=0` built FEDP2K. Flows that take CONFIGS raw (`sim/rtlsim`, direct SimX builds, the Altera, XRT
+  and OPAE flows) still need the `X_DISABLE` form.
+- **`PACKAGE_ASSERT` stops the build on a false condition** under Verilator (even with `-Wno-fatal`) and circt-verilog
+  (fsim). *Why:* its packed `[-1:0]` range is a legal two-bit type, so the package checks in `VX_gpu_pkg` checked
+  nothing under fsim, and Verilator caught one only through a warning.
 - **RTU restore starvation.** While a spilled trace is asked back, its core launches no fresh trace (RTL and SimX).
   *Why:* fresh traces took every freed slot first, so a held CONTINUE stalled its SFU block past the issue watchdog
   (`rt_evict_race -c -t2`, fullgpu64, two slots; new case `rt_evict_race_two_slots_fullgpu64`).

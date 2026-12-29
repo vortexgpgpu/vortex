@@ -132,6 +132,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_perf_fingerprint.py"
     touches: [ci/sim_baseline.py, ci/gen_config.py, ci/test_runner.py, ci/test_perf_fingerprint.py]
+  # PACKAGE_ASSERT stops the build on a false condition under Verilator and
+  # CIRCT's importer, and passes a true one.
+  - id: ci-package-assert
+    via: script
+    xlen: [32]
+    run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/circt/bin:$(sed -n 's/^TOOLDIR ?= //p' config.mk)/verilator/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_package_assert.py"
+    touches: [hw/rtl/VX_platform.vh, ci/test_package_assert.py]
   # gen_config.py's [[check]] rules: a broken rule, an ill-formed one or one
   # that reaches an [[extern]] stops the configuration with its message.
   - id: ci-gen-config
