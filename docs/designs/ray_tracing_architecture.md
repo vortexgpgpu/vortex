@@ -359,9 +359,11 @@ context.
   5 slots; at 8 slots the core's slot state machine (staging pick → fill
   launch → trace state) reaches 21. The pool gains nothing at 4 slots (a slot
   per warp of contexts); 5 slots give about 95% of the gain of 8, 6 about
-  99%, and 8 the same as 16. With 64 entries, 5 slots cost 210.1K LUT against
-  191.7K without the pool (+9.6%), both at 17 levels; ASIC Fmax 1,001 MHz
-  against 1,079 MHz for the 4-slot core with 16 entries.
+  99%, and 8 the same as 16. With 64 entries and the FP32 PE depth, 5 slots
+  cost 191.2K LUT with the pool and the pass diet against 179.3K without the
+  pool (+6.6%), at 17 and 18 levels. ASIC Fmax at 5 slots with the pool was
+  1,001 MHz until the box feed's pruning bound moved to a register-headed
+  queue, and is 1,079 MHz after it, the 4-slot core's with 16 entries.
 
 **Leaked traces.** A warp that starts a new program with a trace open sends a
 FLUSH per open handle; the core drops each trace once nothing of it is in
@@ -732,9 +734,10 @@ BVH unit has; slot occupancy, restarts and front-end steps stay in SimX
 - **Cost** (Beacon, `rtu` key): the fused steps with one box PE cost about
   +0.6K LUT, +2.4K FF and +3.5 BRAM (stack rows) over the pool's
   pass-per-state walk, at 17 levels. The pool at width 1 against the core
-  without it (5 slots, 64 entries): 205.1K vs 193.9K LUT (+5.8%), +2.0K FF,
-  +4.5K LUTRAM, +1 BRAM, same DSP, 17 vs 16 levels, the same 243 MHz
-  predicted; ASIC 1,001 MHz.
+  without it (5 slots, 64 entries, before the FP32 PE depth): 205.1K vs
+  193.9K LUT (+5.8%), +2.0K FF, +4.5K LUTRAM, +1 BRAM, same DSP, 17 vs 16
+  levels, the same 243 MHz predicted; ASIC 1,001 MHz, 1,079 MHz once the
+  box feed's bound is queued (§3.3).
 
 #### Pass diet (`VX_CFG_RTU_PASS_DIET_ENABLE`, off)
 
