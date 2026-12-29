@@ -268,6 +268,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[RTU geometry-PE FMA depth](docs/designs/ray_tracing_architecture.md) follows the FP32 datapath (`FMA_F32_LATENCY`, at least
   6 + `LATENCY_IMUL` = 9), not `FMA_LATENCY`.** The PEs hold no FP64, so the D extension no longer deepens them (12 → 9 in
   simulation and ASIC, 26 → 16 on Vivado). *Why:* rtx5080 SimX at 16 SMs: −4.8% trace latency; −16.8K LUT, −17% ASIC FF.
+- **R2/R3 PRs are self-reviewed with the `code-review` skill before opening; new CI cases start `nightly`** (X-EV-9).
+  `ci/smoke_budget.py` holds the smoke tier to a runner-hour budget per driver; precheck lists cases added to smoke.
+  *Why:* review found what the author could have; smoke grew with every case.
 - **The gates a change selects pass before its PR opens ([X-EV-10](docs/guidelines/shared/evidence.md)).** `ci/precheck.sh` lists
   them with their commands, and ends NOT RUN until the gate ledger the gate cases write holds a pass for HEAD.
   *Why:* No rule asked for a passing `sim_gate` or `logic_gate` before review; a PR said only "run".
