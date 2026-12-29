@@ -232,6 +232,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **The gates a change selects pass before its PR opens ([X-EV-10](docs/guidelines/shared/evidence.md)).** `ci/precheck.sh` lists
+  them with their commands, and ends NOT RUN until the gate ledger the gate cases write holds a pass for HEAD.
+  *Why:* No rule asked for a passing `sim_gate` or `logic_gate` before review; a PR said only "run".
 - **CI lints the RTL on a default-branch push only when `lint-scope` asks; `setup-vortex` installs the baseline apt group.**
   *Why:* A push diffs from its last green commit, so the lint it passed ran again; Vulkan packages delayed every job's setup.
 - **Round-robin arbiters of up to 8 requests find the next request with OR trees** (`VX_rr_arbiter` `OR_TREE`, now the default
