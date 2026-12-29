@@ -467,23 +467,21 @@ void kernel_trigo(kernel_arg_t* __UNIFORM__ arg) {
 }
 
 void kernel_bar(kernel_arg_t* __UNIFORM__ arg) {
+	uint32_t count = arg->task_size;
 	uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
-	auto num_cores = vx_num_cores();
-	auto num_warps = vx_num_warps();
-
-	auto cid = vx_core_id();
-	auto wid = vx_warp_id();
-	auto tid = vx_thread_id();
+	uint32_t num_threads = vx_num_threads();
+	uint32_t num_warps = vx_num_warps();
 
 	auto src0_ptr = (uint32_t*)arg->src0_addr;
 	auto dst_ptr  = (uint32_t*)arg->dst_addr;
 
-	// update destination using the first thread in core
-	if (wid == 0 && tid == 0) {
-		int block_size = arg->num_tasks / num_cores;
-		int offset = cid * block_size;
-		for (int i = 0; i < block_size; ++i) {
-			dst_ptr[i + offset] = src0_ptr[i + offset];
+	// the block's first warp fills every word of the block while the other
+	// warps go straight to the barrier (a block fills a core, so the block's
+	// warps are the core's warps)
+	if (threadIdx.x < num_threads) {
+		uint32_t offset = blockIdx.x * blockDim.x * count;
+		for (uint32_t i = threadIdx.x, n = blockDim.x * count; i < n; i += num_threads) {
+			dst_ptr[offset + i] = src0_ptr[offset + i];
 		}
 	}
 
@@ -493,24 +491,24 @@ void kernel_bar(kernel_arg_t* __UNIFORM__ arg) {
 	// local barrier
 	vx_barrier(0, num_warps);
 
-	// update destination
-	dst_ptr[gid] += 1;
+	// update this task's words
+	for (uint32_t i = 0; i < count; ++i) {
+		dst_ptr[gid * count + i] += 1;
+	}
 }
 
 void kernel_gbar(kernel_arg_t* __UNIFORM__ arg) {
+	uint32_t count = arg->task_size;
 	uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
-	auto num_cores = vx_num_cores();
-
-	auto cid = vx_core_id();
-	auto wid = vx_warp_id();
-	auto tid = vx_thread_id();
+	uint32_t num_cores = vx_num_cores();
 
 	auto src0_ptr = (uint32_t*)arg->src0_addr;
 	auto dst_ptr  = (uint32_t*)arg->dst_addr;
 
-	// update destination using the first thread in processor
-	if (cid == 0 && wid == 0 && tid == 0) {
-		for (int i = 0, n = arg->num_tasks; i < n; ++i) {
+	// the first block fills every word of the grid while the other blocks,
+	// one per core, go straight to the barrier
+	if (blockIdx.x == 0) {
+		for (uint32_t i = threadIdx.x, n = arg->num_tasks * count; i < n; i += blockDim.x) {
 			dst_ptr[i] = src0_ptr[i];
 		}
 	}
@@ -521,8 +519,10 @@ void kernel_gbar(kernel_arg_t* __UNIFORM__ arg) {
 	// global barrier
 	vx_barrier(0x80000000, num_cores);
 
-	// update destination
-	dst_ptr[gid] += 1;
+	// update this task's words
+	for (uint32_t i = 0; i < count; ++i) {
+		dst_ptr[gid * count + i] += 1;
+	}
 }
 
 void kernel_imul64(kernel_arg_t* __UNIFORM__ arg) {

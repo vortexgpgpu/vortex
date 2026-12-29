@@ -101,8 +101,9 @@ defaults, and a directory runs as one cell per driver and XLEN. Small suites
 share a directory so that each does not pay a cell's setup alone: `isa` (tfu,
 zfhmin, rvc, riscv, amo), `sw` (opencl, hip, kernel, runtime), `integration`
 (gem5, sst, dtm, cupbop, mpi) and `tensor_sp` (sparse, and sparse with MX). A
-cell runs every case of its category on its driver, whatever the case's tier,
-so a directory holds only suites of the same tier. A file in a directory is
+cell runs the cases of its category on its driver at the tiers the run plans
+(`cell_expr`), so a smoke run does not run a category's full and nightly
+cases. A file in a directory is
 also a marker named after the file, so `-m tfu` or `--test gem5` still selects
 one suite. A case id is unique within its category. Fields map one to one onto
 `blackbox.sh` flags.
@@ -192,7 +193,7 @@ passes `ci` as the path.
 | planner command | output |
 |---|---|
 | `lint` | validates the catalog |
-| `matrix` | the cells for a driver and tier selection, as JSON |
+| `matrix` | the cells for a driver and tier selection, as JSON: each cell carries its tiers, and the small cells of one driver and XLEN are packed into shared jobs (below) |
 | `drivers` | the drivers a diff forces in (§4.1) |
 | `select` | the categories whose `touches` a diff hits |
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
@@ -761,9 +762,9 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 | `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending, `check_geom_setup_gen.sh`, which regenerates the checked-in geometry setup engine and fails on a difference, and `check_foldsim_discovery.sh`, which fails on a Foldsim manifest, class list or lift list coming back: Foldsim discovers the classes in the RTL) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
-| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run, a push to the default branch and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`) |
-| `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
-| `fsim-cache` | after a default-branch run's cells, deletes every fsim class cache entry but the newest of each cell on this toolchain, then the least recently used until the rest fit 4 GB (`ci/fsim_cache_prune.py`); advisory, and no job needs it |
+| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`); a push to the default branch diffs from its last green commit like any other push |
+| `tests` | one job per cell, shard or pack: `pytest ci -m "<expression>"` (`testcase.py expr`: the cell's categories, driver and tiers), JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
+| `stores` | after a default-branch run's cells, one job per shared build store (the fsim class store of each XLEN, the SimX ccache): merges what the cells packed, trims the store to its limit, saves it as one cache entry and deletes the entries it superseded (`ci/cache_store.py`); advisory, and no job needs it |
 | `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
@@ -810,34 +811,36 @@ nothing. Verilator stays where fsim cannot serve, an explicit list:
   runs (exact only with ASLR off).
 
 fsim needs no install step: the Foldsim prebuilt, which carries fsim, is in
-the lite toolchain. A cell keeps fsim's class cache (`FOLDSIM_CPU_CACHE`, one
-directory of compiled classes keyed on their prepared IR and the tools'
-digests) across runs:
+the lite toolchain. The cells share two kinds of build store across runs:
+fsim's class store (`FOLDSIM_CPU_CACHE`, one directory of compiled classes
+keyed on their prepared IR and the tools' digests), one per XLEN, and the
+ccache of the SimX and harness objects (`CCACHE_DIR`), one in all. Each is one
+cache entry, written once per default-branch run:
 
-- it restores the newest store saved by the same cell on the same toolchain
-  (`fsim-classes-<os>-<toolchain>-x86-64-v3-<cell>-`), else one of the same
-  category, driver and XLEN, else any on that toolchain. The store checks every
-  entry against the tools that read it, so a restore key decides only how much
-  is reused, never what is built;
+| step | where | what |
+|---|---|---|
+| restore | every cell | the newest `fsim-store-<os>-<toolchain>-x86-64-v3-<xlen>-*` and `ccache-<os>-<toolchain>-*` |
+| pack | every default-branch cell | the files the cell wrote into each store after its restore (what it compiled, and the entries it used), as a tar in a 1-day artifact, which counts against no cache budget (`cache_store.py pack`) |
+| merge | `stores` | the tars into the restored store, a newer file over an older one; a tar of another toolchain or XLEN is skipped (`cache_store.py merge`) |
+| trim | `stores` | fsim's store to 2.5 GB, least recently used first by size alone (`fsim cache prune --max`); the ccache to 1 GB (`ccache --cleanup`). A store left over its limit is not saved |
+| save | `stores` | the store under a new key; the entries it superseded, those of another toolchain or branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`) |
+
+- one store per XLEN, not per cell: per-cell entries of about 480 MB, one per
+  cell per run, would overflow the repository's 10 GB cache budget within a
+  run, so a cell would mostly restore another cell's store and compile cold. Three
+  entries (2 x 2.5 GB + 1 GB) leave the toolchain (1.4 GB), third_party and
+  the runtimes their share;
+- fsim checks every entry against the tools that read it, so a store
+  decides only how much is reused, never what is built. ccache is content
+  addressed, so a union of its directories is a valid cache;
 - every class compiles for `x86-64-v3` (`FOLDSIM_CPU_MARCH`), so runners of
-  different CPUs share entries;
-- after the cell, the store is trimmed by size alone, least recently used
-  first, to `FOLDSIM_CPU_CACHE_MAX` (`fsim cache prune --max`): a model taken
-  whole from the store does not touch the classes it was built from, so a trim
-  by last use would drop the classes the next RTL change needs. It is saved
-  under a new key only when the cell compiled a class or model the restored
-  store lacked, and only on the default branch. Entries are immutable, so each
-  save adds one (about 200 MB) and a restore takes the newest: saved per cell
-  on every pull request push, they would fill the repository's 10 GB cache
-  budget and push out the default branch's toolchain, third_party and runtimes
-  entries.
-  A pull request restores the default branch's stores and compiles only the
-  classes its change touched;
-- after the default branch's cells, the `fsim-cache` job deletes every entry
-  that is not the newest of its cell on this toolchain, then the least
-  recently used until the rest fit `FSIM_CACHE_BUDGET` (4 GB). A deleted
-  entry is one no restore key would pick, or, over the budget, one whose cell
-  falls back to a store of its category or toolchain;
+  different CPUs share entries. A cell's `FOLDSIM_CPU_CACHE_MAX` (3 GB) is over
+  the merged store's limit, so a cell never trims what it restored;
+- the trim is by size alone: a model taken whole from the store does not touch
+  the classes it was built from, so a trim by last use would drop the classes
+  the next RTL change needs;
+- a pull request restores the default branch's stores and packs nothing: what
+  it compiled serves that pull request alone;
 - nothing that changes per run is set in an `FSIM_*` or `FOLDSIM_*` variable:
   fsim takes those as build settings and keys its models on them, so a per-run
   value would miss the model cache every time. `FSIM_THREADS=2`: a hosted runner's 4 vCPUs are 2 cores,
@@ -861,6 +864,18 @@ finished. A failed case only raises its recorded time: a case that fails in
 seconds says nothing about how long it runs when it passes, and recording that
 time would plan its cell as if it did.
 
+**Small cells share a job.** Each job pays its own setup (checkout,
+toolchain and store restores, the build tree's download: a median of 1.5 to 1.9
+minutes in the December 2026 runs), and the cells of
+one driver often build the same sim (every xrtsim and opaesim cell builds the
+default driver). So `plan` packs every single-shard cell planned under
+`PACK_BELOW_S` (30 minutes) with the other small cells of its driver and XLEN,
+longest first, into jobs of at most `SHARD_BUDGET_S`. A packed job is named by
+its categories joined with `+` (`tests (debug+scope+stress, opaesim, 32)`), runs
+their cases in one `-m` expression, and provisions the union of their needs.
+The `sim_gate` suites, `vulkan` and `logic_gate` are never packed: each has a
+job, a budget or steps of its own (`PACK_EXEMPT`).
+
 **A hung case fails alone.** Each case is killed (its whole process group)
 after `VX_CI_CASE_TIMEOUT_FACTOR` (4) times the wall time CI recorded for it,
 plus its sim group's build, never under `VX_CI_CASE_TIMEOUT_MIN` (1800 s), or
@@ -880,9 +895,17 @@ spinning until the kill.
 A shard compiles a sim once for the cases that share it, in the first of them
 it runs, so the planner weighs a sim build once per shard, not per case. The
 cases of one sim stay in one shard; a group over the budget is cut into pieces
-that each carry the build. The recorder finds the case that paid each build
-from the order its shard ran the cases in, and records the build apart from
-that case's time. The budget is 120 minutes for the `sim_gate` suites
+that each carry the build. Each case reports the seconds its own sim builds
+took (`blackbox.sh` and the `sim_build` fixture append them to
+`VX_BUILD_TIMES`; conftest writes their sum as the case's junit property
+`build_s`), and the recorder records that build apart from the case's time,
+at its cold cost: the most any run took since the committed table. A build
+from a warm class cache takes seconds, and a cell planned on that runs out of
+time when the cache is gone; the store of a cell can be deleted, evicted, or
+keyed apart when its shard count changes. A case recorded with its build in
+its time seeds the cold cost with the difference. A report without `build_s`
+falls back to the order its shard ran the cases in: the first of each sim
+group paid the build. The budget is 120 minutes for the `sim_gate` suites
 and 90 minutes for the other cells: the same cases run up to 1.8 times slower
 on one runner than on another. A case no run has recorded on its XLEN weighs
 its `est_s`, else its time on the other XLEN, else 120 seconds.
@@ -898,7 +921,7 @@ runs from waiting behind pull requests and behind each other:
 | a new push supersedes the previous run on the same pull request or branch, which is cancelled | `ci.yml` `concurrency` | a superseded commit frees its slots at once |
 | the default branch's pushes share one concurrency group that never cancels the run in flight | `ci.yml` `concurrency` | GitHub keeps that run and only the newest push waiting, and cancels a waiting run a newer push replaces: a merge waits for at most one master run, never for a backlog. The newest run covers the skipped commits, as a push plans from the last commit CI passed (below). The default branch's schedule and dispatch runs keep a group per commit |
 | optional: a pull request's `tests` run at most `CI_PR_MAX_PARALLEL` cells at a time (repository variable; unset, no cap) | `ci.yml` `tests.strategy.max-parallel` | one large pull request cannot hold the slots; the default branch's runs are never capped |
-| a sweep every 10 minutes cancels the unfinished runs of closed pull requests | `cancel-closed-pr.yml` (§4.7) | a closed pull request's run, which nothing will merge, frees its slots |
+| a close cancels its pull request's CI run through the run's concurrency group, and a sweep on the close and every 10 minutes force-cancels the unfinished runs of closed pull requests | `cancel-closed-pr.yml` (§4.7) | a closed pull request's run, which nothing will merge, frees its slots |
 
 The first rule costs a branch without a pull request its automatic run.
 The cap is off by default because it is static: GitHub holds a capped run's
@@ -950,7 +973,10 @@ escalation only; every category of the selected tier still runs.
 
 The cache and dependency boilerplate is one composite action,
 parameterized by a profile — `lite`, or `full` when a cell needs SST or
-gem5. A `prepare` input, true only in the `setup` job, makes it populate the
+gem5. It installs the baseline and Vulkan apt groups (`--all` for `full`):
+`make tests` builds `unittest/gfx_tex_fmt`, which takes Vulkan's format enums
+from `tests/vulkan/tex_fmt`. A `prepare` input, true only in the
+`setup` job, makes it populate the
 caches on a miss; every other job only restores the toolchain, and fails at
 once on a miss rather than running its tests against an empty `tools`. A job
 that misses the third-party cache builds `third_party` itself from the pinned
@@ -1078,24 +1104,32 @@ time, up to two hours each, since each needs 36-43 GB of memory.
 
 Closing a pull request cancels nothing: a run started before the close keeps
 its jobs on the hosted slots until it ends, and the `ci.yml` concurrency group
-cancels a run only for a newer push. Every 10 minutes (and on dispatch) one job
-force-cancels each unfinished `pull_request` run whose commit is not the head of
-an open pull request: its pull request was closed, merged or not, or a newer
-push superseded the commit (a plain cancel leaves queued jobs waiting for a
-slot). A reopened pull request is open again, so its runs stay. The job lists
-the runs before the open pull requests, so a run's pull request, if open, is
-always in the list; any API failure cancels nothing.
+cancels a run only for a newer push. Two jobs free them.
 
-It is a sweep, not a `closed` event: GitHub blocks `pull_request_target` on
-public repositories unless an Actions policy allows it, and a `pull_request` run
-of a fork's pull request gets a read-only token that cannot cancel. A scheduled
-run has the repository's own token and runs no pull request code. The sweep's
-job waits for a hosted slot in the same queue as every other job, so a closed
-pull request's run can live up to one sweep interval plus that wait. One sweep
-runs at a time (a sweep whose job waits for a slot counts); the next waits
-behind it and a newer one replaces that waiting run, so under a long queue the
-sweep runs once per queue wait, never starved. Nothing hosted can jump the
-queue: a sweep that must run on time needs a runner of its own.
+| job | when | what |
+|---|---|---|
+| `release` | the pull request's `closed` event | joins the pull request's `ci.yml` concurrency group (`ci-pull_request-refs/pull/<n>/merge`) with cancel-in-progress, so GitHub cancels that run as the job is queued, before a runner takes the job |
+| `sweep` | the `closed` event of a pull request of this repository, every 10 minutes, and on dispatch (`dry_run` lists without cancelling) | force-cancels each unfinished (`queued`, `in_progress`, `waiting`, `pending`, `requested`) `pull_request` run, of any workflow, whose commit is not the head of an open pull request: its pull request was closed, merged or not, or a newer push superseded the commit |
+
+`release` needs no free slot: a concurrency cancel is GitHub's, made when the
+job is queued, so a full queue cannot delay it. Its group must stay equal to
+the one `ci.yml`'s `concurrency:` gives a `pull_request` event. A plain cancel
+still runs the jobs that ask for `always()` (`complete`, `runtimes`), and they
+wait for a slot; the sweep's force-cancel stops them too. A reopened pull
+request is open again, so its runs stay. The sweep lists the runs before the
+open pull requests, so a run's pull request, if open, is always in the list;
+any API failure cancels nothing. It skips its own run, itself a `pull_request`
+run of a closed pull request.
+
+The sweep's job waits for a hosted slot in the same queue as every other job,
+and GitHub runs a 10-minute schedule hours late under load, which is why the
+close cancels the CI run itself. A fork's `pull_request` run gets a read-only
+token that cannot cancel, so on a fork's close only `release` runs (it needs no
+token) and the fork's other runs wait for the schedule, which has the
+repository's own token. Neither job checks out or runs pull request code. One
+scheduled sweep runs at a time (a sweep whose job waits for a slot counts); the
+next waits behind it and a newer one replaces that waiting run. A close has a
+group of its own, so it never waits behind a sweep.
 
 ## 5. Running locally and coverage
 

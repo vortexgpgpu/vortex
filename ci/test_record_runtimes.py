@@ -34,10 +34,14 @@ def table(tmp_path, monkeypatch):
         junit = tmp_path / "junit"
         junit.mkdir(exist_ok=True)
         for k, cases in enumerate(reports):
+            # a case is (id, seconds, passed[, build_s property])
             body = "".join(
-                '<testcase name="test_case[{}]" time="{}">{}</testcase>'.format(
-                    i, t, "" if ok else '<failure message="exit 2"/>')
-                for i, t, ok in cases)
+                '<testcase name="test_case[{}]" time="{}">{}{}</testcase>'.format(
+                    c[0], c[1],
+                    '<properties><property name="build_s" value="{}"/></properties>'.format(c[3])
+                    if len(c) > 3 else "",
+                    "" if c[2] else '<failure message="exit 2"/>')
+                for c in cases)
             (junit / "junit-dxa-rtlsim-64-{}of{}.xml".format(k + 1, len(reports))).write_text(
                 "<testsuites><testsuite>{}</testsuite></testsuites>".format(body))
         monkeypatch.setattr(sys, "argv", ["record_runtimes.py", "--run", "1",
@@ -80,6 +84,50 @@ def test_a_failed_first_case_still_paid_the_build(table):
     assert t["64"]["a/y"] == 100 and t["64"]["a/z"] == 120
     assert t["build"]["64"] == {}
     assert t["64"]["a/x"] == 900
+
+
+def test_a_measured_build_is_held_apart(table):
+    t = table({}, [[("a/x", 1100, True, 1000), ("a/y", 100, True, 0)]])
+    assert t["64"] == {"a/x": 100, "a/y": 100}
+    assert t["build"]["64"] == {"a/x": 1000}
+
+
+def test_a_warm_build_keeps_the_cold_cost(table):
+    # a warm class cache built a/x in 30 s; its recorded cold build stays
+    t = table({"64": {"a/x": 100}, "build": {"64": {"a/x": 1000}}}, [[("a/x", 130, True, 30)]])
+    assert t["64"]["a/x"] == 100
+    assert t["build"]["64"]["a/x"] == 1000
+
+
+def test_a_time_that_held_its_build_seeds_the_cold_cost(table):
+    # recorded with the build in its time, then measured warm
+    t = table({"64": {"a/x": 1100}}, [[("a/x", 130, True, 30)]])
+    assert t["64"]["a/x"] == 100
+    assert t["build"]["64"]["a/x"] == 1000
+
+
+def test_a_case_that_built_nothing_records_no_build(table):
+    t = table({}, [[("a/x", 100, True, 0)]])
+    assert t["64"] == {"a/x": 100}
+    assert t["build"]["64"] == {}
+
+
+def test_a_warm_run_keeps_its_cell_sharded(table, monkeypatch):
+    # three one-case groups, each a 2000 s cold build and a 100 s run: a warm
+    # run (30 s builds) must not plan them into one shard
+    ids = ["a/x", "b/x", "c/x"]
+    cold = table({}, [[(i, 2100, True, 2000)] for i in ids])
+    path = tc.RUNTIMES_FILE
+    with open(path) as fh:
+        start = json.load(fh)
+    assert start == cold
+    warm = table(start, [[(i, 130, True, 30) for i in ids]])
+    assert warm["build"]["64"] == dict.fromkeys(ids, 2000)
+    monkeypatch.setattr(tc, "_RECORDED", {})
+    monkeypatch.setattr(tc, "_case_index", lambda: dict.fromkeys(ids))
+    monkeypatch.setattr(tc, "shard_budget", lambda ids: 90 * 60)
+    n, _ = tc.shard_plan(ids, 64)
+    assert n == 2
 
 
 def test_an_unmeasured_case_runs_to_the_jobs_interrupt(tmp_path, monkeypatch):

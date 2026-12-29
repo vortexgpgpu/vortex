@@ -188,7 +188,12 @@ module VX_cp_completion
           if (axi_m.wvalid && axi_m.wready) state <= S_WAIT_B;
         end
         S_WAIT_B: begin
-          if (axi_m.bvalid && axi_m.bready) state <= S_SHOVE_AW;
+          // The shove goes to the next line: advance the address here, so
+          // AW drives a register and no 64-bit add sits in front of it.
+          if (axi_m.bvalid && axi_m.bready) begin
+            cur_ent.addr <= cur_ent.addr + 64'd64;
+            state        <= S_SHOVE_AW;
+          end
         end
         S_SHOVE_AW: begin
           if (axi_m.awvalid && axi_m.awready) state <= S_SHOVE_W;
@@ -227,8 +232,7 @@ module VX_cp_completion
     // promptly. A completion signal that trails its BRESP by a second is not
     // a completion signal.
     axi_m.awvalid = (state == S_REQ_AW) || (state == S_SHOVE_AW);
-    axi_m.awaddr  = (state == S_SHOVE_AW) ? (cur_ent.addr + 64'd64)
-                                          : cur_ent.addr;
+    axi_m.awaddr  = cur_ent.addr; // the shove's line from S_WAIT_B on
     axi_m.awid    = TID_PREFIX;
     axi_m.awlen   = 8'd0;        // single full-width beat
     axi_m.awsize  = 3'd6;        // 2^6 = 64 bytes
