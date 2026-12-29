@@ -84,6 +84,23 @@ def test_a_build_a_hosted_case_shares_lints_hosted(tmp_path):
     assert sorted(own.values()) == ["sim_simt:own:rtlsim"]
 
 
+def test_make_flags_in_a_case_env_do_not_split_a_build(tmp_path):
+    # MAKEFLAGS (-k) changes how make runs, not what Verilator builds
+    (tmp_path / "core.yaml").write_text(textwrap.dedent("""\
+        category: core
+        tests:
+        - {id: plain, app: vecadd, driver: rtlsim, xlen: [64], configs: -DVX_CFG_NUM_CORES=2}
+        - {id: keep-going, app: vecadd, driver: rtlsim, xlen: [64], configs: -DVX_CFG_NUM_CORES=2,
+           env: {MAKEFLAGS: -k, MFLAGS: -k, MAKELEVEL: "1"}}
+        - {id: other-env, app: vecadd, driver: rtlsim, xlen: [64], configs: -DVX_CFG_NUM_CORES=2,
+           env: {PROFILE: fullgpu64}}
+        """))
+    cases = tc.load_all(str(tmp_path))
+    builds = tc.rtl_lint_set(cases, 64, str(tmp_path / "build"))
+    assert sorted(builds.values()) == ["core:other-env:rtlsim", "core:plain:rtlsim"]
+    assert not [k for k in builds for name, _ in k[1] if name in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL")]
+
+
 def test_a_build_too_large_for_hosted_lints_self_hosted(tmp_path):
     big = "-DVX_CFG_NUM_CORES=2"
     (tmp_path / "dxa.yaml").write_text(textwrap.dedent("""\

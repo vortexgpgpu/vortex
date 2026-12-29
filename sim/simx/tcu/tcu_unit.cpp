@@ -117,8 +117,9 @@ static constexpr uint32_t a_stripe_reads(uint32_t block_words) {
 static constexpr uint32_t kAStripeReads   = a_stripe_reads(cfg::tcM * kFedpWords);
 static constexpr uint32_t kAStripeReadsSp = a_stripe_reads(cfg::tcM * cfg::tcK);
 
-inline uint64_t nan_box(uint32_t value) {
-  return value | 0xffffffff00000000;
+// Zfinx: a 32-bit word sits in an x register sign-extended to XLEN.
+inline uint64_t sext_word(uint32_t value) {
+  return uint64_t(int64_t(int32_t(value)));
 }
 
 static inline uint8_t unpack_u8(uint32_t word, uint32_t idx) {
@@ -912,9 +913,9 @@ public:
                              ? this->tmem_at(lane0 + t / wg_cfg::tcN, col0 + t % wg_cfg::tcN)
                              : this->tmem_at(lane0 + t % wg_cfg::xtileM, col0 + t / wg_cfg::xtileM);
             if (is_ld) {
-              rd_data.at(t).u64 = nan_box(cell.u32);
+              rd_data.at(t).u64 = sext_word(cell.u32);
             } else {
-              cell.u64 = nan_box(rs2_data.at(t).u32);
+              cell.u64 = sext_word(rs2_data.at(t).u32);
             }
           }
         } break;
@@ -2002,7 +2003,7 @@ public:
       }
       uint32_t word;
       std::memcpy(&word, line->data() + (addr & (VX_CFG_MEM_BLOCK_SIZE - 1)), 4);
-      this->tmem_at(lane, col).u64 = nan_box(word);
+      this->tmem_at(lane, col).u64 = sext_word(word);
     }
   }
 
@@ -3358,7 +3359,7 @@ private:
                                       fedp_words, tile_k_words)
                        : fedp(a_row, b_col, c_val, k_words);
 
-        rd_data.at(t).u64 = nan_box(d_val);
+        rd_data.at(t).u64 = sext_word(d_val);
         DTH(3, simobject_->name() << " FEDP"
             << ": wid=" << wid << ", i=" << i << ", j=" << j
             << ", m=" << step_m << ", n=" << step_n
@@ -3545,22 +3546,22 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
 #ifdef VX_CFG_TCU_UMMA_ENABLE
   if (tcu_is_tmem(tcu_type)) {
-    // Uop i moves FP register (f + i) to or from its TMEM columns.
-    uint32_t freg = (tcu_type == TcuType::TMEM_LD) ? args.fmt_d : args.fmt_s;
-    if (freg + args.tmem_n > 32) {
-      std::cout << "Error: TMEM transfer of " << args.tmem_n << " registers from f"
-                << freg << " exceeds the register file" << std::endl;
-      std::abort();
-    }
+    // Uop i moves register (r + i) to or from its TMEM columns; decode traps
+    // a transfer that would leave the base register's window. A group at x0
+    // names x0 for each register: a load writes none, a store stores zeros.
+    uint32_t freg = (tcu_type == TcuType::TMEM_LD) ? macro_instr.get_dest_reg().idx
+                                                   : macro_instr.get_src_reg(1).idx;
+    assert((freg % 32) + args.tmem_n <= 32);
+    uint32_t ureg = (freg == 0) ? 0 : (freg + uop_index);
     IntrTcuArgs uop_args = args;
     uop_args.tmem_idx = uop_index;
     uop_instr->set_op_type(tcu_type);
     uop_instr->set_args(uop_args);
     uop_instr->set_src_reg(0, macro_instr.get_src_reg(0).idx, RegType::Integer);
     if (tcu_type == TcuType::TMEM_LD) {
-      uop_instr->set_dest_reg(freg + uop_index, RegType::Float);
+      uop_instr->set_dest_reg(ureg, FpRegType);
     } else {
-      uop_instr->set_src_reg(1, freg + uop_index, RegType::Float);
+      uop_instr->set_src_reg(1, ureg, FpRegType);
     }
     return uop_instr;
   }
@@ -3568,8 +3569,10 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
   if (tcu_is_wmma(tcu_type)) {
     using wmma = vt::wmma_config_t<VX_CFG_NUM_THREADS>;
-    constexpr uint32_t rc_base = 0, ra_base = 10;
-    constexpr uint32_t rb_base = (wmma::NRB == 4) ? 28 : 24;
+    // vx_wmma names the first registers of its C/D, A and B groups
+    const uint32_t rc_base = macro_instr.get_dest_reg().idx;
+    const uint32_t ra_base = macro_instr.get_src_reg(0).idx;
+    const uint32_t rb_base = macro_instr.get_src_reg(1).idx;
     bool is_sparse = tcu_is_sparse(tcu_type);
     uint32_t fmt_s = args.fmt_s;
     uint32_t fmt_d = args.fmt_d;
@@ -3594,10 +3597,10 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
         uint32_t reg_rs3 = rc_base + (mma_idx >> 1);
         uop_instr->set_op_type(TcuType::WMMA_SP);
         uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, m_sp, actual_n, 0, 0, 0, 0, 0, 0, 0});
-        uop_instr->set_dest_reg(reg_rs3, RegType::Float);
-        uop_instr->set_src_reg(0, ra_base + m_sp, RegType::Float);
-        uop_instr->set_src_reg(1, rb_base + n_sp, RegType::Float);
-        uop_instr->set_src_reg(2, reg_rs3, RegType::Float);
+        uop_instr->set_dest_reg(reg_rs3, FpRegType);
+        uop_instr->set_src_reg(0, ra_base + m_sp, FpRegType);
+        uop_instr->set_src_reg(1, rb_base + n_sp, FpRegType);
+        uop_instr->set_src_reg(2, reg_rs3, FpRegType);
         // Symmetric sparse: no k-loop, always wb=1 and always reads C from RF.
         // Even uops run the low half of each block's columns, odd uops the high half.
         ThreadMask tmask(VX_CFG_NUM_THREADS);
@@ -3629,10 +3632,10 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
         }
         uop_instr->set_op_type(is_sparse ? TcuType::WMMA_SP : TcuType::WMMA);
         uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, m, n, k, 0, 0, 0, 0, 0, 0});
-        uop_instr->set_dest_reg(reg_rs3, RegType::Float);
-        uop_instr->set_src_reg(0, reg_rs1, RegType::Float);
-        uop_instr->set_src_reg(1, reg_rs2, RegType::Float);
-        uop_instr->set_src_reg(2, reg_rs3, RegType::Float);
+        uop_instr->set_dest_reg(reg_rs3, FpRegType);
+        uop_instr->set_src_reg(0, reg_rs1, FpRegType);
+        uop_instr->set_src_reg(1, reg_rs2, FpRegType);
+        uop_instr->set_src_reg(2, reg_rs3, FpRegType);
       }
     }
   }
@@ -3667,7 +3670,6 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
 
       // MMA phase
       uint32_t mma_idx = uop_index - needs_setup;
-      uint32_t ra_base = is_a_smem ? 10 : 24;
 
       // Loop order: m (inner) -> n (middle) -> k (outer). K-outer maximizes
       // per-block A-buffer reuse: each A_w[m,k] is consumed across the entire
@@ -3679,24 +3681,28 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       uint32_t rem = mma_idx % mn;
       uint32_t n = rem / m_steps;
       uint32_t m = rem % m_steps;
-      uint32_t r = n * m_steps + m;
+      // vx_wgmma names the first register of its C/D group
+      const uint32_t rc_base = macro_instr.get_dest_reg().idx;
+      uint32_t r = rc_base + n * m_steps + m;
 
       bool first = (mma_idx == 0);
       bool last  = (uop_index == (total - 1));
       uop_instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs,
                                       fmt_s, fmt_d, m, n, k, first ? 1u : 0u, last ? 1u : 0u, 0, 0, 0, 0});
-      uop_instr->set_dest_reg(r, RegType::Float);
+      uop_instr->set_dest_reg(r, FpRegType);
       if (!is_a_smem) {
+        // A in registers: its fragments sit at the implicit FP base + 24
+        const uint32_t ra_base = FP_IMPLICIT_BASE + 24;
         uint32_t rs1_off = is_sparse ? m : (m * a_reg_k_steps + k);
-        uop_instr->set_src_reg(0, ra_base + rs1_off, RegType::Float);
+        uop_instr->set_src_reg(0, ra_base + rs1_off, FpRegType);
         if (needs_setup)
-          uop_instr->set_src_reg(1, ra_base + rs1_off + 1, RegType::Float);
+          uop_instr->set_src_reg(1, ra_base + rs1_off + 1, FpRegType);
       } else if (first) {
         uop_instr->set_src_reg(0, a0, RegType::Integer);
       }
       if (first && !needs_setup)
         uop_instr->set_src_reg(1, a1, RegType::Integer);
-      uop_instr->set_src_reg(2, r, RegType::Float);
+      uop_instr->set_src_reg(2, r, FpRegType);
     }
     // A WGMMA issues asynchronously: its uops take no FU lock, and the last one
     // releases the slot's tensor core

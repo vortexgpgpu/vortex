@@ -29,7 +29,7 @@ MUT_DIR := $(CURDIR)/mutant
 MUT_SED_1 := s/(held == HELDW'(fire_cnt))/(held == HELDW'(fire_cnt) + HELDW'(1))/
 MUT_SED_2 := s/fire_cnt_r <= fire_cnt;/fire_cnt_r <= FIREW'(NUM_INPUTS);/
 MUT_SED_3 := s/ \&\& ~(| in_fire_r);/;/
-MUT_SED_4 := s/ + (SIZEW+1)'(in_cnt_r) == / == /
+MUT_SED_4 := s/(SIZEW+1)'(count_n) + (SIZEW+1)'(in_cnt) == /(SIZEW+1)'(count_n) == /
 $(shell mkdir -p $(MUT_DIR) && sed "$(MUT_SED_$(MUTANT))" $(RTL_DIR)/mem/VX_mem_req_pending.sv > $(MUT_DIR)/VX_mem_req_pending.sv)
 ifeq ($(shell cmp -s $(RTL_DIR)/mem/VX_mem_req_pending.sv $(MUT_DIR)/VX_mem_req_pending.sv && echo same),same)
 $(error MUTANT=$(MUTANT) did not change VX_mem_req_pending.sv)

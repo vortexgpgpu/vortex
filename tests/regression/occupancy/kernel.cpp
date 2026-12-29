@@ -19,5 +19,5 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   }
 
   auto out = reinterpret_cast<uint32_t*>(arg->out_addr);
-  out[cta_id] = sum;
+  out[cta_id] = arg->report_base ? uint32_t(reinterpret_cast<uintptr_t>(lmem)) : sum;
 }

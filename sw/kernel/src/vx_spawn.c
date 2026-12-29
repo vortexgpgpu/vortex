@@ -186,7 +186,8 @@ int vx_spawn_threads(uint32_t dimension,
 
   // device specifications
   uint32_t num_cores = vx_num_cores();
-  uint32_t warps_per_core = vx_num_warps();
+  // the warps a spawn can activate: those whose registers fit at once
+  uint32_t warps_per_core = vx_resident_warps();
   uint32_t threads_per_warp = vx_num_threads();
   uint32_t core_id = vx_core_id();
 

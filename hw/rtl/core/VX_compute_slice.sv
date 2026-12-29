@@ -31,6 +31,7 @@ import VX_tcu_pkg::*;
 
     input wire              clk,
     input wire              reset,
+    input gpr_layout_t     gpr_layout,
 
     input wire [CORE_ID_WIDTH-1:0] core_id,
     input wire [ISSUE_ISW_W-1:0]   slice_id,
@@ -56,6 +57,7 @@ import VX_tcu_pkg::*;
     input wire [PERF_CTR_BITS-1:0] cycles,
     input wire [PERF_CTR_BITS-1:0] instret,
     input wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
+    input wire [NW_WIDTH:0]        resident_warps,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] all_lsu_sched_empty,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] all_lsu_sched_sent,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] all_lsu_store_empty,
@@ -279,11 +281,11 @@ import VX_tcu_pkg::*;
     assign csr_wr[0].data       = sched_csr_if.csr_wr_data;
     assign csr_wr[0].trap_valid = sched_csr_if.trap_csr_wr_valid;
     assign csr_wr[0].trap_data  = sched_csr_if.trap_csr_wr_data;
-    assign csr_wr[0].unlock     = sched_csr_if.csr_unlock;
 
     assign sched_csr_if.cycles       = cycles;
     assign sched_csr_if.instret      = instret;
     assign sched_csr_if.active_warps = active_warps;
+    assign sched_csr_if.resident_warps = resident_warps;
     assign sched_csr_if.thread_mask  = csr_rd[0].thread_mask;
     assign sched_csr_if.mscratch     = csr_rd[0].mscratch;
     assign sched_csr_if.csr_mstatus  = csr_rd[0].mstatus;
@@ -311,6 +313,7 @@ import VX_tcu_pkg::*;
         `SCOPE_IO_BIND (1)
         .clk                  (clk),
         .reset                (reset),
+        .gpr_layout (gpr_layout),
         .core_id              (core_id),
         .slice_id             (slice_id),
     `ifdef PERF_ENABLE

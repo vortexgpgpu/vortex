@@ -204,9 +204,10 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
         fflags_t [NUM_LANES-1:0] fflags_lanes;
 
-        // Each branch writes a fully-boxed XLEN result (F64 fills the width; F32
-        // is NaN-boxed): the vendor F32 IPs box their 32-bit output explicitly,
-        // the native units self-box. The response path is a pass-through.
+        // Each branch writes a full XLEN result (F64 fills the width; F32 is
+        // sign-extended, Zfinx): the vendor F32 IPs extend their 32-bit output
+        // explicitly, the native units do it themselves. The response path is a
+        // pass-through.
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_result
             assign per_core_result[FPU_FMA][i] = data_out[i][0+:`VX_CFG_XLEN];
             assign fflags_lanes[i] = data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS];
@@ -261,9 +262,9 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .op_type (pe_op),
                 .op_mod  (pe_op_mod),
                 .frm     (pe_frm),
-                .dataa   (fp_unbox_s(64'(pe_data_in[i][0+:`VX_CFG_XLEN]))),
-                .datab   (fp_unbox_s(64'(pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_XLEN]))),
-                .datac   (fp_unbox_s(64'(pe_data_in[i][2*`VX_CFG_XLEN+:`VX_CFG_XLEN]))),
+                .dataa   (pe_data_in[i][0+:32]),
+                .datab   (pe_data_in[i][`VX_CFG_XLEN+:32]),
+                .datac   (pe_data_in[i][2*`VX_CFG_XLEN+:32]),
                 .result  (res32),
                 .fflags  (ff32)
             );
@@ -291,14 +292,10 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                     .fflags  (ff64)
                 );
                 assign pe_data_out[i][0+:`VX_CFG_XLEN] = is_d_fma ? `VX_CFG_XLEN'(res64)
-                                                                  : {{(`VX_CFG_XLEN-32){1'b1}}, res32};
+                                                                  : fp_sext_s(res32);
                 assign pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS] = is_d_fma ? ff64 : ff32;
             end else begin : g_fma_s
-                if (`VX_CFG_XLEN > 32) begin : g_box
-                    assign pe_data_out[i][0+:`VX_CFG_XLEN] = {{(`VX_CFG_XLEN-32){1'b1}}, res32};
-                end else begin : g_no_box
-                    assign pe_data_out[i][0+:`VX_CFG_XLEN] = `VX_CFG_XLEN'(res32);
-                end
+                assign pe_data_out[i][0+:`VX_CFG_XLEN] = fp_sext_s(res32);
                 assign pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS] = ff32;
             end
         end
@@ -534,7 +531,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             fflags_t [NUM_LANES-1:0] div_fflags_lanes;
             wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] div_result;
 
-            // Pass-through: the unit self-boxes (F64 fills the width, F32 NaN-boxed).
+            // Pass-through: the unit packs its result (F64 fills the width, F32 sign-extended).
             for (genvar i = 0; i < NUM_LANES; ++i) begin : g_div_result
                 assign div_result[i] = div_data_out[i][0+:`VX_CFG_XLEN];
                 assign div_fflags_lanes[i] = div_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS];
@@ -547,12 +544,10 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             wire [NUM_PES_DIV-1:0] div_pe_ce;
             assign div_pe_ce = div_pe_enable;
 
-            wire div_pe_is_s = (div_pe_shared[INST_FRM_BITS+:INST_FMT_BITS] == INST_FMT_S);
-
             for (genvar i = 0; i < NUM_PES_DIV; ++i) begin : g_div_units
                 if (`VX_CFG_XLEN > P_FLEN) begin : g_pad
-                    // An FP32-only path in a FLEN 64 core NaN-boxes its results.
-                    assign div_pe_data_out[i][P_FLEN +: (`VX_CFG_XLEN-P_FLEN)] = {(`VX_CFG_XLEN-P_FLEN){P_FLEN < `VX_CFG_FLEN}};
+                    // An FP32-only path on RV64 sign-extends its results (Zfinx).
+                    assign div_pe_data_out[i][P_FLEN +: (`VX_CFG_XLEN-P_FLEN)] = {(`VX_CFG_XLEN-P_FLEN){div_pe_data_out[i][P_FLEN-1]}};
                 end
                 VX_fdiv_unit #(
                     .LATENCY  (P_FDIV_LATENCY),
@@ -567,8 +562,8 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                     .mask    (div_pe_mask_out[i]),
                     .fmt     (div_pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
                     .frm     (div_pe_shared[0+:INST_FRM_BITS]),
-                    .dataa   (P_FLEN'(fp_unbox_fmt(div_pe_data_in[i][0+:`VX_CFG_FLEN], div_pe_is_s))),
-                    .datab   (P_FLEN'(fp_unbox_fmt(div_pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_FLEN], div_pe_is_s))),
+                    .dataa   (P_FLEN'(div_pe_data_in[i][0+:`VX_CFG_FLEN])),
+                    .datab   (P_FLEN'(div_pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_FLEN])),
                     .result  (div_pe_data_out[i][0+:P_FLEN]),
                     .fflags  (div_pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
                 );
@@ -626,7 +621,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             fflags_t [NUM_LANES-1:0] sqrt_fflags_lanes;
             wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] sqrt_result;
 
-            // Pass-through: the unit self-boxes (F64 fills the width, F32 NaN-boxed).
+            // Pass-through: the unit packs its result (F64 fills the width, F32 sign-extended).
             for (genvar i = 0; i < NUM_LANES; ++i) begin : g_sqrt_result
                 assign sqrt_result[i] = sqrt_data_out[i][0+:`VX_CFG_XLEN];
                 assign sqrt_fflags_lanes[i] = sqrt_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS];
@@ -639,12 +634,10 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             wire [NUM_PES_SQRT-1:0] sqrt_pe_ce;
             assign sqrt_pe_ce = sqrt_pe_enable;
 
-            wire sqrt_pe_is_s = (sqrt_pe_shared[INST_FRM_BITS+:INST_FMT_BITS] == INST_FMT_S);
-
             for (genvar i = 0; i < NUM_PES_SQRT; ++i) begin : g_sqrt_units
                 if (`VX_CFG_XLEN > P_FLEN) begin : g_pad
-                    // An FP32-only path in a FLEN 64 core NaN-boxes its results.
-                    assign sqrt_pe_data_out[i][P_FLEN +: (`VX_CFG_XLEN-P_FLEN)] = {(`VX_CFG_XLEN-P_FLEN){P_FLEN < `VX_CFG_FLEN}};
+                    // An FP32-only path on RV64 sign-extends its results (Zfinx).
+                    assign sqrt_pe_data_out[i][P_FLEN +: (`VX_CFG_XLEN-P_FLEN)] = {(`VX_CFG_XLEN-P_FLEN){sqrt_pe_data_out[i][P_FLEN-1]}};
                 end
                 VX_fsqrt_unit #(
                     .LATENCY  (P_FSQRT_LATENCY),
@@ -659,7 +652,7 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                     .mask    (sqrt_pe_mask_out[i]),
                     .fmt     (sqrt_pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
                     .frm     (sqrt_pe_shared[0+:INST_FRM_BITS]),
-                    .dataa   (P_FLEN'(fp_unbox_fmt(sqrt_pe_data_in[i][0+:`VX_CFG_FLEN], sqrt_pe_is_s))),
+                    .dataa   (P_FLEN'(sqrt_pe_data_in[i][0+:`VX_CFG_FLEN])),
                     .result  (sqrt_pe_data_out[i][0+:P_FLEN]),
                     .fflags  (sqrt_pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
                 );
@@ -758,7 +751,6 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             VX_fcvt_unit #(
                 .LATENCY (CVT_LATENCY),
                 .FLEN    (FLEN),
-                .REGW    (`VX_CFG_FLEN),
             `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
                 .HALF_ENABLE (1),
             `endif
@@ -850,7 +842,6 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             VX_fncp_unit #(
                 .LATENCY (`VX_CFG_FNCP_LATENCY),
                 .FLEN    (FLEN),
-                .REGW    (`VX_CFG_FLEN),
                 .OUT_REG (1)
             ) fncp_unit (
                 .clk     (clk),
@@ -860,8 +851,8 @@ module VX_fpu_dsp import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .frm     (pe_shared[0+:INST_FRM_BITS]),
                 .fmt     (pe_shared[INST_FRM_BITS+:INST_FMT_BITS]),
                 .op_type (pe_shared[INST_FRM_BITS+INST_FMT_BITS+:INST_FPU_BITS]),
-                .dataa   (pe_data_in[i][0+:`VX_CFG_FLEN]),
-                .datab   (pe_data_in[i][`VX_CFG_XLEN+:`VX_CFG_FLEN]),
+                .dataa   (pe_data_in[i][0+:FLEN]),
+                .datab   (pe_data_in[i][`VX_CFG_XLEN+:FLEN]),
                 .result  (pe_data_out[i][0+:`VX_CFG_XLEN]),
                 .fflags  (pe_data_out[i][`VX_CFG_XLEN+:`FP_FLAGS_BITS])
             );

@@ -490,9 +490,9 @@ jobs:
       # fsim's class store (restored below, merged by the stores job): every
       # class compiled for x86-64-v3, which every hosted runner runs, so runners
       # of different CPUs share its entries. The cap is over the stores job's
-      # 2.5 GB limit, so a cell never trims what it restored.
+      # limits (3 GB, 3.5 GB), so a cell never trims what it restored.
       FOLDSIM_CPU_CACHE: ${{ github.workspace }}/.fsim_classes
-      FOLDSIM_CPU_CACHE_MAX: 3G
+      FOLDSIM_CPU_CACHE_MAX: 4G
       FOLDSIM_CPU_MARCH: x86-64-v3
       # The SimX (and harness) objects, through ccache: restored below, merged
       # by the stores job.
@@ -785,8 +785,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {store: fsim, xlen: 32, path: .fsim_classes, max: 2560M}
-          - {store: fsim, xlen: 64, path: .fsim_classes, max: 2560M}
+          # one run's classes: 2.5 GB (xlen 32), 3.4 GB (xlen 64)
+          - {store: fsim, xlen: 32, path: .fsim_classes, max: 3072M}
+          - {store: fsim, xlen: 64, path: .fsim_classes, max: 3584M}
           - {store: ccache, xlen: '', path: .ccache, max: 1G}
     name: stores (${{ matrix.store }}${{ matrix.xlen && format(', {0}', matrix.xlen) || '' }})
     env:

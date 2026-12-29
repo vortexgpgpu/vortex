@@ -12,11 +12,12 @@
 // limitations under the License.
 
 #include "kmu.h"
-#include <lmem_slot.h>
+#include "cta_dispatcher.h"
 #include <algorithm>
 #include <cassert>
 #include <cstdlib>
 #include <iostream>
+#include <lmem_slot.h>
 
 using namespace vortex;
 
@@ -35,6 +36,7 @@ Kmu::Kmu(const SimContext &ctx, const char *name, uint32_t num_cores, uint32_t n
     , param_(0)
     , lmem_size_(0)
     , tmem_cols_(0)
+    , num_regs_(MAX_NUM_REGS)
     , block_size_(0)
     , running_(false)
     , cta_id_(0)
@@ -78,8 +80,14 @@ void Kmu::on_reset() {
   tail_seen_ = true;
   // The round-robin pointer is device state: the RTL launch routers clear it
   // only on device reset, so a launch starts where the last one stopped.
+  // A device reset also returns the descriptor fields VX_kmu resets to their
+  // defaults: a launch that never programs them takes a full register set,
+  // no TMEM and a one-CTA cluster.
   if (!SimPlatform::instance().launch_resetting()) {
     rr_ptr_ = 0;
+    num_regs_ = MAX_NUM_REGS;
+    tmem_cols_ = 0;
+    cluster_dim_[0] = cluster_dim_[1] = cluster_dim_[2] = 1;
   }
 }
 
@@ -100,6 +108,13 @@ void Kmu::dcr_write(uint32_t addr, uint32_t value) {
   case VX_DCR_KMU_LMEM_SIZE:     lmem_size_    = value; break;
   case VX_DCR_KMU_TMEM_COLS:
     tmem_cols_ = value;
+    break;
+  case VX_DCR_KMU_NUM_REGS:
+    // The x registers per thread of the launch's kernel, 0 for every register.
+    // A count above the device's saturates to every register, never fewer
+    // rows than the kernel names (VX_gpu_pkg's kmu_num_regs); the runtime
+    // refuses such a kernel before it is launched.
+    num_regs_ = (value == 0 || value > MAX_NUM_REGS) ? MAX_NUM_REGS : value;
     break;
   case VX_DCR_KMU_BLOCK_SIZE:    block_size_   = value; break;
   case VX_DCR_KMU_WARP_STEP_X:   warp_step_[0] = value; break;
@@ -126,8 +141,9 @@ uint32_t Kmu::wave_ctas() const {
     slots = std::min<uint32_t>(slots, std::max<uint64_t>(VX_CFG_TCU_TMEM_COLS / budget, 1));
   }
 #endif
+  uint32_t fit = std::min<uint32_t>(VX_CFG_NUM_WARPS, (VX_CFG_GPR_ROWS / CtaDispatcher::set_regs(num_regs_)) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS));
   uint32_t cta_warps = (block_size_ + VX_CFG_NUM_THREADS - 1) / VX_CFG_NUM_THREADS;
-  uint32_t ctas = (cta_warps == 0) ? 0 : std::min<uint32_t>(slots, VX_CFG_NUM_WARPS / cta_warps);
+  uint32_t ctas = (cta_warps == 0) ? 0 : std::min(slots, fit / cta_warps);
   return num_cores * ((ctas == 0) ? VX_CFG_NUM_WARPS : ctas);
 }
 
@@ -145,11 +161,11 @@ void Kmu::start() {
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   if (this->launch_delegated()) {
     for (auto& kick : kick_out) {
-      kick.send({ctx_id_, PC_});
+      kick.send({ctx_id_, PC_, num_regs_});
     }
 #ifdef VX_CFG_EXT_GEOM_ENABLE
     for (auto &kick : geom_kick_out) {
-      kick.send({ctx_id_, PC_});
+      kick.send({ctx_id_, PC_, num_regs_});
     }
 #endif
   }
@@ -297,6 +313,7 @@ bool Kmu::next_cta(kmu_req_t* req, uint32_t core_id) {
     req->slot_limit = VX_CFG_TCU_TMEM_COLS / budget;
   }
 #endif
+  req->num_regs = num_regs_;
   req->block_size   = block_size_;
   req->warp_step[0] = warp_step_[0];
   req->warp_step[1] = warp_step_[1];

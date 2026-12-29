@@ -133,24 +133,69 @@ package VX_gpu_pkg;
     endfunction
 `endif
 
-    localparam RV_REGS = 32;
-    localparam RV_REGS_BITS = 5;
+    // Registers per thread; above 32 they are reached through register windows.
+    localparam RV_REGS = `VX_CFG_NUM_RV_REGS;
+    localparam RV_REGS_BITS = `CLOG2(RV_REGS);
+    // window bits per operand field: the high register-number bits above the
+    // 5-bit field; 0 at 32 registers, which have no windows
+    localparam RWIN_BITS = RV_REGS_BITS - 5;
+    // Register windows are built (vx_rwin, vx_rpfx): above 32 registers. At 32
+    // the front end has no window state and both instructions are illegal.
+    localparam RWIN_EN = (RWIN_BITS != 0);
 
     localparam RV_RD  = 0;
     localparam RV_RS1 = 1;
     localparam RV_RS2 = 2;
     localparam RV_RS3 = 3;
 
+    // Zfinx: FP operands are x registers, so there is one register type.
     localparam REG_TYPE_I = 0;
-    localparam REG_TYPE_F = 1;
+    // Zdinx needs a 64-bit x register: the RV32 register pairs are not built.
+    `PACKAGE_ASSERT(`VX_CFG_FLEN <= `VX_CFG_XLEN)
 
-    localparam REG_TYPES = 1 + `VX_CFG_EXT_F_ENABLED;
+    // A warp's set in the GPR banks holds its x registers.
+    localparam GPR_SET_REGS = RV_REGS;
+
+    localparam REG_TYPES = 1;
 
     localparam NUM_REGS = (REG_TYPES * RV_REGS);
+
+    // The scoreboard's in-flight table (VX_scoreboard_table): entries per warp
+    // and registers per entry, an aligned sector. Up to 128 registers the
+    // entries cover every register, so the table is the direct-mapped in-use
+    // bits. Above, 12 entries: the regression suite holds at most 10 sectors
+    // of a warp in flight at 256 registers and 12 at 128 (4 to 64 warps, 8 and
+    // 32 threads), so the table never fills; at 128 registers a 12-entry table
+    // costs more than the bits.
+    localparam SB_TABLE_SIZE   = (RV_REGS <= 128) ? (RV_REGS / 8) : 12;
+    localparam SB_TABLE_SECTOR = 8;
 
     localparam REG_TYPE_BITS = `LOG2UP(REG_TYPES);
 
     localparam NUM_REGS_BITS = `CLOG2(NUM_REGS);
+
+    // Register-file layout of the running kernel: a warp's set is size4 * 4
+    // rows of x registers (VX_DCR_KMU_NUM_REGS).
+    localparam GPR_SET_W = `CLOG2(GPR_SET_REGS / 4 + 1);
+    // A warp's set is allocated in units of GPR_ALIGN registers: a whole row
+    // of every register bank, and at least a register group of 4. A set then
+    // starts at a bank-row boundary, so a register's bank is its number's low
+    // bits whatever the set's base.
+    localparam GPR_ALIGN = (`VX_CFG_NUM_GPR_BANKS > 4) ? `VX_CFG_NUM_GPR_BANKS : 4;
+    typedef struct packed {
+        logic [GPR_SET_W-1:0] size4;
+    } gpr_layout_t;
+
+    // A launch's register count as the KMU latches it from
+    // VX_DCR_KMU_NUM_REGS: the x registers per thread of its kernel,
+    // 1..NUM_RV_REGS. The DCR's 0 means every register, and a count above
+    // NUM_RV_REGS (which the runtime refuses) saturates to every register:
+    // never fewer rows than the kernel names.
+    localparam KMU_NUM_REGS_BITS = `CLOG2(GPR_SET_REGS + 1);
+    function automatic logic [KMU_NUM_REGS_BITS-1:0] kmu_num_regs(input logic [31:0] dcr);
+        return ((dcr == 0) || (dcr > 32'(GPR_SET_REGS))) ? KMU_NUM_REGS_BITS'(GPR_SET_REGS)
+                                                          : KMU_NUM_REGS_BITS'(dcr);
+    endfunction
 
     // Generic shadow-register namespace. Each bit is a slot that any
     // instruction class may claim for RAW/WAR hazard tracking via the
@@ -320,8 +365,8 @@ package VX_gpu_pkg;
     localparam AMO_CMP_BITS = 64;
     `PACKAGE_ASSERT(`VX_CFG_XLEN == 32)
     `PACKAGE_ASSERT(`VX_CFG_EXT_A_ENABLED != 0)
-    // The LSU tells a pair atomic by its 8-byte operation type, which on a
-    // 32-bit hart an FLD would otherwise share.
+    // The LSU tells a pair atomic by its 8-byte operation type, which no
+    // other access of a 32-bit hart has (Zdinx is XLEN 64 only).
     `PACKAGE_ASSERT(`VX_CFG_FLEN == 32)
 `else
     localparam AMO_CMP_BITS = `VX_CFG_XLEN;
@@ -1651,6 +1696,7 @@ package VX_gpu_pkg;
     `ifdef VX_CFG_TCU_UMMA_ENABLE
         logic                              tmem;   // TMEM can further restrict CTA admission
     `endif
+        logic [KMU_NUM_REGS_BITS-1:0]      num_regs;  // x registers per thread, 1..NUM_RV_REGS (kmu_num_regs)
         kmu_compute_args_t                 args;
     `ifdef KMU_LANE_PAYLOAD_ENABLE
         logic                              has_lane_payload;
@@ -1805,7 +1851,6 @@ package VX_gpu_pkg;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0] data;
         logic [NUM_TRAP_CSRS-1:0] trap_valid;
         logic [`VX_CFG_XLEN-1:0] trap_data;
-        logic                   unlock;
     } sched_csr_wr_t;
 
     // SFU CSR reads of per-warp state, selected by the read wid and CTA id
@@ -2038,9 +2083,6 @@ package VX_gpu_pkg;
 
     //////////////////////////// Pipeline Data Types //////////////////////////
 
-    // Instructions a fetch L0 hit returns: the aligned group around the PC
-    localparam FETCH_GROUP = `VX_CFG_ICACHE_L0_FETCH_GROUP;
-
     typedef struct packed {
         logic [UUID_WIDTH-1:0]  uuid;
         logic [NW_WIDTH-1:0]    wid;
@@ -2050,8 +2092,20 @@ package VX_gpu_pkg;
         logic [31:0]            instr;
     `ifdef VX_CFG_EXT_C_ENABLE
         logic                   is_rvc;
+    `else
+        logic [31:0]            instr2; // the fetch word's upper half; decode reads it when PC is the lower half
+        logic                   rwin2;  // instr2 is a window write (predecoded)
     `endif
+        logic                   rwin;   // instr is a window write (predecoded; 0 without register windows)
     } fetch_t;
+
+    // A window write: vx_rwin (custom-2, funct7 1) or vx_rpfx (funct7 2). The
+    // front end predecodes each 32-bit slot of a fill with it and the L0 keeps
+    // the bit with the line (ICACHE_PD_WIDTH), so whether decode pushes a word
+    // into the instruction buffer is one early bit on the push.
+    function automatic logic is_rwin_instr(input logic [31:0] instr);
+        return (instr[6:0] == INST_EXT3) && ((instr[31:25] == 7'h01) || (instr[31:25] == 7'h02));
+    endfunction
 
     typedef struct packed {
         logic [UUID_WIDTH-1:0]      uuid;
@@ -2531,9 +2585,18 @@ package VX_gpu_pkg;
 
     ////////////////////////// Icache Parameters //////////////////////////////
 
-    // The fetch side: VX_fetch's word, its fetch group, in bytes, and its word
-    // address
-    localparam ICACHE_WORD_SIZE     = 4 * FETCH_GROUP;
+    // The fetch side: VX_fetch's word, in bytes, and its word address
+    // With register windows and without C the word is 8 bytes, so a vx_rwin
+    // or vx_rpfx and the instruction after it in the same aligned pair reach
+    // decode together.
+    localparam RWIN_FUSED_FETCH     = RWIN_EN && !`VX_CFG_EXT_C_ENABLED;
+    localparam ICACHE_WORD_SIZE     = RWIN_FUSED_FETCH ? 8 : 4;
+    // Predecode bits per fetch word, one per 32-bit slot: the slot holds a
+    // window write (is_rwin_instr). The front end computes them as a line comes
+    // in and the L0 keeps them with the line, so the bit decode drops a window
+    // write on reaches it from a register, not from the instruction's bits.
+    // Without register windows there are none.
+    localparam ICACHE_PD_WIDTH      = RWIN_EN ? (ICACHE_WORD_SIZE / 4) : 0;
     localparam ICACHE_ADDR_WIDTH	= (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(ICACHE_WORD_SIZE));
 
     // Block size in bytes
@@ -2553,11 +2616,12 @@ package VX_gpu_pkg;
     localparam ICACHE_NUM_REQS  = (ICACHE_L0_LINES != 0) ? 1 : `VX_CFG_FETCH_WIDTH;
     localparam ICACHE_NUM_BANKS = `VX_CFG_ICACHE_NUM_BANKS;
 
-    // Core request tag Id bits: the PC's instruction in its fetch group and the
-    // warp id local to the requesting frontend slice
-    localparam ICACHE_TAG_ID_BITS = `CLOG2(FETCH_GROUP) + FETCH_WFS_W;
+    // Core request tag Id bits: the PC's 32-bit slot in the fetch word (its
+    // half of a fused 8-byte word) and the warp id local to the requesting
+    // frontend slice
+    localparam ICACHE_TAG_ID_BITS = `CLOG2(ICACHE_WORD_SIZE / 4) + FETCH_WFS_W;
 
-    // Core request tag bits as VX_fetch writes them (UUID + warp id).
+    // Core request tag bits as VX_fetch writes them (UUID + the Id bits).
     localparam ICACHE_FETCH_TAG_WIDTH = (UUID_WIDTH + ICACHE_TAG_ID_BITS);
 
     // A frontend slice's request tag: VX_fetch's, and below it the select bit

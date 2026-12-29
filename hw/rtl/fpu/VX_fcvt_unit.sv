@@ -25,9 +25,6 @@ module VX_fcvt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*;
 #(
     parameter LATENCY   = 5,
     parameter FLEN      = 32,
-    // Width of the float registers: an F32-only unit (FLEN=32) of a FLEN 64
-    // core checks a single-precision source's NaN box against it.
-    parameter REGW      = FLEN,
     parameter OUT_REG   = 0,
     // 1: full IEEE subnormal support. 0: flush-to-zero (DAZ subnormal float
     //    sources to signed zero) for area. Use 0 for relaxed paths.
@@ -126,15 +123,11 @@ module VX_fcvt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*;
 
     wire [63:0] safe_dataa = 64'(dataa);
 
-    // A narrower format is NaN-boxed to FLEN; operand bits above FLEN are not part of the FP register.
-    wire [15:0] h_op = (&dataa[FLEN-1:16]) ? dataa[15:0] : 16'h7E00;
+    // Zhinxmin: a half sits unboxed in an x register; the upper bits are ignored.
+    wire [15:0] h_op = dataa[15:0];
 
-    wire [31:0] s_op;
-    if (REGW > 32) begin : g_s_unbox
-        assign s_op = (&dataa[REGW-1:32]) ? dataa[31:0] : 32'h7FC00000;
-    end else begin : g_s_raw
-        assign s_op = dataa[31:0];
-    end
+    // Zfinx: a single is the low 32 bits of its x register.
+    wire [31:0] s_op = dataa[31:0];
 
     // Float source field extraction (per source format)
     wire               input_fp_sgn = src_is_h ? h_op[15] : src_is_d ? safe_dataa[63] : s_op[31];
@@ -628,26 +621,25 @@ module VX_fcvt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*;
     wire [63:0] int_64_res   = safe_int_res;
 
     // ---- Float pack (I2F / F2F), per destination format ----
-    // F32 result, NaN-boxed when XLEN>32. F64 result fills the full width.
+    // F32 result, sign-extended when XLEN>32 (Zfinx). F64 result fills the full width.
     wire f32_man_ovf = f2f_uf_s5 ? rounded_abs_s5[F32_MAN] : rounded_abs_s5[F32_MAN + 1];
     wire [F32_EXP-1:0] fp32_exp = safe_dst_exp[F32_EXP-1:0] + F32_EXP'(f32_man_ovf);
     wire [F32_MAN-1:0] fp32_man = f32_man_ovf ? '0 : safe_rounded_abs[F32_MAN-1:0];
     wire [31:0] fp_32_res = {rounded_sign_s5, fp32_exp, fp32_man};
 
-    wire [`VX_CFG_XLEN-1:0] f32_boxed = (`VX_CFG_XLEN > 32) ? {{(`VX_CFG_XLEN-32){1'b1}}, fp_32_res}
-                                                            : `VX_CFG_XLEN'(fp_32_res);
+    wire [`VX_CFG_XLEN-1:0] f32_xreg = fp_sext_s(fp_32_res);
 
     wire [`VX_CFG_XLEN-1:0] fp_dst_res;
     wire f2f_nv_s5, f2f_nx_s5, f2f_of_out_s5, f2f_uf_out_s5;
     if (HAS_D || HAS_H) begin : g_fp_pack_f2f
-        wire [`VX_CFG_XLEN-1:0] fp64_boxed;
+        wire [`VX_CFG_XLEN-1:0] fp64_xreg;
         if (HAS_D) begin : g_fp64
             wire f64_man_ovf = rounded_abs_s5[F64_MAN + 1];
             wire [F64_EXP-1:0] fp64_exp = safe_dst_exp[F64_EXP-1:0] + F64_EXP'(f64_man_ovf);
             wire [F64_MAN-1:0] fp64_man = f64_man_ovf ? '0 : safe_rounded_abs[F64_MAN-1:0];
-            assign fp64_boxed = `VX_CFG_XLEN'({rounded_sign_s5, fp64_exp, fp64_man});
+            assign fp64_xreg = `VX_CFG_XLEN'({rounded_sign_s5, fp64_exp, fp64_man});
         end else begin : g_no_fp64
-            assign fp64_boxed = '0;
+            assign fp64_xreg = '0;
         end
 
         wire f16_man_ovf = f2f_uf_s5 ? rounded_abs_s5[F16_MAN] : rounded_abs_s5[F16_MAN + 1];
@@ -669,18 +661,19 @@ module VX_fcvt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*;
         wire [15:0] zero_h16 = {input_sign_s5, 15'd0};
         wire [15:0] max_h16  = {input_sign_s5, 5'h1E, {10{1'b1}}};
 
-        wire [`VX_CFG_XLEN-1:0] box_s_qnan = (`VX_CFG_XLEN > 32) ? {{(`VX_CFG_XLEN-32){1'b1}}, qnan_s32} : `VX_CFG_XLEN'(qnan_s32);
-        wire [`VX_CFG_XLEN-1:0] box_s_inf  = (`VX_CFG_XLEN > 32) ? {{(`VX_CFG_XLEN-32){1'b1}}, inf_s32}  : `VX_CFG_XLEN'(inf_s32);
-        wire [`VX_CFG_XLEN-1:0] box_s_zero = (`VX_CFG_XLEN > 32) ? {{(`VX_CFG_XLEN-32){1'b1}}, zero_s32} : `VX_CFG_XLEN'(zero_s32);
-        wire [`VX_CFG_XLEN-1:0] box_s_max  = (`VX_CFG_XLEN > 32) ? {{(`VX_CFG_XLEN-32){1'b1}}, max_s32}  : `VX_CFG_XLEN'(max_s32);
+        wire [`VX_CFG_XLEN-1:0] xreg_s_qnan = fp_sext_s(qnan_s32);
+        wire [`VX_CFG_XLEN-1:0] xreg_s_inf  = fp_sext_s(inf_s32);
+        wire [`VX_CFG_XLEN-1:0] xreg_s_zero = fp_sext_s(zero_s32);
+        wire [`VX_CFG_XLEN-1:0] xreg_s_max  = fp_sext_s(max_s32);
 
-        wire [`VX_CFG_XLEN-1:0] box_h_res  = {{(`VX_CFG_XLEN-16){1'b1}}, fp_16_res};
-        wire [`VX_CFG_XLEN-1:0] box_h_qnan = {{(`VX_CFG_XLEN-16){1'b1}}, qnan_h16};
-        wire [`VX_CFG_XLEN-1:0] box_h_inf  = {{(`VX_CFG_XLEN-16){1'b1}}, inf_h16};
-        wire [`VX_CFG_XLEN-1:0] box_h_zero = {{(`VX_CFG_XLEN-16){1'b1}}, zero_h16};
-        wire [`VX_CFG_XLEN-1:0] box_h_max  = {{(`VX_CFG_XLEN-16){1'b1}}, max_h16};
+        // Zfinx/Zhinxmin: a single or half result is sign-extended into the x register.
+        wire [`VX_CFG_XLEN-1:0] xreg_h_res  = `VX_CFG_XLEN'(signed'(fp_16_res));
+        wire [`VX_CFG_XLEN-1:0] xreg_h_qnan = `VX_CFG_XLEN'(signed'(qnan_h16));
+        wire [`VX_CFG_XLEN-1:0] xreg_h_inf  = `VX_CFG_XLEN'(signed'(inf_h16));
+        wire [`VX_CFG_XLEN-1:0] xreg_h_zero = `VX_CFG_XLEN'(signed'(zero_h16));
+        wire [`VX_CFG_XLEN-1:0] xreg_h_max  = `VX_CFG_XLEN'(signed'(max_h16));
 
-        wire [`VX_CFG_XLEN-1:0] normal_dst = dst_d_s5 ? fp64_boxed : dst_h_s5 ? box_h_res : f32_boxed;
+        wire [`VX_CFG_XLEN-1:0] normal_dst = dst_d_s5 ? fp64_xreg : dst_h_s5 ? xreg_h_res : f32_xreg;
 
         wire is_nan_src  = is_f2f_s5 & fclass_s5.is_nan;
         wire is_inf_src  = is_f2f_s5 & fclass_s5.is_inf;
@@ -713,14 +706,14 @@ module VX_fcvt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*;
         reg [`VX_CFG_XLEN-1:0] dst_r;
         always_comb begin
             if (is_nan_src) begin
-                dst_r = dst_d_s5 ? qnan_d : dst_h_s5 ? box_h_qnan : box_s_qnan;
+                dst_r = dst_d_s5 ? qnan_d : dst_h_s5 ? xreg_h_qnan : xreg_s_qnan;
             end else if (is_inf_src) begin
-                dst_r = dst_d_s5 ? inf_d : dst_h_s5 ? box_h_inf : box_s_inf;
+                dst_r = dst_d_s5 ? inf_d : dst_h_s5 ? xreg_h_inf : xreg_s_inf;
             end else if (is_zero_src) begin
-                dst_r = dst_d_s5 ? zero_d : dst_h_s5 ? box_h_zero : box_s_zero;
+                dst_r = dst_d_s5 ? zero_d : dst_h_s5 ? xreg_h_zero : xreg_s_zero;
             end else if (f2f_of_s5) begin
-                dst_r = dst_h_s5 ? (of_to_inf ? box_h_inf : box_h_max)
-                                 : (of_to_inf ? box_s_inf : box_s_max);
+                dst_r = dst_h_s5 ? (of_to_inf ? xreg_h_inf : xreg_h_max)
+                                 : (of_to_inf ? xreg_s_inf : xreg_s_max);
             end else begin
                 dst_r = normal_dst;
             end
@@ -732,7 +725,7 @@ module VX_fcvt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*;
         assign f2f_nx_s5     = is_fin_src & (rs_any_s5 | f2f_of_out_s5);
     end else begin : g_fp_pack_s
         `UNUSED_VAR ({dst_h_s5, f2f_of_s5, f2f_tiny0_s5, fine_round_s5, frm_s5})
-        assign fp_dst_res    = f32_boxed;
+        assign fp_dst_res    = f32_xreg;
         assign f2f_nv_s5     = 1'b0;
         assign f2f_nx_s5     = 1'b0;
         assign f2f_of_out_s5 = 1'b0;

@@ -121,8 +121,9 @@ the illegal-instruction trap (`mcause` 2, through the same ALU trap path as
 other than `.W`/`.D`, and on a 32-bit hart every `.D` atomic unless AMO64 is
 built in. Under AMO64, `LR.D`/`SC.D` and a `.D` atomic naming an odd `rd` or
 `rs2` still trap. A 32-bit hart also refuses the RV64 load and store encodings
-(`LD`, `LWU`, `SD`, and `FLD`/`FSD` when `FLEN` is 32), so on it an LSU op of
-64-bit width is only ever a register-pair atomic.
+(`LD`, `LWU`, `SD`), and the FP loads and stores do not exist (the FPU is
+Zfinx), so on it an LSU op of 64-bit width is only ever a register-pair
+atomic.
 
 ### 2.1 64-bit atomics on a 32-bit hart (AMO64)
 
@@ -168,8 +169,9 @@ arrives last. If HI arrives first, it marks the AMO's packet slot (recorded in
 the staging entry) and the response retires as usual. If the response arrives
 first, it writes `rd+1` without ending the instruction and marks the staging
 entry; HI then retires writing nothing, which releases `rd+1`. The memory
-response path never waits on HI. AMO64 needs FLEN 32: the LSU recognizes a
-pair atomic by its 8-byte operation type, which an `FLD` would otherwise share.
+response path never waits on HI. The LSU recognizes a pair atomic by its
+8-byte operation type. AMO64 asserts `FLEN` 32, which every 32-bit hart has:
+double precision (Zdinx) needs `XLEN` 64.
 
 ---
 

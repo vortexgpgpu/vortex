@@ -68,9 +68,32 @@ static_assert(!((VX_CFG_L2_ENABLED != 0) && (VX_CFG_L3_ENABLED == 0) && VX_CFG_L
 
 inline constexpr uint32_t MAX_NUM_CORES   = 1024;
 inline constexpr uint32_t MAX_NUM_WARPS   = 64;
-inline constexpr uint32_t MAX_NUM_REGS    = 32;
-inline constexpr uint32_t LOG_NUM_REGS    = 5;
+inline constexpr uint32_t MAX_NUM_REGS = VX_CFG_NUM_RV_REGS;
+inline constexpr uint32_t LOG_NUM_REGS = log2ceil(MAX_NUM_REGS);
+static_assert(MAX_NUM_REGS >= 32 && MAX_NUM_REGS <= 256 && (MAX_NUM_REGS & (MAX_NUM_REGS - 1)) == 0,
+              "VX_CFG_NUM_RV_REGS must be 32, 64, 128 or 256");
+// The scoreboard's in-flight table, as the RTL sizes it (SB_TABLE_SIZE and
+// SB_TABLE_SECTOR in VX_gpu_pkg.sv): entries per warp and registers per entry.
+// Up to 128 registers the entries cover every register (direct-mapped).
+inline constexpr uint32_t SB_TABLE_SIZE = (MAX_NUM_REGS <= 128) ? (MAX_NUM_REGS / 8) : 12;
+inline constexpr uint32_t SB_TABLE_SECTOR = 8;
+// Entries are sectored, as VX_scoreboard_table asserts: a pending bit per
+// register of the sector, held in a 64-bit word.
+static_assert(SB_TABLE_SIZE != 0 && SB_TABLE_SECTOR >= 4 && SB_TABLE_SECTOR <= 64 && (SB_TABLE_SECTOR & (SB_TABLE_SECTOR - 1)) == 0,
+              "the scoreboard table has entries of 4 to 64 registers, a power of two");
 inline constexpr uint32_t NUM_SRC_REGS    = 3;
+
+// Register windows: high register bits per encoding field (rd, rs1, rs2, rs3).
+// At 32 registers there are none (RWIN_EN in VX_gpu_pkg.sv): the fetch word is
+// 4 bytes, and vx_rwin and vx_rpfx are illegal instructions.
+inline constexpr uint32_t RWIN_BITS = LOG_NUM_REGS - 5;
+inline constexpr uint32_t RWIN_MASK = (1u << RWIN_BITS) - 1;
+inline constexpr uint32_t RWIN_FIELDS = 4;
+inline constexpr bool RWIN_EN = (RWIN_BITS != 0);
+// The tensor core's and the wide and matrix load/store register groups sit
+// above x31, in register windows.
+static_assert(RWIN_EN || !(VX_CFG_EXT_TCU_ENABLED || VX_CFG_EXT_LDST_WIDE_ENABLED || VX_CFG_EXT_LDST_MATRIX_ENABLED),
+              "the TCU and the wide and matrix loads and stores need register windows (VX_CFG_NUM_RV_REGS of 64 or more)");
 
 inline constexpr uint32_t LSU_WORD_SIZE   = (VX_CFG_XLEN / 8);
 inline constexpr uint32_t LSU_CHANNELS    = VX_CFG_NUM_LSU_LANES;
