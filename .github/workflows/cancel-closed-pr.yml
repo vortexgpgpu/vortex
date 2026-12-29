@@ -3,36 +3,62 @@ name: Cancel CI of closed PRs
 # A closed pull request's runs verify nothing anyone will merge, but a run
 # started before the close keeps its jobs on the org's 20 hosted job slots until
 # it ends: closing a pull request cancels nothing, and the CI concurrency group
-# cancels a run only for a newer push. Every 10 minutes this cancels each
-# unfinished pull_request run whose commit is no longer the head of an open
-# pull request: the pull request was closed (merged or not), or a newer push
-# superseded the commit.
+# cancels a run only for a newer push. Two mechanisms free them:
 #
-# A sweep, not an event: GitHub blocks pull_request_target on public
-# repositories unless an Actions policy allows it, and a pull_request run of a
-# fork's pull request gets a read-only token. A scheduled run has the
-# repository's own token, so it can cancel a fork's runs too, and it runs no
-# pull request code. See docs/designs/continuous_integration.md §4.7.
+# - On the close, `release` joins the pull request's ci.yml concurrency group
+#   with cancel-in-progress, so GitHub cancels that run as the job is queued,
+#   before any runner takes the job: a full queue cannot delay it.
+# - `sweep`, on the close and every 10 minutes, force-cancels each unfinished
+#   pull_request run, of any workflow, whose commit is no longer the head of an
+#   open pull request: closed (merged or not), or superseded by a newer push.
+#   force-cancel also stops the jobs a plain cancel still runs (`if: always()`).
+#
+# A fork's pull_request run gets a read-only token, so the sweep on a fork's
+# close is skipped and its runs wait for the schedule, which has the
+# repository's own token and runs no pull request code. Neither job checks out
+# or runs pull request code. See docs/designs/continuous_integration.md §4.7.
 on:
+  pull_request:
+    types: [closed]
   schedule:
     - cron: '*/10 * * * *'
   workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "list the runs a sweep would cancel, cancel none"
+        type: boolean
+        default: false
 
 permissions:
   actions: write
   pull-requests: read
 
-# One sweep at a time. A sweep whose job waits for a hosted slot holds the group
-# (the job waits in the same queue as every other); the next sweep waits behind
-# it, and a newer one replaces that waiting run. So a sweep is never starved,
-# but under a long queue it runs once per queue wait, not every 10 minutes.
+# One scheduled sweep at a time. A sweep whose job waits for a hosted slot holds
+# the group (the job waits in the same queue as every other); the next sweep
+# waits behind it, and a newer one replaces that waiting run. A close has a
+# group of its own, so it never waits behind a sweep.
 concurrency:
-  group: cancel-closed-pr
+  group: cancel-closed-pr${{ github.event_name == 'pull_request' && format('-{0}', github.event.number) || '' }}
   cancel-in-progress: false
 
 jobs:
+  # ci.yml's group of this pull request's runs: keep it equal to the group
+  # ci.yml's `concurrency:` gives a pull_request event.
+  release:
+    if: github.repository == 'vortexgpgpu/vortex' && github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 2
+    permissions: {}
+    concurrency:
+      group: ci-pull_request-${{ github.ref }}
+      cancel-in-progress: true
+    steps:
+      - run: echo "cancelled the CI run of ${{ github.ref }}, if any"
+
   sweep:
-    if: github.repository == 'vortexgpgpu/vortex'
+    if: >-
+      github.repository == 'vortexgpgpu/vortex' && (github.event_name != 'pull_request'
+      || github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     steps:
@@ -40,6 +66,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          DRY_RUN: ${{ inputs.dry_run && '1' || '' }}
         run: |
           set -uo pipefail
           # The runs first, then the open pull requests: a run listed here was
@@ -53,7 +80,9 @@ jobs:
                    --jq '.[].head.sha') || { echo "::warning::could not list open pull requests"; exit 0; }
           [ -n "$runs" ] || { echo "no unfinished pull_request run"; exit 0; }
           while read -r id sha; do
-            if grep -qxF "$sha" <<<"$open"; then continue; fi
+            # A close's own run is a pull_request run of a closed pull request.
+            if [ "$id" = "$GITHUB_RUN_ID" ] || grep -qxF "$sha" <<<"$open"; then continue; fi
+            if [ -n "${DRY_RUN:-}" ]; then echo "would cancel run $id ($sha)"; continue; fi
             # force-cancel: a plain cancel leaves queued jobs waiting for a slot.
             if gh api -X POST "repos/$REPO/actions/runs/$id/force-cancel" >/dev/null; then
               echo "cancelled run $id ($sha is not an open pull request's head)"

@@ -437,6 +437,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A closed pull request's CI run is cancelled on the close.** `cancel-closed-pr.yml` joins the run's concurrency group, and
+  force-cancels the rest on the close too. *Why:* The sweep ran hours late; merged PRs' queued runs starved master.
 - **The change-impact classifier sees flow-style test cases and defaults moves.** It parses each catalog file as YAML
   and compares every case with its file's defaults overlaid. *Why:* `- {id: ...}` cases had no tier or removal detection.
 - **A wide load (`vx_flw.d`/`.q`) keeps every word of a thread on the thread's own D-cache channel.** *Why:* its
