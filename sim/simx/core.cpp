@@ -993,10 +993,10 @@ public:
 #ifndef VX_CFG_EXT_C_ENABLE
       // An 8-byte fetch word: the instruction at PC, and with it the word after
       // it when PC is the word's lower half, so that decode takes a window write
-      // and the instruction it names together. With C, or without register
-      // windows, the fetch word is 4 bytes (RWIN_FUSED_FETCH in the RTL), so a
-      // window write never fuses.
-      trace->code2_valid = RWIN_EN && ((offset & 4) == 0);
+      // and the instruction it names together. With C, without register
+      // windows, or with an L1 line under 8 bytes, the fetch word is 4 bytes
+      // (RWIN_FUSED_FETCH in the RTL), so a window write never fuses.
+      trace->code2_valid = RWIN_EN && (VX_CFG_L1_LINE_SIZE >= 8) && ((offset & 4) == 0);
       trace->code2 = 0;
       if (trace->code2_valid) {
         std::memcpy(&trace->code2, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));

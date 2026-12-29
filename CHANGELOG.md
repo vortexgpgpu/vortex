@@ -511,6 +511,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **An L1 line under 8 bytes builds with register windows.** The fetch word is one line at most: with a 4-byte line it
+  stays 4 bytes and every window write is consumed alone, as with C. *Why:* the 8-byte fused word gave the L1 icache a
+  word wider than its line, and 4-byte-line configs (`mstress-2`, `io_addr-1/2`, `sgemm-5`) failed to build at XLEN 32.
 - **A case env's make flags no longer split an RTL build's lint.** `rtl-lint` keys a build without `MAKEFLAGS`, `MFLAGS` and
   `MAKELEVEL`. *Why:* cases with `MAKEFLAGS: -k` linted three `sim/rtlsim` and `sim/xrtsim` builds twice at each XLEN.
 - **SimX's L1 MMUs drain the miss station on the RTL's registered schedule.** Drain pick, pointer, entry free and lane
