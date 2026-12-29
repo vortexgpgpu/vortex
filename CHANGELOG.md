@@ -423,6 +423,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **CI build stores: one fsim class store per XLEN and a shared SimX ccache.** Cells pack what they compiled as
+  artifacts; a master-only `stores` job merges, trims (2.5 GB, 1 GB) and saves them. *Why:* ~77 per-cell stores of 480 MB a
+  run overflowed the 10 GB cache, so 21 cold fsim builds cost 11.3 runner-h and SimX rebuilt 856 times from empty.
 - **CI shards are planned on cold sim builds.** Each case reports its sim build time (junit `build_s`), and
   `record_runtimes.py` records it apart at the most any run took. *Why:* a warm class cache made a run's builds 3x
   faster, so the next plan merged `tensor_wg` rtlsim-64 from 3 shards into 1; it then ran cold and hit the job timeout.
