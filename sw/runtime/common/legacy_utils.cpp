@@ -175,5 +175,8 @@ extern int vx_mpm_query(vx_device_h hdevice, uint32_t mpm_class, uint32_t addr, 
 }
 
 extern int vx_dump_perf(vx_device_h hdevice, FILE* stream) {
-  return (vx_device_dump_perf(hdevice, stream) == VX_SUCCESS) ? 0 : -1;
+  if (vx_device_dump_perf(hdevice, stream) != VX_SUCCESS)
+    return -1;
+  vx::to_device(hdevice)->legacy_note_perf_dumped();
+  return 0;
 }
