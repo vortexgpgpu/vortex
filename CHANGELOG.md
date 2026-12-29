@@ -448,6 +448,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **fsim store limits fit one run's classes: 3 GB (xlen 32), 3.5 GB (xlen 64).** The first merged store needed 2.5 GB and
   3.4 GB; 2.5 GB trimmed 868 MB of 64-bit classes. *Why:* each run rebuilt what the trim dropped; ~0.4 GB more cache.
+- **The stores merge leaves no fsim entry without its files.** A hit's `meta.json` refreshes an entry the store holds and is
+  dropped otherwise. *Why:* a `meta.json` without files missed on every fetch, and fsim never stored that entry again.
 - **`setup-vortex` installs the Vulkan group again.** `make tests` builds `unittest/gfx_tex_fmt`, which needs
   Vulkan's headers. *Why:* without them every build job failed.
 - **A grid's last wave binds only to a core that can start it.** Idle ready also needs free warps for the last CTA, and
