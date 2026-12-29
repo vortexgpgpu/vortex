@@ -119,14 +119,53 @@ def test_a_tar_without_its_identity_is_not_merged(tmp_path, no_trim):
 def test_an_older_file_does_not_replace_a_newer_one(tmp_path, no_trim):
     store = tmp_path / "merged"
     now = time.time()
-    write(store, "o/00/aa/meta.json", "newer", now)
+    write(store, "o/00/aa/m.o", "newer", now)
     ident = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
-    old = tar_of(tmp_path, "old.tar", {"o/00/aa/meta.json": ("older", now - 100)}, ident)
+    old = tar_of(tmp_path, "old.tar", {"o/00/aa/m.o": ("older", now - 100)}, ident)
     run_merge(tmp_path, store, [old])
-    assert (store / "o/00/aa/meta.json").read_text() == "newer"
-    new = tar_of(tmp_path, "new.tar", {"o/00/aa/meta.json": ("newest", now + 100)}, ident)
+    assert (store / "o/00/aa/m.o").read_text() == "newer"
+    new = tar_of(tmp_path, "new.tar", {"o/00/aa/m.o": ("newest", now + 100)}, ident)
     run_merge(tmp_path, store, [new])
-    assert (store / "o/00/aa/meta.json").read_text() == "newest"
+    assert (store / "o/00/aa/m.o").read_text() == "newest"
+
+
+FSIM = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+
+
+def test_a_use_of_an_entry_the_store_lacks_leaves_no_orphan(tmp_path, no_trim):
+    # A cell's hit touches only the entry's meta.json, so its tar carries that
+    # file alone; written into a store without the entry, it makes a meta.json
+    # without files: every later fetch misses and fsim never stores it again.
+    store = tmp_path / "merged"
+    write(store, "o/00/aa/meta.json", "{}", time.time() - 100)
+    write(store, "o/00/aa/m.o", "class", time.time() - 100)
+    used = tar_of(tmp_path, "used.tar", {"o/01/bb/meta.json": ("{}", time.time())}, FSIM)
+    rc, _ = run_merge(tmp_path, store, [used])
+    assert rc == 0
+    assert not (store / "o/01/bb").exists()
+
+
+def test_a_use_of_an_entry_the_store_holds_refreshes_its_last_use(tmp_path, no_trim):
+    store = tmp_path / "merged"
+    write(store, "o/00/aa/meta.json", '{"seconds": 1}', time.time() - 100)
+    write(store, "o/00/aa/m.o", "class", time.time() - 100)
+    now = int(time.time())
+    used = tar_of(tmp_path, "used.tar", {"o/00/aa/meta.json": ('{"seconds": 2}', now)}, FSIM)
+    rc, out = run_merge(tmp_path, store, [used])
+    assert rc == 0 and out == "save=true\n"
+    assert (store / "o/00/aa/meta.json").read_text() == '{"seconds": 1}'
+    assert int(os.path.getmtime(store / "o/00/aa/meta.json")) == now
+
+
+def test_a_built_entry_is_written_whole(tmp_path, no_trim):
+    store = tmp_path / "merged"
+    now = time.time()
+    built = tar_of(tmp_path, "built.tar", {"o/02/cc/meta.json": ("{}", now),
+                                           "o/02/cc/mt/m.o": ("class", now)}, FSIM)
+    rc, _ = run_merge(tmp_path, store, [built])
+    assert rc == 0
+    assert (store / "o/02/cc/meta.json").read_text() == "{}"
+    assert (store / "o/02/cc/mt/m.o").read_text() == "class"
 
 
 def test_a_path_out_of_the_store_is_not_written(tmp_path, no_trim):

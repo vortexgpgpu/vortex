@@ -102,10 +102,22 @@ def pack(a):
     return 0
 
 
+def _fsim_entry(rel):
+    """The fsim entry directory (o/<kk>/<key>) a store path lies in, or None."""
+    parts = os.path.normpath(rel).split(os.sep)
+    return "/".join(parts[:3]) if len(parts) > 3 and parts[0] == "o" else None
+
+
 def merge_tar(path, store, want):
     """Extract one cell's tar into `store` if it is of the identity `want`:
     a file the store holds is replaced only by a newer one. Returns the files
-    written, or None for a tar of another identity."""
+    written, or None for a tar of another identity.
+
+    An fsim hit touches only the entry's meta.json (its last use), so a tar
+    that carries no other file of an entry records a use, not a build: it
+    refreshes the last use of an entry the store holds and is dropped for one
+    the store lacks, since a meta.json without its files is a miss that fsim
+    never stores again."""
     with tarfile.open(path) as tar:
         try:
             got = json.load(tar.extractfile(MANIFEST))
@@ -113,14 +125,20 @@ def merge_tar(path, store, want):
             got = None
         if got != want:
             return None
+        members = [m for m in tar.getmembers() if m.isfile() and m.name != MANIFEST]
+        built = {_fsim_entry(m.name) for m in members if os.path.basename(m.name) != "meta.json"}
         written = 0
-        for m in tar.getmembers():
-            if not m.isfile() or m.name == MANIFEST:
-                continue
+        for m in members:
             rel = os.path.normpath(m.name)
             if rel.startswith("..") or os.path.isabs(rel) or SKIP.search(rel):
                 continue
             dest = os.path.join(store, rel)
+            entry = _fsim_entry(rel) if want["kind"] == "fsim" else None
+            if entry and os.path.basename(rel) == "meta.json" and entry not in built:
+                if os.path.exists(dest) and os.lstat(dest).st_mtime < m.mtime:
+                    os.utime(dest, (m.mtime, m.mtime))
+                    written += 1
+                continue
             if os.path.exists(dest) and os.lstat(dest).st_mtime >= m.mtime:
                 continue
             os.makedirs(os.path.dirname(dest), exist_ok=True)
