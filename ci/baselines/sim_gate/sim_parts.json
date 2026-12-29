@@ -1,9 +1,9 @@
 {
   "sim_parts:a100-sgemm_tcu:rtlsim": {
     "64": {
-      "config_hash": "7c4e00535971618d",
-      "cycles": 47618,
-      "instrs": 163072
+      "config_hash": "908e0266f3fbeca4",
+      "cycles": 48868,
+      "instrs": 156800
     },
     "app": "sgemm_tcu",
     "args": "-m 256 -n 256 -k 256",
