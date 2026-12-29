@@ -106,8 +106,11 @@ jobs:
           ARGS=()
           for b in ${IN_BUILDS:-}; do ARGS+=(-b "$b"); done
           [ -n "${IN_JOBS:-}" ] && ARGS+=(-j "$IN_JOBS")
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # less the steps after this one.
+          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
           rc=0
-          $CMD "${ARGS[@]}" --report fpga_gate_report.json || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_gate_report.json || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 
@@ -124,8 +127,11 @@ jobs:
           CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'image'))")
           ARGS=()
           [ -n "${IN_RESUME:-}" ] && ARGS+=(--resume-from "$IN_RESUME")
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # less the steps after this one.
+          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
           rc=0
-          $CMD "${ARGS[@]}" --report fpga_image_report.json || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_image_report.json || rc=$?
           [ -f fpga_image_report.json ] && python3 ci/fpga_image_gate.py --render fpga_image_report.json >> "$GITHUB_STEP_SUMMARY"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0

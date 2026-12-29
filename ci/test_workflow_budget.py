@@ -71,29 +71,57 @@ def test_a_long_job_checks_the_run_deadline(path):
             "%s: job %s (%d min) has no deadline step" % (path, name, job["timeout-minutes"])
 
 
-def serial_job_ignores_the_deadline(job):
-    """A matrix that runs one cell at a time starts its later cells late, past
-    what the chain of timeouts accounts for: its work must be bounded by what
-    the deadline step leaves."""
-    if job.get("strategy", {}).get("max-parallel") != 1:
-        return False
+def triggers(path):
+    with open(path) as f:
+        d = yaml.safe_load(f)
+    on = d.get("on", d.get(True))  # YAML 1.1 reads a bare `on` key as True
+    if isinstance(on, str):
+        return {on: None}
+    if isinstance(on, list):
+        return {t: None for t in on}
+    return on or {}
+
+
+def weekly_only(on):
+    """A workflow scheduled only weekly (and dispatched): exempt from the run's
+    3 h limit; its jobs still keep theirs."""
+    crons = [c["cron"] for c in on.get("schedule") or []]
+    return (set(on) <= {"schedule", "workflow_dispatch"} and bool(crons)
+            and all(c.split()[4] != "*" for c in crons))
+
+
+def job_ignores_the_deadline(job):
+    """A job that waited for a runner, or a matrix cell that started after
+    others, starts late, past what the chain of timeouts accounts for: a job
+    with a deadline step bounds its work by what that step leaves."""
     steps = job.get("steps", [])
+    if not any("ci/run_deadline.py" in s.get("run", "") for s in steps):
+        return False
     return not any("steps.deadline.outputs.left" in s.get("run", "") for s in steps)
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
-def test_a_serial_matrix_bounds_its_work_by_the_deadline(path):
+def test_a_job_bounds_its_work_by_the_deadline(path):
+    if weekly_only(triggers(path)):
+        pytest.skip("weekly runs are exempt from the run's limit")
     for name, job in jobs(path).items():
-        assert not serial_job_ignores_the_deadline(job), \
-            "%s: job %s runs its cells one at a time and does not bound them by the deadline step's left" % (path, name)
+        assert not job_ignores_the_deadline(job), \
+            "%s: job %s has a deadline step but does not bound its work by the step's left" % (path, name)
 
 
-def test_a_serial_matrix_without_the_bound_fails_the_check():
+def test_a_job_without_the_bound_fails_the_check():
     # must-fail: sim_parts' lint before the bound, four 65 min shards in a row
     old = {"strategy": {"max-parallel": 1}, "timeout-minutes": 65,
            "steps": [{"id": "deadline", "run": "left=$(python3 ci/run_deadline.py --need 20)"},
                      {"run": "python3 ci/testcase.py rtl-lint --shard \"$SHARD\""}]}
-    assert serial_job_ignores_the_deadline(old)
+    assert job_ignores_the_deadline(old)
+
+
+def test_only_a_weekly_schedule_is_exempt():
+    assert weekly_only({"schedule": [{"cron": "0 4 * * 6"}], "workflow_dispatch": None})
+    assert not weekly_only({"schedule": [{"cron": "0 5 * * *"}]})
+    assert not weekly_only({"workflow_dispatch": None})
+    assert not weekly_only({"schedule": [{"cron": "0 6 * * 1"}], "push": None})
 
 
 def test_every_case_timeout_fits_its_job():
