@@ -246,7 +246,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   drops the TFU, or uses it for exact math, fails. See [floating_point_unit.md](docs/designs/floating_point_unit.md).
 - **[Register windows](docs/designs/register_windows.md) (`VX_CFG_NUM_RV_REGS` 64/128/256).** `vx_rwin`, `vx_rpfx`
   name up to 256 registers in 32-bit instructions; 64 by default. Every kernel flow compiles for the count, without a clean.
-  *Why:* More state in registers: SimX regression at 64 registers vs master, Σ cycles -15.2% (XLEN 32), -16.4% (XLEN 64).
+  *Why:* More state in registers: SimX regression at 64 registers vs master, Σ cycles -15.9% (XLEN 32), -17.6% (XLEN 64).
 - **CI: `sweep:` in the test catalog, and `rwin_sweep`.** A case per point of its knobs' cartesian product; `rwin_sweep` runs
   `rp_sortnet` at every register count by 1 to 64 warps (112 runs, weekly). *Why:* each count and warp count built and run
   on both drivers. It covers `rwin-icache-miss` (code larger than the I-cache at 256 registers), now removed.
