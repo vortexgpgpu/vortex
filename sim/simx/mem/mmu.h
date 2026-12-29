@@ -146,7 +146,8 @@ private:
 
   std::vector<MshrEntry>          mshr_;
   uint32_t                        rr_miss_ = 0; // first MSHR entry the next miss issue tries
-  uint32_t rr_drain_ = 0;                       // first MSHR entry the next drain tries
+  uint32_t rr_drain_ = 0;                       // first MSHR entry the next drain selection tries
+  int drain_sel_ = -1;                          // the entry this cycle drains, selected last cycle
   std::vector<std::queue<MemReq>> replay_;   // per-port, drains before new input
   // Per-port input stage, fed from ReqIn, oldest first: a request and the
   // cycle it entered. Reserved to its depth, so it never allocates.

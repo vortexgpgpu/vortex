@@ -295,10 +295,12 @@ is `{lane, req_fields}`). Its four operations:
    kept per entry for the drain.
 4. **Drain.** One token per cycle. The drain selection is computed one cycle
    ahead from `(valid ∧ filled) | landing fill`, rotated by a pointer that
-   advances past each pop, and presented as the RAM read address — so the
-   token and payload RAMs read with registered addresses and add no latency,
-   and an entry fed a steady join stream cannot starve the others. An entry
-   frees when its queue empties.
+   advances past each pop a cycle late (an entry can win two pops in a row),
+   and presented as the RAM read address — so the token and payload RAMs
+   read with registered addresses and add no latency, and an entry fed a
+   steady join stream cannot starve the others. The selected entry frees
+   when its queue empties with no push that cycle; an entry freeing this
+   cycle can still be selected for one dead cycle.
 
 The associative state (`valid`, `vpn`, `issued`, `filled`, `fault`) is
 flip-flops, because an all-entry parallel compare cannot come from an
@@ -807,7 +809,10 @@ units bound through ports:
   `TlbMissOut/TlbFillIn` link. Fills install, then re-check each parked
   request's own permission and either replay it translated or kill it. An
   install is seen by lookups from the cycle after its fill, as the RTL's
-  registered entries and match vectors are. With
+  registered entries and match vectors are. The drain selection and its
+  lagging pointer, an entry's queue room and each port's parked count are
+  taken as the cycle starts, as the RTL registers them, so a port's hit joins
+  its page's entry while the port's last parked request is draining. With
   writing data-side clients a flush token holds while its port has requests
   in the miss station. Each port is its client's two-entry output buffer,
   ahead of the lane's two-entry input stage; both readies are registers, so a

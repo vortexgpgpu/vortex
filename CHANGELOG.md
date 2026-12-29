@@ -446,6 +446,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX's dMMU drains its miss station on the RTL's registered schedule.** Drain pick, pointer, entry free and lane state
+  lag a cycle, as in `VX_tlb_mshr`. *Why:* strict alternation parked hot-page hits behind the drain (1,878 vs the RTL's 210
+  on a 256-register softmax: SimX 8.3 % → 0.04 % from rtlsim).
 - **fsim store limits fit one run's classes: 3 GB (xlen 32), 3.5 GB (xlen 64).** The first merged store needed 2.5 GB and
   3.4 GB; 2.5 GB trimmed 868 MB of 64-bit classes. *Why:* each run rebuilt what the trim dropped; ~0.4 GB more cache.
 - **`regression:ldst-wide-order-fullgpu64:rtlsim` lints on the self-hosted runner.** Its lint peaks over 40 GB.
