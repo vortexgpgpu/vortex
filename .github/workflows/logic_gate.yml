@@ -59,6 +59,13 @@ jobs:
           submodules: recursive
           fetch-depth: ${{ inputs.against && '0' || '1' }}
 
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 0 --need 10) && echo "left=$left" >> "$GITHUB_OUTPUT"
       # Restores the prebuilt toolchain (CIRCT among it) and exports TOOLDIR;
       # prepare=true installs it on a cache miss.
       - name: Setup Vortex
@@ -136,7 +143,7 @@ jobs:
   gpu:
     if: ${{ inputs.group }}
     runs-on: [self-hosted, linux, vivado]
-    timeout-minutes: 480
+    timeout-minutes: 180
     env:
       CASE: ${{ inputs.group == 'gpu' && inputs.asic && 'gpu_asic' || inputs.group }}
     steps:
@@ -144,6 +151,13 @@ jobs:
         with:
           submodules: recursive
 
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 0 --need 30) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Setup Vortex
         uses: ./.github/actions/setup-vortex
         with:
