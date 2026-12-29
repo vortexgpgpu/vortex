@@ -439,6 +439,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **The change-impact classifier sees flow-style test cases and defaults moves.** It parses each catalog file as YAML
   and compares every case with its file's defaults overlaid. *Why:* `- {id: ...}` cases had no tier or removal detection.
+- **A wide load (`vx_flw.d`/`.q`) keeps every word of a thread on the thread's own D-cache channel.** *Why:* its
+  words rode other channels' ports, which a same-thread store could pass at a bank, so a store then a wide load of the
+  same word read the old value (ldst_wide on one fullgpu64 core, SimX and RTL). A fixed lane map: no logic, no stall.
 - **A CI cell runs only the tiers its run plans, and small cells share a job.** A push no longer runs `full` and
   `nightly` cases. Cells under 30 minutes of one driver and XLEN pack into jobs of up to 90 (`debug+scope+stress`).
   *Why:* the tier filter only chose which cells to plan; a full run drops from 149 to 90 jobs.
