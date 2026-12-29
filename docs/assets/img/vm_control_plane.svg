@@ -113,7 +113,7 @@
   <path d="M 140 624 L 376 624" class="my"/>
   <text x="150" y="618" class="lby">CMD_LAUNCH (then CMD_CACHE_FLUSH, COUT drain, …)</text>
   <path d="M 384 644 L 1396 644" class="mp"/>
-  <text x="400" y="638" class="lbp">KMU dispatch; __vx_cta_entry does `csrw satp` — a readback mirror, not a translation source</text>
+  <text x="400" y="638" class="lbp">KMU dispatch; the satp CSR reads back this DCR value, and a `csrw satp` is ignored</text>
   <rect x="1386" y="650" width="28" height="20" class="actp"/>
   <text x="420" y="668" class="tt">from here every dcache/icache request is translated at the socket MMU under vm_active; hits cost one registered stage, misses walk as in the miss sequence figure</text>
 

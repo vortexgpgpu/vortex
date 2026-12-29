@@ -48,11 +48,9 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty,
     input wire [MMU_EMPTY_W-1:0] mmu_empty,
 `ifdef VX_CFG_VM_ENABLE
-    input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp,
-    output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] satp_wr_valid,
-    output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][INST_SFU_BITS-1:0] satp_wr_op,
-    output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_src,
+    input wire [`VX_CFG_XLEN-1:0] satp,
 `endif
+    input wire [`VX_CFG_XLEN-1:0] tls,
     input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] mtvec,
     output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] mtvec_wr_valid,
     output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] mtvec_wr_data,
@@ -220,11 +218,9 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
         assign sched_csr_if[b].cta_rank     = csr_rd.cta_rank;
         assign sched_csr_if[b].cta_lane     = csr_rd.cta_lane;
     `ifdef VX_CFG_VM_ENABLE
-        assign sched_csr_if[b].csr_satp     = satp[b];
-        assign satp_wr_valid[b]             = sched_csr_if[b].satp_wr_valid;
-        assign satp_wr_op[b]                = sched_csr_if[b].satp_wr_op;
-        assign satp_wr_src[b]               = sched_csr_if[b].satp_wr_src;
+        assign sched_csr_if[b].csr_satp     = satp;
     `endif
+        assign sched_csr_if[b].csr_tls      = tls;
         assign sched_csr_if[b].csr_mtvec    = mtvec[b];
         assign mtvec_wr_valid[b]            = sched_csr_if[b].mtvec_wr_valid;
         assign mtvec_wr_data[b]             = sched_csr_if[b].mtvec_wr_data;
