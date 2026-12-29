@@ -253,6 +253,7 @@ jobs:
           # full toolchain (SST build + gem5) only when a cell needs sst or gem5
           if echo "$cells" | grep -qE '"needs": \[[^]]*"(sst|gem5)"'; then echo "profile=full" >> "$GITHUB_OUTPUT"; else echo "profile=lite" >> "$GITHUB_OUTPUT"; fi
           python3 ci/testcase.py lint
+          python3 ci/smoke_budget.py
 
   # ---------------------------------------------------------------------------
   # boundaries — the source-layering guards, on every event. They are static
