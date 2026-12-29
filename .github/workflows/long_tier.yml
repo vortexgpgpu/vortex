@@ -3,14 +3,21 @@
 # Licensed under the Apache License, Version 2.0 (the "License").
 #
 # long_tier — the catalog's opt-in tier `long` (Vulkan and H200):
-# cases that exceed hosted time or memory budgets, so ci.yml never plans
-# them (ci/testcase.py OPT_IN_TIERS). They run here, one job per case, on the
-# self-hosted machine the FPGA gate uses; each job's limit covers the build plus
-# the case's own `timeout:`, which is what bounds the run.
+# cases that exceed the default tiers' time budget, so ci.yml never plans
+# them (ci/testcase.py OPT_IN_TIERS). One job per case; each job's limit covers
+# the build plus the case's own `timeout:`, which is what bounds the job.
 #
-# The weekly schedule is a no-op until the repository variable LONG_TIER_RUNNER
-# is set to "true", which says a runner with these labels is registered: without
-# one a scheduled job would only sit queued. workflow_dispatch always runs.
+# A weekly run, every case of the tier (about 77 runner-hours) in one: a weekly
+# run has no wall budget (VX_CI_WEEKLY, ci/run_deadline.py), each job keeps its
+# 3 h. Its hosted jobs take at most 14 of the 20 slots every workflow shares
+# (testcase.py LONG_HOSTED_SLOTS), on Saturday afternoon, when pull requests
+# are fewest. A case whose build's lint was measured over a hosted runner's
+# 16 GB (lint_self_hosted) runs on the self-hosted machine the FPGA gate uses;
+# the others run hosted.
+#
+# The self-hosted jobs of a scheduled run wait for the repository variable
+# LONG_TIER_RUNNER to be "true", which says a runner with these labels is
+# registered: without one a job would only sit queued. A dispatch always runs.
 #
 # See docs/designs/continuous_integration.md §3.5.
 
@@ -23,16 +30,18 @@ on:
         description: "case ids of tier long, space separated (blank = all)"
         default: ""
   schedule:
-    - cron: "0 4 * * 6"     # Saturdays 04:00 UTC
+    - cron: "7 14 * * 6"    # Saturdays 14:07 UTC
 
-# One sweep at a time; a run in flight is hours of work, never cancelled.
+env:
+  VX_CI_WEEKLY: "true"
+
+# One run at a time; a run in flight is hours of work, never cancelled.
 concurrency:
   group: long-tier
   cancel-in-progress: false
 
 jobs:
   plan:
-    if: github.event_name != 'schedule' || vars.LONG_TIER_RUNNER == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
@@ -40,40 +49,37 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The case list comes from the catalog, so the workflow cannot drift from
-      # it. A dispatch's ids only narrow it, and reach the script through an env
-      # var: interpolating them would let a dispatch value run commands.
+      # it. Dispatch values reach the script through env vars: interpolating
+      # them would let a dispatch value run commands.
       - name: Plan
         id: plan
         env:
           IN_CASES: ${{ github.event.inputs.cases }}
+          SELF_HOSTED: ${{ github.event_name != 'schedule' || vars.LONG_TIER_RUNNER == 'true' }}
         run: |
           set -euo pipefail
-          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
-          import json, os, sys
-          sys.path.insert(0, "ci")
-          import testcase as tc
-          # c.id is <category>:<id>:<driver>, the pytest parameter id.
-          catalog = tc.load_all()
-          profiles = {c.id: c.env.get("PROFILE", "") for c in catalog if c.tier == "long"}
-          cases = sorted({(c.id.split(":")[1], c.id, x) for c in catalog if c.tier == "long" for x in c.xlens})
-          want = set(os.environ.get("IN_CASES", "").split())
-          unknown = want - {i for i, _, _ in cases}
-          if unknown:
-              sys.exit("unknown long-tier case(s): " + " ".join(sorted(unknown)))
-          sel = [{"id": i, "node": n, "xlen": x, "profile": profiles[n]} for i, n, x in cases if not want or i in want]
-          print("cases=" + json.dumps(sel))
-          EOF
+          pip install --quiet pyyaml
+          python3 ci/testcase.py long-plan --cases="${IN_CASES:-}" > "$RUNNER_TEMP/long.json"
+          jq -c --arg sh "$SELF_HOSTED" \
+            '[.hosted[] | . + {runner: "hosted"}] + (if $sh == "true" then [.["self-hosted"][] | . + {runner: "self-hosted"}] else [] end)' \
+            "$RUNNER_TEMP/long.json" > "$RUNNER_TEMP/cases.json"
+          jq -r '.[] | "\(.runner)\t\(.id) x\(.xlen)"' "$RUNNER_TEMP/cases.json"
+          echo "cases=$(cat "$RUNNER_TEMP/cases.json")" >> "$GITHUB_OUTPUT"
 
   case:
     needs: plan
-    name: ${{ matrix.id }} (x${{ matrix.xlen }})
+    if: needs.plan.outputs.cases != '[]'
+    name: ${{ matrix.id }} (x${{ matrix.xlen }}, ${{ matrix.runner }})
     strategy:
       fail-fast: false
+      # testcase.py LONG_HOSTED_SLOTS plus the self-hosted job: the rest of
+      # the 20 hosted slots stay with ci.yml.
+      max-parallel: 15
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cases) }}
-    runs-on: [self-hosted, linux, vivado]
-    # No workflow runs more than 3 h: a case's timeout (at most 9,600 s) plus
-    # the toolchain and build.
+    runs-on: ${{ matrix.runner == 'hosted' && 'ubuntu-22.04' || fromJSON('["self-hosted", "linux", "vivado"]') }}
+    # No job runs more than 3 h: a case's timeout (at most 9,600 s) plus the
+    # toolchain and build.
     timeout-minutes: 175
     steps:
       - uses: actions/checkout@v4

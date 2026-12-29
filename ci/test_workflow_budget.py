@@ -1,19 +1,23 @@
-"""No workflow runs more than 3 hours.
+"""No workflow runs more than 3 hours, but a weekly one.
 
 Every job of every workflow states its timeout-minutes, at most 180, and along
 any chain of `needs` the timeouts add up to at most 180, so no run outlasts the
-budget by its jobs' own limits. A job that waited for a runner is stopped by its
+budget by its jobs' own limits. A workflow that runs only weekly (its one
+automatic trigger a weekly cron) has no run budget, its jobs still 3 h each,
+and says so to its deadline steps (VX_CI_WEEKLY). A job that waited for a runner is stopped by its
 deadline step (ci/run_deadline.py), which every job over 30 minutes runs. A test
 case's own timeout fits the job that runs it.
 """
 import datetime
 import glob
+import json
 import os
 
 import pytest
 import yaml
 
 import run_deadline
+import testcase as tc
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUDGET = run_deadline.BUDGET_MIN
@@ -55,10 +59,40 @@ def test_every_job_states_a_timeout_within_the_budget(path):
         assert t <= BUDGET, "%s: job %s times out at %d min, over %d" % (path, name, t, BUDGET)
 
 
+def triggers(wf):
+    on = wf.get("on", wf.get(True))
+    return on if isinstance(on, dict) else {t: None for t in ([on] if isinstance(on, str) else on)}
+
+
+def weekly_only(path):
+    """Whether a workflow's one automatic trigger is a weekly cron (a
+    dispatch is manual)."""
+    with open(path) as f:
+        on = triggers(yaml.safe_load(f))
+    crons = [c["cron"].split() for c in (on.get("schedule") or [])]
+    return (set(on) <= {"schedule", "workflow_dispatch"} and bool(crons)
+            and all(c[2] == "*" and c[4] != "*" for c in crons))
+
+
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
 def test_no_chain_of_jobs_outlasts_the_budget(path):
+    if weekly_only(path):
+        pytest.skip("a weekly run has no run budget; its jobs keep theirs")
     worst = max(chain_minutes(jobs(path)).items(), key=lambda kv: kv[1])
     assert worst[1] <= BUDGET, "%s: the chain ending in %s adds up to %d min" % (path, *worst)
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
+def test_only_a_weekly_workflow_lifts_the_run_budget(path):
+    """VX_CI_WEEKLY=true at the workflow level is for weekly workflows alone;
+    a workflow with other events sets it per event, never as a constant."""
+    with open(path) as f:
+        env = yaml.safe_load(f).get("env") or {}
+    value = str(env.get(run_deadline.WEEKLY_ENV, ""))
+    if value == "true":
+        assert weekly_only(path), "%s lifts the run budget but runs more than weekly" % path
+    else:
+        assert value in ("", "false") or "${{" in value
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
@@ -101,9 +135,108 @@ def test_the_deadline_counts_from_the_run_start():
     assert run_deadline.remaining(None, at(500), 180, 15) == 165
 
 
+def test_a_weekly_run_has_no_run_budget(monkeypatch, capsys):
+    start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=500)
+    monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: start)
+    monkeypatch.setenv(run_deadline.WEEKLY_ENV, "true")
+    assert run_deadline.main(["--repo", "r", "--run-id", "1", "--reserve", "5", "--need", "30"]) == 0
+    assert capsys.readouterr().out.strip() == str(BUDGET - 5)
+    # must-fail: the same late job of a run that is not weekly stops
+    monkeypatch.setenv(run_deadline.WEEKLY_ENV, "false")
+    assert run_deadline.main(["--repo", "r", "--run-id", "1", "--need", "30"]) == 1
+
+
+def test_weekly_only_tells_a_weekly_cron_from_a_daily_one(tmp_path):
+    def wf(on):
+        f = tmp_path / "w.yml"
+        f.write_text(yaml.safe_dump({"on": on, "jobs": {}}))
+        return weekly_only(str(f))
+    assert wf({"schedule": [{"cron": "7 14 * * 6"}], "workflow_dispatch": None})
+    assert not wf({"schedule": [{"cron": "7 14 * * *"}]})
+    assert not wf({"schedule": [{"cron": "7 14 * * 6"}], "push": None})
+    assert not wf({"workflow_dispatch": None})
+
+
 def test_the_deadline_stops_a_late_job(monkeypatch, capsys):
     start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=175)
     monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: start)
     assert run_deadline.main(["--repo", "r", "--run-id", "1", "--need", "10"]) == 1
     assert run_deadline.main(["--repo", "r", "--run-id", "1", "--need", "1"]) == 0
     assert capsys.readouterr().out.strip() in ("4", "5")
+
+
+def workflow(name):
+    with open(os.path.join(ROOT, ".github", "workflows", name)) as f:
+        return yaml.safe_load(f)
+
+
+def test_long_tier_yml_runs_every_case_weekly():
+    """The long tier runs weekly, every case in one run (never past a job's
+    3 h), its hosted jobs on their share of the slots, its self-hosted ones on
+    the FPGA gate's runner."""
+    path = os.path.join(ROOT, ".github", "workflows", "long_tier.yml")
+    assert weekly_only(path)
+    wf = workflow("long_tier.yml")
+    assert wf["env"][run_deadline.WEEKLY_ENV] == "true"
+    plan = wf["jobs"]["plan"]["steps"][-1]["run"]
+    assert "testcase.py long-plan" in plan
+    case = wf["jobs"]["case"]
+    assert case["strategy"]["max-parallel"] == tc.LONG_HOSTED_SLOTS + 1
+    assert "'ubuntu-22.04'" in case["runs-on"] and '"self-hosted", "linux", "vivado"' in case["runs-on"]
+    jobs = tc.long_plan(tc.load_all())
+    every = sorted((c.id, x) for c in tc.load_all() if c.tier == tc.LONG_TIER for x in c.xlens)
+    assert sorted((j["node"], j["xlen"]) for r in jobs.values() for j in r) == every
+
+
+def test_sim_parts_yml_runs_one_job_at_a_time_daily():
+    wf = workflow("sim_parts.yml")
+    on = wf.get("on", wf.get(True))
+    assert [c["cron"].split()[2:] for c in on["schedule"]] == [["*", "*", "*"]]
+    assert "testcase.py parts-plan" in wf["jobs"]["plan"]["steps"][-1]["run"]
+    for name in ("case", "lint"):
+        job = wf["jobs"][name]
+        assert job["strategy"]["max-parallel"] == 1
+        run = job["steps"][[st.get("name", "") for st in job["steps"]].index(
+            "Run" if name == "case" else "Lint the sim_gate images")]["run"]
+        assert "run_deadline.py" in run and "timeout -s INT" in run
+
+
+def parts_night_fits(night):
+    """sim_parts.yml's jobs run one at a time on the self-hosted runner: the
+    plan, its case jobs and its lint jobs add up to at most 3 h."""
+    steps = tc.PARTS_STEP_MIN
+    wf = jobs(os.path.join(ROOT, ".github", "workflows", "sim_parts.yml"))
+    assert [wf[k]["timeout-minutes"] for k in ("plan", "case", "lint")] == \
+        [steps["plan"], steps["case"], steps["lint"]]
+    total = steps["plan"] + steps["case"] * len(night["cases"]) + steps["lint"] * len(night["lint_cells"])
+    assert total <= BUDGET, "a sim_parts night runs %d min in series" % total
+
+
+def test_each_sim_parts_night_fits_and_every_job_runs_weekly():
+    cases = tc.load_all()
+    days = [datetime.date(2026, 12, 28) + datetime.timedelta(days=d) for d in range(7)]
+    for run_cases in (True, False):
+        nights = [tc.parts_plan(cases, run_cases, day) for day in days]
+        for night in nights:
+            parts_night_fits(night)
+        key = lambda j: json.dumps(j, sort_keys=True)
+        every = [{"id": c.id.split(":")[1], "node": c.id, "xlen": x}
+                 for c in cases if c.tier == tc.PARTS_TIER for x in c.xlens] if run_cases else []
+        assert {key(j) for n in nights for j in n["cases"]} == {key(j) for j in every}
+        lint = {key(j) for n in nights for j in n["lint_cells"]}
+        if run_cases:
+            xlens = {x for c in cases if tc.lint_runner(c) == "self-hosted" for x in c.xlens}
+            assert lint == {key({"xlen": x, "shard": 1, "shards": 1}) for x in xlens}
+        else:
+            assert len(lint) == sum(1 for c in cases if c.lint_self_hosted for _ in c.xlens)
+
+
+def test_every_sim_parts_job_in_one_night_fails_the_check():
+    # must-fail: the night before the rotation ran every case, then every lint
+    cases = tc.load_all()
+    every = [{"id": c.id} for c in cases if c.tier == tc.PARTS_TIER]
+    with pytest.raises(AssertionError):
+        parts_night_fits({"cases": every, "lint_cells": [{}, {}]})
+    lint_only = tc.parts_plan(cases, False, datetime.date(2026, 12, 29))
+    with pytest.raises(AssertionError):
+        parts_night_fits({"cases": [], "lint_cells": lint_only["lint_cells"] * 2})

@@ -77,3 +77,10 @@ def test_matrix_cells_run_only_their_tiers(capsys):
     planned = {n for c in cells for n in c["category"].split("+")}
     assert planned == {c.category for c in tc.load_all()
                        if c.driver == "simx" and c.tier == "smoke" and 32 in c.xlens}
+
+
+def test_long_plan_narrows_to_dispatched_ids_and_routes_by_memory():
+    cases = tc.load_all()
+    jobs = tc.long_plan(cases, ids={"isa-4-s7", "h200s-sgemm2-dxa"})
+    assert sorted(j["xlen"] for j in jobs["hosted"]) == [32, 64]
+    assert [j["id"] for j in jobs["self-hosted"]] == ["h200s-sgemm2-dxa"]

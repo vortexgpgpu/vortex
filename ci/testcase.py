@@ -82,9 +82,9 @@ SIM_TOOL_PARITY = ("engine", "foldsim")
 # its own workflow (.github/workflows/{fpga,asic,logic}_gate.yml). `apps` runs
 # third-party application binaries (the PowerVR SDK examples) that a hosted
 # runner does not have. `long` holds cases that each outlive a hosted runner's
-# 6 h job limit (the Vulkan scenarios on software raster, 3-10 h each); they run
-# on the self-hosted runner (.github/workflows/long_tier.yml). Opting in is
-# explicit, never implied.
+# 3 h job budget (the Vulkan scenarios on software raster, 3-10 h each); they
+# run weekly in .github/workflows/long_tier.yml (long_plan).
+# Opting in is explicit, never implied.
 OPT_IN_TIERS = {"fpga", "asic", "timing_gpu", "apps", "long", "parts"}
 
 # A driverless case's `trigger`: the planner selector it is planned with, and
@@ -1137,6 +1137,114 @@ def cmd_drivers(args):
     return 0
 
 
+# The opt-in tier `long` (long_tier.yml) runs weekly, every case in one run:
+# a weekly run has no wall budget, each job keeps its 3 h. Its hosted jobs take
+# at most LONG_HOSTED_SLOTS of the 20 slots every workflow shares.
+LONG_TIER = "long"
+LONG_HOSTED_SLOTS = 14
+
+
+def long_runner(case):
+    """self-hosted for a case whose build's lint was measured over a hosted
+    runner's 16 GB (`lint_self_hosted`), else hosted."""
+    return "self-hosted" if case.lint_self_hosted else "hosted"
+
+
+def long_plan(cases, ids=None):
+    """{runner: [job]} of the long-tier (case, xlen) runs, those of `ids` (case
+    ids without category and driver) when given."""
+    jobs = {r: [] for r in LINT_RUNNERS}
+    for c in sorted((c for c in cases if c.tier == LONG_TIER), key=lambda c: c.id):
+        cid = c.id.split(":")[1]
+        if ids is not None and cid not in ids:
+            continue
+        for x in c.xlens:
+            jobs[long_runner(c)].append({"id": cid, "node": c.id, "xlen": x,
+                                         "profile": c.env.get("PROFILE", "")})
+    return jobs
+
+
+# sim_parts.yml runs its jobs one at a time on the self-hosted runner, so a
+# night takes what fits 3 h in series: the plan (5 min), at most one case job
+# (110 min) and the lint jobs (65 min each) the rest leaves. One case a night
+# covers the week for up to seven cases; an eighth needs a second runner or
+# a shorter case job (ci/test_workflow_budget.py fails until then).
+PARTS_TIER = "parts"
+PARTS_STEP_MIN = {"plan": 5, "case": 110, "lint": 65}
+
+
+def rotation(items, per_run, day):
+    """The items a run on `day` takes, at most `per_run` of them: item i runs
+    on the days whose ordinal is i modulo the number of runs a full pass
+    takes, so every item runs once in that many days."""
+    if not items:
+        return []
+    runs = -(-len(items) // per_run)
+    return [it for i, it in enumerate(items) if i % runs == day.toordinal() % runs]
+
+
+def parts_plan(cases, run_cases, day, ids=None):
+    """sim_parts.yml's night: {cases, lint_cells, lint_scope}. With the cases
+    (SIM_PARTS_RUNNER, or a dispatch) one case of the rotation, or the
+    dispatch's `ids`, and one lint job of every sim_gate image of one XLEN;
+    without them the lint of the lint_self_hosted builds, one per job, as
+    many as fit."""
+    budget = 180 - PARTS_STEP_MIN["plan"]
+    catalog = sorted((c for c in cases if c.tier == PARTS_TIER), key=lambda c: c.id)
+    runs = [{"id": c.id.split(":")[1], "node": c.id, "xlen": x} for c in catalog for x in c.xlens]
+    if run_cases:
+        sel = [r for r in runs if r["id"] in ids] if ids is not None else rotation(runs, 1, day)
+        per = sorted({x for c in cases if lint_runner(c) == "self-hosted" for x in c.xlens})
+        lint = [{"xlen": x, "shard": 1, "shards": 1} for x in per]
+        left = budget - PARTS_STEP_MIN["case"] * len(sel)
+        scope = "full"
+        if left < 0:
+            raise ValueError("{} case jobs in series outlast 3 h".format(len(sel)))
+    else:
+        sel, per = [], {}
+        for c in cases:
+            if c.lint_self_hosted:
+                for x in c.xlens:
+                    per[x] = per.get(x, 0) + 1
+        lint = [{"xlen": x, "shard": k, "shards": n} for x, n in sorted(per.items()) for k in range(1, n + 1)]
+        left = budget
+        scope = "lint_self_hosted"
+    lint = rotation(lint, left // PARTS_STEP_MIN["lint"], day) if left >= PARTS_STEP_MIN["lint"] else []
+    return {"cases": sel, "lint_cells": lint, "lint_scope": scope}
+
+
+def cmd_parts_plan(args):
+    import datetime
+    cases = load_all()
+    ids = set(args.cases.split()) if args.cases and args.cases.strip() else None
+    if ids is not None:
+        unknown = ids - {c.id.split(":")[1] for c in cases if c.tier == PARTS_TIER}
+        if unknown:
+            sys.stderr.write("unknown parts case(s): {}\n".format(" ".join(sorted(unknown))))
+            return 2
+    day = datetime.date.fromisoformat(args.date) if args.date else datetime.datetime.now(datetime.timezone.utc).date()
+    try:
+        night = parts_plan(cases, args.run_cases == "true", day, ids)
+    except ValueError as exc:
+        sys.stderr.write("parts-plan: {}\n".format(exc))
+        return 2
+    for k, v in night.items():
+        print("{}={}".format(k, v if isinstance(v, str) else json.dumps(v)))
+    return 0
+
+
+def cmd_long_plan(args):
+    cases = load_all()
+    ids = set(args.cases.split()) if args.cases and args.cases.strip() else None
+    if ids is not None:
+        known = {c.id.split(":")[1] for c in cases if c.tier == LONG_TIER}
+        if ids - known:
+            sys.stderr.write("unknown long-tier case(s): {}\n".format(" ".join(sorted(ids - known))))
+            return 2
+    print(json.dumps(long_plan(cases, ids)))
+    return 0
+
+
 def _test_makefile(f):
     """A test's Makefile or make include: it can add to the CONFIGS its
     driver is built with."""
@@ -1765,6 +1873,17 @@ def main(argv=None):
     d = sub.add_parser("drivers", help="drivers a diff forces in (path->driver)")
     d.add_argument("--changed-from", dest="changed_from")
     d.set_defaults(func=cmd_drivers)
+
+    lt = sub.add_parser("long-plan", help="JSON long-tier jobs: {runner: [job]}")
+    lt.add_argument("--cases", help="case ids, space separated (blank = all)")
+    lt.set_defaults(func=cmd_long_plan)
+
+    pp = sub.add_parser("parts-plan", help="sim_parts.yml's night as GITHUB_OUTPUT lines")
+    pp.add_argument("--run-cases", choices=("true", "false"), required=True,
+                    help="run the cases (SIM_PARTS_RUNNER or a dispatch), else lint only")
+    pp.add_argument("--cases", help="case ids, space separated (overrides the rotation)")
+    pp.add_argument("--date", help="YYYY-MM-DD whose rotation runs (default: today, UTC)")
+    pp.set_defaults(func=cmd_parts_plan)
 
     e = sub.add_parser("expr", help="the pytest -m expression a matrix cell runs")
     e.add_argument("--cell", required=True, help="category, or categories joined with +")

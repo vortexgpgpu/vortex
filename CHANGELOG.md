@@ -256,6 +256,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **A weekly run has no wall budget; the long tier runs hosted; sim_parts takes a night's share** (`VX_CI_WEEKLY`,
+  `long-plan`, `parts-plan`). *Why:* the long tier ran on one self-hosted runner, and sim_parts' night ran up to 15 h
+  of jobs in series; jobs stay ≤ 3 h, and daily runs ≤ 3 h too.
 - **R2/R3 PRs are self-reviewed with the `code-review` skill before opening; new CI cases start `nightly`** (X-EV-9).
   `ci/smoke_budget.py` holds the smoke tier to a runner-hour budget per driver; precheck lists cases added to smoke.
   *Why:* review found what the author could have; smoke grew with every case.
