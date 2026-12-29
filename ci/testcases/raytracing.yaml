@@ -443,8 +443,7 @@ tests:
 # ALIGN / EXEC and the registered self-wake), which a multi-lane trace hides
 # behind its other lanes.
 - id: model_parity-rt_smoke_blas_addr
-  driver: rtlsim
-  xlen: [32, 64]
+  drivers: [rtlsim]
   via: blackbox
   app: rt_smoke_blas_addr
   args: -b1
