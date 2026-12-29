@@ -6,18 +6,22 @@ defaults:
   - 64
   tier: smoke
 tests:
+# The suite cases run make with -k: a failing app does not stop the apps after
+# it, and the case still fails.
 - id: kernel-1
   via: make-run
   drivers:
   - simx
   dir: tests/kernel
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: kernel-2
   via: make-run
   drivers:
   - rtlsim
   dir: tests/kernel
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 # Each tensor header compiles on its own: no TCU, WMMA, WGMMA, and matrix
 # load/store without a TCU (X-LAY-3).
 - id: tensor-headers
