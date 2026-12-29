@@ -35,14 +35,16 @@
 //            contexts from a pool of NUM_CTX as their rays land and a launch
 //            waits for the pool to hold its lanes; here it is a small
 //            descriptor: the staging pointer, the warp identity, and a
-//            record-walk FSM. The fill engine claims a free slot of the trace's core for a staged ray and streams
+//            record-walk FSM. The fill engine claims a free slot of the
+//            trace's core for a staged ray and streams
 //            the per-lane rays into the scheduler's ray store, lane by lane — each
 //            lane starts traversing as its ray lands. A staged trace may claim a
 //            slot only while the core's free slots cover its warp's remaining
 //            claim (free >= min(D, P) - k for a warp holding k slots), so traces
-//            without nesting traverse one per core; with RTU_CTX_POOL_ENABLE the rule
-//            is shared: a warp holding none needs more than RSV = min(1,
-//            P - 1) free and a warp holding one any free slot. A warp may hold more open
+//            without nesting traverse one per core; with RTU_CTX_POOL_ENABLE
+//            the rule is shared: a warp holding none needs more than
+//            RSV = min(1, P - 1) free and a warp holding one any free slot.
+//            A warp may hold more open
 //            traces (D) than its core has slots: a nested trace that finds none
 //            free has a parked one evicted (below).
 //
@@ -2289,6 +2291,5 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         end
     end
 `endif
-
 
 endmodule
