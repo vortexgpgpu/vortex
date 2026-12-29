@@ -14,15 +14,18 @@
 #
 # P0 exit gate: this matrix RUNS (red cells allowed — they are the §3 defects
 # that P1 RASTER-dispatch-v2 / OM-window work turns green). P1/P2 gate: green.
+#
+# Every cell is in the nightly tier; box-2clu-2core (two clusters of two
+# cores) is the smoke cell.
 category: graphics_parity
 defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  # Re-run this matrix on any change to an FF unit, its interface, the dispatch
-  # path, or the binding ABI.
+  # The paths whose changes the matrix covers: an FF unit, its interface, the
+  # dispatch path, or the binding ABI.
   touches:
   - sim/simx/sfu_unit
   - sim/simx/gfx_doctrine.h
@@ -102,6 +105,7 @@ tests:
 
 # --- multi-cluster (static tile ownership must hold across clusters) --------- #
 - id: box-2clu-2core
+  tier: smoke
   app: gfx_draw3d
   drivers: [simx, rtlsim]
   shape:

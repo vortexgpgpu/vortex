@@ -161,6 +161,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_cache_store.py"
     touches: [ci/cache_store.py, ci/test_cache_store.py]
+  # ci/gate_ledger.py: the gate cells a diff selects, and when a recorded gate
+  # result is a pass for HEAD (X-EV-10).
+  - id: ci-gate-ledger
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gate_ledger.py"
+    touches: [ci/gate_ledger.py, ci/test_gate_ledger.py, ci/testcase.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and
@@ -544,9 +551,11 @@ tests:
   # Consecutive launches, compute or draw, take consecutive 8-bit contexts
   # through the wrap, and a draw's kick carries its launch's context even while
   # an engine holds it off: no system test starts the 256 launches of a wrap.
+  # A grid's tail bit marks exactly its last wave (the cores times the CTAs a
+  # core holds by LMEM slots and warps), here and on six cores.
   - id: hw-kmu
     via: script
-    run: "make -C hw/unittest/kmu run"
+    run: "make -C hw/unittest/kmu run && make -C hw/unittest/kmu clean && make -C hw/unittest/kmu run CONFIGS='-DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_CLUSTERS=2 -DVX_CFG_NUM_CORES=3'"
     touches: [hw/rtl/VX_kmu.sv, hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv, hw/rtl/raster/VX_raster_launch_if.sv, hw/unittest/kmu]
   # The launch bus's distribute side against its reference, cycle by cycle:
   # messages held to their end, compute round-robin over the outputs that can
@@ -573,7 +582,9 @@ tests:
   # CTA dispatch, every warp's lane record checked: compute launches, then
   # compute and lane-payload launches (header and payload beat) interleaved back
   # to back at 16 threads, so a record written 15 cycles after its warp fires
-  # must still hold its own launch's words.
+  # must still hold its own launch's words. The idle ready a router binds a
+  # tail CTA by is high only with free warps for the last CTA, and is high on a
+  # drained core.
   - id: hw-cta-dispatcher
     via: script
     run: "make -C hw/unittest run-cta-dispatcher"

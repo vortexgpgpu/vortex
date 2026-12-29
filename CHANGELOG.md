@@ -232,8 +232,26 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **The gates a change selects pass before its PR opens ([X-EV-10](docs/guidelines/shared/evidence.md)).** `ci/precheck.sh` lists
+  them with their commands, and ends NOT RUN until the gate ledger the gate cases write holds a pass for HEAD.
+  *Why:* No rule asked for a passing `sim_gate` or `logic_gate` before review; a PR said only "run".
+- **Vulkan moves to the nightly tier, with a smoke suite of 44 entries.** It runs each Vulkan path once per driver (70 of 314
+  cases; the weekly xrtsim shards stay `long`); no case is removed. *Why:* a push ran 306 of them and a PR all 313; a push
+  saves 6.4 runner-h (SimX) to 9.1 (all drivers), a PR 10.2.
+- **Graphics, ray tracing and the graphics parity matrix move to the nightly tier, with a smoke suite of 35 entries.** It runs
+  each unit and path once per driver (100 of 1032 cases); 20 rtlsim cases that repeated another case's run exactly are removed.
+  *Why:* a push ran 1034 of these cases and a PR all 1052; a push saves 3.2 runner-h (SimX) to 7.3 (all drivers), a PR 8.0.
 - **CI lints the RTL on a default-branch push only when `lint-scope` asks; `setup-vortex` installs the baseline apt group.**
   *Why:* A push diffs from its last green commit, so the lint it passed ran again; Vulkan packages delayed every job's setup.
+- **Regression moves to the nightly tier, with a smoke suite of 54 entries.** It runs each mechanism once per driver (150 of
+  430 cases); 2 rtlsim cases that repeated another case's run exactly are removed. *Why:* 428 of the 432 cases were smoke and a
+  PR ran all 432; a push saves 2.8 runner-h (SimX) to 6.8 (all drivers), a PR 6.8.
+- **DXA moves to the nightly tier, with a smoke suite of 33 entries.** It runs each DXA path once per driver (108 of 261
+  cases); no case is removed. *Why:* all 261 were smoke and a PR ran them all; a push saves 1.6 runner-h (SimX) to 4.1 (all
+  drivers), a PR 4.1.
+- **`tensor_wg` moves to the nightly tier, with a smoke suite of 40 entries.** It runs each WGMMA and UMMA/TMEM path once per
+  driver (103 of 266 cases); no case is removed. *Why:* 139 were smoke and a PR ran all 266; a push saves 1.0 runner-h (SimX)
+  to 1.6 (all drivers), a PR 6.6.
 - **Round-robin arbiters of up to 8 requests find the next request with OR trees** (`VX_rr_arbiter` `OR_TREE`, now the default
   there); same grants. *Why:* two carry chains put ~8 levels before the grant: issue scoreboard 16 → 10, CP crossbar arbiters
   17 → 12 levels (Beacon `core`, `cp`); the CP completion's shove address is now a register, off the AXI write address.
@@ -425,6 +443,21 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **`setup-vortex` installs the Vulkan group again.** `make tests` builds `unittest/gfx_tex_fmt`, which needs
+  Vulkan's headers. *Why:* without them every build job failed.
+- **A grid's last wave binds only to a core that can start it.** Idle ready also needs free warps for the last CTA, and
+  the tail is the grid's last wave, not the device's warp slots (RTL and SimX). *Why:* a core whose warps were taken
+  kept taking tail CTAs while another idled (a100 4-core: 61,621 -> 48,868 cycles).
+- **A closed pull request's CI run is cancelled on the close.** `cancel-closed-pr.yml` joins the run's concurrency group, and
+  force-cancels the rest on the close too. *Why:* The sweep ran hours late; merged PRs' queued runs starved master.
+- **The change-impact classifier sees flow-style test cases and defaults moves.** It parses each catalog file as YAML
+  and compares every case with its file's defaults overlaid. *Why:* `- {id: ...}` cases had no tier or removal detection.
+- **A wide load (`vx_flw.d`/`.q`) keeps every word of a thread on the thread's own D-cache channel.** *Why:* its
+  words rode other channels' ports, which a same-thread store could pass at a bank, so a store then a wide load of the
+  same word read the old value (ldst_wide on one fullgpu64 core, SimX and RTL). A fixed lane map: no logic, no stall.
+- **A CI cell runs only the tiers its run plans, and small cells share a job.** A push no longer runs `full` and
+  `nightly` cases. Cells under 30 minutes of one driver and XLEN pack into jobs of up to 90 (`debug+scope+stress`).
+  *Why:* the tier filter only chose which cells to plan; a full run drops from 149 to 90 jobs.
 - **CI build stores: one fsim class store per XLEN and a shared SimX ccache.** Cells pack what they compiled as
   artifacts; a master-only `stores` job merges, trims (2.5 GB, 1 GB) and saves them. *Why:* ~77 per-cell stores of 480 MB a
   run overflowed the 10 GB cache, so 21 cold fsim builds cost 11.3 runner-h and SimX rebuilt 856 times from empty.

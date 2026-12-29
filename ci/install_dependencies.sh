@@ -29,8 +29,8 @@
 #   install_dependencies.sh --all        baseline + every group
 #
 # Flags compose: e.g. `--gem5 --mpi` installs both groups. CI's setup-vortex
-# installs the baseline (`--all` for its full profile); a CI job adds a group
-# where its cases need it.
+# installs the baseline and `--vulkan` (`--all` for its full profile); a CI job
+# adds another group where its cases need it.
 
 set -e
 

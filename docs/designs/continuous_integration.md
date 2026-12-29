@@ -101,8 +101,9 @@ defaults, and a directory runs as one cell per driver and XLEN. Small suites
 share a directory so that each does not pay a cell's setup alone: `isa` (tfu,
 zfhmin, rvc, riscv, amo), `sw` (opencl, hip, kernel, runtime), `integration`
 (gem5, sst, dtm, cupbop, mpi) and `tensor_sp` (sparse, and sparse with MX). A
-cell runs every case of its category on its driver, whatever the case's tier,
-so a directory holds only suites of the same tier. A file in a directory is
+cell runs the cases of its category on its driver at the tiers the run plans
+(`cell_expr`), so a smoke run does not run a category's full and nightly
+cases. A file in a directory is
 also a marker named after the file, so `-m tfu` or `--test gem5` still selects
 one suite. A case id is unique within its category. Fields map one to one onto
 `blackbox.sh` flags.
@@ -192,7 +193,7 @@ passes `ci` as the path.
 | planner command | output |
 |---|---|
 | `lint` | validates the catalog |
-| `matrix` | the cells for a driver and tier selection, as JSON |
+| `matrix` | the cells for a driver and tier selection, as JSON: each cell carries its tiers, and the small cells of one driver and XLEN are packed into shared jobs (below) |
 | `drivers` | the drivers a diff forces in (§4.1) |
 | `select` | the categories whose `touches` a diff hits |
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
@@ -762,7 +763,7 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`); a push to the default branch diffs from its last green commit like any other push |
-| `tests` | one job per cell: `pytest ci -m "<expression>"`, JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
+| `tests` | one job per cell, shard or pack: `pytest ci -m "<expression>"` (`testcase.py expr`: the cell's categories, driver and tiers), JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
 | `stores` | after a default-branch run's cells, one job per shared build store (the fsim class store of each XLEN, the SimX ccache): merges what the cells packed, trims the store to its limit, saves it as one cache entry and deletes the entries it superseded (`ci/cache_store.py`); advisory, and no job needs it |
 | `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
@@ -863,6 +864,18 @@ finished. A failed case only raises its recorded time: a case that fails in
 seconds says nothing about how long it runs when it passes, and recording that
 time would plan its cell as if it did.
 
+**Small cells share a job.** Each job pays its own setup (checkout,
+toolchain and store restores, the build tree's download: a median of 1.5 to 1.9
+minutes in the December 2026 runs), and the cells of
+one driver often build the same sim (every xrtsim and opaesim cell builds the
+default driver). So `plan` packs every single-shard cell planned under
+`PACK_BELOW_S` (30 minutes) with the other small cells of its driver and XLEN,
+longest first, into jobs of at most `SHARD_BUDGET_S`. A packed job is named by
+its categories joined with `+` (`tests (debug+scope+stress, opaesim, 32)`), runs
+their cases in one `-m` expression, and provisions the union of their needs.
+The `sim_gate` suites, `vulkan` and `logic_gate` are never packed: each has a
+job, a budget or steps of its own (`PACK_EXEMPT`).
+
 **A hung case fails alone.** Each case is killed (its whole process group)
 after `VX_CI_CASE_TIMEOUT_FACTOR` (4) times the wall time CI recorded for it,
 plus its sim group's build, never under `VX_CI_CASE_TIMEOUT_MIN` (1800 s), or
@@ -908,7 +921,7 @@ runs from waiting behind pull requests and behind each other:
 | a new push supersedes the previous run on the same pull request or branch, which is cancelled | `ci.yml` `concurrency` | a superseded commit frees its slots at once |
 | the default branch's pushes share one concurrency group that never cancels the run in flight | `ci.yml` `concurrency` | GitHub keeps that run and only the newest push waiting, and cancels a waiting run a newer push replaces: a merge waits for at most one master run, never for a backlog. The newest run covers the skipped commits, as a push plans from the last commit CI passed (below). The default branch's schedule and dispatch runs keep a group per commit |
 | optional: a pull request's `tests` run at most `CI_PR_MAX_PARALLEL` cells at a time (repository variable; unset, no cap) | `ci.yml` `tests.strategy.max-parallel` | one large pull request cannot hold the slots; the default branch's runs are never capped |
-| a sweep every 10 minutes cancels the unfinished runs of closed pull requests | `cancel-closed-pr.yml` (§4.7) | a closed pull request's run, which nothing will merge, frees its slots |
+| a close cancels its pull request's CI run through the run's concurrency group, and a sweep on the close and every 10 minutes force-cancels the unfinished runs of closed pull requests | `cancel-closed-pr.yml` (§4.7) | a closed pull request's run, which nothing will merge, frees its slots |
 
 The first rule costs a branch without a pull request its automatic run.
 The cap is off by default because it is static: GitHub holds a capped run's
@@ -960,9 +973,9 @@ escalation only; every category of the selected tier still runs.
 
 The cache and dependency boilerplate is one composite action,
 parameterized by a profile — `lite`, or `full` when a cell needs SST or
-gem5. It installs the baseline apt group (`--all` for `full`); a job whose
-cases need another group installs it itself (the `vulkan` cell, `long_tier`),
-so no other job waits on those packages. A `prepare` input, true only in the
+gem5. It installs the baseline and Vulkan apt groups (`--all` for `full`):
+`make tests` builds `unittest/gfx_tex_fmt`, which takes Vulkan's format enums
+from `tests/vulkan/tex_fmt`. A `prepare` input, true only in the
 `setup` job, makes it populate the
 caches on a miss; every other job only restores the toolchain, and fails at
 once on a miss rather than running its tests against an empty `tools`. A job
@@ -1091,24 +1104,32 @@ time, up to two hours each, since each needs 36-43 GB of memory.
 
 Closing a pull request cancels nothing: a run started before the close keeps
 its jobs on the hosted slots until it ends, and the `ci.yml` concurrency group
-cancels a run only for a newer push. Every 10 minutes (and on dispatch) one job
-force-cancels each unfinished `pull_request` run whose commit is not the head of
-an open pull request: its pull request was closed, merged or not, or a newer
-push superseded the commit (a plain cancel leaves queued jobs waiting for a
-slot). A reopened pull request is open again, so its runs stay. The job lists
-the runs before the open pull requests, so a run's pull request, if open, is
-always in the list; any API failure cancels nothing.
+cancels a run only for a newer push. Two jobs free them.
 
-It is a sweep, not a `closed` event: GitHub blocks `pull_request_target` on
-public repositories unless an Actions policy allows it, and a `pull_request` run
-of a fork's pull request gets a read-only token that cannot cancel. A scheduled
-run has the repository's own token and runs no pull request code. The sweep's
-job waits for a hosted slot in the same queue as every other job, so a closed
-pull request's run can live up to one sweep interval plus that wait. One sweep
-runs at a time (a sweep whose job waits for a slot counts); the next waits
-behind it and a newer one replaces that waiting run, so under a long queue the
-sweep runs once per queue wait, never starved. Nothing hosted can jump the
-queue: a sweep that must run on time needs a runner of its own.
+| job | when | what |
+|---|---|---|
+| `release` | the pull request's `closed` event | joins the pull request's `ci.yml` concurrency group (`ci-pull_request-refs/pull/<n>/merge`) with cancel-in-progress, so GitHub cancels that run as the job is queued, before a runner takes the job |
+| `sweep` | the `closed` event of a pull request of this repository, every 10 minutes, and on dispatch (`dry_run` lists without cancelling) | force-cancels each unfinished (`queued`, `in_progress`, `waiting`, `pending`, `requested`) `pull_request` run, of any workflow, whose commit is not the head of an open pull request: its pull request was closed, merged or not, or a newer push superseded the commit |
+
+`release` needs no free slot: a concurrency cancel is GitHub's, made when the
+job is queued, so a full queue cannot delay it. Its group must stay equal to
+the one `ci.yml`'s `concurrency:` gives a `pull_request` event. A plain cancel
+still runs the jobs that ask for `always()` (`complete`, `runtimes`), and they
+wait for a slot; the sweep's force-cancel stops them too. A reopened pull
+request is open again, so its runs stay. The sweep lists the runs before the
+open pull requests, so a run's pull request, if open, is always in the list;
+any API failure cancels nothing. It skips its own run, itself a `pull_request`
+run of a closed pull request.
+
+The sweep's job waits for a hosted slot in the same queue as every other job,
+and GitHub runs a 10-minute schedule hours late under load, which is why the
+close cancels the CI run itself. A fork's `pull_request` run gets a read-only
+token that cannot cancel, so on a fork's close only `release` runs (it needs no
+token) and the fork's other runs wait for the schedule, which has the
+repository's own token. Neither job checks out or runs pull request code. One
+scheduled sweep runs at a time (a sweep whose job waits for a slot counts); the
+next waits behind it and a newer one replaces that waiting run. A close has a
+group of its own, so it never waits behind a sweep.
 
 ## 5. Running locally and coverage
 
