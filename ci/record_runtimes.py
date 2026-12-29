@@ -11,7 +11,8 @@ CI runners measured, never a local estimate -- and updates the per-xlen table
 the planner splits long cells with (testcase.shard_plan). Cases the run did not
 report keep their recorded time, so a run with a cancelled cell does not erase
 that cell's history. A failed case only raises its recorded time: one that
-failed in seconds says nothing about how long it runs when it passes.
+failed in seconds says nothing about how long it runs when it passes. A case
+the catalog no longer runs at an XLEN loses its entries there.
 
 A shard compiles each sim once, in the first case it runs of the cases that
 share it (testcase.sim_group), so that case's time holds the build. The build
@@ -157,6 +158,11 @@ def split_builds(xlen, reports):
     return runs, builds, failed, measured
 
 
+def catalog_ids(xlen):
+    """The ids of the catalog's cases that run at `xlen`."""
+    return {c.id for c in tc.load_all() if c.applies_to_xlen(int(xlen))}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--run", required=True, help="GitHub Actions run id of a CI run")
@@ -210,11 +216,22 @@ def main():
                 times[i] = t - held
                 updated += 1
 
+    # A case the catalog no longer runs at an XLEN (removed, renamed or
+    # narrowed) plans nothing there: its time and build go.
+    dropped = 0
+    for xlen in [k for k in table if k.isdigit()]:
+        keep = catalog_ids(xlen)
+        for t in (table[xlen], table.get("build", {}).get(xlen, {})):
+            for i in [i for i in t if i not in keep]:
+                del t[i]
+                dropped += 1
+
     table["source"] = {"run": int(args.run), "sha": sha}
     with open(tc.RUNTIMES_FILE, "w") as fh:
         json.dump(table, fh, indent=1, sort_keys=True)
         fh.write("\n")
-    print("recorded {} case times from run {} ({})".format(updated, args.run, sha[:9]))
+    print("recorded {} case times from run {} ({}); dropped {} entries of cases the catalog "
+          "no longer runs".format(updated, args.run, sha[:9], dropped))
     return 0
 
 
