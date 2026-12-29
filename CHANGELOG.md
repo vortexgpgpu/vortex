@@ -256,6 +256,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Only a new toolchain forces every CI driver** (`testcase.py`, `ci.yml`). A `TOOLCHAIN_REV` that differs from the
+  base's is an indeterminate diff; a cache miss alone rebuilds the cache and plans as usual. *Why:* GitHub evicts the
+  cache after 7 idle days, and each eviction escalated a push to every driver though the same release was rebuilt.
 - **A push plans each CI cell from that cell's last pass** (`ci/last_green.py`, `matrix --cell-bases`, `lint-plan`).
   A red cell or rtl-lint shard re-runs alone. *Why:* one red cell kept the whole run red, so every push diffed from
   1db350d55 (254 merges back) and planned every driver; a SimX-only push now plans 36 jobs, not 67.

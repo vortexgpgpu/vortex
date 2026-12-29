@@ -195,3 +195,47 @@ def test_lint_from_one_diff_matches_lint_scope():
     """A pull request's plan: one scope for every key, every shard when full."""
     assert len(tc.lint_plan(lambda k: "full", lambda k: "b")) == len(tc.LINT_XLENS) * tc.LINT_SHARDS
     assert {j["from"] for j in tc.lint_plan(lambda k: "changed", lambda k: "b")} == {"b"}
+
+
+def _git_world(monkeypatch, changed, revs):
+    """A fake git: `git diff` lists `changed`, `git show <ref>:VERSION` gives
+    TOOLCHAIN_REV=revs[ref] (no entry: git cannot read it)."""
+    class Out:
+        def __init__(self, rc, out=""):
+            self.returncode, self.stdout, self.stderr = rc, out, ""
+
+    def run(cmd, **kw):
+        if cmd[:2] == ["git", "diff"]:
+            return Out(0, "".join(f + "\n" for f in changed))
+        if cmd[:2] == ["git", "merge-base"]:
+            return Out(0, cmd[2] + "\n")
+        if cmd[:2] == ["git", "show"]:
+            ref = cmd[2].split(":")[0]
+            return Out(0, "VORTEX_VERSION=3.0\nTOOLCHAIN_REV={}\n".format(revs[ref])) if ref in revs else Out(128)
+        raise AssertionError(cmd)
+    monkeypatch.setattr(tc.subprocess, "run", run)
+
+
+def toolchain_check(monkeypatch):
+    """A new TOOLCHAIN_REV since the base is an indeterminate diff; another
+    change to VERSION (or none) is an ordinary one."""
+    _git_world(monkeypatch, ["VERSION", "sim/simx/x.cpp"], {"base": "v3.0.14", "HEAD": "v3.0.15"})
+    assert tc._changed_files("base") is None
+    _git_world(monkeypatch, ["VERSION"], {"base": "v3.0.15", "HEAD": "v3.0.15"})
+    assert tc._changed_files("base") == ["VERSION"]
+    _git_world(monkeypatch, ["VERSION"], {"HEAD": "v3.0.15"})
+    assert tc._changed_files("base") is None
+    _git_world(monkeypatch, ["sim/simx/x.cpp"], {})
+    assert tc._changed_files("base") == ["sim/simx/x.cpp"]
+
+
+def test_only_a_new_toolchain_forces_full_coverage(monkeypatch):
+    toolchain_check(monkeypatch)
+
+
+def test_the_check_fails_when_the_toolchain_rev_is_ignored(monkeypatch):
+    """Must-fail: a planner blind to TOOLCHAIN_REV reads a toolchain bump as
+    an ordinary change to VERSION."""
+    monkeypatch.setattr(tc, "_toolchain_rev", lambda ref: "v3.0.15")
+    with pytest.raises(AssertionError):
+        toolchain_check(monkeypatch)
