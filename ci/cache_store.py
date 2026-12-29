@@ -8,6 +8,10 @@
 and the SimX ccache. Each is one GitHub cache entry, merged once per
 default-branch run.
 
+  tools-id the setup job: the digest of the files of an install (fsim's,
+           tools/foldsim), which the fsim store is keyed on. A toolchain
+           release that leaves fsim's files as they were keeps the store
+
   pack     a cell: every file the cell wrote into the store since `--since`
            (what it compiled, and the entries it used), as a tar the merge
            job reads from the run's artifacts
@@ -15,15 +19,18 @@ default-branch run.
            file first, then trimmed to `--max`; exits 3 when the store stays
            over it, so the job saves nothing
   entries  the merge job: delete the cache entries the save superseded, those
-           of another toolchain or branch, and the legacy per-cell entries
+           of other tools or another branch, and the legacy per-cell entries
 
-Every tar carries its store's identity (kind, toolchain, xlen); merge skips a
-tar of another identity. fsim checks every entry against the tools that read
-it in any case, so a stale entry costs a rebuild, never a wrong model.
+Every tar carries its store's identity (kind, tools, xlen); merge skips a tar
+of another identity. fsim checks every entry against the tools that read it in
+any case, so a stale entry costs a rebuild, never a wrong model. ccache keys
+an object on its compiler and the contents of what it read, so its store has
+no tools identity (blank).
 
+  ci/cache_store.py tools-id tools/foldsim
   ci/cache_store.py pack --kind fsim --store .fsim_classes --since STAMP \\
-      --toolchain T --xlen 64 --out new.tar
-  ci/cache_store.py merge --kind fsim --store .fsim_classes --toolchain T \\
+      --tools T --xlen 64 --out new.tar
+  ci/cache_store.py merge --kind fsim --store .fsim_classes --tools T \\
       --xlen 64 --max 2.5G new/*/*.tar
   ci/cache_store.py entries --ref refs/heads/master --family fsim-store-Linux- \\
       --current fsim-store-Linux-T- --keep fsim-store-Linux-T-x86-64-v3-64- \\
@@ -31,6 +38,7 @@ it in any case, so a stale entry costs a rebuild, never a wrong model.
 """
 
 import argparse
+import hashlib
 import io
 import json
 import os
@@ -53,7 +61,28 @@ def parse_size(text):
 
 
 def identity(a):
-    return {"kind": a.kind, "toolchain": a.toolchain, "xlen": a.xlen}
+    return {"kind": a.kind, "tools": a.tools, "xlen": a.xlen}
+
+
+def tools_id(a):
+    """The first 16 hex digits of a digest over every file of `a.dir`: its
+    path, and its contents (a link: its target). Python's byte-code caches are
+    left out: the interpreter writes them where the install runs."""
+    h = hashlib.sha256()
+    for root, dirs, files in os.walk(a.dir):
+        dirs[:] = sorted(d for d in dirs if d != "__pycache__")
+        for f in sorted(files):
+            path = os.path.join(root, f)
+            h.update(os.path.relpath(path, a.dir).encode() + b"\0")
+            if os.path.islink(path):
+                h.update(b"link:" + os.readlink(path).encode())
+            else:
+                with open(path, "rb") as fh:
+                    for chunk in iter(lambda: fh.read(1 << 20), b""):
+                        h.update(chunk)
+            h.update(b"\0")
+    print(h.hexdigest()[:16])
+    return 0
 
 
 def store_size(store):
@@ -226,7 +255,7 @@ def merge(a):
     for path in a.tars:
         n = merge_tar(path, a.store, want, owners)
         if n is None:
-            print("::warning::%s: not a %s store of %s/%s; skipped" % (path, a.kind, a.toolchain, a.xlen))
+            print("::warning::%s: not a %s store of %s/%s; skipped" % (path, a.kind, a.tools, a.xlen))
         else:
             merged += n
     print("%s store: %d files merged from %d tars" % (a.kind, merged, len(a.tars)))
@@ -259,7 +288,7 @@ def select(entries, ref, family, current, keep, drop):
         elif e["ref"] != ref:
             doomed.append((e, "not on " + ref))
         elif not k.startswith(current):
-            doomed.append((e, "another toolchain"))
+            doomed.append((e, "other tools"))
         elif k.startswith(keep):
             if newest is None or (e["created_at"], e["id"]) > (newest["created_at"], newest["id"]):
                 if newest is not None:
@@ -300,7 +329,7 @@ def main(argv=None):
         p = sub.add_parser(name)
         p.add_argument("--kind", choices=["fsim", "ccache"], required=True)
         p.add_argument("--store", required=True)
-        p.add_argument("--toolchain", required=True)
+        p.add_argument("--tools", default="", help="fsim: the tools-id of tools/foldsim; blank for ccache")
         p.add_argument("--xlen", default="", help="fsim: the XLEN of the store; blank for ccache")
     p = sub.choices["pack"]
     p.add_argument("--since", required=True, help="a file stamped after the restore")
@@ -313,13 +342,15 @@ def main(argv=None):
     p = sub.add_parser("entries")
     p.add_argument("--ref", required=True)
     p.add_argument("--family", required=True, help="the store's key family, e.g. fsim-store-Linux-")
-    p.add_argument("--current", required=True, help="the family on this toolchain")
+    p.add_argument("--current", required=True, help="the family on these tools")
     p.add_argument("--keep", required=True, help="the store's key prefix: its newest entry stays")
     p.add_argument("--drop", action="append", default=[], help="a legacy key prefix to delete")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "vortexgpgpu/vortex"))
     p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("tools-id")
+    p.add_argument("dir", help="the install, e.g. tools/foldsim")
     a = ap.parse_args(argv)
-    return {"pack": pack, "merge": merge, "entries": entries}[a.cmd](a)
+    return {"pack": pack, "merge": merge, "entries": entries, "tools-id": tools_id}[a.cmd](a)
 
 
 if __name__ == "__main__":

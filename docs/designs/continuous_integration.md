@@ -821,11 +821,11 @@ cache entry, written once per default-branch run:
 
 | step | where | what |
 |---|---|---|
-| restore | every cell | the newest `fsim-store-<os>-<toolchain>-x86-64-v3-<xlen>-*` and `ccache-<os>-<toolchain>-*` |
+| restore | every cell | the newest `fsim-store-<os>-<tools>-x86-64-v3-<xlen>-*` and `ccache-<os>-*`, where `<tools>` is the digest of fsim's install, `tools/foldsim` (`cache_store.py tools-id`, in `setup`) |
 | pack | every default-branch cell | the files the cell wrote into each store after its restore (what it compiled, and the entries it used), as a tar in a 1-day artifact, which counts against no cache budget (`cache_store.py pack`) |
-| merge | `stores` | the tars into the restored store; a tar of another toolchain or XLEN is skipped. A file is replaced by a newer one, but an fsim entry is taken whole from one build: its objects carry the unit index that build gave it, which its `meta.json` records. An entry the store lacks comes from the tar with its newest `meta.json`; one it holds keeps its files, and a newer `meta.json` (a hit) only refreshes its last use; a `meta.json` without its files is dropped (`cache_store.py merge`) |
+| merge | `stores` | the tars into the restored store; a tar of other tools or another XLEN is skipped. A file is replaced by a newer one, but an fsim entry is taken whole from one build: its objects carry the unit index that build gave it, which its `meta.json` records. An entry the store lacks comes from the tar with its newest `meta.json`; one it holds keeps its files, and a newer `meta.json` (a hit) only refreshes its last use; a `meta.json` without its files is dropped (`cache_store.py merge`) |
 | trim | `stores` | fsim's store to 3 GB (xlen 32) or 3.5 GB (xlen 64), over one run's classes (2.5 GB, 3.4 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 1 GB (`ccache --cleanup`). A store left over its limit is not saved |
-| save | `stores` | the store under a new key; the entries it superseded, those of another toolchain or branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`) |
+| save | `stores` | the store under a new key; the entries it superseded, those of other tools or another branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`) |
 
 - one store per XLEN, not per cell: per-cell entries of about 480 MB, one per
   cell per run, would overflow the repository's 10 GB cache budget within a
@@ -835,6 +835,10 @@ cache entry, written once per default-branch run:
 - fsim checks every entry against the tools that read it, so a store
   decides only how much is reused, never what is built. ccache is content
   addressed, so a union of its directories is a valid cache;
+- the stores are keyed on what their entries depend on, not on the toolchain
+  release: the fsim store on fsim's own files, the ccache on nothing beyond the
+  OS (SimX builds with the runner's compiler). A release that leaves fsim as
+  it was keeps both warm;
 - every class compiles for `x86-64-v3` (`FOLDSIM_CPU_MARCH`), so runners of
   different CPUs share entries. A cell's `FOLDSIM_CPU_CACHE_MAX` (3 GB) is over
   the merged store's limit, so a cell never trims what it restored;
