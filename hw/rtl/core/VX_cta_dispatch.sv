@@ -729,6 +729,14 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
     // would be admitted now, against the slot map of the last admitted launch:
     // the launch routers bind a CTA to this core only then (late binding). It
     // reads registers only, as the idle data carries arbitrary bits.
+    // Admitted means started: besides a free slot, the core has a free warp
+    // for every warp of the CTA, sized as the last admitted one. A slot alone
+    // is not enough: slots are counted by LMEM, and a core whose warps are all
+    // taken would hold a bound CTA until one of its own CTAs retires while
+    // another core could start it now. The count is registered off the ready
+    // path, so it is a cycle old. That is exact for picks: the dispatcher
+    // returns to IDLE a cycle after its last pick, when the count already
+    // holds it (dispatched_warps); an exit shows a cycle late.
     reg [NUM_CTA_SLOTS-1:0] idle_usable_r;
     always @(posedge clk) begin
         if (reset) begin
@@ -737,7 +745,23 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
             idle_usable_r <= usable_therm;
         end
     end
-    wire idle_ready = (state == IDLE) && ((idle_usable_r & ~slot_valid_r) != '0) && !rem_warps_write_r;
+    wire [`CLOG2(`VX_CFG_NUM_WARPS+1)-1:0] free_warp_cnt;
+    VX_popcount #(
+        .N (`VX_CFG_NUM_WARPS)
+    ) free_warp_count (
+        .data_in  (free_warps),
+        .data_out (free_warp_cnt)
+    );
+    reg idle_warps_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            idle_warps_r <= 1'b1;
+        end else begin
+            idle_warps_r <= ((NW_WIDTH+1)'(free_warp_cnt) >= cta_size_r);
+        end
+    end
+    wire idle_ready = (state == IDLE) && ((idle_usable_r & ~slot_valid_r) != '0) && !rem_warps_write_r
+                   && idle_warps_r;
 `ifdef KMU_LANE_PAYLOAD_ENABLE
     assign kmu_bus_if.ready = kmu_bus_if.valid
         ? (((state == IDLE) && admit_ok && !rem_warps_write_r && !payload_inflight) || payload_beat)
@@ -848,6 +872,9 @@ module VX_cta_dispatch import VX_gpu_pkg::*; #(
             // ---- FSM -------------------------------------------------------
             case (state)
                 IDLE: begin
+                    // The last CTA's last warps turn active after the launch
+                    // ends; the idle free-warp count must not keep them taken.
+                    dispatched_warps <= dispatched_warps & ~active_warps;
                     if (kmu_bus_if_fire) begin
                         if (kmu_req.ctx_id != cur_ctx_id_r) begin
                             cur_ctx_id_r <= kmu_req.ctx_id;
