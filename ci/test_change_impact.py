@@ -1119,6 +1119,34 @@ def test_repeated_id_is_kept_apart(scratch):
     assert 'case a#2: args "-n 8" -> "-n 4"' in contract(r, "test-coverage")
 
 
+def smoke(scratch, files, capsys):
+    repo, base = scratch
+    head = repo.commit(files, "smoke")
+    capsys.readouterr()
+    assert ci.main(["--repo", repo.path, "smoke", "--base", base, "--head", head]) == 0
+    return capsys.readouterr().out
+
+
+def test_smoke_lists_a_new_smoke_case(scratch, capsys):
+    out = smoke(scratch, {"ci/testcases/flow.yaml": FLOW + "- {id: big, app: gfx_big, est_s: 900}\n"}, capsys)
+    assert "smoke + ci/testcases/flow.yaml big: est_s 900" in out
+    assert "tri" in out and "cube" not in out
+
+
+def test_smoke_lists_a_case_moved_into_smoke(scratch, capsys):
+    repo, _ = scratch
+    base = repo.commit({"ci/testcases/flow.yaml": FLOW}, "flow")
+    out = smoke((repo, base), {"ci/testcases/flow.yaml": FLOW.replace("tier: full, ", "")}, capsys)
+    assert out.strip() == "smoke + ci/testcases/flow.yaml cube: est_s (none)"
+
+
+def test_smoke_ignores_nightly_and_unchanged_cases(scratch, capsys):
+    repo, _ = scratch
+    base = repo.commit({"ci/testcases/flow.yaml": FLOW}, "flow")
+    out = smoke((repo, base), {"ci/testcases/flow.yaml": FLOW + "- {id: big, tier: nightly}\n"}, capsys)
+    assert out.strip() == "no case added to smoke"
+
+
 def test_new_flow_file_is_not_a_finding(scratch):
     r = run(scratch, {"ci/testcases/flow.yaml": FLOW})
     assert "test-coverage" not in detectors(r)

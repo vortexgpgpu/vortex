@@ -12,8 +12,8 @@ The MUST rules, in one place. Breaking one is a rating-5 review finding ([code-r
 | [X-EV-5](shared/evidence.md) | A red `logic_gate` is a regression under B-3; `fpga_gate`/`logic_gate` divergence is a finding; the DUT catalogs stay in step. |
 | [X-EV-6](shared/evidence.md) | A test that did not run is not a pass. |
 | [X-EV-8](shared/evidence.md) | An added mechanism shows its own gain and cost. |
-| [X-EV-9](shared/evidence.md) | A change is covered by extending existing tests first; a new app or case says why no existing one fits; a measurement-only kernel stays out of the tree. |
-| [X-EV-10](shared/evidence.md) | The `sim_gate` suites and `logic_gate` cells a change selects pass on HEAD before its PR opens; the PR states each as PASS with its command. |
+| [X-EV-9](shared/evidence.md) | Extend an existing test first; a new case names what only it reaches and starts `nightly`. |
+| [X-EV-10](shared/evidence.md) | The gates a change selects pass on HEAD before its PR opens. |
 | [C-EFF-3](cpp/efficiency.md), [C-EFF-4](cpp/efficiency.md) | A speed claim comes with host measurements; a SimX framework or speed change is cycle-identical. |
 | [B-1](../bug_fixes.md) | Fix the root cause. A genuinely unavoidable patch is labelled `PATCH:`/`WORKAROUND:` in the commit message, with a follow-up. |
 | [B-3](../bug_fixes.md) | A perf, area or timing regression is fixed in the commit that caused it, or proven inherent there; whole-design congestion follows bug_fixes.md §6 step 6. |

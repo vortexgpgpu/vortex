@@ -920,6 +920,42 @@ def shard_plan(case_ids, xlen, shards=None):
     return n, {i: where[k] for k, p in pieces.items() for i in p}
 
 
+# The runner-hours the smoke tier may take per driver, as the planner weighs
+# its cells (smoke_cost): about 10% above the tier's cost when set (simx 15.9,
+# rtlsim 24.2, host 7.0, xrtsim 1.6 h). A smoke case that does not fit moves
+# another to nightly, or raises its driver's budget with a reason (X-EV-9).
+SMOKE_BUDGET_H = {"simx": 18, "rtlsim": 27, "host": 8, "xrtsim": 2, "opaesim": 0.5, "kriasim": 0.5}
+
+
+def smoke_cost(cases):
+    """{driver marker, or host: seconds} of the smoke tier: each smoke cell's
+    runs plus its sim builds, weighed as shard_plan weighs them (case_costs)."""
+    cells = {}
+    for c in cases:
+        if c.tier == "smoke":
+            for x in c.xlens:
+                cells.setdefault((cell_name(c), c.marker_driver or "host", x), []).append(c.id)
+    cost = {}
+    for (_, drv, x), ids in cells.items():
+        run, _, build, _ = case_costs(ids, x)
+        cost[drv] = cost.get(drv, 0) + sum(run.values()) + sum(build.values())
+    return cost
+
+
+def lint_smoke_budget(cases, budget=None):
+    """A driver whose smoke tier costs more runner-hours than SMOKE_BUDGET_H allows."""
+    budget = SMOKE_BUDGET_H if budget is None else budget
+    errors = []
+    for drv, secs in sorted(smoke_cost(cases).items()):
+        if drv not in budget:
+            errors.append("smoke tier: {} has no budget in SMOKE_BUDGET_H".format(drv))
+        elif secs > budget[drv] * 3600:
+            errors.append("smoke tier: {} takes {:.1f} runner-h, over its {} h budget "
+                          "(SMOKE_BUDGET_H): start the new case nightly, or move another "
+                          "there (X-EV-9)".format(drv, secs / 3600, budget[drv]))
+    return errors
+
+
 def _tiers(tier):
     """The tiers a `--tier` list names, or None for every tier (an empty list)."""
     return set(tier.split(",")) if tier else None
@@ -1653,6 +1689,7 @@ def cmd_lint(args):
     import config_lint
     errors.extend(config_lint.errors(root))
     errors.extend(lint_profiles(cases, root))
+    errors.extend(lint_smoke_budget(cases))
     if errors:
         for e in errors:
             sys.stderr.write("LINT ERROR: " + e + "\n")
