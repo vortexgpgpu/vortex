@@ -15,7 +15,9 @@ confirm and never give R3.
   change_impact.py replay   --range A..B [--format text|json|tsv]
   change_impact.py lint-policy
 
-Python 3 standard library only, so it runs before any dependency is installed.
+Python 3 standard library, plus PyYAML for the test catalog (the system
+Python's, which Ubuntu ships with netplan), so it runs before any dependency
+is installed.
 """
 
 import argparse
@@ -1093,44 +1095,58 @@ def detect_version_pins(diff, rule):
     return found
 
 
-def _yaml_keys(lines, indent):
-    """key -> normalized value of the keys at `indent`; deeper lines fold into
-    the key above them."""
-    out, key = {}, None
-    for line in lines:
-        if not line.strip():
-            continue
-        ind = len(line) - len(line.lstrip())
-        m = re.match(r"^\s*(?:-\s+)?([\w.+-]+)\s*:\s*(.*)$", line)
-        if m and ind == indent:
-            key = m.group(1)
-            out[key] = _ws(m.group(2))
-        elif key is not None and ind > indent:
-            out[key] = _ws(out[key] + " " + line.strip())
+def _leaves(value, prefix=""):
+    """dotted key -> value of every leaf of a mapping; a list is one leaf."""
+    out = {}
+    for key, sub in value.items():
+        name = "{}.{}".format(prefix, key) if prefix else str(key)
+        if isinstance(sub, dict) and sub:
+            out.update(_leaves(sub, name))
+        else:
+            out[name] = json.dumps(sub, sort_keys=True, default=str)
     return out
 
 
-def parse_testcases(text):
-    """(file-level keys, {case id: its keys}) of a ci/testcases file, comments dropped."""
+def parse_testcases(text, effective=False):
+    """(file-level leaves, {case: its leaves}) of a ci/testcases file, each
+    value in one normal form whatever the YAML style (block or flow) wrote.
+    With `effective`, a case's leaves are the file's defaults overlaid by its
+    own, so a defaults change shows on the cases it moves.
+
+    The cases are the entries of every top-level list of mappings with an `id`:
+    `tests`, and logic_gate's `builds` (named `builds <id>`). An id a file
+    repeats (one entry per driver or XLEN) is keyed `<id>#2`, `<id>#3` in file
+    order. Every other top-level key (category, defaults, platforms) gives its
+    leaves, so a defaults change names the key it moved. A file that does not
+    parse is one leaf, its text, so any change to it is a change."""
     if text is None:
         return {}, {}
-    lines = _strip_hash(text).split("\n")
-    head, cases, current, indent = [], {}, None, None
-    for line in lines:
-        m = _ID_LINE.match(line)
-        if m:
-            current = m.group(1)
-            indent = len(line) - len(line.lstrip()) + 2
-            cases[current] = [line]
-        elif current is not None and (not line.strip() or len(line) - len(line.lstrip()) >= indent):
-            cases[current].append(line)
+    import yaml  # PyYAML: preinstalled with the hosted runners' system Python
+    try:
+        doc = yaml.safe_load(text)
+    except yaml.YAMLError:
+        return {"(unparsable)": _ws(text)}, {}
+    if not isinstance(doc, dict):
+        return {"(document)": json.dumps(doc, sort_keys=True, default=str)}, {}
+    top, cases, seen = {}, {}, {}
+    for key, value in doc.items():
+        if isinstance(value, list) and value and all(
+                isinstance(e, dict) and "id" in e for e in value):
+            for entry in value:
+                cid = str(entry["id"]) if key == "tests" else "{} {}".format(key, entry["id"])
+                seen[cid] = seen.get(cid, 0) + 1
+                if seen[cid] > 1:
+                    cid = "{}#{}".format(cid, seen[cid])
+                cases[cid] = _leaves({k: v for k, v in entry.items() if k != "id"})
+        elif isinstance(value, dict):
+            top.update(_leaves(value, str(key)))
         else:
-            current = None
-            head.append(line)
-    top = _yaml_keys(head, 0)
-    top.pop("tests", None)
-    return top, {cid: _yaml_keys(body, len(body[0]) - len(body[0].lstrip()) + 2)
-                 for cid, body in cases.items()}
+            top[str(key)] = json.dumps(value, sort_keys=True, default=str)
+    if effective:
+        defaults = {k[len("defaults."):]: v for k, v in top.items() if k.startswith("defaults.")}
+        cases = {cid: dict(defaults, **leaves) if not cid.startswith("builds ") else leaves
+                 for cid, leaves in cases.items()}
+    return top, cases
 
 
 def _changed_keys(old, new):
@@ -1148,15 +1164,16 @@ def detect_testcase_coverage(diff, rule):
     changes = diff.matching(rule["paths"])
     parsed = {}
     for c in changes:
-        old_top, old_cases = parse_testcases(diff.old(c))
-        new_top, new_cases = parse_testcases(diff.new(c))
+        old_top, old_cases = parse_testcases(diff.old(c), effective=True)
+        new_top, new_cases = parse_testcases(diff.new(c), effective=True)
         parsed[c.path] = (old_top, new_top, old_cases, new_cases)
         old_all.update(old_cases)
         new_all.update(new_cases)
     for c in changes:
         old_top, new_top, old_cases, new_cases = parsed[c.path]
         parts = []
-        if old_cases and old_top != new_top:
+        # A new file adds cases, which is not a finding; its defaults are new too.
+        if diff.old(c) is not None and old_top != new_top:
             parts.append("file defaults: " + "; ".join(_changed_keys(old_top, new_top)))
         for cid in sorted(old_cases):
             if cid not in new_all:
@@ -1716,22 +1733,6 @@ def check_golden(diff, rule):
     return items
 
 
-_ID_LINE = re.compile(r"^\s*-\s+id:\s*['\"]?([\w.+-]+)")
-
-
-def _hunks(patch):
-    hunks, cur = [], None
-    for line in patch.split("\n"):
-        if line.startswith("@@"):
-            cur = ([], [])
-            hunks.append(cur)
-        elif cur is not None and line.startswith("-") and not line.startswith("---"):
-            cur[0].append(line[1:])
-        elif cur is not None and line.startswith("+") and not line.startswith("+++"):
-            cur[1].append(line[1:])
-    return hunks
-
-
 def _numbers(text):
     """Numeric values of a flag string: 0.05, -n64, --size=128, 4x8."""
     out = []
@@ -1742,34 +1743,39 @@ def _numbers(text):
     return out
 
 
-def _known_issues(text):
-    if not text:
-        return 0
-    return len(re.findall(r"^\s*(?:-\s+)?known_issue:\s*(?!\"\"|''|$)\S", _strip_hash(text), flags=re.M))
+def _entries(text):
+    """{name: leaves} of a ci/testcases file: its cases, and its file-level
+    leaves under the name ''."""
+    top, cases = parse_testcases(text)
+    return dict(cases, **{"": top})
 
 
-def _relaxed_parity(text):
+def _set(value):
+    return value not in ('""', "null", "false", "0")
+
+
+def _known_issues(entries):
+    return sum(1 for leaves in entries.values() for k, v in leaves.items()
+               if k.split(".")[-1] == "known_issue" and _set(v))
+
+
+def _relaxed_parity(entries):
     """Cases whose SimX/RTL parity no longer fails CI: a parity_known_issue, or
     a cycle gap that is reported instead of gated."""
-    if not text:
-        return 0
-    text = _strip_hash(text)
-    return (len(re.findall(r"^\s*(?:-\s+)?parity_known_issue:\s*(?!\"\"|''|$)\S", text, flags=re.M))
-            + len(re.findall(r"^\s*(?:-\s+)?parity_cycles:\s*[\"']?report\b", text, flags=re.M)))
+    return sum(1 for leaves in entries.values() for k, v in leaves.items()
+               if (k.split(".")[-1] == "parity_known_issue" and _set(v))
+               or (k.split(".")[-1] == "parity_cycles" and v == '"report"'))
 
 
 @evidence_check("testcase_silencing")
 def check_testcase_silencing(diff, rule):
-    keys = rule.get("tolerance_keys", ["tolerance"])
-    key_rx = re.compile(r"^\s*(?:-\s+)?({})\s*:\s*(.*)$".format("|".join(re.escape(k) for k in keys)))
-    args_rx = re.compile(r"^\s*(?:-\s+)?args\s*:\s*(.*)$")
+    keys = set(rule.get("tolerance_keys", ["tolerance"]))
     items = []
     added_ids, removed_ids = set(), {}
     changes = diff.matching(rule["paths"])
     for c in changes:
-        old, new = diff.old(c), diff.new(c)
-        old_ids = {m.group(1) for m in map(_ID_LINE.match, (old or "").split("\n")) if m}
-        new_ids = {m.group(1) for m in map(_ID_LINE.match, (new or "").split("\n")) if m}
+        old, new = _entries(diff.old(c)), _entries(diff.new(c))
+        old_ids, new_ids = set(old) - {""}, set(new) - {""}
         added_ids |= new_ids - old_ids
         if old_ids - new_ids:
             removed_ids[c.path] = old_ids - new_ids
@@ -1782,23 +1788,20 @@ def check_testcase_silencing(diff, rule):
                           "detail": "parity relaxed ({} -> {} cases with parity_known_issue or "
                                     "parity_cycles: report): a SimX/RTL gap can no longer fail "
                                     "CI".format(_relaxed_parity(old), _relaxed_parity(new))})
-        if c.status == "D" or old is None:
-            continue
-        for removed, added in _hunks(diff.repo.patch(diff.base, diff.head, c.path)):
-            olds = [(m.group(1), _numbers(m.group(2))) for m in map(key_rx.match, removed) if m]
-            news = [(m.group(1), _numbers(m.group(2))) for m in map(key_rx.match, added) if m]
-            for key, nv in news:
-                prev = [ov for ok, ov in olds if ok == key and ov]
-                if nv and prev and max(nv) > max(prev[0]):
+        for name in sorted(set(old) & set(new)):
+            where = "case {}: ".format(name) if name else ""
+            for leaf in sorted(set(old[name]) & set(new[name])):
+                ov, nv = _numbers(old[name][leaf]), _numbers(new[name][leaf])
+                tol = [k for k in leaf.split(".") if k in keys]
+                if tol and ov and nv and max(nv) > max(ov):
                     items.append({"severity": "warn", "paths": [c.path],
-                                  "detail": "{} widened {} -> {}".format(key, max(prev[0]), max(nv))})
-            oargs = [_numbers(m.group(1)) for m in map(args_rx.match, removed) if m]
-            nargs = [_numbers(m.group(1)) for m in map(args_rx.match, added) if m]
-            for ov, nv in zip(oargs, nargs):
-                if ov and len(ov) == len(nv) and all(b <= a for a, b in zip(ov, nv)) and ov != nv:
+                                  "detail": "{}{} widened {} -> {}".format(
+                                      where, leaf if name == "" else tol[-1], max(ov), max(nv))})
+                if leaf.split(".")[-1] == "args" and ov and len(ov) == len(nv) \
+                        and all(b <= a for a, b in zip(ov, nv)) and ov != nv:
                     items.append({"severity": "warn", "paths": [c.path],
-                                  "detail": "args shrunk {} -> {}".format(
-                                      [int(x) if x.is_integer() else x for x in ov],
+                                  "detail": "{}args shrunk {} -> {}".format(
+                                      where, [int(x) if x.is_integer() else x for x in ov],
                                       [int(x) if x.is_integer() else x for x in nv])})
     for path, ids in sorted(removed_ids.items()):
         gone = sorted(ids - added_ids)

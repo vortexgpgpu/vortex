@@ -437,6 +437,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The change-impact classifier sees flow-style test cases and defaults moves.** It parses each catalog file as YAML
+  and compares every case with its file's defaults overlaid. *Why:* `- {id: ...}` cases had no tier or removal detection.
 - **A CI cell runs only the tiers its run plans, and small cells share a job.** A push no longer runs `full` and
   `nightly` cases. Cells under 30 minutes of one driver and XLEN pack into jobs of up to 90 (`debug+scope+stress`).
   *Why:* the tier filter only chose which cells to plan; a full run drops from 149 to 90 jobs.
