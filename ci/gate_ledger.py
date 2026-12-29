@@ -20,6 +20,8 @@ selecting all), and checks every case of those cells:
   pass     its newest result passed (or re-recorded the baselines, X-EV-1) on
            a commit whose inputs to the case match HEAD; logic_gate's also
            compared with the merge base (BEACON_AGAINST_REV)
+           (known_by_construction counts as passed only when its `proof`
+           names a file or directory that exists and is not empty)
   FAIL     its newest result for those inputs failed
   NOT RUN  no result, or one taken on other inputs or uncommitted edits
 
@@ -56,6 +58,8 @@ EXTRA_INPUTS = {
                  "ci/logic_gate.py", "ci/testcases/logic_gate.yaml", "ci/baselines/synthesis/"],
 }
 PASSED = ("passed", "xfailed", "recorded")
+# A result argued instead of run (X-EV-7): it counts only with its proof.
+KNOWN = "known_by_construction"
 
 
 def _git(root, *args):
@@ -88,9 +92,10 @@ def load(path):
         return {}
 
 
-def record(root, case, xlen, outcome):
-    """Record a gate case's outcome (passed, failed, xfailed, skipped or
-    recorded) for the checkout at `root`."""
+def record(root, case, xlen, outcome, proof=None):
+    """Record a gate case's outcome (passed, failed, xfailed, skipped,
+    recorded or known_by_construction, whose `proof` is the path of the
+    argument) for the checkout at `root`."""
     path = ledger_path(root)
     if not path or case.category not in GATE_CATEGORIES:
         return
@@ -100,6 +105,8 @@ def record(root, case, xlen, outcome):
              "time": datetime.datetime.now().isoformat(timespec="seconds")}
     if case.category == LOGIC_GATE:
         entry["against"] = os.environ.get(AGAINST_ENV, "")
+    if proof:
+        entry["proof"] = proof
     with open(path + ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         ledger = load(path)
@@ -119,7 +126,18 @@ def selected(cases, changed):
             if (c.category, c.marker_driver or "host", x) in cells]
 
 
-def evaluate(entry, case, merge_base, same_inputs):
+def proof_exists(path, root="."):
+    """Whether a known_by_construction result's proof is there: a non-empty
+    file, or a directory with something in it (relative to `root`)."""
+    if not path:
+        return False
+    path = os.path.join(root, os.path.expanduser(path))
+    if os.path.isdir(path):
+        return bool(os.listdir(path))
+    return os.path.isfile(path) and os.path.getsize(path) > 0
+
+
+def evaluate(entry, case, merge_base, same_inputs, root="."):
     """(pass | FAIL | NOT RUN, reason) of a case's newest result.
     `same_inputs(commit, paths)` says whether HEAD has those paths as `commit`
     had them."""
@@ -132,11 +150,17 @@ def evaluate(entry, case, merge_base, same_inputs):
         return "NOT RUN", "its inputs changed since {}".format(entry.get("commit", "?")[:12])
     if entry.get("outcome") == "failed":
         return "FAIL", "failed on {}".format(entry["commit"][:12])
-    if entry.get("outcome") not in PASSED:
+    known = entry.get("outcome") == KNOWN
+    if known and not proof_exists(entry.get("proof"), root):
+        return "NOT RUN", "known_by_construction on {} without its proof ({})".format(
+            entry["commit"][:12], entry.get("proof") or "none named")
+    if not known and entry.get("outcome") not in PASSED:
         return "NOT RUN", "{} on {}".format(entry.get("outcome"), entry["commit"][:12])
     if case.category == LOGIC_GATE and entry.get("against") != merge_base:
         return "NOT RUN", "not compared with the merge base {} ({}=)".format(
             (merge_base or "?")[:12], AGAINST_ENV)
+    if known:
+        return "pass", "known by construction: {}".format(entry["proof"])
     return "pass", "re-recorded" if recorded else "passed"
 
 
@@ -167,7 +191,7 @@ def status(root, base, out=sys.stdout):
 
     cells = {}
     for case, xlen in picked:
-        verdict, why = evaluate(ledger.get(key(case, xlen)), case, merge_base, same_inputs)
+        verdict, why = evaluate(ledger.get(key(case, xlen)), case, merge_base, same_inputs, root)
         cells.setdefault((case.category, case.marker_driver or "host", xlen), []).append(
             (key(case, xlen), verdict, why))
     worst = 0
