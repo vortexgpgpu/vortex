@@ -253,8 +253,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   driver (103 of 266 cases); no case is removed. *Why:* 139 were smoke and a PR ran all 266; a push saves 1.0 runner-h (SimX)
   to 1.6 (all drivers), a PR 6.6.
 - **[Fixed kernel prologue](docs/designs/kernel_entry_and_dispatch.md#36--prologue) (`VX_CSR_STACK_PTR`, `VX_CSR_TLS_PTR`).**
-  Every launch runs one prologue (`sp`, `tp` from per-lane CSRs, `satp` from the host); TLS and constructors run once per module.
-  *Why:* a first-use prologue's instruction count followed warp concurrency, so SimX and the RTL differed on draw3d.
+  One launch prologue (`sp`, `tp` from per-lane CSRs, `satp` from the host); TLS, constructors once per module. Rebuild cached
+  kernels: vxbin v2. *Why:* a first-use prologue's count followed warp concurrency; SimX and the RTL now agree on instructions.
 - **Round-robin arbiters of up to 8 requests find the next request with OR trees** (`VX_rr_arbiter` `OR_TREE`, now the default
   there); same grants. *Why:* two carry chains put ~8 levels before the grant: issue scoreboard 16 → 10, CP crossbar arbiters
   17 → 12 levels (Beacon `core`, `cp`); the CP completion's shove address is now a register, off the AXI write address.

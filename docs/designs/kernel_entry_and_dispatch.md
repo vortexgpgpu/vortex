@@ -140,28 +140,31 @@ must reset them itself.
 
 ### 4.1 A fixed prologue on every launch
 
-**Problem.** A prologue that runs only the first time a context uses a warp
-slot costs `stub × slots touched`, and which slots a context touches follows
-warp concurrency: SimX and the RTL retire warps at different times, so their
-instruction counts differ.
+**Problem.** A prologue that ran only the first time a context used a warp
+slot would cost `stub × slots touched`, and which slots a context touches
+follows warp concurrency: SimX and the RTL retire warps at different times, so
+their instruction counts would differ.
 
-**Mechanism.** The work that is the same for every launch moves out of the
+**Mechanism.** The work that is the same for every launch is not in the
 prologue: the host programs `satp`, the CSR unit derives `sp` and `tp` from
 the hart id, the loader fills the TLS blocks and the module's initialization
-runs the constructors once (③). What remains is 6 instructions (§3.6) on every warp launch,
-so the count is a function of the grid alone, as with NVIDIA's `MOV R1,
-c[0x0][0x28]` and AMD's per-wave prologue.
+runs the constructors once (③). What remains is 6 instructions (§3.6) on every
+warp launch, so the count is a function of the grid alone, as with NVIDIA's
+`MOV R1, c[0x0][0x28]` and AMD's per-wave prologue.
 
-**Gain.** Estimate from [`vx_start.S`](../../sw/kernel/src/vx_start.S): a
-64-bit image with virtual memory ran 15 instructions per first use of a slot
-and 5 per CTA; it now runs 6 per warp launch. Measured on sim_gate (see the
-CHANGELOG entry).
+**Gain.** SimX and the RTL retire the same instructions on every case of the
+sim_gate suites (`ci/baselines/sim_gate/` sim_simt, sim_graphics,
+sim_variants and sim_tensor, 36 cases, recorded 2026-12-28).
+`sim_graphics:draw3d-evilskull` retires 166585 instructions with and without
+early-Z and OM request delays (`EARLYZ_REQ_DELAY=16`, `OM_REQ_DELAY=4`) that
+more than double its cycles (SimX, fullgpu64, one core, 2026-12-26).
 
 **Cost.** Per SFU block, two XLEN-bit lane bases formed at decode and a
 per-lane field, and the core's share of the hart, stack and TLS bases with
 their carry neighbours, registered; per core, the satp and TLS registers the
-DCRs write. The
-dispatcher's startup record and the scheduler's PC rewind are removed.
+DCRs write. The deepest of the CSR unit's registers is 11 logic levels
+(`lane0_base_r`), under the 12-level FPGA limit (Beacon `core`, fullgpu64,
+2026-12-28).
 
 ### 4.2 Module initialization off the launch path
 
