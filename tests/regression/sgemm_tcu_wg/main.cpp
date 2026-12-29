@@ -212,21 +212,24 @@ vx_buffer_h B_buffer = nullptr;
 vx_buffer_h C_buffer = nullptr;
 vx_buffer_h metaA_buffer = nullptr;
 vx_buffer_h metaB_buffer = nullptr;
+vx_buffer_h flag_buffer = nullptr;
 vx_queue_h queue = nullptr;
 vx_module_h module_ = nullptr;
 vx_kernel_h kernel = nullptr;
 kernel_arg_t kernel_arg = {};
+uint32_t store_rounds = 0; // -s: bit 0 the barrier round, bit 1 the fence round
 [[maybe_unused]] constexpr uint32_t kDescA = 0;
 [[maybe_unused]] constexpr uint32_t kDescB = 1;
 
 static void show_usage() {
   std::cout << "Vortex SGEMM WGMMA Test: a warp-specialized ping-pong pipeline." << std::endl;
-  std::cout << "Usage: [-m M] [-n N] [-k K] [-h help]" << std::endl;
+  std::cout << "Usage: [-m M] [-n N] [-k K] [-s rounds of column stores: 1 handed over by a barrier, 2 by a fence"
+               " and a flag, 3 both] [-h help]" << std::endl;
 }
 
 static void parse_args(int argc, char **argv) {
   int c;
-  while ((c = getopt(argc, argv, "m:n:k:h")) != -1) {
+  while ((c = getopt(argc, argv, "m:n:k:s:h")) != -1) {
     switch (c) {
     case 'm':
       xm = atoi(optarg);
@@ -236,6 +239,15 @@ static void parse_args(int argc, char **argv) {
       break;
     case 'k':
       xk = atoi(optarg);
+      break;
+    case 's':
+      if (!kColumnFits || (strcmp(optarg, "1") && strcmp(optarg, "2") && strcmp(optarg, "3"))) {
+        std::cerr << "Expected -s1, -s2 or -s3, in a build with -DCOLUMN_STORE=1, one LSU producer and one consumer"
+                     " warpgroup (WG_CONS=1), shared operands and at least one bank row per lane in the stage."
+                  << std::endl;
+        exit(-1);
+      }
+      store_rounds = atoi(optarg);
       break;
     case 'h':
       show_usage();
@@ -260,6 +272,8 @@ void cleanup() {
       vx_buffer_release(metaA_buffer);
     if (metaB_buffer)
       vx_buffer_release(metaB_buffer);
+    if (flag_buffer)
+      vx_buffer_release(flag_buffer);
     if (kernel)
       vx_kernel_release(kernel);
     if (module_)
@@ -514,7 +528,7 @@ int main(int argc, char *argv[]) {
   uint32_t block_dim[2] = {warps * (uint32_t)NT, 1};
 
   // SMEM: kSTAGES stages of {A, B} above LMEM_PAD (common.h).
-  const uint32_t smem_size = LMEM_PAD + kSTAGES * kStageBytes + SMEM_PAD_BYTES;
+  const uint32_t smem_size = LMEM_PAD + kSTAGES * kStageBytes + SMEM_PAD_BYTES + (store_rounds ? kColumnScratch : 0);
 
   // The CTA dispatcher puts a CTA's warp ranks on consecutive issue slices,
   // each on its slice's lowest free warp. A CTA launched while another CTA
@@ -540,6 +554,12 @@ int main(int argc, char *argv[]) {
                 << " CTAs) exceeds one wave (" << wave << " CTAs); use PERSIST" << std::endl;
       return -1;
     }
+  }
+
+  if (store_rounds != 0 && grid_dim[0] * grid_dim[1] != 1) {
+    // the flags count one CTA's k-steps from zero
+    std::cout << "Error: -s needs one CTA, not " << grid_dim[0] * grid_dim[1] << "; use one core" << std::endl;
+    return -1;
   }
 
   std::cout << "input type: " << vt::ITYPE::name << ", output type: " << vt::OTYPE::name
@@ -574,6 +594,11 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_buffer_address(B_buffer, &kernel_arg.B_addr));
   RT_CHECK(vx_buffer_create(device, sizeC * sizeof(otype_t), VX_MEM_WRITE, &C_buffer));
   RT_CHECK(vx_buffer_address(C_buffer, &kernel_arg.C_addr));
+  const std::vector<uint32_t> no_flags(16, 0);
+  if (store_rounds != 0) {
+    RT_CHECK(vx_buffer_create(device, no_flags.size() * sizeof(uint32_t), VX_MEM_READ_WRITE, &flag_buffer));
+    RT_CHECK(vx_buffer_address(flag_buffer, &kernel_arg.flag_addr));
+  }
   if (!h.meta_A.empty()) {
     RT_CHECK(vx_buffer_create(device, h.meta_A.size() * sizeof(uint32_t), VX_MEM_READ, &metaA_buffer));
     RT_CHECK(vx_buffer_address(metaA_buffer, &kernel_arg.meta_A_addr));
@@ -635,15 +660,32 @@ int main(int argc, char *argv[]) {
 
   std::vector<otype_t> h_C(sizeC);
 
-  auto time_start = std::chrono::high_resolution_clock::now();
-  std::cout << "start device" << std::endl;
-  launch(grid_dim, block_dim, smem_size, h_C);
-  auto time_end = std::chrono::high_resolution_clock::now();
-  double elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(time_end - time_start).count();
-  printf("Elapsed time: %lg ms\n", elapsed);
+  int errors = 0;
+  if (store_rounds != 0) {
+    // -s: one launch per round, each checked on its own
+    for (uint32_t mode = 1; mode <= 2; ++mode) {
+      if (!(store_rounds & mode)) {
+        continue;
+      }
+      kernel_arg.store_mode = mode;
+      RT_CHECK(vx_enqueue_write(queue, flag_buffer, 0, no_flags.data(), no_flags.size() * sizeof(uint32_t), 0, nullptr, nullptr));
+      std::cout << "start device: " << ((mode == 1) ? "barrier" : "fence") << " round" << std::endl;
+      launch(grid_dim, block_dim, smem_size, h_C);
+      int round_errors = verify<vt::ITYPE>(h, h_C, M, N, K_logical);
+      std::cout << std::dec << ((mode == 1) ? "barrier" : "fence") << " round: " << round_errors << " errors" << std::endl;
+      errors += round_errors;
+    }
+  } else {
+    auto time_start = std::chrono::high_resolution_clock::now();
+    std::cout << "start device" << std::endl;
+    launch(grid_dim, block_dim, smem_size, h_C);
+    auto time_end = std::chrono::high_resolution_clock::now();
+    double elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(time_end - time_start).count();
+    printf("Elapsed time: %lg ms\n", elapsed);
 
-  std::cout << "verify result" << std::endl;
-  int errors = verify<vt::ITYPE>(h, h_C, M, N, K_logical);
+    std::cout << "verify result" << std::endl;
+    errors = verify<vt::ITYPE>(h, h_C, M, N, K_logical);
+  }
 
 #if B_RELAUNCH
   {

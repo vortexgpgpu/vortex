@@ -261,6 +261,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
             .DATA_SIZE (LSU_WORD_SIZE),
             .TAG_WIDTH (LSU_TAG_WIDTH)
         ) lsu_lmem_if[`VX_CFG_NUM_LSU_BLOCKS]();
+        wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lmem_store_empty;
 
         VX_mem_bus_if #(
             .DATA_SIZE (DCACHE_WORD_SIZE),
@@ -299,6 +300,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
                 `UNUSED_PIN (sched_sent),
                 .store_empty   (block_store_empty[block_idx]),
                 `UNUSED_PIN    (busy),
+                .lmem_store_empty (lmem_store_empty[block_idx]),
                 .lmem_if       (lsu_lmem_if[block_idx]),
                 .dcache_bus_if (lsu_dcache_bus_if[block_idx * DCACHE_CHANNELS +: DCACHE_CHANNELS])
             );
@@ -335,7 +337,7 @@ module VX_tensor_top import VX_gpu_pkg::*, VX_tcu_pkg::*, VX_dxa_pkg::*; #(
             .dxa_txbar_bus_if(dxa_txbar_bus_if),
         `endif
             .lmem_if         (lsu_lmem_if),
-            `UNUSED_PIN (lmem_store_empty),
+            .lmem_store_empty  (lmem_store_empty),
             .lsu_dcache_bus_if (lsu_dcache_bus_if),
             .dcr_flush_if    (dcr_flush_dcache_if),
             .flush_op        (FENCE_OP_FULL),
