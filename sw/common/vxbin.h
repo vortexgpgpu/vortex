@@ -18,11 +18,13 @@
 //   ['VXBIN\0'][version : u16][min_vma : u64][max_vma : u64]
 //   [bin : initialized bytes, loaded at min_vma; bss runs on to max_vma]
 //   [VXLAYOUT trailer]                                         optional
-//     [relocs : N x u32 image offset][N : u32][tls_size : u32]
-//     [align : u32][flags : u32]['VXLAYOUT']
-//     flags: bit 0 relocatable, bit 1 relocated words are 8 bytes, bits 2-3
-//     the registers the FP code computes on (VxFpRegs, from the ELF's
-//     Tag_RISCV_arch); 0 in an image written before the field.
+//     [relocs : N x u32 image offset][init_off : u32, with flags bit 2]
+//     [tdata_off : u32][tdata_size : u32, with a tls_size]
+//     [N : u32][tls_size : u32][align : u32][flags : u32]['VXLAYOUT']
+//     flags: bit 0 relocatable, bit 1 relocated words are 8 bytes, bit 2 the
+//     module needs its init launch, bit 3 the loader fills the TLS blocks,
+//     bits 4-5 the registers the FP code computes on (VxFpRegs, from the
+//     ELF's Tag_RISCV_arch); 0 in an image written before the field.
 //   [VXSYMTAB trailer]                                         optional
 //     [names][N x {name_off : u32, name_len : u16, regs : u16, pc : u64}]
 //     regs: the kernel's x registers per thread in units of 4 ({Rx:6},
@@ -35,9 +37,10 @@
 // relocatable, runs only at min_vma. The VXREGS trailer, from the compiler's
 // .note.vortex, gives the x registers per thread the code names and the count
 // it was built for; an image without it names x0-x31 only. An image with it
-// is version 2, which a loader that predates the trailer refuses. An image without the magic carries the
-// earlier 16-byte header, [min_vma][max_vma]; the magic reads as a min_vma
-// above any max_vma there, so a loader of that format refuses this one.
+// is version 3, which a loader that predates the trailer refuses (an image
+// without it is version 2). An image without the magic carries the earlier
+// 16-byte header, [min_vma][max_vma]; the magic reads as a min_vma above any
+// max_vma there, so a loader of that format refuses this one.
 
 #include <cstddef>
 #include <cstdint>
@@ -71,8 +74,18 @@ struct VxImage {
   bool     relocatable = false;
   uint32_t align = 64;
   uint32_t reloc_word = 4;
-  // Each hart's TLS block lives at link_base + mem_size + hartid * tls_block_size.
+  // Each hart's TLS block, placed after the image. A KMU image's blocks
+  // (host_tls) take the stride VX_CSR_TLS_PTR reads, and the loader fills each
+  // from the template, the image's initialized thread-locals at tdata_off,
+  // then zeros; a legacy image's are contiguous and its startup fills them.
   uint32_t tls_block_size = 0;
+  bool host_tls = false;
+  uint32_t tdata_off = 0;
+  uint32_t tdata_size = 0;
+  // The module's constructors (__vx_module_init), which the loader launches
+  // once.
+  bool has_module_init = false;
+  uint32_t module_init_off = 0;
   // Image offsets of the reloc_word-sized words that hold link-time addresses.
   std::vector<uint32_t> relocs;
   std::vector<Symbol> symbols;
@@ -97,12 +110,14 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
   static const char kSymtabMagic[8] = {'V','X','S','Y','M','T','A','B'};
   static const char kLayoutMagic[8] = {'V','X','L','A','Y','O','U','T'};
   static const char kRegsMagic[8] = {'V', 'X', 'R', 'E', 'G', 'S', '\0', '\0'};
-  constexpr uint16_t kVersion         = 1;
-  constexpr uint16_t kVersionRegs = 2;
+  constexpr uint16_t kVersion = 2;
+  constexpr uint16_t kVersionRegs = 3;
   constexpr uint32_t kRegsVersion = 1;
   constexpr uint32_t kFlagRelocatable = 1u << 0;
   constexpr uint32_t kFlagReloc64     = 1u << 1;
-  constexpr uint32_t kFpRegsShift = 2;
+  constexpr uint32_t kFlagModuleInit = 1u << 2;
+  constexpr uint32_t kFlagHostTls = 1u << 3;
+  constexpr uint32_t kFpRegsShift = 4;
 
   size_t header_size = 16;
   uint16_t version = 0;
@@ -178,15 +193,26 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
     const uint32_t align    = load<uint32_t>(bytes + end - 16);
     const uint32_t tls_size = load<uint32_t>(bytes + end - 20);
     const uint32_t n_relocs = load<uint32_t>(bytes + end - 24);
-    const size_t trailer_sz = 24 + size_t(n_relocs) * 4;
+    const bool has_init = (flags & kFlagModuleInit) != 0;
+    const size_t tls_sz = (tls_size != 0) ? 8 : 0;
+    const size_t trailer_sz = 24 + tls_sz + (has_init ? 4 : 0) + size_t(n_relocs) * 4;
     if (trailer_sz > end - header_size || align == 0 || (align & (align - 1)) != 0) {
       return false;
+    }
+    if (tls_size != 0) {
+      img->tdata_off = load<uint32_t>(bytes + end - 32);
+      img->tdata_size = load<uint32_t>(bytes + end - 28);
+    }
+    if (has_init) {
+      img->has_module_init = true;
+      img->module_init_off = load<uint32_t>(bytes + end - 28 - tls_sz);
     }
     end -= trailer_sz;
     img->relocatable    = (flags & kFlagRelocatable) != 0;
     img->reloc_word     = (flags & kFlagReloc64) ? 8 : 4;
     img->align          = align;
     img->tls_block_size = tls_size;
+    img->host_tls = (flags & kFlagHostTls) != 0;
     img->fp_regs = VxFpRegs((flags >> kFpRegsShift) & 3);
     img->relocs.resize(n_relocs);
     if (n_relocs != 0) {
@@ -199,11 +225,54 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
   if (img->bin_size > img->mem_size) {
     return false;
   }
+  if (img->has_module_init && img->module_init_off >= img->bin_size) {
+    return false;
+  }
+  if (img->tdata_size > img->tls_block_size || uint64_t(img->tdata_off) + img->tdata_size > img->bin_size) {
+    return false;
+  }
   for (auto off : img->relocs) {
     if (uint64_t(off) + img->reloc_word > img->bin_size) {
       return false;
     }
   }
+  return true;
+}
+
+// The thread-local storage the loader gives an image whose blocks start at or
+// after `start`: hart h's block is at base + (h << log2), its stride the block
+// size rounded up to a power of two, and the base aligned to `num_threads`
+// blocks so the CSR unit concatenates a lane's offset. The device reads it
+// from VX_DCR_BASE_TLS_LO/HI, which hold {base, log2} (dcr_value).
+struct VxTlsLayout {
+  static constexpr uint32_t kMaxLog2 = 15; // the 4-bit log2 field of TLS_LO
+
+  uint64_t base = 0;
+  uint32_t log2 = 0;
+  // the bytes from `start` to the last block's end
+  uint64_t span = 0;
+
+  uint64_t dcr_value() const { return base | log2; }
+};
+
+// False when the block is larger than the largest stride.
+inline bool vx_tls_layout(uint32_t tls_block_size, uint64_t start, uint64_t num_harts,
+                          uint32_t num_threads, VxTlsLayout *out) {
+  *out = VxTlsLayout();
+  if (tls_block_size == 0) {
+    return true;
+  }
+  uint32_t log2 = 4; // the base's low 4 bits hold log2
+  while ((uint64_t(1) << log2) < tls_block_size) {
+    ++log2;
+  }
+  if (log2 > VxTlsLayout::kMaxLog2) {
+    return false;
+  }
+  const uint64_t align = uint64_t(num_threads) << log2;
+  out->log2 = log2;
+  out->base = (start + align - 1) / align * align;
+  out->span = (out->base - start) + (num_harts << log2);
   return true;
 }
 

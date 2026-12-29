@@ -21,8 +21,6 @@
 //  - a CTA's rank r runs on issue slice (s0 + r) % ISSUE_WIDTH, s0 the slice
 //    of its rank 0, and its ranks launch in order: the ranks launched in a
 //    cycle are consecutive, and none launches before a lower rank;
-//  - a warp asks for the startup stub exactly when its mask holds a lane the
-//    slot has not run in this context;
 //  - kernels of random register counts (VX_DCR_KMU_NUM_REGS: 0, above the set,
 //    or 1..NUM_RV_REGS) run one after another on a drained core, as the
 //    command processor runs them; a launched warp's slot is one whose register
@@ -212,14 +210,13 @@ int main(int argc, char **argv) {
   std::vector<int> warp_cta(NW, -1);
   std::vector<uint64_t> warp_tmask(NW, 0);
   std::vector<int> fire_group(NW, -1);
-  std::vector<uint64_t> init_lanes(NW, 0);
   std::vector<Cta> ctas;
   // per launch cycle: its warps; checked once every rank of the group is
   // recorded
   std::map<int, std::vector<int>> groups;
   std::map<int, int> group_left;
   int next_group = 0;
-  int cur_ctx = 0, req_ctx = 0;
+  int req_ctx = 0;
   bool pending = false;
   bool payload_beat = false; // the header of a payload launch was taken
   int payload_ctas = 0;
@@ -392,10 +389,6 @@ int main(int argc, char **argv) {
       ++accepted;
       last_nwarps = ctas.back().nwarps;
       last_fit = k_fit;
-      if (req_ctx != cur_ctx) {
-        cur_ctx = req_ctx;
-        std::fill(init_lanes.begin(), init_lanes.end(), 0);
-      }
     }
 
     for (int w = 0; w < NW; ++w) {
@@ -425,9 +418,6 @@ int main(int argc, char **argv) {
         CHECK(bits(sim->resident_mask, v, 1) == uint64_t(v < k_fit), "resident mask bit " << v);
       }
       CHECK(tm != 0 && ((tm & (tm + 1)) == 0), "tmask not a prefix mask");
-      bool need_init = (tm & ~init_lanes[w]) != 0;
-      CHECK(bool(bits(sim->cta_init, l, 1)) == need_init, "warp " << w << " init " << bits(sim->cta_init, l, 1) << " expected " << need_init);
-      init_lanes[w] |= tm;
       // a warp outlives its record's write (TID_STAGES <= NUM_THREADS cycles)
       life[w] = NT + 2 + rng() % ((rng() % 4 == 0) ? 300 : 40);
       fresh[w] = true;

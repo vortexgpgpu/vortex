@@ -180,7 +180,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .lid               (LID),
             .slice_id          (slice_id),
             .cta_hit           (sched_if.cta_fire && (sched_if.cta_lid == LID)),
-            .cta_init          (sched_if.cta_init),
             .cta_PC            (sched_if.cta_PC),
             .cta_tmask         (sched_if.cta_tmask),
             .cta_param         (sched_if.cta_param),

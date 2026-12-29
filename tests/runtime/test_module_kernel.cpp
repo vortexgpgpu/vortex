@@ -16,7 +16,7 @@
 //   - Error path: vx_module_get_kernel("nonexistent")
 //   - Multi-symbol via in-memory .vxbin with synthetic VXSYMTAB footer
 //   - Register counts out of range in that footer are refused
-//   - The VXREGS trailer of a version-2 image (vxbin.py, from the linker's
+//   - The VXREGS trailer of a version-3 image (vxbin.py, from the linker's
 //     register note): the image's own count loads, a count above the
 //     device's is refused, one built for more but naming no more loads, and
 //     a truncated or malformed trailer is invalid
@@ -83,7 +83,7 @@ std::vector<uint8_t> read_file(const std::string& path) {
     return std::vector<uint8_t>((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
 }
 
-// A version-2 image ends in its VXREGS trailer (20 bytes, after any symbol
+// A version-3 image ends in its VXREGS trailer (20 bytes, after any symbol
 // table). Returns the trailer and leaves the image without it in `body`, so
 // a test can append a symbol table and then the trailer again; an image of
 // another version has no trailer.
@@ -94,7 +94,7 @@ std::vector<uint8_t> take_regs_trailer(std::vector<uint8_t>* body) {
     if (body->size() >= 8 && std::memcmp(body->data(), kImageMagic, 6) == 0) {
         std::memcpy(&version, body->data() + 6, 2);
     }
-    if (version != 2 || body->size() < 24 + kTrailer) {
+    if (version != 3 || body->size() < 24 + kTrailer) {
         return {};
     }
     std::vector<uint8_t> trailer(body->end() - kTrailer, body->end());
@@ -356,7 +356,7 @@ int test_footer_regs_range(vx_device_h dev, const std::string& vxbin) {
     return 0;
 }
 
-// The VXREGS trailer of a version-2 image: [named : u32][built_for : u32]
+// The VXREGS trailer of a version-3 image: [named : u32][built_for : u32]
 // [version : u32]['VXREGS\0\0']. The image as vxbin.py wrote it loads, with
 // the count it names; a named count above the device's registers is refused
 // with VX_ERR_KERNEL_REGS, while one built for more but naming no more loads
@@ -372,10 +372,10 @@ int test_regs_trailer(vx_device_h dev, const std::string& vxbin) {
     std::vector<uint8_t> trailer = take_regs_trailer(&body);
     if (trailer.empty() && image.size() >= 24) {
       // A kernel built without a register note (the GNU-built basic test)
-      // is a version-1 image: write it as vxbin.py does from a note naming
-      // x0-x31 of 64, version 2 with the VXREGS trailer last.
-      const uint16_t v2 = 2;
-      std::memcpy(body.data() + 6, &v2, 2);
+      // is a version-2 image: write it as vxbin.py does from a note naming
+      // x0-x31 of 64, version 3 with the VXREGS trailer last.
+      const uint16_t v3 = 3;
+      std::memcpy(body.data() + 6, &v3, 2);
       const uint32_t words[3] = {32, 64, 1};
       trailer.resize(sizeof(words));
       std::memcpy(trailer.data(), words, sizeof(words));
@@ -384,7 +384,7 @@ int test_regs_trailer(vx_device_h dev, const std::string& vxbin) {
       image = body;
       image.insert(image.end(), trailer.begin(), trailer.end());
     }
-    EXPECT(!trailer.empty(), "the test image is a version-2 image with a VXREGS trailer");
+    EXPECT(!trailer.empty(), "the test image is a version-3 image with a VXREGS trailer");
     vortex::VxImage img;
     EXPECT(vortex::parse_vx_image(image.data(), image.size(), &img), "the image parses");
     uint32_t named = 0, built_for = 0;
@@ -445,7 +445,7 @@ int test_regs_trailer(vx_device_h dev, const std::string& vxbin) {
     r = load(with_word(8, 2));
     printf("       trailer version 2: %s\n", vx_result_string(r));
     EXPECT(r == VX_ERR_INVALID_VALUE, "a trailer of an unknown version is invalid");
-    // cut short: the last 4 bytes gone, and a version-2 image with no trailer
+    // cut short: the last 4 bytes gone, and a version-3 image with no trailer
     {
         std::vector<uint8_t> buf = image;
         buf.resize(buf.size() - 4);
@@ -454,12 +454,12 @@ int test_regs_trailer(vx_device_h dev, const std::string& vxbin) {
         EXPECT(r == VX_ERR_INVALID_VALUE, "a truncated trailer is invalid");
         r = load(body);
         printf("       no trailer: %s\n", vx_result_string(r));
-        EXPECT(r == VX_ERR_INVALID_VALUE, "a version-2 image without its trailer is invalid");
+        EXPECT(r == VX_ERR_INVALID_VALUE, "a version-3 image without its trailer is invalid");
     }
     return 0;
 }
 
-// The FP register model, bits 2-3 of the VXLAYOUT flags (vxbin.py, from the
+// The FP register model, bits 4-5 of the VXLAYOUT flags (vxbin.py, from the
 // ELF's Tag_RISCV_arch): 0 not recorded, 1 no FP, 2 F/D, 3 Zfinx. Zfinx shares
 // its encodings with F/D, so an image of the other model than the device's
 // (VX_ISA_EXT_ZFINX, else misa F) is refused with VX_ERR_KERNEL_ISA; the
@@ -480,7 +480,7 @@ int test_fp_regs(vx_device_h dev, const std::string &vxbin) {
   std::memcpy(&flags, body.data() + flags_off, 4);
   vortex::VxImage img;
   EXPECT(vortex::parse_vx_image(body.data(), body.size(), &img), "the image parses");
-  EXPECT(uint32_t(img.fp_regs) == ((flags >> 2) & 3), "the parser reads the model from flags bits 2-3");
+  EXPECT(uint32_t(img.fp_regs) == ((flags >> 4) & 3), "the parser reads the model from flags bits 4-5");
 
   uint64_t isa = 0;
   CHECK_VX(vx_device_query(dev, VX_CAPS_ISA_FLAGS, &isa));
@@ -490,11 +490,11 @@ int test_fp_regs(vx_device_h dev, const std::string &vxbin) {
   } else if (isa & VX_ISA_STD_F) {
     dev_model = 2;
   }
-  printf("       image model %u, device model %u\n", (flags >> 2) & 3, dev_model);
+  printf("       image model %u, device model %u\n", (flags >> 4) & 3, dev_model);
 
   auto load = [&](uint32_t model) {
     std::vector<uint8_t> buf = body;
-    const uint32_t f = (flags & ~(3u << 2)) | (model << 2);
+    const uint32_t f = (flags & ~(3u << 4)) | (model << 4);
     std::memcpy(buf.data() + flags_off, &f, 4);
     buf.insert(buf.end(), trailer.begin(), trailer.end());
     vx_module_h m = nullptr;

@@ -2157,11 +2157,16 @@ void Core::create_fetch_l0s() {
 }
 
 int Core::dcr_write(uint32_t addr, uint32_t value) {
-  __unused(addr);
-  __unused(value);
   // KMU DCRs are handled at ProcessorImpl level and never reach here.
+  impl_->csr_unit().dcr_write(addr, value);
   return 0;
 }
+
+#ifdef VX_CFG_VM_ENABLE
+void Core::set_satp(uint64_t satp) {
+  impl_->csr_unit().set_satp(satp);
+}
+#endif
 
 int Core::dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {
   return impl_->dcr_read(addr, tag, value);

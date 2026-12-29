@@ -30,7 +30,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
 
     // CTA launch
     input wire              cta_hit,
-    input wire              cta_init,
     input wire [PC_BITS-1:0] cta_PC,
     input wire [`VX_CFG_NUM_THREADS-1:0] cta_tmask,
     input wire [`VX_CFG_MEM_ADDR_WIDTH-1:0] cta_param,
@@ -161,14 +160,10 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // Next PC: every source is formed in parallel and the last writer in the
     // update order below wins, through a one-hot select, so no source (the
     // increments in particular) feeds a chain of muxes. The increments are
-    // carry-select: the upper bits' +1/-1 is formed beside the lower add.
+    // carry-select: the upper bits' +1 is formed beside the lower add.
     localparam PC_LO = (PC_BITS > 32) ? 32 : PC_BITS;
     localparam PC_HI = PC_BITS - PC_LO;
-    wire [PC_BITS-1:0] pc_inc, pc_rewind;
-    // Reusing a warp for the next CTA skips the one-time prologue and rewinds to the
-    // kernel's per-CTA dispatch window: a fixed 20-byte (5-instruction) sequence that
-    // reloads the entry pointer and kargs before re-calling.
-    wire [PC_LO:0] rewind_lo = {1'b0, pc_r[PC_LO-1:0]} - (PC_LO+1)'(from_fullPC(`VX_CFG_XLEN'(20)));
+    wire [PC_BITS-1:0] pc_inc;
 `ifdef VX_CFG_EXT_C_ENABLE
     wire [PC_LO:0] inc_lo = {1'b0, pc_r[PC_LO-1:0]}
                           + (PC_LO+1)'(from_fullPC(dec_is_rvc ? `VX_CFG_XLEN'(2) : `VX_CFG_XLEN'(4)));
@@ -178,14 +173,10 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     if (PC_HI != 0) begin : g_pc_hi
         wire [PC_HI-1:0] pc_hi = pc_r[PC_BITS-1:PC_LO];
         wire [PC_HI-1:0] pc_hi_p1 = pc_hi + PC_HI'(1);
-        wire [PC_HI-1:0] pc_hi_m1 = pc_hi - PC_HI'(1);
-        assign pc_inc    = {(inc_lo[PC_LO] ? pc_hi_p1 : pc_hi), inc_lo[PC_LO-1:0]};
-        assign pc_rewind = {(rewind_lo[PC_LO] ? pc_hi_m1 : pc_hi), rewind_lo[PC_LO-1:0]};
+        assign pc_inc = {(inc_lo[PC_LO] ? pc_hi_p1 : pc_hi), inc_lo[PC_LO-1:0]};
     end else begin : g_pc_lo
         `UNUSED_VAR (inc_lo[PC_LO])
-        `UNUSED_VAR (rewind_lo[PC_LO])
-        assign pc_inc    = inc_lo[PC_LO-1:0];
-        assign pc_rewind = rewind_lo[PC_LO-1:0];
+        assign pc_inc = inc_lo[PC_LO-1:0];
     end
 
     wire pc_from_cta  = cta_hit;
@@ -218,7 +209,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         .N     (6)
     ) pc_mux (
         .data_in  ({pc_inc, br_pc, join_pc, wspawn_pc,
-                    (cta_init ? cta_PC : pc_rewind), pc_r}),
+                    cta_PC, pc_r}),
         .sel_in   (pc_win),
         .data_out (pc_n)
     );

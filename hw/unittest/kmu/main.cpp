@@ -109,10 +109,10 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  // Every launch, compute or draw, takes the next 8-bit context: VX_cta_dispatch
-  // keys a slot's startup record on it, so no two consecutive launches may share
-  // one, through the wrap. A draw (grid-less start) hands its context to the
-  // raster engines with its kick; their fragment launches belong to that draw.
+  // Every launch, compute or draw, takes the next 8-bit context, so no two
+  // consecutive launches share one, through the wrap. A draw (grid-less start)
+  // hands its context to the raster engines with its kick; their fragment
+  // launches belong to that draw.
   // As the host does, each launch starts once the previous one has drained; a
   // compute launch is one CTA, and every other draw's kick is held off a while.
   tick = write_dcr(sim, VX_DCR_KMU_GRID_DIM_Y, 1, tick);

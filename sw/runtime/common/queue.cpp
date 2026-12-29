@@ -523,6 +523,11 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                     return _r;                                                \
                 }                                                             \
             } while (0)
+            if (has_kernel && kernel->module()->has_tls()) {
+              const uint64_t tls = kernel->module()->tls_dcr();
+              WR(VX_DCR_BASE_TLS_LO, tls & 0xffffffffu);
+              WR(VX_DCR_BASE_TLS_HI, tls >> 32);
+            }
             if (has_kernel) {
                 WR(VX_DCR_KMU_STARTUP_ADDR0, program_pc & 0xffffffffu);
                 WR(VX_DCR_KMU_STARTUP_ADDR1, program_pc >> 32);
@@ -887,6 +892,11 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
         auto put = [&](uint32_t addr, uint32_t val) {
             qmd.push_back(addr); qmd.push_back(val);
         };
+        if (has_kernel && rec.kernel->module()->has_tls()) {
+          const uint64_t tls = rec.kernel->module()->tls_dcr();
+          put(VX_DCR_BASE_TLS_LO, uint32_t(tls & 0xffffffffu));
+          put(VX_DCR_BASE_TLS_HI, uint32_t(tls >> 32));
+        }
         if (has_kernel) {
             put(VX_DCR_KMU_STARTUP_ADDR0, uint32_t(program_pc & 0xffffffffu));
             put(VX_DCR_KMU_STARTUP_ADDR1, uint32_t(program_pc >> 32));

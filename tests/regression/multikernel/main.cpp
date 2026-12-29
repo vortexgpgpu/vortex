@@ -2,20 +2,20 @@
 //
 // Loads a single .vxbin holding three independent kernels, resolves each
 // by name via vx_module_get_kernel, and launches all three. Each kernel
-// depends on state set up by the __vx_cta_entry prologue:
+// depends on state the runtime sets up when it loads the module:
 //
 //   add_k / mul_k  read g_cubes[], a table filled by an .init_array
 //                  constructor (__libc_init_array).
 //   acc_k          sums g_cubes[] through a .tbss thread_local accumulator
-//                  and folds in a .tdata thread_local tag (__init_tls +
-//                  per-hart tp stride).
+//                  and folds in a .tdata thread_local tag (the harts' TLS
+//                  blocks and the per-hart tp stride).
 //
 // So this exercises three things at once and pins a failure to one:
 //   - the multi-entry mechanism — VXSYMTAB footer parse, per-name
 //     resolution, vx_enqueue_launch's per-kernel PC;
 //   - __libc_init_array — if it never runs, g_cubes[] stays zero and
 //     add_k/mul_k produce src+0 / src*0;
-//   - __init_tls — if tp is unset or not per-thread, acc_k collides.
+//   - the TLS blocks -- if tp is unset or not per-thread, acc_k collides.
 
 #include <vortex2.h>
 #include "common.h"

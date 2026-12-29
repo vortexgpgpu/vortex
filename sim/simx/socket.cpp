@@ -693,6 +693,9 @@ public:
   void set_satp(uint64_t satp) {
     dcache_mmu_->set_satp(satp);
     icache_mmu_->set_satp(satp);
+    for (auto &core : cores_) {
+      core->set_satp(satp);
+    }
 #ifdef SIMX_SOCKET_UNIT_MMU
     // The unit caches are virtually tagged: a satp commit flushes the unit
     // TLB and invalidates them.

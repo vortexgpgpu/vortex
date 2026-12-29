@@ -31,11 +31,11 @@ UNSUPPORTED_RELOC_SECTIONS = ('.rela.plt', '.rel.dyn', '.rel.plt', '.relr.dyn')
 # max_vma. Read as the 16-byte header of the format before it, the magic is a
 # min_vma above any max_vma, so a loader that predates it refuses the image.
 VXBIN_MAGIC = b'VXBIN\0'
-VXBIN_VERSION = 1
-# An image with a VXREGS trailer is version 2. A version-1 loader takes the
+VXBIN_VERSION = 2
+# An image with a VXREGS trailer is version 3. A version-2 loader takes the
 # outermost trailer it does not know for payload, which would load the trailers
-# into the kernel's bss; reading version 2, it refuses the image instead.
-VXBIN_VERSION_REGS = 2
+# into the kernel's bss; reading version 3, it refuses the image instead.
+VXBIN_VERSION_REGS = 3
 
 # The registers a kernel needs, from the compiler's ELF note: owner "Vortex",
 # type NT_VORTEX_REGS, desc [version : u32][named : u32][built_for : u32]. named
@@ -51,7 +51,7 @@ SHT_NOTE = 7
 SHT_RISCV_ATTRIBUTES = 0x70000003
 TAG_RISCV_ARCH = 5
 
-# The registers the image's FP code computes on, in bits 2-3 of the VXLAYOUT
+# The registers the image's FP code computes on, in bits 4-5 of the VXLAYOUT
 # flags; the loader refuses an image whose model the device does not have
 # (sw/common/vxbin.h). Zfinx (and Zdinx, Zhinx) computes on the x registers and
 # shares its encodings with F/D, so an image of one model on a device of the
@@ -60,7 +60,7 @@ FP_REGS_UNKNOWN = 0  # no arch attribute and the soft-float ABI: not known
 FP_REGS_NONE = 1     # neither F/D/Q nor Zfinx
 FP_REGS_F = 2        # F, D or Q: the f registers
 FP_REGS_X = 3        # Zfinx: the x registers
-FP_REGS_SHIFT = 2
+FP_REGS_SHIFT = 4
 
 def run_readelf(args, elf_file):
     return subprocess.check_output(['readelf'] + args + ['-W', elf_file], universal_newlines=True)
@@ -365,20 +365,49 @@ def build_symtab_footer(entries, reg_counts):
     footer += b'VXSYMTAB'
     return bytes(footer)
 
-def build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets, fp_regs):
+def build_layout_trailer(relocatable, elf64, align, tls_block_size, tdata, reloc_offsets, init_off, kmu, fp_regs):
     # VXLAYOUT trailer consumed by sw/common/vxbin.h:
     #   [relocs   : N x u32 image offset of an address-sized word to rebase]
+    #   [init_off : u32  image offset of __vx_module_init]  with flags bit2
+    #   [tdata_off, tdata_size : u32  the TLS template]     with a tls_size
     #   [n_relocs : u32]
-    #   [tls_size : u32  per-hart TLS block, placed from the image's end]
+    #   [tls_size : u32  per-hart TLS block, placed after the image]
     #   [align    : u32  base alignment the image needs]
     #   [flags    : u32  bit0 relocatable, bit1 relocated words are 8 bytes,
-    #                    bits 2-3 the FP register model (FP_REGS_*)]
+    #                    bit2 the module needs its init launch,
+    #                    bit3 the loader fills the TLS blocks (a KMU image),
+    #                    bits 4-5 the FP register model (FP_REGS_*)]
     #   [magic    : 8 bytes 'VXLAYOUT']
-    flags = (1 if relocatable else 0) | (2 if elf64 else 0) | (fp_regs << FP_REGS_SHIFT)
+    flags = (1 if relocatable else 0) | (2 if elf64 else 0) | (4 if init_off is not None else 0) \
+          | (8 if kmu and tls_block_size != 0 else 0) | (fp_regs << FP_REGS_SHIFT)
     trailer = b''.join(struct.pack('<I', off) for off in reloc_offsets)
+    if init_off is not None:
+        trailer += struct.pack('<I', init_off)
+    if tls_block_size != 0:
+        trailer += struct.pack('<II', tdata[0], tdata[1])
     trailer += struct.pack('<IIII', len(reloc_offsets), tls_block_size, align, flags)
     trailer += b'VXLAYOUT'
     return trailer
+
+def get_module_init(elf_file, sections, min_vma, symbols):
+    # Image offset of __vx_module_init when a KMU image has constructors, else
+    # None: the runtime then skips the init launch. A legacy image runs its
+    # own constructors.
+    has_ctors = any(size != 0 for name, _, size, _ in sections if name in ('.preinit_array', '.init_array'))
+    if not has_ctors or '__vx_cta_entry' not in symbols:
+        return None
+    if '__vx_module_init' not in symbols:
+        print("Error: {} has constructors but no __vx_module_init".format(elf_file))
+        sys.exit(-1)
+    return symbols['__vx_module_init'] - min_vma
+
+def get_tls_template(sections, min_vma):
+    # (image offset, size) of the initialized thread-locals, which start every
+    # hart's TLS block; the rest of the block is zeros.
+    for name, addr, size, _ in sections:
+        if name == '.tdata':
+            return (addr - min_vma, size)
+    return (0, 0)
 
 def create_vxbin_binary(input_elf, output_bin, objcopy_path):
     sections = read_image_sections(input_elf)
@@ -389,8 +418,8 @@ def create_vxbin_binary(input_elf, output_bin, objcopy_path):
     max_vma = max(addr + size for _, addr, size, _ in sections)
     edata = get_symbol(input_elf, '_edata')
     end = get_symbol(input_elf, '_end')
-    # Each hart's TLS block sits at _end + hartid * __tls_block_size, so the
-    # image must end at _end for the loader to place those blocks after it.
+    # The loader places the harts' TLS blocks after the image, so the image
+    # must end at _end.
     if max_vma > end:
         print("Error: {} has sections past _end (0x{:x} > 0x{:x})".format(input_elf, max_vma, end))
         sys.exit(-1)
@@ -445,8 +474,14 @@ def create_vxbin_binary(input_elf, output_bin, objcopy_path):
     version = VXBIN_VERSION if regs is None else VXBIN_VERSION_REGS
     header = VXBIN_MAGIC + struct.pack('<HQQ', version, min_vma, max_vma)
 
-    layout = build_layout_trailer(relocatable, elf64, align, tls_block_size, reloc_offsets,
-                                  read_fp_regs_model(input_elf))
+    # A KMU image (its launches enter at __vx_cta_entry) takes its constructors
+    # and TLS blocks from the loader; a legacy image initializes both itself.
+    symbols = {sym: value for value, sym in read_symbols(input_elf)}
+    kmu = '__vx_cta_entry' in symbols
+    init_off = get_module_init(input_elf, sections, min_vma, symbols)
+    tdata = get_tls_template(sections, min_vma)
+    layout = build_layout_trailer(relocatable, elf64, align, tls_block_size, tdata, reloc_offsets, init_off,
+                                  kmu, read_fp_regs_model(input_elf))
 
     # Symbol-table footer mapping each kernel name to its entry address.
     footer = b''

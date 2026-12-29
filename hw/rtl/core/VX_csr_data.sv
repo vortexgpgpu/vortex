@@ -86,18 +86,16 @@ import VX_fpu_pkg::*;
     localparam LIVE_LMEM_ADDR   = 20;
     localparam LIVE_CLUSTER     = 21;
     localparam LIVE_ENTRY       = 22;
-    localparam LIVE_SATP        = 23;
-    localparam LIVE_MTVEC       = 24;
-    localparam NUM_LIVE         = 25;
+    localparam LIVE_MTVEC       = 23;
+    localparam NUM_LIVE         = 24;
 
     // Writable CSRs
     localparam WR_MSCRATCH      = 0;
-    localparam WR_SATP          = 1;
-    localparam WR_FFLAGS        = 2;
-    localparam WR_FRM           = 3;
-    localparam WR_FCSR          = 4;
-    localparam WR_MTVEC         = 5;
-    localparam WR_TRAP          = 6;
+    localparam WR_FFLAGS        = 1;
+    localparam WR_FRM           = 2;
+    localparam WR_FCSR          = 3;
+    localparam WR_MTVEC         = 4;
+    localparam WR_TRAP          = 5;
 `ifdef VX_CFG_EXT_TEX_ENABLE
     localparam WR_TEX_DESC      = WR_TRAP + NUM_TRAP_CSRS;
     localparam NUM_WR           = WR_TEX_DESC + 1;
@@ -166,7 +164,9 @@ import VX_fpu_pkg::*;
         `endif
 
         `ifdef VX_CFG_VM_ENABLE
-            `VX_CSR_SATP       : begin live_sel_w[LIVE_SATP] = 1; wr_sel_w[WR_SATP] = 1; end
+            // the device satp, which the host programs between launches: a
+            // write is ignored
+            `VX_CSR_SATP       : stable_w = sched_csr_if.csr_satp;
         `endif
 
             // Machine-mode trap CSRs: mtvec per core, mstatus, mepc and mcause
@@ -210,27 +210,12 @@ import VX_fpu_pkg::*;
         wr_data_r   <= wr_data_w;
     end
 
-`ifdef VX_CFG_VM_ENABLE
-    // The SATP write's operation and source, registered with the decode: the
-    // scheduler applies the read-modify-write to the shared CSR.
-    reg [INST_SFU_BITS-1:0]  satp_op_r;
-    reg [`VX_CFG_XLEN-1:0]   satp_src_r;
-    always @(posedge clk) begin
-        satp_op_r  <= req_op;
-        satp_src_r <= req_src;
-    end
-`endif
-
 `ifdef SIMULATION
     always @(posedge clk) begin
         if (~reset && req_fire) begin
             `ASSERT(stable_r == stable_w && live_sel_r == live_sel_w && wr_sel_r == wr_sel_w
                  && wr_enable_r == wr_enable_w && wr_data_r == wr_data_w,
                 ("%t: *** %s CSR 0x%0h changed between decode and fire (#%0d)", $time, INSTANCE_ID, req_addr, req_uuid));
-        `ifdef VX_CFG_VM_ENABLE
-            `ASSERT(~wr_sel_r[WR_SATP] || (satp_op_r == req_op && satp_src_r == req_src),
-                ("%t: *** %s SATP write changed between decode and fire (#%0d)", $time, INSTANCE_ID, req_uuid));
-        `endif
         end
     end
 `endif
@@ -282,11 +267,6 @@ import VX_fpu_pkg::*;
     assign live_src[LIVE_LMEM_ADDR] = `VX_CFG_XLEN'(cta_ctx.lmem_addr);
     assign live_src[LIVE_CLUSTER]   = `VX_CFG_XLEN'(cta_ctx.cluster_size);
     assign live_src[LIVE_ENTRY]     = `VX_CFG_XLEN'(to_fullPC(cta_ctx.entry));
-`ifdef VX_CFG_VM_ENABLE
-    assign live_src[LIVE_SATP]      = sched_csr_if.csr_satp;
-`else
-    assign live_src[LIVE_SATP]      = '0;
-`endif
     assign live_src[LIVE_MTVEC]     = sched_csr_if.csr_mtvec;
 
     reg [`VX_CFG_XLEN-1:0] live_data;
@@ -330,18 +310,6 @@ import VX_fpu_pkg::*;
 `ifdef VX_CFG_EXT_TEX_ENABLE
     assign tex_desc_wr_valid = write_sel[WR_TEX_DESC];
     assign tex_desc_wr_data  = `VX_CFG_XLEN'(wr_data_r);
-`endif
-
-`ifdef VX_CFG_VM_ENABLE
-    // The per-core SATP CSR lives in the scheduler, shared by every SFU block.
-    // The scheduler applies the read-modify-write in block order, so a block
-    // hands it the operation and source, not a value computed from the SATP
-    // it reads: the write never depends on another block's write in the cycle.
-    assign sched_csr_if.satp_wr_valid = write_sel[WR_SATP];
-    assign sched_csr_if.satp_wr_op    = satp_op_r;
-    assign sched_csr_if.satp_wr_src   = satp_src_r;
-`else
-    `UNUSED_VAR (write_sel[WR_SATP])
 `endif
 
     always @(posedge clk) begin

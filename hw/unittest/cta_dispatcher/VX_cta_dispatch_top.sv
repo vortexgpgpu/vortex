@@ -59,7 +59,6 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
     output wire [NUM_LANES-1:0]         cta_fire,
     output wire [NUM_LANES-1:0][NW_WIDTH-1:0] cta_wid,
     output wire [NUM_LANES-1:0][`VX_CFG_NUM_THREADS-1:0] cta_tmask,
-    output wire [NUM_LANES-1:0]         cta_init,
 
     // The warp lane records as they are written, per launch lane: the warp's
     // CTA rank and each lane's launch word (its thread indices {z, y, x}, or a
@@ -169,7 +168,6 @@ module VX_cta_dispatch_top import VX_gpu_pkg::*; #(
         .cta_PC        (cta_PC),
         .cta_tmask     (cta_tmask),
         .cta_param     (cta_param),
-        .cta_init      (cta_init),
         .cta_bcast     (cta_bcast),
         .cta_lane_bcast(cta_lane_bcast),
         .gpr_layout    (gpr_layout),

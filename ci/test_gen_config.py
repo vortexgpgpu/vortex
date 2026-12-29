@@ -371,6 +371,78 @@ def test_doubled_k_row_limit_is_specific_to_umma(threads):
         gc.resolve_config(VX_CONFIG, flags, xlen=64)
 
 
+# A boolean knob turned off reaches the HDL as the HDL reads it: -DX=0 defines
+# X, and `ifdef X` (the RTL's and the generated header's test) reads that as on.
+# --merge-configs (the regression apps, the Xilinx and Yosys DUT flows, the
+# gates) gives X_DISABLE for an X_ENABLE knob and drops the flag of a knob off
+# by default, for every boolean knob, and the resolved configuration is the
+# same.
+@pytest.mark.parametrize("value", ["0", "false"])
+def test_merged_flags_turn_every_boolean_knob_off_for_ifdef(value):
+    c = gc._load_config(VX_CONFIG)
+    bools = gc.bool_knobs(c)
+    assert "VX_CFG_TCU_FEDP2K" in bools and "VX_CFG_EXT_A_ENABLE" in bools
+    for knob in sorted(bools):
+        flag = f"-D{knob}={value}"
+        merged = gc.merge_configs(None, flag, c.enums, bools)
+        assert knob not in [t.split("=")[0][2:] for t in merged.split()], (flag, merged)
+        if knob.endswith("_ENABLE"):
+            assert merged == f"-D{knob[:-len('_ENABLE')]}_DISABLE", (flag, merged)
+        else:
+            assert merged == "", (flag, merged)
+
+
+def test_merged_off_flags_resolve_as_the_raw_ones():
+    c = gc._load_config(VX_CONFIG)
+    flags = "-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_EXT_A_ENABLE=1 -DVX_CFG_EXT_F_ENABLE=0 -DVX_CFG_NUM_CORES=2"
+    merged = gc.merge_configs(None, flags, c.enums, gc.bool_knobs(c))
+    assert merged == "-DVX_CFG_EXT_A_ENABLE=1 -DVX_CFG_EXT_F_DISABLE -DVX_CFG_NUM_CORES=2"
+    raw = gc.resolve_config(VX_CONFIG, flags, xlen=32).values
+    assert gc.resolve_config(VX_CONFIG, merged, xlen=32).values == raw
+    assert not raw["VX_CFG_TCU_FEDP2K"] and not raw["VX_CFG_EXT_F_ENABLE"]
+
+
+def test_merge_configs_cli_drops_an_off_boolean():
+    out = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), "--config=" + VX_CONFIG,
+                          "--merge-configs", "--cflags=-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_NUM_CORES=2"],
+                         check=True, capture_output=True, text=True).stdout.split()
+    assert out == ["-DVX_CFG_NUM_CORES=2"]
+
+
+# A knob a profile turns on is on by default for the flags merged under it.
+# Dropping -DVX_CFG_TCU_FEDP2K=0 there would not turn it off: config.mk merges
+# the profile, tests/regression/common.mk and every sub-make merge it again,
+# and the second merge restores the profile's -DVX_CFG_TCU_FEDP2K=1. The flag
+# is refused, as for a knob on in the TOML with no _DISABLE form.
+@pytest.mark.parametrize("profile", ["fullgpu64", "h100", "h200s"])
+def test_an_off_boolean_a_profile_turns_on_is_refused(profile):
+    c = gc._load_config(VX_CONFIG)
+    prof = gc._load_checked_profile(c, VX_CONFIG, profile, None)
+    assert gc.bool_knobs(c, prof)["VX_CFG_TCU_FEDP2K"] and not gc.bool_knobs(c)["VX_CFG_TCU_FEDP2K"]
+    with pytest.raises(ValueError, match="VX_CFG_TCU_FEDP2K"):
+        gc.merge_configs(prof, "-DVX_CFG_TCU_FEDP2K=0", c.enums, gc.bool_knobs(c, prof))
+    cli = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), "--config=" + VX_CONFIG,
+                          "--profile=" + profile, "--merge-configs", "--cflags=-DVX_CFG_TCU_FEDP2K=0"],
+                         capture_output=True, text=True)
+    assert cli.returncode != 0 and "VX_CFG_TCU_FEDP2K" in cli.stderr
+
+
+# Under a profile, an off boolean keeps its off form through the second merge.
+def test_an_off_boolean_survives_merging_the_profile_again():
+    def merge(cflags, profile):
+        return subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), "--config=" + VX_CONFIG,
+                               "--profile=" + profile, "--merge-configs", "--cflags=" + cflags],
+                              check=True, capture_output=True, text=True).stdout.strip()
+    once = merge("-DVX_CFG_EXT_DXA_ENABLE=0", "h100")
+    twice = merge(once, "h100")
+    for flags in (once, twice):
+        toks = flags.split()
+        assert "-DVX_CFG_EXT_DXA_DISABLE" in toks and "-DVX_CFG_EXT_DXA_ENABLE" not in toks, flags
+    # A profile that leaves FEDP2K off: the dropped flag stays dropped.
+    once = merge("-DVX_CFG_TCU_FEDP2K=0", "tinygpu")
+    assert "VX_CFG_TCU_FEDP2K" not in merge(once, "tinygpu")
+
+
 # The TCU's structural modes build datapath and ports only inside a tensor
 # core; its number formats are selections inside the TCU, inert without one.
 TCU_MODES = ["-DVX_CFG_TCU_TYPE_WGMMA", "-DVX_CFG_TCU_SPARSE_ENABLE",
@@ -409,3 +481,40 @@ def test_the_zero_gate_requires_the_tfr_fedp(engine):
     with pytest.raises(ValueError, match="VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_FEDP_TYPE=TFR"):
         gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_{engine}", xlen=32)
     gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_TFR", xlen=32)
+
+
+
+def _csr_config(tmp_path, body):
+    path = tmp_path / "VX_types.toml"
+    path.write_text(body)
+    return str(path)
+
+
+def test_a_csr_address_is_rejected_when_reused(tmp_path):
+    same = _csr_config(tmp_path, "[csr_cta]\nVX_CSR_A = 0xCE5\nVX_CSR_B = 0xCE5\n")
+    with pytest.raises(ValueError, match=r"\[csr_cta\] VX_CSR_B = 0xce5 is the address of \[csr_cta\] VX_CSR_A"):
+        gc._load_config(same)
+    across = _csr_config(tmp_path, "[csr_gpgpu]\nVX_CSR_A = 0xCE5\n[csr_cta]\nVX_CSR_B = 0xCE5\n")
+    with pytest.raises(ValueError, match=r"\[csr_cta\] VX_CSR_B = 0xce5 is the address of \[csr_gpgpu\] VX_CSR_A"):
+        gc._load_config(across)
+    gc._load_config(_csr_config(tmp_path, "[csr_gpgpu]\nVX_CSR_A = 0xCE5\n[csr_cta]\nVX_CSR_B = 0xCE6\n"))
+
+
+def test_only_the_mpm_classes_alias_each_other(tmp_path):
+    gc._load_config(_csr_config(tmp_path, "[csr_mpm_core]\nVX_CSR_A = 0xB03\n[csr_mpm_tex]\nVX_CSR_B = 0xB03\n"))
+    clash = _csr_config(tmp_path, "[csr_mpm_core]\nVX_CSR_A = 0xB03\n[csr_cta]\nVX_CSR_B = 0xB03\n")
+    with pytest.raises(ValueError, match=r"\[csr_cta\] VX_CSR_B = 0xb03 is the address of \[csr_mpm_core\] VX_CSR_A"):
+        gc._load_config(clash)
+    reverse = _csr_config(tmp_path, "[csr_cta]\nVX_CSR_A = 0xB03\n[csr_mpm_core]\nVX_CSR_B = 0xB03\n")
+    with pytest.raises(ValueError, match=r"\[csr_mpm_core\] VX_CSR_B = 0xb03 is the address of \[csr_cta\] VX_CSR_A"):
+        gc._load_config(reverse)
+
+
+def test_an_mpm_class_does_not_reuse_its_own_address(tmp_path):
+    same = _csr_config(tmp_path, "[csr_mpm_core]\nVX_CSR_A = 0xB03\nVX_CSR_B = 0xB03\n")
+    with pytest.raises(ValueError, match=r"\[csr_mpm_core\] VX_CSR_B = 0xb03 is the address of \[csr_mpm_core\] VX_CSR_A"):
+        gc._load_config(same)
+
+
+def test_the_repository_csr_addresses_are_unique():
+    gc._load_config(os.path.join(REPO, "VX_types.toml"))

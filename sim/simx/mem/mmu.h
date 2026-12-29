@@ -77,8 +77,8 @@ public:
 
   ~Mmu();
 
-  // SATP CSR write — invoked from CsrUnit on `csrw satp`. Flushes the
-  // TLB on change (sfence.vma semantics).
+  // The device satp, from the MMU DCRs. Flushes the TLB on change
+  // (sfence.vma semantics).
   void set_satp(uint64_t satp);
 
   // True when no request is parked, no miss is outstanding, and no fault
