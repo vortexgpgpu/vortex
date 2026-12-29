@@ -45,6 +45,7 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     , admitted_(false)
     , idle_ready_(true)
     , idle_ready_sent_(true)
+    , idle_warps_r_(true)
     , has_cta_(false)
     , cta_done_(false)
     , cur_slot_(0)
@@ -86,6 +87,7 @@ void CtaDispatcher::on_reset() {
   admitted_ = false;
   idle_ready_ = true;
   idle_ready_sent_ = true;
+  idle_warps_r_ = true;
   // slice_rr_ and the cluster window pointer are device state: a device reset
   // clears them, as the RTL reset clears its tail and window registers, and a
   // launch keeps them.
@@ -147,7 +149,16 @@ bool CtaDispatcher::settled() const {
   // registers every cycle: a core that stopped stepping while a retirement
   // write or the TID pipe drain held its last report low would leave the KMU
   // waiting on that stale low, and the tail CTA would never launch.
-  return this->idle_slot_free() == idle_ready_sent_;
+  // The registered warp count settles a cycle after the last warp exits.
+  return idle_warps_r_ && (this->idle_slot_free() == idle_ready_sent_);
+}
+
+uint32_t CtaDispatcher::free_warps(const WarpMask& active_warps) const {
+  uint32_t count = 0;
+  for (uint32_t wid = 0; wid < num_warps_; ++wid) {
+    count += active_warps.test(wid) ? 0 : 1;
+  }
+  return count;
 }
 
 bool CtaDispatcher::idle_slot_free() const {
@@ -177,8 +188,13 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
   }
 
   // The ready the launch routers sample while no launch is presented: a CTA
-  // alone in its cluster would be admitted now.
-  idle_ready_ = !cta_done_ && !has_cta_ && !retire_write && now >= payload_free_at_ && bus_in.empty() && this->idle_slot_free();
+  // alone in its cluster would be admitted now, and started: a free slot and a
+  // free warp for each warp of a CTA sized as the last admitted one. The RTL
+  // registers the warp count, so it reads last cycle's active set (which holds
+  // the warps picked the cycle before) against last cycle's size.
+  idle_ready_ = !cta_done_ && !has_cta_ && !retire_write && now >= payload_free_at_ && bus_in.empty() && this->idle_slot_free()
+             && idle_warps_r_;
+  idle_warps_r_ = this->free_warps(active_warps) >= cta_size_;
 
   if (cta_done_) {
     cta_done_ = false;

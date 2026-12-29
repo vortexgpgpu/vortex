@@ -570,7 +570,7 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 	int64_t  offset;
 	uint32_t stride;
   // A wide load's words are XLEN-bit slots, `slots` to a thread, listed
-  // thread-major: the packet's passes take them NUM_LSU_LANES at a time.
+  // thread-major, then placed in the packet's passes by channel (below).
   uint32_t slots = 1;
 	if (is_amo) {
 		auto amo_args = std::get<IntrAmoArgs>(trace->instr_ptr->get_args());
@@ -592,14 +592,15 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
     }
 #endif
 	}
-	// The per-thread slot is tid-stable: entry index == tid (a wide load's
-	// slot s of thread t is entry t * slots + s), inactive threads hold a
-	// size-0 hole. Lane position downstream is entry % NUM_LSU_LANES, the
-	// same fixed binding the hardware LSU uses. Compacting
-	// active threads into low lanes would let the same thread's consecutive
-	// accesses ride different per-lane channels when the thread mask changes
-	// between them, and the per-bank arbiter could then reorder same-address
-	// requests.
+  // The per-thread slot is tid-stable: entry index == tid (a wide load's
+  // slot s of thread t is entry t * slots + s until the passes place it,
+  // on a lane of the thread's channel), inactive threads hold a
+  // size-0 hole. Lane position downstream is entry % NUM_LSU_LANES, the
+  // same fixed binding the hardware LSU uses. Compacting
+  // active threads into low lanes would let the same thread's consecutive
+  // accesses ride different per-lane channels when the thread mask changes
+  // between them, and the per-bank arbiter could then reorder same-address
+  // requests.
   for (uint32_t f = 0; f < num_threads * slots; ++f) {
     uint32_t t = f / slots;
 		mem_addr_size_t e;
@@ -657,12 +658,40 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 		}
 		state.addr_list.push_back(e);
 	}
-	// Trailing holes never issue anything; trim them so the last beat that
-	// carries a request is also the one that marks end-of-packet.
-	while (!state.addr_list.empty() && state.addr_list.back().size == 0) {
-		state.addr_list.pop_back();
-	}
-	state.remain_addrs = state.addr_list.size();
+#ifdef LSU_WIDE_ENABLE
+  if (slots > 1) {
+    // Every slot of a thread rides a lane of the thread's own D-cache
+    // channel, the LPC lanes the coalescer merges into one port, as the
+    // thread's other accesses do: each port keeps its own order up to the
+    // banks, and only that orders a thread's load behind its older store
+    // to the same word. A channel's LPC * slots entries are thread-major,
+    // and pass j takes the channel's LPC entries (j + rot) % slots, rot
+    // stepping one every DCACHE_CHANNELS / slots channels, so a pass reads
+    // LPC consecutive words in each channel at every residue modulo
+    // NUM_LSU_LANES words (VX_lsu_block).
+    constexpr uint32_t L = VX_CFG_NUM_LSU_LANES;
+    constexpr uint32_t LPC = L / DCACHE_CHANNELS;
+    const uint32_t chunk = L * slots;
+    auto &passes = state.wide_passes;
+    passes.assign(state.addr_list.size(), mem_addr_size_t{});
+    for (uint32_t f = 0; f < state.addr_list.size(); ++f) {
+      uint32_t p = f / chunk;
+      uint32_t v = (f % chunk) / slots; // the thread's lane in its packet
+      uint32_t c = v / LPC;
+      uint32_t q = (v % LPC) * slots + f % slots;
+      uint32_t rot = (DCACHE_CHANNELS >= slots) ? (c / (DCACHE_CHANNELS / slots)) : c;
+      uint32_t j = (q / LPC + slots - rot % slots) % slots;
+      passes.at(p * chunk + j * L + c * LPC + q % LPC) = state.addr_list.at(f);
+    }
+    state.addr_list.swap(passes);
+  }
+#endif
+  // Trailing holes never issue anything; trim them so the last beat that
+  // carries a request is also the one that marks end-of-packet.
+  while (!state.addr_list.empty() && state.addr_list.back().size == 0) {
+    state.addr_list.pop_back();
+  }
+  state.remain_addrs = state.addr_list.size();
 }
 
 // An atomic with an active lane whose address (rs1) is not aligned to the

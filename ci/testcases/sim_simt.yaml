@@ -43,7 +43,10 @@ tests:
 - {id: softmax, app: softmax, args: -n64}
 - {id: stencil3d, app: stencil3d, args: -n32}
 - {id: mixfu, app: mixfu, args: -n32 -i128}
-- {id: mixfu-div, app: mixfu, args: -n40 -i32, configs+: -DMIXFU_DIV}
+# the FPU and ALU mix with the divide, square-root and integer divide units:
+# one full 32-thread block per warp (-n32), so every warp does the same work
+# and the run ends with the units, not with which warps took the last blocks
+- {id: mixfu-div, app: mixfu, args: -n32 -i64, configs+: -DMIXFU_DIV}
 - {id: chase, app: chase, args: -b262144 -w1 -i512}
 - {id: shfl, app: shfl, args: -s256}
 - {id: wgather, app: wgather}

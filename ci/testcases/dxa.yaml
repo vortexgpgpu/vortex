@@ -1,10 +1,25 @@
 # Test cases for `dxa`, drafted from regression.sh.in (review/collapse).
+#
+# Every case is in the nightly tier; the cases marked `tier: smoke` are the
+# smoke suite, each DXA path once per driver: the copy engine (unaligned 5-D
+# tiles, a masked issuing lane, the descriptor packet of a 16-lane ALU, two
+# clusters), its completion events on a barrier (with and without
+# arrive.expect_tx), multicast (cluster co-residency on two cores and across
+# two clusters, more warps than XLEN bits, capped groups) and cluster
+# relaunch, K-major staging, socket routing of LMEM writes at a socket of
+# three, the SIMT GEMM through wide loads, two workers on separate memory
+# ports, overlapping transfers at one and at sixteen contexts, row packing,
+# the shared NoC port with the DXA idle, and the WGMMA consumers it feeds
+# (K-major operands, both swizzle modes, sparse doubled-K FEDP, a 128 KB LMEM
+# addressed above 64 KB, multicast with padded strides, four workers on one
+# row port, the TCU read port, and the ping-pong pipeline's late consumers with
+# split and combined expect_tx).
 category: dxa
 defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
   configs: "-DVX_CFG_EXT_DXA_ENABLE"
   touches: [hw/rtl/dxa, sim/simx/dxa]
 tests:
@@ -92,6 +107,7 @@ tests:
 # descriptor's WGATHER leaves the first ALU packet unwritten and the DXA must
 # read the packet that holds the active lane.
 - id: dxa_copy-alu16
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -112,6 +128,7 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
   args: -d3 -s0 26 -t0 13 -s1 6 -t1 3 -s2 6 -t2 3 -m
 - id: dxa_copy-unaligned5
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -120,6 +137,7 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
   args: -d5 -s0 10 -t0 5 -s1 4 -t1 2 -s2 4 -t2 2 -s3 4 -t3 2 -s4 6 -t4 3 -m
 - id: dxa_copy-2c2s
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -159,6 +177,7 @@ tests:
 # A copy whose completion event drains before any warp arrives at its barrier:
 # the event alone must not complete a generation (async_barrier's barrier-3).
 - id: async_barrier-dxa
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -169,6 +188,7 @@ tests:
 # arrive.expect_tx as the last and as the first of a barrier's several arrivals
 # (async_barrier's barrier-4).
 - id: async_barrier-arrive-tx
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -213,6 +233,7 @@ tests:
 # More warps than XLEN bits (48 > 32): the receiver mask is the low
 # 32 bits of rs2 lane 3, not NUM_WARPS bits of it.
 - id: dxa_copy_mcast-w48
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -225,6 +246,7 @@ tests:
 # cluster's CTAs stay co-resident. At a 1-wide fan-out that is free, so these are
 # the cells that actually exercise it: a split cluster deadlocks on its rendezvous.
 - id: dxa_copy_mcast-mc
+  tier: smoke
   touches: [hw/rtl/VX_kmu.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv,
             hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/core/VX_cta_dispatch.sv,
             sim/simx/kmu/, sim/simx/cta_dispatcher.cpp,
@@ -239,6 +261,7 @@ tests:
     cores: 2
     l2cache: true
 - id: dxa_copy_mcast-2c2s
+  tier: smoke
   touches: [hw/rtl/VX_kmu.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv,
             hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/core/VX_cta_dispatch.sv,
             sim/simx/kmu/, sim/simx/cta_dispatcher.cpp,
@@ -266,6 +289,7 @@ tests:
   app: cta_cluster
   configs: -DVX_CFG_EXT_DXA_ENABLE
 - id: cta_cluster-mc
+  tier: smoke
   touches: [hw/rtl/VX_kmu.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv,
             hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/core/VX_cta_dispatch.sv,
             sim/simx/kmu/, sim/simx/cta_dispatcher.cpp,
@@ -297,6 +321,7 @@ tests:
 # Back-to-back cluster launches: windows stay aligned to each launch's K, and
 # each CTA is admitted against its own kernel's slot capacity.
 - id: cta_cluster-relaunch
+  tier: smoke
   touches: [hw/rtl/VX_kmu.sv, hw/rtl/core/VX_cta_dispatch.sv,
             sim/simx/kmu/, sim/simx/cta_dispatcher.cpp]
   via: blackbox
@@ -320,6 +345,7 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
 # The tile reads through the wide loads (VX_CFG_EXT_LDST_WIDE_ENABLE).
 - id: sgemm2_dxa-wide
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -359,6 +385,7 @@ tests:
 # More warps than one multicast reaches (32 CTAs): the host caps the group, and
 # the two groups a core holds rendezvous on their own barriers.
 - id: sgemm2_dxa_mcast-nw64
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -375,6 +402,7 @@ tests:
   app: sgemm2_dxa_mcast
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_WARPS=12
 - id: sgemm2_dxa_mcast-mc
+  tier: smoke
   touches: [hw/rtl/VX_kmu.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv,
             hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/core/VX_cta_dispatch.sv,
             sim/simx/kmu/, sim/simx/cta_dispatcher.cpp,
@@ -435,6 +463,7 @@ tests:
 # A per-CTA LMEM size that is not a slot-pitch multiple, passed as the multicast
 # stride: the device rounds it to the pitch the receivers sit at.
 - id: sgemm_tcu_wg-mcast-pad
+  tier: smoke
   touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/VX_kmu.sv, sim/simx/cta_dispatcher.cpp, sw/common/lmem_slot.h, tests/regression/sgemm_tcu_wg/]
   via: blackbox
   drivers:
@@ -444,6 +473,7 @@ tests:
   configs: -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_TCU_TYPE_WGMMA -DUSE_DXA=1 -DMCAST=2 -DB_BLOCKMAJOR=1 -DSMEM_PAD_BYTES=16 -DVX_CFG_NUM_WARPS=32
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-mcast-mc
+  tier: nightly
   touches: [hw/rtl/VX_kmu.sv, hw/rtl/interfaces/VX_kmu_bus_if.sv,
             hw/rtl/core/VX_kmu_bus_arb.sv, hw/rtl/core/VX_cta_dispatch.sv,
             sim/simx/kmu/, sim/simx/cta_dispatcher.cpp,
@@ -559,6 +589,7 @@ tests:
     cores: 4
     l2cache: true
 - id: sgemm2_dxa-npot-1
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -568,6 +599,7 @@ tests:
     cores: 6
     l2cache: true
 - id: sgemm2_dxa-npot-2
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -622,6 +654,7 @@ tests:
 # K-major B (B^T staged row-major by DXA): the B buffer reads the rows of a
 # block whose words lie in one bank row at once and keeps the reads in flight.
 - id: sgemm_tcu_wg-dxa-kmajor
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -634,6 +667,7 @@ tests:
 # two transfer contexts in flight with the flag each; and A swizzled beside a
 # block-major B, a context that swizzles beside one that scatters.
 - id: sgemm_tcu_wg-dxa-swizzle
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -643,6 +677,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DVX_CFG_TCU_SWIZZLE_ENABLE -DSWIZZLE=3 -DUSE_DXA=1
   touches: [hw/rtl/dxa, hw/rtl/tcu, sim/simx/dxa, sim/simx/tcu, sw/runtime/include/dxa.h, sw/common/lmem_slot.h, tests/regression/sgemm_tcu_wg/]
 - id: sgemm_tcu_wg-dxa-swizzle-a
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -747,6 +782,7 @@ tests:
 # Doubled-K FEDP with sparse A (the h100 profile): one sparse step spans the
 # K tile, one metadata bank per M step.
 - id: sgemm_tcu_wg-sp-dxa-fedp2k
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -761,6 +797,7 @@ tests:
 # A 128 KB local memory with the tiles placed above 64 KB: the DXA writes and
 # both WGMMA shared-memory descriptors address the upper half.
 - id: sgemm_tcu_wg-dxa-lmem128k
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -795,12 +832,14 @@ tests:
     threads: 32
     warps: 8
 - id: dxa_kmajor_check-1
+  tier: smoke
   via: blackbox
   drivers:
   - simx
   app: dxa_kmajor_check
   configs: -DVX_CFG_EXT_DXA_ENABLE
 - id: dxa_kmajor_check-2
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -818,6 +857,7 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   args: -l1
 - id: dxa_lane-2
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -832,6 +872,7 @@ tests:
 # 32 read slots, or more contexts than read slots (8). Rows end at the array
 # bound inside a line, so the one-context case also runs SimX and both XLENs.
 - id: dxa_overlap-ctx1
+  tier: smoke
   drivers: [simx, rtlsim]
   xlen: [32, 64]
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/dxa_overlap]
@@ -859,6 +900,7 @@ tests:
   shape:
     cores: 4
 - id: model_parity-dxa_overlap-ctx16
+  tier: smoke
   driver: rtlsim
   xlen: [32]
   via: blackbox
@@ -908,6 +950,7 @@ tests:
     -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
   shape: {threads: 8, warps: 16}
 - id: model_parity-lmem-rdport-swizzle
+  tier: smoke
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox
@@ -932,6 +975,7 @@ tests:
 # Four DXA workers in the socket: their LMEM row writes share one round-robin
 # port, one row a cycle.
 - id: model_parity-wgmma-sp-dxa-w4
+  tier: smoke
   driver: rtlsim
   xlen: [32]
   via: blackbox
@@ -960,6 +1004,7 @@ tests:
 # has read it gives a wrong result; a lost arrival hangs. LATE spins on mcycle,
 # so the instruction count follows timing.
 - id: sgemm_tcu_wg-x-late
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1028,6 +1073,7 @@ tests:
 # in separate instructions. An arrival that completed the phase before its
 # transfers attached would release the consumers onto the poisoned stage.
 - id: sgemm_tcu_wg-x-late-split-tx
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1046,6 +1092,7 @@ tests:
 # meet at the row arbiter, where a row holds two RV32 or four RV64 lines. Six
 # rounds put each warp's copies in every order.
 - id: dxa_overlap-row
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -1058,6 +1105,7 @@ tests:
 
 # With DXA idle, the D-cache still crosses the shared NoC arbiter on port 1.
 - id: model_parity-dxa-idle-shared-port
+  tier: smoke
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox
@@ -1076,6 +1124,7 @@ tests:
 # a delayed L2 link: each CTA double-buffers its tiles, so both ports stream
 # while warps reuse each buffer and its barrier.
 - id: sgemm2_dxa-ports-group
+  tier: smoke
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox

@@ -27,8 +27,12 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t num_warps = arg->num_threads / W;
   const uint32_t group_words = 4 * W;
   uint32_t acc = 0;
-  uint32_t k = 0;
-  for (uint32_t g = warp; (g + 1) * group_words <= arg->num_words; g += num_warps, ++k) {
+  // Iteration k's delay, (k % delay_sweep) * delay_step, kept as a wrapping
+  // count: a division per iteration would queue every warp on the ALU block's
+  // iterative divider and time the test by that queue.
+  uint32_t phase = 0;
+  uint32_t delay = 0;
+  for (uint32_t g = warp; (g + 1) * group_words <= arg->num_words; g += num_warps) {
     uint32_t* r0 = data + g * group_words + lane;
     uint32_t* r1 = r0 + W;
     uint32_t* r2 = r0 + 2 * W;
@@ -37,7 +41,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     uint32_t mark0 = RAW_MARK + i0;
     uint32_t mark1 = RAW_MARK + i0 + W;
     uint32_t mark3 = RAW_MARK + i0 + 3 * W;
-    uint32_t delay = (k % arg->delay_sweep) * arg->delay_step;
+    uint32_t n = delay;
     uint32_t a, v;
     __asm__ volatile(
       "lw   %[a], 0(%[r2])\n\t"
@@ -50,12 +54,16 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
       "bnez %[n], 1b\n\t"
       "2:\n\t"
       "lw   %[v], 0(%[r0])\n\t"
-      : [a] "=&r"(a), [v] "=&r"(v), [n] "+r"(delay)
+      : [a] "=&r"(a), [v] "=&r"(v), [n] "+r"(n)
       : [r0] "r"(r0), [r1] "r"(r1), [r2] "r"(r2), [r3] "r"(r3),
         [m0] "r"(mark0), [m1] "r"(mark1), [m3] "r"(mark3)
       : "memory");
     acc += a;
     nval[i0] = v;
+    // keep is all ones until the sweep wraps; a mask, not a branch
+    uint32_t keep = 0u - (uint32_t)(++phase != arg->delay_sweep);
+    phase &= keep;
+    delay = (delay + arg->delay_step) & keep;
   }
   sink[tid] = acc;
 }

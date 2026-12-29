@@ -266,6 +266,9 @@ private:
       bool last_issued = false;
     };
     std::unordered_map<instr_trace_t *, wide_track_t> wide_tracks;
+    // compute_addrs()'s scratch list for a wide load's channel layout; it
+    // swaps with addr_list, so both keep their storage across loads
+    std::vector<mem_addr_size_t> wide_passes;
     // A wide load's packet holds the block's input for its passes up to its
     // last active one, one pass a cycle, as the RTL forms them ahead of the
     // address sum: the passes still to take, and which of them are empty

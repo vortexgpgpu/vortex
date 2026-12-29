@@ -127,10 +127,18 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 
     // Wide FP loads (vx_flw.d/.q, LSU_WIDE_ENABLE): one instruction whose
     // threads each read 2 or 4 words. The packet is served in passes of one
-    // request each; a request's lanes carry XLEN-bit slots, thread-major: lane
-    // l of pass j serves slot f = j * NUM_LANES + l, which is slot f % S of the
-    // packet's thread f / S, S slots to a thread (16 or 8 bytes / XLENB). The
-    // passes are formed at the block's input, ahead of the AGU: the input
+    // request each; a request's lanes carry XLEN-bit slots, S to a thread (16
+    // or 8 bytes / XLENB). Every slot of a thread rides a lane of the thread's
+    // own D-cache channel, the group of LPC lanes the coalescer merges into one
+    // port, as the thread's other accesses do: each port keeps its own order
+    // up to the banks, and only that orders a thread's load behind its older
+    // store to the same word. A channel's LPC * S slots are thread-major,
+    // slot q of the group being slot q % S of its thread q / S, and pass j
+    // takes the group's LPC slots (j + rot) % S, rot stepping one every
+    // channels / S channels: a pass's lanes thus read LPC consecutive words in
+    // each channel, at every residue modulo NUM_LANES words, as unit-stride
+    // as one run of NUM_LANES words for the coalescer and the local-memory
+    // banks. The passes are formed at the block's input, ahead of the AGU: the input
     // packet is held while each pass goes through the AGU stages as an entry of
     // its own, carrying its pass, its lanes' mask and whether it is the
     // packet's first or last active pass. A pass without an active thread
@@ -175,7 +183,16 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end else begin : g_d_pass0
         assign d_pass = '0;
     end
+    // the lanes of one D-cache channel
+    localparam LPC = NUM_LANES / DCACHE_CHANNELS;
+    `STATIC_ASSERT ((LPC * DCACHE_CHANNELS) == NUM_LANES, ("invalid parameter: DCACHE_CHANNELS=%0d", DCACHE_CHANNELS))
+    wire [WSLOTS-1:0][NUM_LANES-1:0] q_lane_mask;
+    wire [DSLOTS-1:0][NUM_LANES-1:0] d_lane_mask;
     for (genvar l = 0; l < NUM_LANES; ++l) begin : g_wide_lanes
+        // the lane's channel, and the pass rotation of its slot runs
+        localparam C    = l / LPC;
+        localparam Q_ROT = (DCACHE_CHANNELS >= WSLOTS) ? (C / (DCACHE_CHANNELS / WSLOTS)) : C;
+        localparam D_ROT = (DCACHE_CHANNELS >= DSLOTS) ? (C / (DCACHE_CHANNELS / DSLOTS)) : C;
         wire [WSLOTS-1:0][`VX_CFG_XLEN-1:0] q_base;
         wire [WSLOTS-1:0]                   q_mask;
         wire [WSLOTS-1:0][3:0]              q_off;
@@ -183,14 +200,21 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         wire [DSLOTS-1:0]                   d_mask;
         wire [DSLOTS-1:0][3:0]              d_off;
         for (genvar j = 0; j < WSLOTS; ++j) begin : g_q
-            assign q_base[j] = execute_in_if.data.rs1_data[(j * NUM_LANES + l) / WSLOTS];
-            assign q_mask[j] = execute_in_if.data.header.tmask[(j * NUM_LANES + l) / WSLOTS];
-            assign q_off[j]  = 4'(((j * NUM_LANES + l) % WSLOTS) * XLENB);
+            // the lane's slot in its channel's run, and that slot's thread
+            localparam Q = (((j + Q_ROT) % WSLOTS) * LPC) + (l % LPC);
+            localparam T = (C * LPC) + (Q / WSLOTS);
+            assign q_base[j] = execute_in_if.data.rs1_data[T];
+            assign q_mask[j] = execute_in_if.data.header.tmask[T];
+            assign q_off[j]  = 4'((Q % WSLOTS) * XLENB);
+            assign q_lane_mask[j][l] = q_mask[j];
         end
         for (genvar j = 0; j < DSLOTS; ++j) begin : g_d
-            assign d_base[j] = execute_in_if.data.rs1_data[(j * NUM_LANES + l) / DSLOTS];
-            assign d_mask[j] = execute_in_if.data.header.tmask[(j * NUM_LANES + l) / DSLOTS];
-            assign d_off[j]  = 4'(((j * NUM_LANES + l) % DSLOTS) * XLENB);
+            localparam Q = (((j + D_ROT) % DSLOTS) * LPC) + (l % LPC);
+            localparam T = (C * LPC) + (Q / DSLOTS);
+            assign d_base[j] = execute_in_if.data.rs1_data[T];
+            assign d_mask[j] = execute_in_if.data.header.tmask[T];
+            assign d_off[j]  = 4'((Q % DSLOTS) * XLENB);
+            assign d_lane_mask[j][l] = d_mask[j];
         end
         assign in_base[l] = in_q ? q_base[in_pass_r] : (in_d ? d_base[d_pass] : execute_in_if.data.rs1_data[l]);
         assign in_mask[l] = in_q ? q_mask[in_pass_r] : (in_d ? d_mask[d_pass] : execute_in_if.data.header.tmask[l]);
@@ -198,10 +222,10 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end
     // whether a pass has an active thread
     for (genvar j = 0; j < WSLOTS; ++j) begin : g_q_used
-        assign q_used[j] = | execute_in_if.data.header.tmask[(j * NUM_LANES) / WSLOTS +: `MAX(NUM_LANES / WSLOTS, 1)];
+        assign q_used[j] = | q_lane_mask[j];
     end
     for (genvar j = 0; j < DSLOTS; ++j) begin : g_d_used
-        assign d_used[j] = | execute_in_if.data.header.tmask[(j * NUM_LANES) / DSLOTS +: `MAX(NUM_LANES / DSLOTS, 1)];
+        assign d_used[j] = | d_lane_mask[j];
     end
     assign wide_used = in_q ? q_used : (in_d ? WSLOTS'(d_used) : '0);
 

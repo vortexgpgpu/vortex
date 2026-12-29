@@ -1367,13 +1367,16 @@ def catalog_cfg(root, flow, dut, profile):
     return _CATALOG_CFG[key]
 
 
-def merge(root, prof, flags):
+def merge(root, prof, flags, under=None):
     """gen_config's --merge-configs: the profile under the flags, and a later
     flag for a knob replacing an earlier one (X_DISABLE replaces X_ENABLE,
-    X_<v> replaces X=<w>)."""
+    X_<v> replaces X=<w>). An off boolean is read against the profile the
+    flags end up under: prof, or `under` when a later merge adds it, so a knob
+    that profile turns on is refused rather than dropped and then restored."""
     g = gen_config_module()
-    enums = _toml_config(root).enums
-    return " ".join(g.merge_configs(prof, " ".join(flags.split()), enums).split())
+    c = _toml_config(root)
+    bools = g.bool_knobs(c, prof if prof is not None else under)
+    return " ".join(g.merge_configs(prof, " ".join(flags.split()), c.enums, bools).split())
 
 
 _TOML = {}
@@ -1416,13 +1419,13 @@ def resolve_layers(root, tool, build, layers):
     them in the flow's order. What the flow builds is the resolved flags plus
     its own defines (Tool.flow_defines)."""
     flags = dict(layers)
-    own = merge(root, None, " ".join(flags[n] for n in ("shape", "variant", "configs",
-                                                         "--configs")))
     prof = load_profile(root, build["profile"], build["xlen"])
+    own = merge(root, None, " ".join(flags[n] for n in ("shape", "variant", "configs",
+                                                         "--configs")), under=prof)
     if tool.catalog_over_profile:
         resolved = merge(root, prof, flags["catalog"] + " " + own)
     else:
-        resolved = merge(root, None, flags["catalog"] + " " + merge(root, prof, own))
+        resolved = merge(root, None, flags["catalog"] + " " + merge(root, prof, own), under=prof)
     return own, resolved
 
 
@@ -1437,13 +1440,20 @@ def resolved_values(root, tool, build):
 
 def resolve_build(root, tool, build, extra=""):
     """Fill in a build's layers, its CONFIGS for the flow and its resolved
-    flags; a configuration gen_config.py rejects is a catalog error."""
+    flags; a configuration gen_config.py rejects is a catalog error. --configs
+    (`extra`) is laid over every build: one that cannot take it (an off
+    boolean its profile turns on) keeps its catalog configuration and the
+    reason in `config_error`, which stops the run only if the build is
+    selected (select)."""
     try:
         build["layers"] = config_layers(root, tool, build, extra)
         build["make_configs"], build["resolved_configs"] = resolve_layers(
             root, tool, build, build["layers"])
     except ValueError as e:
-        sys.exit("ERROR: build %s: %s" % (build["id"], e))
+        if not extra:
+            sys.exit("ERROR: build %s: %s" % (build["id"], e))
+        resolve_build(root, tool, build)
+        build["config_error"] = "%s (from --configs)" % e
 
 
 def load_catalog(root, tool, xlen=32, baselines_from=None, extra_configs=""):
@@ -1562,9 +1572,10 @@ def select(builds, selectors):
     """Resolve --build selectors: an exact build id wins over a build with
     variants (each of them), which wins over a group of the same name; a group
     selects all its builds. With no selector, every build but the opt-in ones,
-    which run only when named."""
+    which run only when named. A selected build that cannot take --configs
+    (resolve_build) stops the run."""
     if not selectors:
-        return [builds[b] for b in sorted(builds) if not builds[b]["opt_in"]]
+        return _configured([builds[b] for b in sorted(builds) if not builds[b]["opt_in"]])
     picked = {}
     for sel in selectors:
         hits = [b for b in builds.values() if b["id"] == sel]
@@ -1576,7 +1587,14 @@ def select(builds, selectors):
             sys.exit("ERROR: no build or group named '%s' (see --list)" % sel)
         for b in hits:
             picked[b["id"]] = b
-    return [picked[b] for b in sorted(picked)]
+    return _configured([picked[b] for b in sorted(picked)])
+
+
+def _configured(builds):
+    for b in builds:
+        if b.get("config_error"):
+            sys.exit("ERROR: build %s: %s" % (b["id"], b["config_error"]))
+    return builds
 
 
 def config_hash(build, env, tool):
