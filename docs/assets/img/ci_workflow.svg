@@ -50,7 +50,7 @@
   <text x="282" y="132" class="ts">→ simx · smoke</text>
   <text x="282" y="156" class="ts">pull_request</text>
   <text x="282" y="172" class="ts">→ simx, rtlsim · smoke, full</text>
-  <text x="282" y="196" class="ts">schedule — Mondays 06:00 UTC</text>
+  <text x="282" y="196" class="ts">dispatch — nightly and Sunday legs</text>
   <text x="282" y="212" class="ts">→ every driver · every tier</text>
   <text x="282" y="236" class="ts">workflow_dispatch</text>
   <text x="282" y="252" class="ts">→ the inputs</text>
