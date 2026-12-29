@@ -866,7 +866,7 @@ time would plan its cell as if it did.
 
 **Small cells share a job.** Each job pays its own setup (checkout,
 toolchain and store restores, the build tree's download: a median of 1.5 to 1.9
-minutes, with apt tails of up to 83 minutes on a slow mirror), and the cells of
+minutes in the December 2026 runs), and the cells of
 one driver often build the same sim (every xrtsim and opaesim cell builds the
 default driver). So `plan` packs every single-shard cell planned under
 `PACK_BELOW_S` (30 minutes) with the other small cells of its driver and XLEN,
