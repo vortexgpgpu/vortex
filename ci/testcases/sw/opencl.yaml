@@ -4,11 +4,12 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 # The suite cases run make with -k: a failing app does not stop the apps after
 # it, and the case still fails.
 - id: opencl-1
+  tier: smoke
   via: make-run
   drivers:
   - simx
@@ -16,6 +17,7 @@ tests:
   target: run-{driver}
   env: {MAKEFLAGS: -k}
 - id: opencl-2
+  tier: smoke
   via: make-run
   drivers:
   - rtlsim
@@ -134,6 +136,7 @@ tests:
   drivers: [simx, rtlsim]
   app: image_copy
 - id: image-linear
+  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   app: image_linear

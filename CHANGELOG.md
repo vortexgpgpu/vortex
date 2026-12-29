@@ -282,6 +282,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Graphics and ray tracing drop the case runs whose coverage other runs hold.** 300 of 992 SimX and RTL runs go (39 entries
   removed, 120 narrowed); SimX lines and branch arms, RTL line points, every mode value and value pair stay covered (measured
   at dd4859935). Controls and their twins, smoke, bug-fix and device-software cases stay. *Why:* weekly runs save 1.0 runner-h.
+- **The smoke tier holds a representative per unit, driver and XLEN; every other case is nightly.** It replaces the smoke suites
+  above: sim_gate, unit tests, short whole-suite runs and a cover of each category, suite, knob and source directory (237 of
+  864 entries). *Why:* smoke cost 51.6 runner-h and is now 19.6, held by `ci/smoke_budget.py`.
 - **Vulkan drops the runs other runs repeat.** 4 entries go: two ran a suite test's exact command, and two FF/SW mixes
   route as kept ones do (a software rasterizer merges in software). *Why:* 6 case runs a week fewer.
 - **[Fixed kernel prologue](docs/designs/kernel_entry_and_dispatch.md#36--prologue) (`VX_CSR_STACK_PTR`, `VX_CSR_TLS_PTR`).**
