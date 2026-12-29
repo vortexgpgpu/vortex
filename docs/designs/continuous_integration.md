@@ -763,7 +763,8 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 **No workflow runs more than 3 h.** Each job states `timeout-minutes` ≤ 180, and along any chain of `needs` the
 timeouts add up to ≤ 180. A job over 30 min first runs `ci/run_deadline.py`, which stops it once the run has spent its
 budget (a job that waited for a runner) and bounds the job's own command by what is left. A case's `timeout` fits the
-job that runs its tier. `ci/test_workflow_budget.py` enforces all four. A gate or tier that cannot fit is split or
+job that runs its tier. `ci/test_workflow_budget.py` enforces all four, and that a matrix run one cell at a time
+(`max-parallel: 1`), whose later cells start late, bounds its command by what is left. A gate or tier that cannot fit is split or
 loses coverage; it does not get a longer timeout.
 
 ![ci.yml](../assets/img/ci_workflow.svg)

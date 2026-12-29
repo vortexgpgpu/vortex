@@ -71,6 +71,31 @@ def test_a_long_job_checks_the_run_deadline(path):
             "%s: job %s (%d min) has no deadline step" % (path, name, job["timeout-minutes"])
 
 
+def serial_job_ignores_the_deadline(job):
+    """A matrix that runs one cell at a time starts its later cells late, past
+    what the chain of timeouts accounts for: its work must be bounded by what
+    the deadline step leaves."""
+    if job.get("strategy", {}).get("max-parallel") != 1:
+        return False
+    steps = job.get("steps", [])
+    return not any("steps.deadline.outputs.left" in s.get("run", "") for s in steps)
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
+def test_a_serial_matrix_bounds_its_work_by_the_deadline(path):
+    for name, job in jobs(path).items():
+        assert not serial_job_ignores_the_deadline(job), \
+            "%s: job %s runs its cells one at a time and does not bound them by the deadline step's left" % (path, name)
+
+
+def test_a_serial_matrix_without_the_bound_fails_the_check():
+    # must-fail: sim_parts' lint before the bound, four 65 min shards in a row
+    old = {"strategy": {"max-parallel": 1}, "timeout-minutes": 65,
+           "steps": [{"id": "deadline", "run": "left=$(python3 ci/run_deadline.py --need 20)"},
+                     {"run": "python3 ci/testcase.py rtl-lint --shard \"$SHARD\""}]}
+    assert serial_job_ignores_the_deadline(old)
+
+
 def test_every_case_timeout_fits_its_job():
     over = []
     for f in glob.glob(os.path.join(ROOT, "ci", "testcases", "**", "*.yaml"), recursive=True):
