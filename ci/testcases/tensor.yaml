@@ -4,7 +4,7 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
   touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sw/kernel/include/vx_tensor, tests/regression/sgemm_tcu/]
 tests:
 - id: sgemm_tcu-1
@@ -65,6 +65,7 @@ tests:
   app: sgemm_tcu
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DITYPE=bf8 -DOTYPE=fp32
 - id: sgemm_tcu-7
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -80,6 +81,7 @@ tests:
   flags: --debug=3 --log=run_rtlsim.log
   verilator_only: "--debug: the debug trace is Verilator's"
 - id: sgemm_tcu-9
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -101,6 +103,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_INT4_ENABLE -DITYPE=int4 -DOTYPE=int32
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu-12
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -174,6 +177,7 @@ tests:
 # bf8 zeros next to small values in a K pair (-z): the zero product must not
 # set the pair's exponent in the TFR fp8 multiplier.
 - id: sgemm_tcu-bf8-zero-pairs
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -184,6 +188,7 @@ tests:
 # fp16 subnormals in A row 0 (-u): the DSP datapath widens fp16 to fp32 ahead
 # of its multipliers and must keep a subnormal's exponent.
 - id: sgemm_tcu-dsp-fp16-subnormal
+  tier: smoke
   via: blackbox
   drivers:
   - simx

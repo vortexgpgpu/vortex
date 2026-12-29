@@ -9,7 +9,7 @@ category: kria
 defaults:
   xlen:
   - 32
-  tier: smoke
+  tier: nightly
 tests:
 - id: demo
   via: blackbox
@@ -17,6 +17,7 @@ tests:
   - kria
   app: demo
 - id: vecadd
+  tier: smoke
   via: blackbox
   drivers:
   - kria
@@ -34,6 +35,7 @@ tests:
 # display interrupt (status at vblank, line only while unmasked,
 # write-1-to-clear).
 - id: display_mmio
+  tier: smoke
   via: script
   configs: -DVX_CFG_DISPLAY_ENABLE
   run: "make -C sim/kriasim test"
@@ -64,6 +66,7 @@ tests:
 # The tcu demo image's workload: a tensor-core GEMM, built without the wide
 # and matrix loads and stores, which that image does not have.
 - id: sgemm_tcu
+  tier: smoke
   via: blackbox
   drivers:
   - kria
@@ -87,6 +90,7 @@ tests:
   configs: -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   vars: {NO_TEX: 1, OPTS: "-w 128 -h 128 -t box.cgltrace -d -n 3"}
 - id: gfx_draw3d-display-tex
+  tier: smoke
   via: blackbox
   drivers:
   - kria

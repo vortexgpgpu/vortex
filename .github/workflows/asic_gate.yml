@@ -55,6 +55,7 @@ jobs:
   # ---------------------------------------------------------------------------
   plan:
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     permissions:
       actions: write
       contents: read
@@ -118,6 +119,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     outputs:
       toolchain: ${{ steps.setup.outputs.toolchain }}
     steps:
@@ -142,7 +144,7 @@ jobs:
     needs: [plan, toolchain]
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 300
+    timeout-minutes: 140
     strategy:
       # Never cancel siblings: each DUT is an independent measurement, and one
       # regression must not hide the seven other numbers this run would have
@@ -159,6 +161,13 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           submodules: recursive
 
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 10 --need 20) && echo "left=$left" >> "$GITHUB_OUTPUT"
       # Restores the prebuilt toolchain cache, which carries yosys (with its
       # slang SystemVerilog frontend) and OpenSTA.
       - name: Setup Vortex
@@ -187,10 +196,13 @@ jobs:
           set -uo pipefail
           CMD=$(python3 -c "import yaml; print(yaml.safe_load(open('ci/testcases/asic_gate.yaml'))['tests'][0]['run'])")
           rc=0
-          # --timeout under the job's timeout-minutes, so a hung build is
-          # reported BY the gate (with the phase it died in, and a report to
-          # upload) instead of vanishing into a GitHub job kill.
-          $CMD -b "$BUILD_ID" --timeout 16200 \
+          # --timeout under the job's timeout-minutes and what the run's 3 h
+          # budget leaves (the deadline step), so a hung build is reported BY
+          # the gate (with the phase it died in, and a report to upload)
+          # instead of vanishing into a GitHub job kill.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
+          $CMD -b "$BUILD_ID" --timeout $(( LIMIT * 60 )) \
                --report "asic_gate_$BUILD_ID.json" || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
@@ -222,6 +234,7 @@ jobs:
     needs: [plan, synth]
     if: always() && needs.plan.outputs.run == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     permissions:
       actions: write
       contents: read

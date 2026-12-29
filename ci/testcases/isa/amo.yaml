@@ -6,7 +6,7 @@ category: isa
 defaults:
   configs: "-DVX_CFG_EXT_A_ENABLE"
   xlen: [32, 64]
-  tier: smoke
+  tier: nightly
   touches: [hw/rtl/cache, hw/rtl/mem, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_lsu_block.sv, hw/rtl/core/VX_uop_amo.sv, hw/rtl/core/VX_alu_int.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/amo, sim/simx/types.h, sim/simx/mem, sim/simx/lsu_unit.cpp, sim/simx/alu_unit.cpp, sim/simx/decode.cpp]
 tests:
   # RISC-V 'A' ISA conformance (rv{XLEN}ua-p-{amo*,lrsc}); shares the A-built sim.
@@ -23,6 +23,7 @@ tests:
   # extension is off, which is the default, so without this spec nothing
   # exercises the compare-and-swap datapath at all.
   - id: zacas
+    tier: smoke
     app: amo
     drivers: [simx, rtlsim]
     configs+: "-DVX_CFG_EXT_ZACAS_ENABLE"
@@ -37,6 +38,7 @@ tests:
   # A wide atomic owns both banks through writeback even when a second
   # engine has a store or a load ready for the same pair.
   - id: amo64-lmem-rows
+    tier: smoke
     app: amo
     drivers: [simx, rtlsim]
     xlen: [32]

@@ -26,6 +26,8 @@ A `not run` is not a pass. Say why it was not run. The minimum per kind of chang
 
 **Self-check:** `ci/precheck.sh` summary, 0 fail and 0 not run, the gates included (X-EV-10): <!-- paste its last line, e.g. "precheck: 7 pass, 0 with findings, 0 fail, 0 not run" -->
 
+**Self-review:** N findings ≥3 fixed; open: none <!-- R2/R3: the code-review skill before opening (code-review-policy §2); R0/R1: n/a -->
+
 **Departures from SHOULD rules:** none <!-- rule ID and the one-line reason, e.g. "V-STY-3: generated port list" -->
 
 **Design note:** n/a <!-- link, for a new unit, a shared-stage hook, a V-ISO-6 change, a new ISA extension or a cross-subsystem change -->

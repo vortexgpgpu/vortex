@@ -1,7 +1,7 @@
 # Every hardware profile (profiles/<name>.json) builds SimX and runs two kernels
-# with vecadd and sgemm. A profile that stops
-# building, or whose core geometry (warps, threads, issue width, caches) breaks
-# a kernel, fails here, in the pull request that broke it.
+# with vecadd and sgemm. A profile that stops building, or whose core geometry
+# (warps, threads, issue width, caches) breaks a kernel, fails: tinygpu and
+# mi300x in the smoke tier, every other profile in the nightly tier.
 #
 #   - One case per profile. Each is a distinct configuration of the same SimX
 #     model; none is implied by another.
@@ -23,7 +23,7 @@
 category: profiles
 defaults:
   via: script
-  tier: smoke
+  tier: nightly
   trigger: profile
   xlen: [64]
   # Measured on 4 cores of a loaded host: 174-223 s per case (SimX build
@@ -58,14 +58,14 @@ tests:
 - {id: h200s, env: {PROFILE: h200s}}
 - {id: keplertitan, env: {PROFILE: keplertitan}}
 - {id: mi300a, env: {PROFILE: mi300a}}
-- {id: mi300x, env: {PROFILE: mi300x}}
+- {id: mi300x, tier: smoke, env: {PROFILE: mi300x}}
 - {id: p100, env: {PROFILE: p100}}
 - {id: qv100, env: {PROFILE: qv100}}
 - {id: rtx2060, env: {PROFILE: rtx2060}}
 - {id: rtx2060s, env: {PROFILE: rtx2060s}}
 - {id: rtx5080, env: {PROFILE: rtx5080}}
 - {id: t4, env: {PROFILE: t4}}
-- {id: tinygpu, env: {PROFILE: tinygpu}, xlen: [32], est_s: 100}
+- {id: tinygpu, tier: smoke, env: {PROFILE: tinygpu}, xlen: [32], est_s: 100}
 - {id: titanv, env: {PROFILE: titanv}}
 - {id: titanx, env: {PROFILE: titanx}}
 # The U55C card image's machine (fpga_gate direct mode): one core already.
