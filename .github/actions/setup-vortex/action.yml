@@ -89,15 +89,15 @@ runs:
       shell: bash
       run: echo "TOOLDIR=$GITHUB_WORKSPACE/tools" >> "$GITHUB_ENV"
 
-    # The baseline group only: a job adds a group where its cases need it (the
-    # ci.yml vulkan cell, long_tier), so no other job waits on those packages.
+    # The Vulkan group too: `make tests` builds unittest/gfx_tex_fmt, which
+    # takes Vulkan's format enums from tests/vulkan/tex_fmt.
     - name: Install dependencies
       shell: bash
       run: |
         if [ "${{ inputs.profile }}" = "full" ]; then
           sudo bash ./ci/install_dependencies.sh --all
         else
-          sudo bash ./ci/install_dependencies.sh
+          sudo bash ./ci/install_dependencies.sh --vulkan
         fi
 
     # The self-hosted runner's Python is externally managed (PEP 668), so pip

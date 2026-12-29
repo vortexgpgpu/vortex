@@ -973,9 +973,9 @@ escalation only; every category of the selected tier still runs.
 
 The cache and dependency boilerplate is one composite action,
 parameterized by a profile — `lite`, or `full` when a cell needs SST or
-gem5. It installs the baseline apt group (`--all` for `full`); a job whose
-cases need another group installs it itself (the `vulkan` cell, `long_tier`),
-so no other job waits on those packages. A `prepare` input, true only in the
+gem5. It installs the baseline and Vulkan apt groups (`--all` for `full`):
+`make tests` builds `unittest/gfx_tex_fmt`, which takes Vulkan's format enums
+from `tests/vulkan/tex_fmt`. A `prepare` input, true only in the
 `setup` job, makes it populate the
 caches on a miss; every other job only restores the toolchain, and fails at
 once on a miss rather than running its tests against an empty `tools`. A job
