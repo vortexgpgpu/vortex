@@ -32,6 +32,17 @@
     "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1",
     "driver": "rtlsim"
   },
+  "sim_parts:v100-async_gbarrier:rtlsim": {
+    "64": {
+      "config_hash": "809ec8ba2a950c05",
+      "cycles": 306638,
+      "instrs": 1587384
+    },
+    "app": "async_gbarrier",
+    "args": "",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  },
   "sim_parts:v100-sgemm_tcu:rtlsim": {
     "64": {
       "config_hash": "3749b2b2b8a21d1c",
