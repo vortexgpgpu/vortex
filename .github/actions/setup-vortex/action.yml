@@ -101,7 +101,7 @@ runs:
       shell: bash
       run: |
         group=${{ inputs.profile == 'full' && 'all' || 'vulkan' }}
-        echo "key=apt-debs-$RUNNER_OS-$(bash ci/apt_debs.sh digest)-$group-${{ hashFiles('ci/install_dependencies.sh', 'ci/apt_debs.sh') }}" >> "$GITHUB_OUTPUT"
+        echo "key=apt-debs-$RUNNER_OS-$(bash ci/apt_debs.sh digest)-$group-${{ hashFiles('ci/install_dependencies.sh', 'ci/apt_debs.sh') }}-" >> "$GITHUB_OUTPUT"
         echo "dir=$HOME/.apt_debs" >> "$GITHUB_OUTPUT"
 
     - name: Restore the apt packages
@@ -111,6 +111,7 @@ runs:
       with:
         path: ${{ steps.apt.outputs.dir }}
         key: ${{ steps.apt.outputs.key }}
+        restore-keys: ${{ steps.apt.outputs.key }}
 
     # The Vulkan group too: `make tests` builds unittest/gfx_tex_fmt, which
     # takes Vulkan's format enums from tests/vulkan/tex_fmt.
@@ -119,19 +120,27 @@ runs:
       shell: bash
       env:
         DEBS: ${{ steps.apt.outputs.dir }}
-        HIT: ${{ steps.apt-cache.outputs.cache-hit }}
+        MATCHED: ${{ steps.apt-cache.outputs.cache-matched-key }}
         COLLECT: ${{ steps.apt.outputs.key && inputs.prepare == 'true' && github.event_name != 'pull_request' }}
       run: |
-        if [ "$HIT" = true ]; then
+        bash ./ci/apt_debs.sh snapshot "$RUNNER_TEMP/dpkg_before"
+        if [ -n "$MATCHED" ]; then
           sudo bash ./ci/apt_debs.sh install "$DEBS" && exit 0
           echo "::warning::the cached apt packages did not install; installing from the mirror"
         fi
-        bash ./ci/apt_debs.sh snapshot "$RUNNER_TEMP/dpkg_before"
         sudo bash ./ci/install_dependencies.sh ${{ inputs.profile == 'full' && '--all' || '--vulkan' }}
-        if [ "$COLLECT" = true ] && [ "$HIT" != true ]; then
-          sudo bash ./ci/apt_debs.sh collect "$RUNNER_TEMP/dpkg_before" "$DEBS" \
-            && echo "save=true" >> "$GITHUB_OUTPUT" \
-            || echo "::warning::the apt packages could not be collected; nothing is cached"
+        # A miss, or an entry that did not install, is collected again, and
+        # the newer entry is the one every job restores. Not without the
+        # LunarG packages: install_dependencies.sh takes them best-effort,
+        # and an entry without them would stand until the image changes.
+        if [ "$COLLECT" = true ]; then
+          if ! command -v glslc > /dev/null || ! grep -q VK_INDEX_TYPE_UINT8_KHR /usr/include/vulkan/vulkan_core.h; then
+            echo "::warning::the Vulkan group is incomplete; the apt packages are not cached"
+          elif sudo bash ./ci/apt_debs.sh collect "$RUNNER_TEMP/dpkg_before" "$DEBS"; then
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::the apt packages could not be collected; nothing is cached"
+          fi
         fi
 
     - name: Save the apt packages
@@ -139,7 +148,7 @@ runs:
       uses: actions/cache/save@v4
       with:
         path: ${{ steps.apt.outputs.dir }}
-        key: ${{ steps.apt.outputs.key }}
+        key: ${{ steps.apt.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
 
     # The self-hosted runner's Python is externally managed (PEP 668), so pip
     # needs leave to install; it falls back to the user site there.

@@ -20,6 +20,9 @@
 # collect and install run as root.
 
 set -euo pipefail
+# One collation for every sort and comm, whoever runs the script (sudo resets
+# the locale).
+export LC_ALL=C
 
 installed() {
     dpkg-query -W -f '${db:Status-Abbrev} ${Package}:${Architecture}=${Version}\n' \
@@ -40,6 +43,7 @@ snapshot)
     ;;
 collect)
     before=$2 dir=$3
+    rm -rf "$dir"
     mkdir -p "$dir"
     declare -A have
     for f in /var/cache/apt/archives/*.deb; do
