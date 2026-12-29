@@ -450,8 +450,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   3.4 GB; 2.5 GB trimmed 868 MB of 64-bit classes. *Why:* each run rebuilt what the trim dropped; ~0.4 GB more cache.
 - **`regression:ldst-wide-order-fullgpu64:rtlsim` lints on the self-hosted runner.** Its lint peaks over 40 GB.
   *Why:* on a 16 GB hosted runner it took `rtl-lint (64, 1/2)` down with it.
-- **The stores merge leaves no fsim entry without its files.** A hit's `meta.json` refreshes an entry the store holds and is
-  dropped otherwise. *Why:* a `meta.json` without files missed on every fetch, and fsim never stored that entry again.
+- **The stores merge takes an fsim entry whole from one build.** Two builds of one key may number its unit apart.
+  *Why:* a `meta.json` from one build beside another's objects broke every RTL cell's link (`undefined symbol: fscpu_*`).
 - **`setup-vortex` installs the Vulkan group again.** `make tests` builds `unittest/gfx_tex_fmt`, which needs
   Vulkan's headers. *Why:* without them every build job failed.
 - **A grid's last wave binds only to a core that can start it.** Idle ready also needs free warps for the last CTA, and
