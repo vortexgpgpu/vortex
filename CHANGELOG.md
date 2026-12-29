@@ -445,6 +445,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **`setup-vortex` installs the Vulkan group again.** `make tests` builds `unittest/gfx_tex_fmt`, which needs
   Vulkan's headers. *Why:* without them every build job failed.
+- **A grid's last wave binds only to a core that can start it.** Idle ready also needs free warps for the last CTA, and
+  the tail is the grid's last wave, not the device's warp slots (RTL and SimX). *Why:* a core whose warps were taken
+  kept taking tail CTAs while another idled (a100 4-core: 61,621 -> 48,868 cycles).
 - **A closed pull request's CI run is cancelled on the close.** `cancel-closed-pr.yml` joins the run's concurrency group, and
   force-cancels the rest on the close too. *Why:* The sweep ran hours late; merged PRs' queued runs starved master.
 - **The change-impact classifier sees flow-style test cases and defaults moves.** It parses each catalog file as YAML
