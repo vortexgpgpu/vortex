@@ -721,7 +721,7 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         else                           res_s = norm_s; // includes subnormals
     end
 
-    // Pack into FLEN: F64 fills the width; F32 is NaN-boxed (upper bits ones).
+    // Pack into FLEN: F64 fills the width; F32 is sign-extended (Zfinx).
     // The F64 packing is only elaborated when HAS_D (fin_exp/fin_man are wide enough).
     wire [FLEN-1:0] nrm_result;
     if (HAS_D) begin : g_pack_d
@@ -738,7 +738,7 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             else if (is_zero | exact_zero) res_d = zero_d;
             else                           res_d = norm_d; // includes subnormals
         end
-        assign nrm_result = act_d ? FLEN'(res_d) : {{(FLEN-32){1'b1}}, res_s};
+        assign nrm_result = act_d ? FLEN'(res_d) : FLEN'(signed'(res_s));
     end else begin : g_pack_s
         assign nrm_result = FLEN'(res_s);
         `UNUSED_VAR (fin_man_d)

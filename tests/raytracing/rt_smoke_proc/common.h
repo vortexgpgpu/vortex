@@ -56,7 +56,7 @@ typedef struct {
   uint32_t status;     // VX_RT_STS_DONE_HIT / _MISS
   float    hit_t;      // committed (IS-computed) hit distance
   uint32_t hit_attr;   // committed hitAttributeEXT[0]
-  uint32_t pad;
+  uint32_t wrap_err;   // the elements a wrapped GETWF put in the wrong register
 } rtu_result_t;
 
 typedef struct {

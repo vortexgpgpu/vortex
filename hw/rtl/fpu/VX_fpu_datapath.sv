@@ -14,7 +14,7 @@
 `include "VX_fpu_define.vh"
 
 // One FP datapath of the configured FPU type. FLEN is the widest format it
-// implements; at FLEN 32 in a FLEN 64 core it still NaN-boxes per the core.
+// implements; at FLEN 32 on RV64 it sign-extends its single results (Zfinx).
 module VX_fpu_datapath import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     parameter NUM_LANES     = 1,
     parameter TAG_WIDTH     = 1,

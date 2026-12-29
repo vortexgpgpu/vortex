@@ -133,6 +133,7 @@ tests:
 |---|---|
 | `drivers` | the entry expands to one case per driver |
 | `configs` / `configs+` | replace, or append to, the category default |
+| `sweep` | a map of `VX_CFG_` knobs to value lists: one case per point of their cartesian product, in map order; each point adds its `-D` flags to the configs, sets the shape of a shape knob (`NUM_WARPS`, …) and suffixes the id with each knob's last-word letter and value (`rp_sortnet-r64-w16`) |
 | `via` | how the case executes (below) |
 | `check` | a cross-driver or baseline assertion (§3.3, §3.4) |
 | `known_issue` | a reason string; the case becomes a tracked expected failure |
@@ -245,7 +246,7 @@ the image enables is under test and the build is shared by every case
 | `sim_simt` | `ci/testcases/sim_simt.yaml` | SIMT kernels: GEMM, GEMV, stencil, softmax, atomics, shuffles, the global barrier, pointer chase |
 | `sim_tensor` | `ci/testcases/sim_tensor.yaml` | WMMA, WGMMA (fp16, int8, MX, sparse), DXA copy and multicast |
 | `sim_graphics` | `ci/testcases/sim_graphics.yaml` | the fixed-function pipeline (draw3d, TEX, raster, OM) and ray tracing |
-| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), or one opt-in mode it leaves off (`VX_CFG_BAR_DRAIN_SCOPE`) |
+| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), one opt-in mode it leaves off (`VX_CFG_BAR_DRAIN_SCOPE`), or a register file it does not build (256 registers in 512 rows) |
 
 A suite runs when the diff touches what its cases name (`--gate-changed-from`
 on a push or pull request), and always on the weekly full run. `testcase.py

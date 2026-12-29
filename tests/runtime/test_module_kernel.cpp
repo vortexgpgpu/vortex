@@ -15,6 +15,14 @@
 //   - Refcount semantics: kernel keeps its module alive
 //   - Error path: vx_module_get_kernel("nonexistent")
 //   - Multi-symbol via in-memory .vxbin with synthetic VXSYMTAB footer
+//   - Register counts out of range in that footer are refused
+//   - The VXREGS trailer of a version-3 image (vxbin.py, from the linker's
+//     register note): the image's own count loads, a count above the
+//     device's is refused, one built for more but naming no more loads, and
+//     a truncated or malformed trailer is invalid
+//   - The FP register model in the VXLAYOUT flags (Zfinx or F/D): an image
+//     of the device's model, of no FP or of no record loads; one of the
+//     other model is refused with VX_ERR_KERNEL_ISA
 //   - End-to-end launch via vx_enqueue_launch with launch_info.kernel
 //     pointing at a vx_kernel_h
 //
@@ -29,11 +37,13 @@
 #include <vortex2.h>
 #include <vxbin.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -66,6 +76,30 @@ std::string find_test_vxbin(const char* override_path) {
         if (ifs.good()) return p;
     }
     return "";
+}
+
+std::vector<uint8_t> read_file(const std::string& path) {
+    std::ifstream ifs(path, std::ios::binary);
+    return std::vector<uint8_t>((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
+}
+
+// A version-3 image ends in its VXREGS trailer (20 bytes, after any symbol
+// table). Returns the trailer and leaves the image without it in `body`, so
+// a test can append a symbol table and then the trailer again; an image of
+// another version has no trailer.
+std::vector<uint8_t> take_regs_trailer(std::vector<uint8_t>* body) {
+    static const char kImageMagic[6] = {'V','X','B','I','N','\0'};
+    constexpr size_t kTrailer = 20;
+    uint16_t version = 0;
+    if (body->size() >= 8 && std::memcmp(body->data(), kImageMagic, 6) == 0) {
+        std::memcpy(&version, body->data() + 6, 2);
+    }
+    if (version != 3 || body->size() < 24 + kTrailer) {
+        return {};
+    }
+    std::vector<uint8_t> trailer(body->end() - kTrailer, body->end());
+    body->resize(body->size() - kTrailer);
+    return trailer;
 }
 
 // vx_module_load_file with single-`main` fallback.
@@ -143,6 +177,32 @@ int test_refcount(vx_device_h dev, const std::string& vxbin) {
     return 0;
 }
 
+// Drops the VXSYMTAB footer an image ends with (one vxbin.py wrote from the
+// kernel's entry symbols), so a test can append its own:
+// [strings][N x 16-byte entries][N : u32]['VXSYMTAB'].
+void drop_symtab(std::vector<uint8_t> *body) {
+  static const char kSymtabMagic[8] = {'V', 'X', 'S', 'Y', 'M', 'T', 'A', 'B'};
+  if (body->size() < 12 || std::memcmp(body->data() + body->size() - 8, kSymtabMagic, 8) != 0) {
+    return;
+  }
+  uint32_t n = 0;
+  std::memcpy(&n, body->data() + body->size() - 12, 4);
+  const size_t entries = size_t(n) * 16;
+  if (body->size() < 12 + entries) {
+    return;
+  }
+  const uint8_t *e = body->data() + body->size() - 12 - entries;
+  size_t strings = 0;
+  for (uint32_t i = 0; i < n; ++i) {
+    uint32_t off = 0;
+    uint16_t len = 0;
+    std::memcpy(&off, e + i * 16, 4);
+    std::memcpy(&len, e + i * 16 + 4, 2);
+    strings = std::max(strings, size_t(off) + len);
+  }
+  body->resize(body->size() - 12 - entries - strings);
+}
+
 // Synthetic multi-symbol footer.
 // Appends a VXSYMTAB footer to an existing .vxbin, pointing at two named
 // symbols. Verifies both resolve. Launching is not exercised here — only
@@ -162,6 +222,8 @@ int test_multi_symbol_footer(vx_device_h dev, const std::string& vxbin) {
     vortex::VxImage img;
     EXPECT(vortex::parse_vx_image(buf.data(), buf.size(), &img), "basic .vxbin parses");
     const uint64_t min_vma = img.link_base;
+    const std::vector<uint8_t> regs_trailer = take_regs_trailer(&buf);
+    drop_symtab(&buf);
 
     // Append a synthetic VXSYMTAB footer with two entries:
     //   "alpha" -> min_vma     (same PC as default main, will produce same launch)
@@ -200,6 +262,7 @@ int test_multi_symbol_footer(vx_device_h dev, const std::string& vxbin) {
 
     const char magic[8] = {'V','X','S','Y','M','T','A','B'};
     buf.insert(buf.end(), magic, magic + 8);
+    buf.insert(buf.end(), regs_trailer.begin(), regs_trailer.end());
 
     vx_module_h mod = nullptr;
     CHECK_VX(vx_module_load_bytes(dev, buf.data(), buf.size(), &mod));
@@ -217,6 +280,241 @@ int test_multi_symbol_footer(vx_device_h dev, const std::string& vxbin) {
     CHECK_VX(vx_kernel_release(k_beta));
     CHECK_VX(vx_module_release(mod));
     return 0;
+}
+
+// Register counts out of range. A VXSYMTAB entry's regs field is the
+// kernel's x registers per thread in units of 4 ({Rx:6}; 0 = every register).
+// A field the encoding cannot hold (above 63) makes the image invalid, and a
+// count above the device's registers (VX_CAPS_NUM_RV_REGS) is refused with
+// VX_ERR_KERNEL_REGS: neither may load as some other count (a field of 64
+// read modulo 64 would be 0, every register; a count past the dispatcher's
+// width would wrap to 0 rows). The device's own count loads.
+int test_footer_regs_range(vx_device_h dev, const std::string& vxbin) {
+    if (vxbin.empty()) {
+        printf("       (skipped — no .vxbin available)\n");
+        return 0;
+    }
+    std::vector<uint8_t> base = read_file(vxbin);
+    vortex::VxImage img;
+    EXPECT(vortex::parse_vx_image(base.data(), base.size(), &img), "basic .vxbin parses");
+    uint64_t dev_regs = 0;
+    CHECK_VX(vx_device_query(dev, VX_CAPS_NUM_RV_REGS, &dev_regs));
+    const std::vector<uint8_t> regs_trailer = take_regs_trailer(&base);
+    drop_symtab(&base);
+
+    // the image with a one-entry footer, "k" at the image base
+    auto with_regs = [&](uint16_t regs) {
+        std::vector<uint8_t> buf = base;
+        buf.push_back('k');
+        uint8_t e[16] = {};
+        const uint32_t name_off = 0;
+        const uint16_t name_len = 1;
+        std::memcpy(e + 0, &name_off, 4);
+        std::memcpy(e + 4, &name_len, 2);
+        std::memcpy(e + 6, &regs, 2);
+        std::memcpy(e + 8, &img.link_base, 8);
+        buf.insert(buf.end(), e, e + 16);
+        const uint32_t n_syms = 1;
+        const uint8_t* n_bytes = reinterpret_cast<const uint8_t*>(&n_syms);
+        buf.insert(buf.end(), n_bytes, n_bytes + 4);
+        const char magic[8] = {'V','X','S','Y','M','T','A','B'};
+        buf.insert(buf.end(), magic, magic + 8);
+        buf.insert(buf.end(), regs_trailer.begin(), regs_trailer.end());
+        return buf;
+    };
+    auto load = [&](uint16_t regs, vx_module_h* mod) {
+        auto buf = with_regs(regs);
+        return vx_module_load_bytes(dev, buf.data(), buf.size(), mod);
+    };
+
+    vx_module_h mod = nullptr;
+    auto r = load(64, &mod);
+    printf("       regs field 64: %s\n", vx_result_string(r));
+    EXPECT(r != VX_SUCCESS && mod == nullptr, "a regs field above 63 must not load");
+
+    if (dev_regs < 252) {
+        const uint16_t field = (uint16_t)(dev_regs / 4 + 1);
+        mod = nullptr;
+        r = load(field, &mod);
+        printf("       %u registers on a %llu-register device: %s\n", field * 4,
+               (unsigned long long)dev_regs, vx_result_string(r));
+        EXPECT(r == VX_ERR_KERNEL_REGS && mod == nullptr,
+               "a count above the device's registers must be refused");
+    }
+
+    // the device's own count, or the largest the field holds, loads
+    const uint16_t ok_field = (uint16_t)((dev_regs < 252) ? dev_regs / 4 : 63);
+    mod = nullptr;
+    CHECK_VX(load(ok_field, &mod));
+    vx_kernel_h k = nullptr;
+    CHECK_VX(vx_module_get_kernel(mod, "k", &k));
+    uint32_t bx = 0, by = 0, bz = 0;
+    CHECK_VX(vx_kernel_get_max_block_size(k, &bx, &by, &bz));
+    EXPECT(by >= 1, "a kernel within the device's registers fits a warp");
+    CHECK_VX(vx_kernel_release(k));
+    CHECK_VX(vx_module_release(mod));
+    return 0;
+}
+
+// The VXREGS trailer of a version-3 image: [named : u32][built_for : u32]
+// [version : u32]['VXREGS\0\0']. The image as vxbin.py wrote it loads, with
+// the count it names; a named count above the device's registers is refused
+// with VX_ERR_KERNEL_REGS, while one built for more but naming no more loads
+// (the loader warns); a trailer cut short, of an unknown version, or
+// naming fewer than x0-x31 makes the image invalid.
+int test_regs_trailer(vx_device_h dev, const std::string& vxbin) {
+    if (vxbin.empty()) {
+        printf("       (skipped — no .vxbin available)\n");
+        return 0;
+    }
+    std::vector<uint8_t> image = read_file(vxbin);
+    std::vector<uint8_t> body = image;
+    std::vector<uint8_t> trailer = take_regs_trailer(&body);
+    if (trailer.empty() && image.size() >= 24) {
+      // A kernel built without a register note (the GNU-built basic test)
+      // is a version-2 image: write it as vxbin.py does from a note naming
+      // x0-x31 of 64, version 3 with the VXREGS trailer last.
+      const uint16_t v3 = 3;
+      std::memcpy(body.data() + 6, &v3, 2);
+      const uint32_t words[3] = {32, 64, 1};
+      trailer.resize(sizeof(words));
+      std::memcpy(trailer.data(), words, sizeof(words));
+      static const char kRegsMagic[8] = {'V', 'X', 'R', 'E', 'G', 'S', '\0', '\0'};
+      trailer.insert(trailer.end(), kRegsMagic, kRegsMagic + 8);
+      image = body;
+      image.insert(image.end(), trailer.begin(), trailer.end());
+    }
+    EXPECT(!trailer.empty(), "the test image is a version-3 image with a VXREGS trailer");
+    vortex::VxImage img;
+    EXPECT(vortex::parse_vx_image(image.data(), image.size(), &img), "the image parses");
+    uint32_t named = 0, built_for = 0;
+    std::memcpy(&named, trailer.data(), 4);
+    std::memcpy(&built_for, trailer.data() + 4, 4);
+    EXPECT(img.regs_named == named && img.regs_built_for == built_for, "the parser reads the trailer's counts");
+    EXPECT(named >= 32 && named <= built_for, "the image names x0-x31 at least, and no more than it was built for");
+    uint64_t dev_regs = 0;
+    CHECK_VX(vx_device_query(dev, VX_CAPS_NUM_RV_REGS, &dev_regs));
+    printf("       image names %u of %u registers; device has %llu\n", named, built_for,
+           (unsigned long long)dev_regs);
+
+    // the image as built
+    vx_module_h mod = nullptr;
+    CHECK_VX(vx_module_load_bytes(dev, image.data(), image.size(), &mod));
+    vx_kernel_h k = nullptr;
+    CHECK_VX(vx_module_get_kernel(mod, "main", &k));
+    CHECK_VX(vx_kernel_release(k));
+    CHECK_VX(vx_module_release(mod));
+
+    // a trailer edited at `off` to `value`
+    auto with_word = [&](size_t off, uint32_t value) {
+        std::vector<uint8_t> buf = body;
+        std::vector<uint8_t> t = trailer;
+        std::memcpy(t.data() + off, &value, 4);
+        buf.insert(buf.end(), t.begin(), t.end());
+        return buf;
+    };
+    auto load = [&](const std::vector<uint8_t>& buf) {
+        vx_module_h m = nullptr;
+        auto r = vx_module_load_bytes(dev, buf.data(), buf.size(), &m);
+        if (m) vx_module_release(m);
+        return r;
+    };
+
+    // named above the device's registers (also above the build's count)
+    if (dev_regs < 256) {
+        const uint32_t over = (uint32_t)dev_regs + 32;
+        auto buf = with_word(4, over);
+        std::memcpy(buf.data() + body.size(), &over, 4);
+        auto r = load(buf);
+        printf("       named %u: %s\n", over, vx_result_string(r));
+        EXPECT(r == VX_ERR_KERNEL_REGS, "an image naming more registers than the device has is refused");
+    }
+    // built for more registers than the device has, naming no more: it loads
+    // (the loader only warns)
+    {
+      const uint32_t over = (uint32_t)dev_regs + 32;
+      auto r = load(with_word(4, over));
+      printf("       named %u, built for %u: %s\n", named, over, vx_result_string(r));
+      EXPECT(r == VX_SUCCESS, "an image built for more registers than the device has, naming no more, loads");
+    }
+    // fewer than x0-x31
+    auto r = load(with_word(0, 16));
+    printf("       named 16: %s\n", vx_result_string(r));
+    EXPECT(r == VX_ERR_INVALID_VALUE, "a trailer naming fewer than 32 registers is invalid");
+    // an unknown trailer version
+    r = load(with_word(8, 2));
+    printf("       trailer version 2: %s\n", vx_result_string(r));
+    EXPECT(r == VX_ERR_INVALID_VALUE, "a trailer of an unknown version is invalid");
+    // cut short: the last 4 bytes gone, and a version-3 image with no trailer
+    {
+        std::vector<uint8_t> buf = image;
+        buf.resize(buf.size() - 4);
+        r = load(buf);
+        printf("       truncated trailer: %s\n", vx_result_string(r));
+        EXPECT(r == VX_ERR_INVALID_VALUE, "a truncated trailer is invalid");
+        r = load(body);
+        printf("       no trailer: %s\n", vx_result_string(r));
+        EXPECT(r == VX_ERR_INVALID_VALUE, "a version-3 image without its trailer is invalid");
+    }
+    return 0;
+}
+
+// The FP register model, bits 4-5 of the VXLAYOUT flags (vxbin.py, from the
+// ELF's Tag_RISCV_arch): 0 not recorded, 1 no FP, 2 F/D, 3 Zfinx. Zfinx shares
+// its encodings with F/D, so an image of the other model than the device's
+// (VX_ISA_EXT_ZFINX, else misa F) is refused with VX_ERR_KERNEL_ISA; the
+// device's own, no FP and no record load.
+int test_fp_regs(vx_device_h dev, const std::string &vxbin) {
+  if (vxbin.empty()) {
+    printf("       (skipped — no .vxbin available)\n");
+    return 0;
+  }
+  std::vector<uint8_t> body = read_file(vxbin);
+  const std::vector<uint8_t> trailer = take_regs_trailer(&body);
+  drop_symtab(&body);
+  static const char kLayoutMagic[8] = {'V', 'X', 'L', 'A', 'Y', 'O', 'U', 'T'};
+  EXPECT(body.size() >= 24 + 24 && std::memcmp(body.data() + body.size() - 8, kLayoutMagic, 8) == 0,
+         "the test image ends in a VXLAYOUT trailer");
+  const size_t flags_off = body.size() - 12;
+  uint32_t flags = 0;
+  std::memcpy(&flags, body.data() + flags_off, 4);
+  vortex::VxImage img;
+  EXPECT(vortex::parse_vx_image(body.data(), body.size(), &img), "the image parses");
+  EXPECT(uint32_t(img.fp_regs) == ((flags >> 4) & 3), "the parser reads the model from flags bits 4-5");
+
+  uint64_t isa = 0;
+  CHECK_VX(vx_device_query(dev, VX_CAPS_ISA_FLAGS, &isa));
+  uint32_t dev_model = 1; // no FP
+  if (isa & VX_ISA_EXT_ZFINX) {
+    dev_model = 3;
+  } else if (isa & VX_ISA_STD_F) {
+    dev_model = 2;
+  }
+  printf("       image model %u, device model %u\n", (flags >> 4) & 3, dev_model);
+
+  auto load = [&](uint32_t model) {
+    std::vector<uint8_t> buf = body;
+    const uint32_t f = (flags & ~(3u << 4)) | (model << 4);
+    std::memcpy(buf.data() + flags_off, &f, 4);
+    buf.insert(buf.end(), trailer.begin(), trailer.end());
+    vx_module_h m = nullptr;
+    auto r = vx_module_load_bytes(dev, buf.data(), buf.size(), &m);
+    if (m)
+      vx_module_release(m);
+    printf("       model %u: %s\n", model, vx_result_string(r));
+    return r;
+  };
+  EXPECT(load(0) == VX_SUCCESS, "an image without a model record loads");
+  EXPECT(load(1) == VX_SUCCESS, "an image without FP code loads");
+  if (dev_model != 1) {
+    EXPECT(load(dev_model) == VX_SUCCESS, "an image of the device's model loads");
+  }
+  for (uint32_t model = 2; model <= 3; ++model) {
+    if (model != dev_model) {
+      EXPECT(load(model) == VX_ERR_KERNEL_ISA, "an image of another FP model is refused");
+    }
+  }
+  return 0;
 }
 
 // End-to-end launch via vx_kernel_h.
@@ -290,6 +588,9 @@ int main(int argc, char** argv) {
     RUN(test_module_load_bytes);
     RUN(test_refcount);
     RUN(test_multi_symbol_footer);
+    RUN(test_footer_regs_range);
+    RUN(test_regs_trailer);
+    RUN(test_fp_regs);
     RUN(test_launch_via_kernel_handle);
 
     CHECK_VX(vx_device_release(dev));

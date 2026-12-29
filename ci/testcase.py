@@ -427,6 +427,64 @@ def _expand_threads(entry):
     return expanded
 
 
+# A swept knob that is also a shape dimension: its case carries the value in
+# its shape too, so blackbox.sh's flag and the configs agree.
+_SWEEP_SHAPE = {"VX_CFG_NUM_CLUSTERS": "clusters", "VX_CFG_NUM_CORES": "cores",
+                "VX_CFG_NUM_WARPS": "warps", "VX_CFG_NUM_THREADS": "threads"}
+
+
+def _sweep_tag(knob):
+    """The id suffix letter of a swept knob: the first letter of its last
+    word (VX_CFG_NUM_RV_REGS -> r, VX_CFG_NUM_WARPS -> w)."""
+    return knob.rsplit("_", 1)[-1][0].lower()
+
+
+def _expand_sweep(entry):
+    """Expand `sweep: {KNOB: [v, ...], ...}` into one entry per point of the
+    knobs' cartesian product, in the order the map lists them.
+
+    Each point adds -DKNOB=v for every knob to the entry's configs (`configs`
+    or, without one, `configs+`), sets the shape of a knob that is a shape
+    dimension (_SWEEP_SHAPE), and appends -<tag><v> per knob to the id
+    (`kernel-regs` -> `kernel-regs-r64-w16`). An entry without `sweep` is
+    left alone.
+    """
+    sweep = entry.get("sweep")
+    if sweep is None:
+        return [entry]
+    if not isinstance(sweep, dict) or not sweep:
+        raise ValueError("{}: sweep must be a map of VX_CFG_ knob -> list of values".format(entry.get("id")))
+    for knob, values in sweep.items():
+        if not knob.startswith("VX_CFG_") or not isinstance(values, list) or not values:
+            raise ValueError("{}: sweep {!r} must be a VX_CFG_ knob with a non-empty "
+                             "list of values".format(entry.get("id"), knob))
+        for v in values:
+            # a YAML bool would become -DKNOB=True; a knob value is an integer
+            # or a plain token
+            if isinstance(v, bool) or not isinstance(v, (int, str)):
+                raise ValueError("{}: sweep {!r} value {!r} must be an integer or a "
+                                 "string".format(entry.get("id"), knob, v))
+    tags = [_sweep_tag(k) for k in sweep]
+    if len(set(tags)) != len(tags):
+        raise ValueError("{}: swept knobs {} share an id letter".format(entry.get("id"), sorted(sweep)))
+    points = [[]]
+    for knob, values in sweep.items():
+        points = [p + [(knob, v)] for p in points for v in values]
+    expanded = []
+    for point in points:
+        variant = copy.deepcopy(entry)
+        del variant["sweep"]
+        defs = " ".join("-D{}={}".format(k, v) for k, v in point)
+        key = "configs" if "configs" in variant else "configs+"
+        variant[key] = (variant.get(key, "") + " " + defs).strip()
+        for knob, v in point:
+            if knob in _SWEEP_SHAPE:
+                variant.setdefault("shape", {})[_SWEEP_SHAPE[knob]] = v
+        variant["id"] = entry["id"] + "".join("-{}{}".format(_sweep_tag(k), v) for k, v in point)
+        expanded.append(variant)
+    return expanded
+
+
 def lint_config_knobs(cases, root):
     """Every -DVX_CFG_* a case sets names a knob of VX_config.toml, and no -D
     names a knob without its VX_CFG_ prefix.
@@ -491,7 +549,7 @@ def load_category(path):
     cases = []
     raws = []
     for raw in doc.get("tests", []):
-        for entry in _expand_threads(raw):
+        for entry in (e for swept in _expand_sweep(raw) for e in _expand_threads(swept)):
             # via:script cases may be driverless (host/synthesis); everything else
             # has a driver or a drivers list. A check: case is never driver-expanded
             # — it is one case pinned to rtlsim that runs both drivers itself.
@@ -1146,6 +1204,19 @@ _VARIANT_KNOBS = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_T
 # gate is TFR's only, and the DSP FEDP has no scale-factor input for MX).
 _VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
                    "VX_CFG_TCU_MX_DISABLE"}
+
+
+# A register-file variant: the registers per thread and the rows that hold
+# them. Above 128 registers the scoreboard keeps a sectored in-flight table,
+# and fewer rows than a full set per warp pack the sets by the kernel's count
+# and bound the resident warps; the image, at 64 registers, builds neither.
+_VARIANT_KNOBS |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
+
+
+# The front end without C, the default build: an 8-byte fetch word, where a
+# window write fuses with the instruction after it. The image builds C, whose
+# 4-byte word takes every window write alone.
+_VARIANT_KNOBS |= {"VX_CFG_EXT_C_DISABLE"}
 
 
 def lint_sim_gate(cases):

@@ -98,7 +98,7 @@
   <path d="M 760 596 L 474 596" class="m"/>
   <text x="486" y="588" class="lb">dependency released</text>
   <path d="M 1080 630 L 474 630" class="mg"/>
-  <text x="486" y="622" class="lbgg">result window: floats → f registers, integers → x registers; the slot is freed</text>
+  <text x="486" y="622" class="lbgg">result window: floats and integers → x registers (Zfinx); the slot is freed</text>
   <path d="M 470 664 L 154 664" class="mp"/>
   <text x="166" y="656" class="lbp">rd = status</text>
   <rect x="35" y="678" width="230" height="38" rx="5" class="actp"/>

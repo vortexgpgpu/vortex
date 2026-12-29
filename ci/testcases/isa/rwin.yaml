@@ -1,0 +1,114 @@
+# Register windows: registers above x31 named through per-operand windows
+# (vx_rwin) and the one-shot vx_rpfx prefix. A case runs at the default 64
+# registers unless its configs name a count; a case of the `rwin` app runs
+# at 256, its Makefile's default, unless they do. The `rwin` app checks the window
+# rules by hand-written asm (x0 is zero only in window 0, x32/x64/... are real,
+# FP operands in windowed registers, fused and unfused vx_rwin, window writes
+# in divergent code, traps under a window and under a lone vx_rpfx, and an
+# mret that carries a vx_rpfx), at both XLENs, and times its fusion probe: the
+# same vx_rpfx + add pairs fused and alone, where alone must cost cycles
+# unless C makes the fetch word 4 bytes; rp_softmax is compiled with
+# windows on, so the window pass's code runs on both drivers.
+category: isa
+defaults:
+  xlen: [32]
+  tier: smoke
+  touches: [hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, sim/simx/decode.cpp, sim/simx/instr.h, sim/simx/core.cpp]
+tests:
+- id: rwin
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: rwin
+  xlen: [32, 64]
+# Compiled code with C and windows. With C the fetch word is 4 bytes, so
+# every window write is taken alone. The compiler must not compress an
+# instruction that names a register above x31: a compressed form can move a
+# register to another field, which the window then no longer covers
+# (c.add swaps rs1 and rs2, and c.mv puts the source in rs2). sgemmx at
+# both XLENs and rp_softmax at XLEN 64 fail with a compiler that compresses
+# them; the rwin app runs compressed compiled code around its hand-written
+# window probes, trap handler included.
+# The scoreboard table full: with a slow memory and room for every load in
+# the LSU, the probe's 21 writes to 21 register sectors in flight fill the 12
+# entries the table has at 256 registers, and a write waits for one (a debug
+# SimX reports table_full_stalls). This case checks results. The cycle
+# agreement on that stall is the sim_gate's: sim_variants rvc-off-rwin runs
+# the probe at 256 registers on the suites' image, where the table fills too
+# (a debug SimX: table_peak 12, 138 table-full stalls).
+- id: rwin-sb-full
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: rwin
+  configs: -DVX_CFG_PLATFORM_MEMORY_LATENCY=300 -DVX_CFG_LSU_PENDING_SIZE=64
+  xlen: [32, 64]
+- id: rwin-rvc
+  drivers: [simx, rtlsim]
+  via: blackbox
+  app: rp_softmax
+  args: -r32 -n256
+  configs: -DVX_CFG_EXT_C_ENABLE
+  xlen: [32, 64]
+- id: rwin-rvc-probes
+  drivers: [simx, rtlsim]
+  via: blackbox
+  app: rwin
+  configs: -DVX_CFG_EXT_C_ENABLE
+  xlen: [32, 64]
+- id: rwin-rvc-sgemmx
+  drivers: [simx, rtlsim]
+  via: blackbox
+  app: sgemmx
+  args: -n64
+  configs: -DVX_CFG_EXT_C_ENABLE
+  xlen: [32, 64]
+
+# ---------------------------------------------------------------------------
+# Compiled window code on both drivers. These cases check results. SimX/rtlsim
+# instruction and cycle agreement is the sim_gate's: the suites' image runs
+# window code at 64 registers with C, the sim_variants r256 cases at 256, and
+# the sim_variants rvc-off cases the fused front end without C at 256.
+# ---------------------------------------------------------------------------
+- id: rwin-softmax
+  drivers: [simx, rtlsim]
+  via: blackbox
+  app: rp_softmax
+  args: -r32 -n256
+  env: {CHUNK: 64}
+# Few warps per fetch slice, so the fetch L0 serves most fetches: window
+# writes fused in their 8-byte fetch word and alone at its upper half.
+- id: rwin-l0
+  drivers: [simx, rtlsim]
+  via: blackbox
+  app: rp_keccak
+  args: -n64 -p1
+  configs: -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=4
+  shape: {warps: 4}
+# Four fetch slices, each with its own window state, share the icache port.
+- id: rwin-l0-slices
+  drivers: [simx, rtlsim]
+  via: blackbox
+  app: rp_keccak
+  args: -n64 -p1
+  configs: -DVX_CFG_NUM_RV_REGS=128 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4
+  shape: {warps: 16}
+# Window code the cases above do not reach: long integer multiply-accumulate
+# carry chains (IMUL results and their carries in windowed registers).
+- id: rwin-bigmul
+  drivers: [simx, rtlsim]
+  via: blackbox
+  app: rp_bigmul
+  args: -n64 -i2
+# FP butterflies and twiddles (FPU operands in windowed registers) between
+# strided loads and stores.
+- id: rwin-fft
+  drivers: [simx, rtlsim]
+  via: blackbox
+  app: rp_fft
+  args: -b16
+# FP-to-int8 quantization (conversions and a row-wide max reduction) over a
+# row held in windowed registers.
+- id: rwin-epilogue
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: rp_epilogue
+  args: -r64

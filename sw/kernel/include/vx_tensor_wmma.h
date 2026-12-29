@@ -80,21 +80,9 @@ public:
     static_assert(is_sparse, "load_sp_metadata requires sparse configuration");
     static_assert(Frag::Use == frag_use_t::matrix_a, "sparse metadata load is only valid for matrix_a fragment");
     (void)frag;
-    uintptr_t addr = reinterpret_cast<uintptr_t>(meta_sp_ptr);
-    __asm__ volatile(".insn r %[insn], 2, 2, x0, %[base], x%[fmt]"
-                     :
-                     : [insn] "i"(RISCV_CUSTOM0),
-                       [base] "r"(addr),
-                       [fmt] "i"(It::id)
-                     : "memory");
+    __builtin_riscv_vx_tcu_ld(meta_sp_ptr, 0, It::id);
     if constexpr (sp_num_meta_loads == 2) {
-      uintptr_t addr2 = addr + (NT * sizeof(float));
-      __asm__ volatile(".insn r %[insn], 2, 2, x1, %[base], x%[fmt]"
-                       :
-                       : [insn] "i"(RISCV_CUSTOM0),
-                         [base] "r"(addr2),
-                         [fmt] "i"(It::id)
-                       : "memory");
+      __builtin_riscv_vx_tcu_ld(reinterpret_cast<const float *>(meta_sp_ptr) + NT, 1, It::id);
     }
   }
 
@@ -106,18 +94,7 @@ public:
     static_assert(Frag::Use == frag_use_t::matrix_a || Frag::Use == frag_use_t::matrix_b,
                   "MX metadata load is only valid for matrix_a or matrix_b fragments");
     (void)frag;
-    uintptr_t addr = reinterpret_cast<uintptr_t>(meta_mx_ptr);
-    if constexpr (Frag::Use == frag_use_t::matrix_a) {
-      __asm__ volatile(".insn r %[insn], 2, 2, x16, %[base], x%[fmt]"
-                       :
-                       : [insn] "i"(RISCV_CUSTOM0), [base] "r"(addr), [fmt] "i"(It::id)
-                       : "memory");
-    } else {
-      __asm__ volatile(".insn r %[insn], 2, 2, x17, %[base], x%[fmt]"
-                       :
-                       : [insn] "i"(RISCV_CUSTOM0), [base] "r"(addr), [fmt] "i"(It::id)
-                       : "memory");
-    }
+    __builtin_riscv_vx_tcu_ld(meta_mx_ptr, (Frag::Use == frag_use_t::matrix_a) ? 16 : 17, It::id);
   }
 
   template <typename Frag, typename T>
@@ -129,9 +106,7 @@ public:
       fill_data = input_acessor_t::bit_fill(value);
     }
     detail::unroll_for<Frag::NR>([&](auto r) {
-      vreg_t tmp;
-      __asm__ volatile("fmv.s %0, %1" : "=f"(tmp) : "f"(fill_data));
-      dst.data[r] = tmp;
+      dst.data[r] = fill_data;
     });
   }
 
@@ -607,68 +582,26 @@ public:
     static_assert(FragC::Use == frag_use_t::accumulator, "C must be accumulator");
     static_assert(FragD::Use == frag_use_t::accumulator, "D must be accumulator");
 
-    // frag_c initialized into accumulator registers (f0-f7)
-    register float fd0 __asm__("f0") = frag_c.data[rc_idx(0)];
-    register float fd1 __asm__("f1") = frag_c.data[rc_idx(1)];
-    register float fd2 __asm__("f2") = frag_c.data[rc_idx(2)];
-    register float fd3 __asm__("f3") = frag_c.data[rc_idx(3)];
-    register float fd4 __asm__("f4") = frag_c.data[rc_idx(4)];
-    register float fd5 __asm__("f5") = frag_c.data[rc_idx(5)];
-    register float fd6 __asm__("f6") = frag_c.data[rc_idx(6)];
-    register float fd7 __asm__("f7") = frag_c.data[rc_idx(7)];
-
-    // frag_a: caller-saved registers (f10-f17)
-    register float fa0 __asm__("f10") = frag_a.data[ra_idx(0)];
-    register float fa1 __asm__("f11") = frag_a.data[ra_idx(1)];
-    register float fa2 __asm__("f12") = frag_a.data[ra_idx(2)];
-    register float fa3 __asm__("f13") = frag_a.data[ra_idx(3)];
-    register float fa4 __asm__("f14") = frag_a.data[ra_idx(4)];
-    register float fa5 __asm__("f15") = frag_a.data[ra_idx(5)];
-    register float fa6 __asm__("f16") = frag_a.data[ra_idx(6)];
-    register float fa7 __asm__("f17") = frag_a.data[ra_idx(7)];
-
+    // vx_wmma names its fragments' register groups: the compiler allocates
+    // them (C/D and B at 0 mod 4, A at 2 mod 4, each inside one window).
+    typedef float frag8_t __attribute__((ext_vector_type(8)));
+    typedef float frag4_t __attribute__((ext_vector_type(4)));
+    frag8_t c, a, d;
+    detail::unroll_for<8>([&](auto r) {
+      c[r.value] = frag_c.data[rc_idx(r)];
+      a[r.value] = frag_a.data[ra_idx(r)];
+    });
     if constexpr (FragB::NR == 8) {
-
-      // frag_b: caller-saved registers (f24-f31)
-      register float fb0 __asm__("f24") = frag_b.data[rb_idx(0)];
-      register float fb1 __asm__("f25") = frag_b.data[rb_idx(1)];
-      register float fb2 __asm__("f26") = frag_b.data[rb_idx(2)];
-      register float fb3 __asm__("f27") = frag_b.data[rb_idx(3)];
-      register float fb4 __asm__("f28") = frag_b.data[rb_idx(4)];
-      register float fb5 __asm__("f29") = frag_b.data[rb_idx(5)];
-      register float fb6 __asm__("f30") = frag_b.data[rb_idx(6)];
-      register float fb7 __asm__("f31") = frag_b.data[rb_idx(7)];
-
-      __asm__ volatile(".insn r %[insn], 0, 2, x%[fmd], x%[fms], x%[flags]"
-                       : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3), "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-                       : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
-                         "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3), "f"(fa4), "f"(fa5), "f"(fa6), "f"(fa7),
-                         "f"(fb0), "f"(fb1), "f"(fb2), "f"(fb3), "f"(fb4), "f"(fb5), "f"(fb6), "f"(fb7));
+      frag8_t b;
+      detail::unroll_for<8>([&](auto r) { b[r.value] = frag_b.data[rb_idx(r)]; });
+      d = __builtin_riscv_vx_wmma8(c, a, b, Ot::id, It::id, flags);
     } else {
       static_assert(FragB::NR == 4, "Unsupported number of registers for FragB");
-
-      // frag_b: caller-saved registers (f28-f31)
-      register float fb0 __asm__("f28") = frag_b.data[rb_idx(0)];
-      register float fb1 __asm__("f29") = frag_b.data[rb_idx(1)];
-      register float fb2 __asm__("f30") = frag_b.data[rb_idx(2)];
-      register float fb3 __asm__("f31") = frag_b.data[rb_idx(3)];
-
-      __asm__ volatile(".insn r %[insn], 0, 2, x%[fmd], x%[fms], x%[flags]"
-                       : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3), "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-                       : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
-                         "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3), "f"(fa4), "f"(fa5), "f"(fa6), "f"(fa7),
-                         "f"(fb0), "f"(fb1), "f"(fb2), "f"(fb3));
+      frag4_t b;
+      detail::unroll_for<4>([&](auto r) { b[r.value] = frag_b.data[rb_idx(r)]; });
+      d = __builtin_riscv_vx_wmma4(c, a, b, Ot::id, It::id, flags);
     }
-
-    // Write results to frag_d (inverse-permute back to logical order)
-    frag_d.data[rc_idx(0)] = fd0;
-    frag_d.data[rc_idx(1)] = fd1;
-    frag_d.data[rc_idx(2)] = fd2;
-    frag_d.data[rc_idx(3)] = fd3;
-    frag_d.data[rc_idx(4)] = fd4;
-    frag_d.data[rc_idx(5)] = fd5;
-    frag_d.data[rc_idx(6)] = fd6;
-    frag_d.data[rc_idx(7)] = fd7;
+    detail::unroll_for<8>([&](auto r) { frag_d.data[rc_idx(r)] = d[r.value]; });
   }
 };
 

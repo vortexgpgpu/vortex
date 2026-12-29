@@ -143,12 +143,12 @@ void wspawn_all_kernel() {
 
 int test_wsapwn() {
 	PRINTF("Wspawn Test\n");
-	int num_warps = std::min(vx_num_warps(), 8);
+	int num_warps = std::min(vx_resident_warps(), 8);
 	vx_wspawn(num_warps, wspawn_kernel);
 	wspawn_kernel();
 	int errors = check_error(wspawn_buffer, 0, num_warps);
 
-	// A count above the warp count spawns every warp.
+	// A count above the warp count spawns every warp whose registers fit.
 	vx_wspawn(1 << 16, wspawn_all_kernel);
 	wspawn_all_kernel();
 	errors += check_error(wspawn_all_buffer, 0, num_warps);
@@ -290,7 +290,7 @@ void barrier_kernel() {
 
 int test_barrier() {
 	PRINTF("Barrier Test\n");
-	int num_warps = std::min(vx_num_warps(), 8);
+	int num_warps = std::min(vx_resident_warps(), 8);
 	barrier_ctr = num_warps;
 	barrier_stall = 0;
 	vx_wspawn(num_warps, barrier_kernel);
@@ -317,7 +317,7 @@ void tls_kernel() {
 
 int test_tls() {
 	PRINTF("TLS Test\n");
-	int num_warps = std::min(vx_num_warps(), 8);
+	int num_warps = std::min(vx_resident_warps(), 8);
 	vx_wspawn(num_warps, tls_kernel);
 	tls_kernel();
 	return check_error(tls_buffer, 0, num_warps);
@@ -526,12 +526,12 @@ int test_jalr() {
 
 void __attribute__((noinline)) do_feq_x0_scoreboard() {
 	asm volatile(
-		"fsgnj.s f24, f0, f0\n"
-		"fsgnj.s f1, f0, f0\n"
-		"feq.s x0, f24, f1\n"
+		"fsgnj.s t0, zero, zero\n"
+		"fsgnj.s t1, zero, zero\n"
+		"feq.s x0, t0, t1\n"
 		:
 		:
-		: "memory");
+		: "t0", "t1", "memory");
 }
 
 int test_feq_x0_scoreboard() {

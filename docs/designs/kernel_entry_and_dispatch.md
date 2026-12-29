@@ -55,9 +55,9 @@ Image layout ([`vxbin.h`](../../sw/common/vxbin.h), all little-endian):
 
 | Part | Fields |
 |---|---|
-| header | `'VXBIN\0'`, `version` u16 (2), `min_vma` u64, `max_vma` u64 |
+| header | `'VXBIN\0'`, `version` u16 (2; 3 with a `VXREGS` trailer), `min_vma` u64, `max_vma` u64 |
 | image | initialized bytes, loaded at `min_vma`; bss runs to `max_vma` (= `_end`) |
-| `VXLAYOUT` (optional) | N × u32 image offsets of address words; `init_off` u32 (image offset of `__vx_module_init`, with flags bit 2); `tdata_off`, `tdata_size` u32 (the TLS template, with a `tls_size`); N u32; `tls_size` u32 (per-hart TLS block); `align` u32; `flags` u32 (bit 0 relocatable, bit 1 8-byte address words, bit 2 the module has constructors); `'VXLAYOUT'` |
+| `VXLAYOUT` (optional) | N × u32 image offsets of address words; `init_off` u32 (image offset of `__vx_module_init`, with flags bit 2); `tdata_off`, `tdata_size` u32 (the TLS template, with a `tls_size`); N u32; `tls_size` u32 (per-hart TLS block); `align` u32; `flags` u32 (bit 0 relocatable, bit 1 8-byte address words, bit 2 the module has constructors, bit 3 the loader fills the TLS blocks, bits 4-5 the FP register model: 0 not recorded, 1 no FP, 2 F/D, 3 Zfinx); `'VXLAYOUT'` |
 | `VXSYMTAB` (optional) | name strings; N × {`name_off` u32, `name_len` u16, pad u16, `pc` u64}; N u32; `'VXSYMTAB'` |
 
 Launch registers (DCR addresses in [`VX_types.toml`](../../VX_types.toml)):
@@ -90,7 +90,12 @@ offsets, the per-hart TLS block size `__tls_block_size` with the image range
 of `.tdata`, the alignment, and the offset of `__vx_module_init` when the image
 has constructors) and, when the ELF has `__vx_kentry_*` symbols, `VXSYMTAB`. The entry
 `kernel_main` is listed as `main`. It refuses an image that holds an absolute
-address inside itself, which a rebase could not fix.
+address inside itself, which a rebase could not fix. The FP register model
+comes from the ELF's `Tag_RISCV_arch` (`zfinx`/`zdinx`: the x registers; `f`,
+`d`, `q`: the f registers; neither: no FP), or, with no attribute, from a
+hard-float ABI in `e_flags`; the loader refuses an image of the other model
+than the device's with `VX_ERR_KERNEL_ISA`
+([floating_point_unit.md](floating_point_unit.md)).
 
 ### 3.3 ③ Place and rebase
 

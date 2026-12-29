@@ -43,6 +43,7 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
     input wire [PERF_CTR_BITS-1:0] cycles,
     input wire [PERF_CTR_BITS-1:0] instret,
     input wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
+    input wire [NW_WIDTH:0] resident_warps,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_sent,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty,
@@ -176,7 +177,6 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
             assign fs_csr_wr[f][q].data       = sched_csr_if[B].csr_wr_data;
             assign fs_csr_wr[f][q].trap_valid = sched_csr_if[B].trap_csr_wr_valid & {NUM_TRAP_CSRS{own_wr}};
             assign fs_csr_wr[f][q].trap_data  = sched_csr_if[B].trap_csr_wr_data;
-            assign fs_csr_wr[f][q].unlock     = sched_csr_if[B].csr_unlock && own_wr;
 
         `ifdef VX_SCHED_UNLOCK_ENABLE
             assign fs_sched_unlock_valid[f][q] = sched_unlock_if[B].valid && own_unlock;
@@ -210,6 +210,7 @@ module VX_frontend_xbar import VX_gpu_pkg::*; (
         assign sched_csr_if[b].cycles       = cycles;
         assign sched_csr_if[b].instret      = instret;
         assign sched_csr_if[b].active_warps = active_warps;
+        assign sched_csr_if[b].resident_warps = resident_warps;
         assign sched_csr_if[b].thread_mask  = csr_rd.thread_mask;
         assign sched_csr_if[b].mscratch     = csr_rd.mscratch;
         assign sched_csr_if[b].csr_mstatus  = csr_rd.mstatus;

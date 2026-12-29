@@ -39,7 +39,7 @@
   <text x="322" y="80" class="tb">VX_tfu_unit</text>
   <text x="322" y="102" class="ts">VX_pe_serializer: SFU lanes → NUM_TFU_LANES PEs</text>
   <text x="322" y="118" class="ts">(SFU lanes / TFU lanes) passes per request</text>
-  <text x="322" y="140" class="ts">64-bit: unboxed input → qNaN; result NaN-boxed</text>
+  <text x="322" y="140" class="ts">64-bit: input = low 32 bits; result sign-extended</text>
 
   <rect x="766" y="56" width="450" height="110" rx="6" class="mem"/>
   <text x="778" y="80" class="tb">VX_fp_interp_rom — 512 × 72 bits (one RAMB36)</text>

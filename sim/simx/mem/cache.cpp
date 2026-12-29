@@ -920,6 +920,7 @@ protected:
     // perf_stats_ survives: the MPM counters run from device reset.
     pending_mshr_size_ = 0;
     mshr_occupancy_ = 0;
+    lazyq_occupancy_ = 0;
     mreq_resv_full_ = false;
     pending_amo_probes_ = 0;
     pipe_core_lines_.clear();
@@ -929,8 +930,16 @@ protected:
     pending_write_reqs_ = 0;
     pending_fill_reqs_ = 0;
     resv_fills_ = 0;
+    resv_held_ = false;
+    resv_hold_delta_ = 0;
     mreq_kinds_.clear();
     mreq_writes_ = 0;
+    bnd_hist_.clear();
+    bnd_base_ = 0;
+    bnd_base_dirty_ = 0;
+    bnd_k_ = 0;
+    bnd_wrel_ = 0;
+    bnd_k_due_.clear();
     prefer_lazy_ = false;
     rand_ctr_ = 0;
     adm_seq_ctr_ = 0;
@@ -995,10 +1004,17 @@ protected:
     // MSHR occupancy is a registered count: slots a forward, replay or
     // release frees this tick admit a new request only from the next one.
     mshr_occupancy_ = mshr_.size() + pending_mshr_size_;
+    // So is the lazy queue's: a root the pipe exit queues this tick holds
+    // admission off from the next one.
+    lazyq_occupancy_ = uint32_t(lazy_q_.size());
     // The write-back admission flag is registered too: it holds a core
     // request from the cycle after the requests that pass its limits leave
     // the pipe (g_mreq_resv's flag registers).
+    this->boundTick();
     mreq_resv_full_ = this->mreqResvFull();
+    // a chain's hold or release, from last tick's fill, counts from now
+    resv_fills_ = uint32_t(int64_t(resv_fills_) + resv_hold_delta_);
+    resv_hold_delta_ = 0;
 
     // Process next request at the head of the pipeline. A head that cannot
     // retire stalls the whole pipeline, its input stage included: a bubble
@@ -1073,6 +1089,7 @@ private:
       }
       chain_partial_ = evicted;
       chain_retry_   = evicted;
+      this->holdChain(evicted);
       return;
     }
 
@@ -1106,6 +1123,9 @@ private:
           bank_req_t park_req = head->bank_req;
           park_req.mshr_id = mshr_.park_next_replay(chain_retry_);
           park_req.type    = bank_req_t::Park;
+          // the parked head's refetch takes over its chain's reservation
+          VX_ASSERT(!config_.write_back || resv_held_, "parked head without its chain's reservation");
+          resv_held_ = false;
           pipe_req_.push(park_req, config_.latency);
           DT(3, this->name() << " mshr-park: " << park_req);
           return;
@@ -1347,7 +1367,7 @@ private:
       }
       // Any admitted request may become a write-miss root: the lazy queue
       // keeps room for every request already in the pipe.
-      if (config_.lazy_fetch && !this->lazyRoom()) {
+      if (config_.lazy_fetch && !this->lazyRoom(lazyq_occupancy_)) {
         return;
       }
 
@@ -1419,6 +1439,12 @@ private:
               mshr_.defer_to_replay(id);
             }
             DT(3, this->name() << " mshr-coalesce@admission: " << coalesced);
+            // A write joins its chain here rather than at its pipe exit, but
+            // its first commit counts in the bound from the cycle that exit
+            // would be, as the RTL's (its stC); its replay releases it.
+            if (coalesced.write && config_.write_back) {
+              bnd_k_due_.push_back(SimPlatform::instance().cycles() + config_.latency);
+            }
             // Chain joiners count as misses, matching the pipe-exit chaining
             // they replace.
             if (core_req.is_write()) {
@@ -1626,6 +1652,24 @@ private:
     chain_set_     = set_id;
     chain_tag_     = addr_tag;
     chain_sector_  = sector_id;
+    this->holdChain(partial);
+  }
+
+  // A chain that may park (one a data-less fill or an evicted refetch
+  // starts) keeps the writeback reservation of the fill that started it: its
+  // parked head's refetch takes it over, since that head cannot wait for room
+  // while it holds off the fills that free room. The next chain that cannot
+  // park gives it back. The count changes apply from the next tick.
+  void holdChain(bool partial) {
+    if (!config_.write_back) {
+      return;
+    }
+    if (partial && !resv_held_) {
+      ++resv_hold_delta_;
+    } else if (!partial && resv_held_) {
+      --resv_hold_delta_;
+    }
+    resv_held_ = partial;
   }
 
   // Lazy-fetch loopback depth: room for twice the pipe, so a few queued
@@ -1638,7 +1682,10 @@ private:
   // admitted, and a refetch with no data to read may loop back; one that
   // cannot reads memory instead.
   bool lazyRoom() const {
-    return lazy_q_.size() < lazyq_size(config_) - config_.latency;
+    return this->lazyRoom(uint32_t(lazy_q_.size()));
+  }
+  bool lazyRoom(uint32_t occupancy) const {
+    return occupancy < lazyq_size(config_) - config_.latency;
   }
 
   // Fill-forward drain: complete the oldest ready replay directly when it is
@@ -1806,6 +1853,7 @@ private:
     if (config_.write_back) {
       mreq_kinds_.push_back(req.is_write());
       mreq_writes_ += req.is_write();
+      ++bnd_k_;
     }
   }
 
@@ -1823,15 +1871,9 @@ private:
   // reservation (pending fills' beats and the queued writes), and the pushes
   // still possible (the queue's occupancy and the dirty sectors, which only
   // their writebacks can turn into pushes).
-  bool mreqResvFull() {
+  bool mreqResvFull() const {
     if (!config_.write_back) {
       return false;
-    }
-    // The queue's reader takes requests in order: what it took left our
-    // mirror. Where the network's stages come first, the bank sees only them.
-    while (mreq_kinds_.size() > this->mem_req_out.size()) {
-      mreq_writes_ -= mreq_kinds_.front();
-      mreq_kinds_.pop_front();
     }
     const int64_t queue = mreq_queue_size(config_, params_);
     const int64_t sec = params_.sectors_per_line;
@@ -1843,7 +1885,78 @@ private:
     const int64_t inc = config_.lazy_fetch ? 1 : 2;
     const int64_t limit = queue - inc * (stages + 2) - (config_.lazy_fetch ? 1 : 0);
     // over the bound once the dirty sectors pass the queue's free room
-    return int64_t(this->mem_req_out.size()) + dirty_sectors_ > limit;
+    return this->boundCount(limit) > limit;
+  }
+
+  // The bound's count as the RTL's registers hold it when its flag is read,
+  // in cycle c (bnd_alm_full_r): the pushes and the writes up to c-3 and
+  // those of c-1, which its flag register selects; the queue's pops up to
+  // c-5 and the writes' releases up to c-8, which reach the count through
+  // their own registers; and the tag store's dirty sectors as of c-6, the
+  // end of their counter's pipeline, saturated past the limit.
+  int64_t boundCount(int64_t limit) const {
+    const uint64_t c = SimPlatform::instance().cycles();
+    int64_t count = bnd_base_;
+    int64_t dirty = bnd_base_dirty_;
+    for (const auto &e : bnd_hist_) {
+      if (e.cycle + 3 <= c || e.cycle + 1 == c) {
+        count += e.k;
+      }
+      if (e.cycle + 5 <= c) {
+        count -= e.pop;
+      }
+      if (e.cycle + 8 <= c) {
+        count -= e.wrel;
+      }
+      if (e.cycle + 6 <= c) {
+        dirty = e.dirty;
+      }
+    }
+    return count + std::min(dirty, limit + 1);
+  }
+
+  // Once per cycle, before the flag is read: the queue's reader takes requests
+  // in order, so what it took left our mirror (where the network's stages
+  // come first, the bank sees only them), and the last cycle's events close
+  // into the bound's history, the oldest folding into its base.
+  void boundTick() {
+    if (!config_.write_back) {
+      return;
+    }
+    int32_t pops = 0;
+    while (mreq_kinds_.size() > this->mem_req_out.size()) {
+      mreq_writes_ -= mreq_kinds_.front();
+      mreq_kinds_.pop_front();
+      ++pops;
+    }
+    const uint64_t c = SimPlatform::instance().cycles();
+    if (c == 0) {
+      return;
+    }
+    while (!bnd_k_due_.empty() && bnd_k_due_.front() <= c - 1) {
+      ++bnd_k_;
+      bnd_k_due_.pop_front();
+    }
+    bnd_hist_.push_back({c - 1, bnd_k_, pops, bnd_wrel_, dirty_sectors_});
+    bnd_k_ = 0;
+    bnd_wrel_ = 0;
+    while (!bnd_hist_.empty() && bnd_hist_.front().cycle + kBoundHorizon < c) {
+      const auto &e = bnd_hist_.front();
+      bnd_base_ += e.k - e.pop - e.wrel;
+      bnd_base_dirty_ = e.dirty;
+      bnd_hist_.pop_front();
+    }
+    // every write released was counted, and every pop was pushed
+    VX_ASSERT(bnd_base_ >= 0, this->name() << ": write-back bound count below zero: " << bnd_base_);
+  }
+
+  // A write counts in the bound from its first commit until the commit that
+  // writes it into the line (winc_ns, wrel_ns).
+  void boundWrite(bool first, bool writes) {
+    if (config_.write_back) {
+      bnd_k_ += first;
+      bnd_wrel_ += writes;
+    }
   }
 
   // A sector becomes dirty: one more for the write-back bound.
@@ -2041,7 +2154,6 @@ private:
         const auto &sec = set.lines.at(resident_id).sectors.at(sector_id);
         if (sec.valid && sec.partial && sector_written(sec) && this->lazyRoom()) {
           lazy_q_.push(bank_req.mshr_id, 1);
-          this->reserveFill();
           DT(3, this->name() << " refetch-loop: " << bank_req);
           pipe_req_.pop();
           return;
@@ -2053,7 +2165,6 @@ private:
       fill.hart_id = bank_req.hart_id;
       fill.uuid    = bank_req.uuid;
       this->send_mem_req(fill);
-      this->reserveFill();
       DT(3, this->name() << " refetch-req: " << fill);
       ++pending_fill_reqs_;
       pipe_req_.pop();
@@ -2145,6 +2256,7 @@ private:
         if (config_.write_back) {
           this->markDirty(hit_sec);
           hit_sec.dirty_mask |= bank_req.byteen;
+          this->boundWrite(false, true);
         }
 #if VX_CFG_EXT_A_ENABLED
         // Write-back write-miss replay reaching the LLC tag array: break
@@ -2215,6 +2327,7 @@ private:
           } else {
             assert(!mshr_.full());
             int id = mshr_.enqueue(bank_req, set_id, addr_tag, sector_id);
+            this->boundWrite(bank_req.write, false);
             // A chain still awaiting its fill (a refetch of this partial
             // sector) wakes this entry itself; only a draining chain needs it
             // marked ready here.
@@ -2255,6 +2368,7 @@ private:
           if (config_.write_back) {
             this->markDirty(hit_sec);
             hit_sec.dirty_mask |= bank_req.byteen;
+            this->boundWrite(true, true);
           } else {
             MemReq w;
             w.addr   = params_.mem_addr_sector(bank_id_, set_id, addr_tag, sector_id);
@@ -2352,6 +2466,7 @@ private:
           assert(!mshr_.full());
           VX_ASSERT(!bank_req.lookup_release, this->name() << ": a request released its MSHR slot at its lookup but takes an entry: " << bank_req);
           int mshr_id = mshr_.enqueue(bank_req, set_id, addr_tag, sector_id, partial_resident);
+          this->boundWrite(bank_req.write, false);
           DT(3, this->name() << " mshr-enqueue: " << bank_req);
           if (lazy_alloc || refetch_loop) {
             lazy_q_.push(mshr_id, 1);
@@ -2517,6 +2632,7 @@ private:
   MSHR mshr_;
   uint32_t pending_mshr_size_;
   uint32_t mshr_occupancy_;
+  uint32_t lazyq_occupancy_;     // lazy-queue entries at the start of the tick
   bool mreq_resv_full_ = false;  // mreqResvFull() at the start of the tick
   uint32_t pending_amo_probes_; // AmoProbe requests in the pipe, each holding a table reservation
   // {set, tag, sector} of Core requests inside the pipe: their MSHR entries
@@ -2709,9 +2825,29 @@ private:
   // of each request this bank has queued toward memory, oldest first, with
   // the writes among them, and the valid dirty sectors the bank holds.
   uint32_t resv_fills_ = 0;
+  bool resv_held_ = false;      // the draining chain holds a fill's reservation
+  int32_t resv_hold_delta_ = 0; // this tick's hold (+1) or release (-1)
   int64_t dirty_sectors_ = 0;
   std::deque<bool> mreq_kinds_;
   uint32_t mreq_writes_ = 0;
+  // The second admission bound's events per cycle, as the RTL counts them
+  // (g_mreq_resv): the queue's pushes and the writes' first commits (k), its
+  // pops, the writes' releases, and the dirty sectors at the cycle's end.
+  // Events older than the deepest of its registers fold into the base.
+  struct bound_ev_t {
+    uint64_t cycle;
+    int32_t k;
+    int32_t pop;
+    int32_t wrel;
+    int64_t dirty;
+  };
+  static constexpr uint64_t kBoundHorizon = 8;
+  std::deque<bound_ev_t> bnd_hist_;
+  int64_t bnd_base_ = 0;
+  int64_t bnd_base_dirty_ = 0;
+  int32_t bnd_k_ = 0;
+  int32_t bnd_wrel_ = 0;
+  std::deque<uint64_t> bnd_k_due_; // cycles of admission-joined writes' first commits
   uint32_t rand_ctr_;
   uint64_t adm_seq_ctr_;  // bank admission-order stamp (see bank_req_t::adm_seq)
 

@@ -31,6 +31,12 @@ inline static constexpr uint32_t wid_to_slot(uint32_t wid) {
   return (wid / VX_CFG_ISSUE_WIDTH) / VX_CFG_NUM_OPCS;
 }
 
+// With fewer register rows than a full set for every warp of a collector
+// (VX_opc_unit's packed bases), a warp's set is the running kernel's count,
+// and the next warp's registers follow it.
+static constexpr uint32_t PER_OPC_WARPS = (PER_ISSUE_WARPS + VX_CFG_NUM_OPCS - 1) / VX_CFG_NUM_OPCS;
+static constexpr bool GPR_PACKED = VX_CFG_GPR_ROWS < MAX_NUM_REGS * PER_OPC_WARPS;
+
 namespace {
 
 // Emit a "DEBUG SrcN Reg: <reg>={values...} (#uuid)" line for trace_csv.py.
@@ -58,24 +64,6 @@ inline void log_src_operand(uint32_t src_index,
         continue;
       }
       DPN(2, "0x" << std::hex << values[t].u << std::dec);
-    }
-    DPN(2, "} (#" << std::dec << uuid << ")" << std::endl);
-  } break;
-  case RegType::Float: {
-    DPH(2, "Src" << src_index << " Reg: " << reg << "={");
-    for (uint32_t t = 0; t < tmask.size(); ++t) {
-      if (t) DPN(2, ", ");
-      if (!tmask.test(t)) {
-        DPN(2, "-");
-        continue;
-      }
-      // NaN-boxed single-precision value lives in the low 32b; print just
-      // those bits so the trace doesn't show the box pattern as noise.
-      if ((values[t].u64 >> 32) == 0xffffffff) {
-        DPN(2, "0x" << std::hex << values[t].u32 << std::dec);
-      } else {
-        DPN(2, "0x" << std::hex << values[t].u64 << std::dec);
-      }
     }
     DPN(2, "} (#" << std::dec << uuid << ")" << std::endl);
   } break;
@@ -192,6 +180,21 @@ int Operands::get_exit_code() const {
   return static_cast<int>(opc_units_.at(0)->regs_.at(0).ireg_file.at(3).at(0));
 }
 
+// A register past the warp's set is in the next warp's rows: the kernel names
+// more registers than its image declares. The RTL asserts the same.
+void Operands::check_set(const instr_trace_t *trace, const RegOpd &reg, uint32_t count, const char *what) const {
+  if (!GPR_PACKED || reg.type != RegType::Integer)
+    return;
+  uint32_t set = sched_.cta_dispatcher()->cur_set_regs();
+  if (reg.idx + count > set) {
+    std::cerr << "Error: x" << reg.idx << " " << what << " past the warp's " << set
+              << "-register set (wid=" << trace->wid << ", PC=0x" << std::hex << trace->PC
+              << std::dec << ", #" << trace->uuid << "): the kernel names more registers"
+              << " than its image declares" << std::endl;
+    std::abort();
+  }
+}
+
 void Operands::fetch_operands(instr_trace_t* trace) {
   assert(trace != nullptr);
   auto* opc = opc_units_.at(wid_to_opc_idx(trace->wid)).get();
@@ -202,6 +205,7 @@ void Operands::fetch_operands(instr_trace_t* trace) {
   for (uint32_t i = 0; i < NUM_SRC_REGS; ++i) {
     if (trace->src_regs[i].type == RegType::None)
       continue;
+    check_set(trace, trace->src_regs[i], 1, "read");
     opc->read_src(trace->src_data[i], trace->wid, i, trace->src_regs[i]);
     // Per-instruction trace line consumed by ci/trace_csv.py to match
     // each Src to its uuid.
@@ -211,6 +215,9 @@ void Operands::fetch_operands(instr_trace_t* trace) {
 
 void Operands::writeback(instr_trace_t* trace) {
   assert(trace != nullptr);
+  if (!trace->dst_data.empty()) {
+    check_set(trace, trace->dst_reg, trace->dst_reg_count(), "written");
+  }
   auto* opc = opc_units_.at(wid_to_opc_idx(trace->wid)).get();
   opc->writeback(trace, trace->wid);
 }

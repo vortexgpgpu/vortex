@@ -563,6 +563,7 @@ private:
     // Lazily-loaded device/ISA caps words (read once from the CP regfile).
     uint64_t                       dev_caps_     = 0;
     uint32_t                       dev_caps_ext_ = 0;
+    uint32_t rf_caps_ = 0;
     uint64_t                       isa_caps_     = 0;
     bool                           caps_loaded_ = false;
 
@@ -761,6 +762,8 @@ public:
     // Allocate, rebase and upload a parsed image into a new buffer, with each
     // hart's TLS block filled from the image's template; *out_base is the
     // address the image runs at and *out_tls, when given, where the blocks are.
+    // VX_ERR_KERNEL_REGS, before anything is allocated, for an image that
+    // names more x registers per thread than the device has.
     static vx_result_t place_image(Device *dev, const vortex::VxImage &img,
                                    Buffer **out_image, uint64_t *out_base,
                                    vortex::VxTlsLayout *out_tls = nullptr);
@@ -786,7 +789,7 @@ private:
 
     // Run the module's constructors (__vx_module_init at init_pc) to
     // completion, as one thread.
-    vx_result_t run_init(uint64_t init_pc);
+    vx_result_t run_init(uint64_t init_pc, uint32_t num_regs);
 
     // Parse `bytes` (the full .vxbin content). Fills the symbol table.
     // If the footer magic is absent, populates a single "main" entry at
@@ -796,6 +799,7 @@ private:
     struct Symbol {
         std::string name;
         uint64_t    pc;
+        uint32_t num_regs;
     };
 
     Device*                              device_;
@@ -809,22 +813,29 @@ private:
 
 class Kernel : public RefCounted<Kernel> {
 public:
-    static vx_result_t create(Module* mod, uint64_t pc, Kernel** out);
+  static vx_result_t create(Module *mod, uint64_t pc, uint32_t num_regs, Kernel **out);
 
-    Module*  module()      { return module_; }
-    uint64_t pc()    const { return pc_; }
+  Module *module() { return module_; }
+  uint64_t pc() const { return pc_; }
+  // Rx (VX_DCR_KMU_NUM_REGS); 0 = every register.
+  uint32_t num_regs() const { return num_regs_; }
 
-    // Per-kernel max-block hints. Returns the device default (full warp width);
-    // per-kernel introspection from compiler metadata is not yet implemented.
-    vx_result_t get_max_block_size(uint32_t* x, uint32_t* y, uint32_t* z);
+  // Warps of this kernel that fit in a core's register file at once.
+  vx_result_t max_resident_warps(uint32_t *out);
+  vx_result_t max_active_ctas(uint32_t block_size, uint32_t lmem_size, uint32_t *out);
+  vx_result_t max_occupancy_grid(uint32_t ndim, const uint32_t *global_dim,
+                                 uint32_t lmem_size, uint32_t *grid_out,
+                                 uint32_t *block_out);
+  vx_result_t get_max_block_size(uint32_t *x, uint32_t *y, uint32_t *z);
 
 private:
     friend class RefCounted<Kernel>;
-    Kernel(Module* mod, uint64_t pc);
+    Kernel(Module *mod, uint64_t pc, uint32_t num_regs);
     ~Kernel();
 
     Module*  module_;
     uint64_t pc_;
+    uint32_t num_regs_;
 };
 
 // ============================================================================

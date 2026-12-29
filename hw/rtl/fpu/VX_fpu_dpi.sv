@@ -126,9 +126,6 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     // Non-conversions: the operand format equals the result format.
     wire is_d = (dst_fmt == INST_FMT_D);
-`ifdef VX_CFG_EXT_ZFHMIN_ENABLE
-    wire is_h = (dst_fmt == INST_FMT_H);
-`endif
 
     wire [FPC_BITS-1:0] fma_select = (FMA64_SPLIT && is_d) ? FPC_BITS'(FPU_FMA64) : FPC_BITS'(FPU_FMA);
 
@@ -526,8 +523,6 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         reg [NUM_LANES-1:0][63:0] result_fsgnj;
         reg [NUM_LANES-1:0][63:0] result_fsgnjn;
         reg [NUM_LANES-1:0][63:0] result_fsgnjx;
-        reg [NUM_LANES-1:0][63:0] result_fmvx;
-        reg [NUM_LANES-1:0][63:0] result_fmvf;
 
         fflags_t [NUM_LANES-1:0] fflags_fncp;
         fflags_t [NUM_LANES-1:0] fflags_flt;
@@ -569,14 +564,6 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 dpi_fsgnj  (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_fsgnj[i]);
                 dpi_fsgnjn (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_fsgnjn[i]);
                 dpi_fsgnjx (fncp_fire && dpi_en, int'(is_d), operands[0][i], operands[1][i], result_fsgnjx[i]);
-                result_fmvx[i] = is_d ? operands[0][i] : 64'($signed(operands[0][i][31:0]));      // sign-extension
-                result_fmvf[i] = is_d ? operands[0][i] : (operands[0][i] | 64'hffffffff00000000); // nan-boxing
-            `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
-                if (is_h) begin
-                    result_fmvx[i] = 64'($signed(operands[0][i][15:0]));
-                    result_fmvf[i] = operands[0][i] | 64'hffffffffffff0000;
-                end
-            `endif
             end
         end
 
@@ -589,10 +576,10 @@ module VX_fpu_dpi import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 1:  begin result_fncp[i] = is_fcmp ? result_flt[i][`VX_CFG_XLEN-1:0] : result_fsgnjn[i][`VX_CFG_XLEN-1:0]; fflags_fncp[i] = is_fcmp ? fflags_flt[i] : '0; end
                 2:  begin result_fncp[i] = is_fcmp ? result_feq[i][`VX_CFG_XLEN-1:0] : result_fsgnjx[i][`VX_CFG_XLEN-1:0]; fflags_fncp[i] = is_fcmp ? fflags_feq[i] : '0; end
                 3:  begin result_fncp[i] = result_fclss[i][`VX_CFG_XLEN-1:0]; end
-                4:  begin result_fncp[i] = result_fmvx[i][`VX_CFG_XLEN-1:0]; end
-                5:  begin result_fncp[i] = result_fmvf[i][`VX_CFG_XLEN-1:0]; end
+                // 4, 5 (FMV) do not exist under Zfinx
                 6:  begin result_fncp[i] = result_fmin[i][`VX_CFG_XLEN-1:0]; fflags_fncp[i] = fflags_fmin[i]; end
                 7:  begin result_fncp[i] = result_fmax[i][`VX_CFG_XLEN-1:0]; fflags_fncp[i] = fflags_fmax[i]; end
+                default:;
                 endcase
             end
         end

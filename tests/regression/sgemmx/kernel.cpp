@@ -24,7 +24,7 @@ constexpr uint32_t kOffB = BK * PA; // B's offset in a stage (elements)
 #define UNROLL _Pragma("unroll")
 
 // the copies move elements through integer registers, as the generated loop
-// does, which leaves the FP registers to the accumulators and fragments
+// does
 template <int S>
 struct bits_of;
 template <>
