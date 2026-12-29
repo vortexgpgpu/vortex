@@ -27,6 +27,12 @@ You can execute the default regression suite by running the following commands a
     $ make -C tests/regression run-simx
     $ make -C tests/regression run-rtlsim
 
+These aggregate targets also run under `make -j`. An app whose `CONFIGS` differ
+from the caller's builds its runtime under `sw/runtime/cfg/<digest>` (and its
+kernel library under `sw/kernel/cfg/<digest>` when the caller exports `CONFIGS`),
+so apps of different configurations never share a simulator, and apps of one
+configuration build it once, under a lock (`tests/config_dir.mk`).
+
 You can also run regression applications in parallel from a configured build tree.
 The script accepts `simx`, `rtlsim`, or `rtl` (alias for `rtlsim`) and writes
 per-test logs plus a summary under `tests/regression/logs/`.
@@ -49,11 +55,28 @@ You can execute the default opncl suite by running the following commands at the
     $ ./ci/blackbox.sh --driver=simx --app=sgemm --clusters=1 --cores=2 --warps=4 --threads=4 --l2cache
     $ CONFIGS="-DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_TFR -DITYPE=bf16 -DOTYPE=fp32" ./ci/blackbox.sh --driver=rtlsim --app=sgemm_tcu
 
-`blackbox.sh` rebuilds only the driver. An app built with other `CONFIGS` must be rebuilt with the same ones first:
+`blackbox.sh` builds the driver and the app with the run's `CONFIGS`. The regression, kernel, graphics, MPI, OpenCL and HIP makefiles keep the flags in a config stamp, so a change of `CONFIGS` rebuilds what the flags reach (kernel, kernel library, host program), and an unchanged one rebuilds nothing. OpenCL, HIP and Vulkan kernels are compiled by the driver at run time, for the device's configuration. No `clean` is needed between runs with different `CONFIGS`.
 
-    $ make -C tests/regression/<app> clean
-    $ CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE" make -C tests/regression/<app>
-    $ CONFIGS="-DVX_CFG_EXT_TCU_ENABLE" ./ci/blackbox.sh --driver=simx --app=<app> --threads=8
+### Registers per thread
+
+`VX_CFG_NUM_RV_REGS` sets the x registers per thread: 64 (the default), 128 or 256, reached through register windows ([register_windows.md](designs/register_windows.md)), or 32, without windows (no TCU or wide and matrix loads and stores then). The `h100` and `a100` profiles use 256 (and the H200 profiles, which extend `h100`). Change it like any other knob; nothing needs a `clean`:
+
+    $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256" ./ci/blackbox.sh --driver=simx --app=sgemm
+    $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256" ./ci/blackbox.sh --driver=simx --app=opencl/sgemm
+    $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256" ./ci/blackbox.sh --driver=simx --app=vulkan/draw3d
+
+The regression, kernel, graphics and MPI makefiles compile kernels with `-mllvm -riscv-vortex-max-regs=<count>`, and their config stamps rebuild a kernel when the count changes. OpenCL and HIP (pocl) and Vulkan (vortexpipe) read the count from the device (`VX_CAPS_NUM_RV_REGS`) and compile for it; the count is part of their program and shader cache keys. The libraries kernels link are built once and serve every count. A kernel built for more registers than the device has, and that uses them, is refused when it loads (`VX_ERR_KERNEL_REGS`, `kernel needs N registers per thread, device has M`).
+
+### Register-file occupancy
+
+`VX_CFG_GPR_ROWS` sizes each operand collector's register file. By default it holds a full register set for every warp slot, so every warp is resident at any register count. A smaller file keeps resident only the warps whose sets fit at the running kernel's count, as a GPU's register file does ([register_file.md](designs/register_file.md)); the `h100` and `a100` profiles model the parts' 64K-register file that way (8, 16, 32 or 64 warps at 256, 128, 64 or 32 registers per thread):
+
+    $ ./ci/blackbox.sh --driver=simx --profile=h100 --app=sgemm
+    $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=2048" ./ci/blackbox.sh --driver=simx --app=kernel_regs --warps=16
+
+`tests/regression/kernel_regs` prints the resident warps the runtime computes and the count the hardware reports (`VX_CSR_RESIDENT_WARPS`); `KERNEL_WIN=<w>` builds its kernel to name the registers of windows 0 to `w` (the CI cases `kernel-regs-fit`, `kernel-regs-256-fit`, `kernel-regs-256-b2b`). A launch whose CTA, or cluster of CTAs, does not fit returns `VX_ERR_OUT_OF_RESOURCES`.
+
+A debug build of SimX (`./ci/blackbox.sh --debug=<level>`, or `DEBUG=<level>` to its make) checks that no instruction issues while a register it names has a write in flight: it aborts at the first such issue. A release build does not check.
 
 Keep smoke and regression runs lean: enable debug or perf collection only for a debug or measurement run.
 

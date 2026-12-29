@@ -64,17 +64,17 @@ the intrinsics are in [`vx_raytrace.h`](../../sw/kernel/include/vx_raytrace.h).
 
 | Intrinsic | funct3, funct2 | Operands | Behaviour |
 |---|---|---|---|
-| `vx_rt_wtrace` (TRACE) | 7, 0 | `rs1` = config packed across lanes 1–3 (scene, payload, flags\|cull); ray in `f0..f7`; `rd` = handle | 4-uop burst; non-blocking |
+| `vx_rt_wtrace` (TRACE) | 7, 0 | `rs1` = config packed across lanes 1–3 (scene, payload, flags\|cull); ray in `a0..a7` (`x10..x17`); `rd` = handle | 4-uop burst; non-blocking |
 | `vx_rt_wtrace_pl` (TRACE.PL) | 7, 2 (R4) | as TRACE, plus per-lane flags\|cull in `rs2` and scene in `rs3` | used when the configuration is not warp-uniform |
 | `vx_rt_wait` (WAIT) | 7, 1 | `rs1` = handle; `rd` = status | blocks the warp until the handle's record is in the window |
 | `vx_rt_continue` (CB_RET) | 6, 0 (R4) | `rs1` = action \| handle << 8; `rs2` = `t` (FP); `rs3` = hit attribute | posted; answers the lanes that execute it |
 | `vx_rt_get_attr` (GETW) | 6, 3 | first slot in `funct7[6:2]`, count in the `rs2` field | reads `count` integer slots |
-| `vx_rt_get_objray` … (GETWF) | 6, 2 | as GETW | reads `count` FP slots |
+| `vx_rt_get_objray` … (GETWF) | 6, 2 | as GETW | reads `count` FP slots into x registers, sign-extended on RV64 |
 
 The window is read-only to the shader. Every value the shader returns (an
 intersection's `t` and hit attribute) rides the operands of `vx_rt_continue`.
-GETWF and CB_RET name FP registers, so they are illegal while
-`mstatus.FS = Off`, like the F instructions. `funct2` 1 under `funct3` 6 and
+The FPU is Zfinx, so GETWF and CB_RET read and write x registers like every
+other instruction. `funct2` 1 under `funct3` 6 and
 `funct2` 3 under `funct3` 7 are reserved and raise an illegal-instruction
 exception.
 
@@ -223,7 +223,10 @@ TRACE to one RTU core and its CONTINUE to another, orphaning the parked walk.
 ### 3.1 ① Trace issue
 
 [`VX_gfx_uops.sv`](../../hw/rtl/core/VX_gfx_uops.sv) expands TRACE into four
-uops under `fu_lock`: CFG, ORIGIN (`f0..f2`), DIR (`f3..f5`), ARM (`f6..f7`).
+uops under `fu_lock`: CFG, ORIGIN (`a0..a2`), DIR (`a3..a5`), ARM (`a6..a7`),
+the argument registers `x10..x17` (`RTU_RAY_REG` in
+[`VX_rtu_pkg.sv`](../../hw/rtl/rtu/VX_rtu_pkg.sv)), which the kernel pins with
+register-pinned asm operands and which need no register windows.
 - **CFG** takes the warp's first free staging entry (handle
   `j × NUM_WARPS + wid`, `j < D`), writes the handle to `rd`, and rings the arm
   with the warp-uniform half. With no free entry it holds execute; only the

@@ -62,6 +62,46 @@ tests:
   via: blackbox
   app: sgemm
   args: -n64
+# A register file of one full 64-register set (GPR_ROWS=64 rows per operand
+# collector, one collector at 16 warps), which holds 2 warps of conv3: its
+# image names 32 registers (its register note), and conv3 (one warp per CTA)
+# keeps as many warps resident as that count fits. The register count is one
+# per image, taken from the image's named registers, never per kernel.
+- id: parity-gpr-rows
+  driver: rtlsim
+  via: blackbox
+  app: conv3
+  args: -n64
+  configs: -DVX_CFG_GPR_ROWS=64
+  shape:
+    warps: 16
+    threads: 8
+# A register file holding 2 of 8 warps of the occupancy kernel (GPR_ROWS=64
+# rows per operand collector, an image naming 32 registers, one collector at
+# 8 warps): the runtime reports that fit from the command processor's
+# register-file caps, sizes the active CTAs by it, and rejects a CTA one warp
+# larger (VX_ERR_OUT_OF_RESOURCES).
+- id: parity-gpr-fit
+  driver: rtlsim
+  via: blackbox
+  app: occupancy
+  configs: -DVX_CFG_GPR_ROWS=64
+  shape:
+    warps: 8
+    threads: 4
+# A register file holding 4 of 16 warps of an image naming 32 registers
+# (GPR_ROWS=128), filled by wspawn: the legacy start and vx_spawn_threads
+# spawn only the warps whose registers fit (VX_CSR_RESIDENT_WARPS), so no
+# spawned warp shares another's registers.
+- id: parity-gpr-wspawn
+  driver: rtlsim
+  via: blackbox
+  app: vecadd_v1
+  args: -n4096
+  configs: -DVX_CFG_GPR_ROWS=128
+  shape:
+    warps: 16
+    threads: 4
 # D-cache bank stalls on a 32-lane warp: SimX counts them as the RTL crossbar
 # does (a request is a collision when a higher port wants its bank and one of
 # the two is granted), from device reset.
@@ -171,27 +211,28 @@ tests:
   app: sgemm
   args: -n64
   configs: -DVX_CFG_ICACHE_L0_DISABLE
-# Fetch groups of two: one slice of two warps; two slices with four lines, so a
-# missed beat answers a group; and one warp with two buffer entries, so a
-# group ends on the room in the buffer.
-- id: parity-l0-fg2-sgemm-2w
+# 8-byte fetch words (a window write and the instruction after it decode
+# together): one slice of two warps; two slices with four lines, so a missed
+# beat answers a word; and one warp with two buffer entries, so a word ends on
+# the room in the buffer.
+- id: parity-l0-w8-sgemm-2w
   driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n64
-  configs: -DVX_CFG_NUM_WARPS=2 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
-- id: parity-l0-fg2-softmax-fw2
+  configs: -DVX_CFG_NUM_WARPS=2
+- id: parity-l0-w8-softmax-fw2
   driver: rtlsim
   via: blackbox
   app: softmax
   args: -n16
-  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
-- id: parity-l0-fg2-sgemm-1w
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4
+- id: parity-l0-w8-sgemm-1w
   driver: rtlsim
   via: blackbox
   app: sgemm
   args: -n32
-  configs: -DVX_CFG_NUM_WARPS=1 -DVX_CFG_IBUF_SIZE=2 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2
+  configs: -DVX_CFG_NUM_WARPS=1 -DVX_CFG_IBUF_SIZE=2
 # SGEMV: FPU + streaming matrix-vector.
 - id: parity-sgemv
   driver: rtlsim

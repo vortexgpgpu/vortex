@@ -62,23 +62,31 @@ module VX_mem_req_pending #(
         reg [INCRW-1:0] in_cnt_r;
         reg [DECRW-1:0] out_cnt_r;
         reg [SIZEW-1:0] count_r;
-        always @(posedge clk) begin
-            if (reset) begin
-                in_cnt_r  <= '0;
-                out_cnt_r <= '0;
-                count_r   <= '0;
-            end else begin
-                in_cnt_r  <= in_cnt;
-                out_cnt_r <= out_cnt;
-                count_r   <= count_r + SIZEW'(in_cnt_r) - SIZEW'(out_cnt_r);
-            end
-        end
+        wire [SIZEW-1:0] count_n = count_r + SIZEW'(in_cnt_r) - SIZEW'(out_cnt_r);
 
         // Nothing held after the handshakes two cycles back and nothing taken
         // since: outputs since then can only have emptied the section
-        // further. The sum is the count's registers and one adder, not the
-        // popcount of the fires.
-        assign empty = ((SIZEW+1)'(count_r) + (SIZEW+1)'(in_cnt_r) == (SIZEW+1)'(out_cnt_r)) && ~(| in_fire_r);
+        // further. The compare reads only registers, so it is registered from
+        // their next values: the same value on every cycle, and empty is that
+        // register and the last cycle's inputs.
+        reg held_none_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                in_cnt_r    <= '0;
+                out_cnt_r   <= '0;
+                count_r     <= '0;
+                held_none_r <= 1'b1;
+            end else begin
+                in_cnt_r    <= in_cnt;
+                out_cnt_r   <= out_cnt;
+                count_r     <= count_n;
+                held_none_r <= ((SIZEW+1)'(count_n) + (SIZEW+1)'(in_cnt) == (SIZEW+1)'(out_cnt));
+            end
+        end
+        `RUNTIME_ASSERT(held_none_r == ((SIZEW+1)'(count_r) + (SIZEW+1)'(in_cnt_r) == (SIZEW+1)'(out_cnt_r)),
+            ("runtime error: registered empty compare differs from the counters"))
+
+        assign empty = held_none_r && ~(| in_fire_r);
 
     end else if (NUM_INPUTS <= 5) begin : g_narrow
 

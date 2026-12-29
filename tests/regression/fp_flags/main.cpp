@@ -71,25 +71,24 @@ std::vector<Case> cases(uint64_t qnan, uint64_t snan, uint64_t nsnan,
   };
 }
 
-// Single-precision ops on raw 64-bit registers: an operand whose upper half is
-// not all ones reads as the canonical NaN, and every result is NaN-boxed.
-constexpr uint64_t BOX = 0xffffffff00000000;
-constexpr uint64_t R_UNBOXED_ONE = 0x000000003f800000;
-constexpr uint64_t R_CANON = BOX | 0x7fc00000, R_NCANON = BOX | 0xffc00000;
-constexpr uint64_t R_ONE = BOX | S_ONE, R_NONE = BOX | S_NONE, R_TWO = BOX | S_TWO;
+// Single-precision ops on raw 64-bit registers (Zfinx, RV64): an operand is
+// its low 32 bits, whatever the upper half holds, and every result is the
+// single-precision value sign-extended to 64 bits.
+constexpr uint64_t JUNK = 0x1234567800000000;
+constexpr uint64_t SX_ONE = S_ONE, SX_TWO = S_TWO, SX_NONE = 0xffffffff00000000 | S_NONE;
 
 std::vector<Case> raw_cases() {
   return {
-    {FF_OP_FSGNJ,  R_UNBOXED_ONE, R_ONE,         R_CANON,  0,  1},
-    {FF_OP_FSGNJN, R_UNBOXED_ONE, R_ONE,         R_NCANON, 0,  1},
-    {FF_OP_FSGNJ,  R_ONE,         R_UNBOXED_ONE, R_ONE,    0,  1},
-    {FF_OP_FSGNJN, R_ONE,         R_UNBOXED_ONE, R_NONE,   0,  1},
-    {FF_OP_FSGNJ,  R_ONE,         R_TWO,         R_ONE,    0,  1},
-    {FF_OP_FMIN,   R_UNBOXED_ONE, R_TWO,         R_TWO,    0,  1},
-    {FF_OP_FMAX,   R_UNBOXED_ONE, R_UNBOXED_ONE, R_CANON,  0,  1},
-    {FF_OP_FMIN,   R_ONE,         R_TWO,         R_ONE,    0,  1},
-    {FF_OP_FEQ,    R_UNBOXED_ONE, R_ONE,         0,        0,  1},
-    {FF_OP_FLT,    R_UNBOXED_ONE, R_ONE,         0,        NV, 1},
+    {FF_OP_FSGNJ,  S_ONE,        SX_NONE,       SX_NONE, 0,  1},
+    {FF_OP_FSGNJN, S_ONE,        SX_ONE,        SX_NONE, 0,  1},
+    {FF_OP_FSGNJ,  JUNK | S_ONE, S_TWO,         SX_ONE,  0,  1},
+    {FF_OP_FSGNJX, JUNK | S_ONE, S_NONE,        SX_NONE, 0,  1},
+    {FF_OP_FSGNJ,  SX_NONE,      JUNK | S_TWO,  SX_ONE,  0,  1},
+    {FF_OP_FMIN,   JUNK | S_ONE, S_TWO,         SX_ONE,  0,  1},
+    {FF_OP_FMAX,   S_ONE,        JUNK | S_TWO,  SX_TWO,  0,  1},
+    {FF_OP_FMIN,   JUNK | S_SNAN, SX_ONE,       SX_ONE,  NV, 1},
+    {FF_OP_FEQ,    JUNK | S_ONE, SX_ONE,        1,       0,  1},
+    {FF_OP_FLT,    S_ONE,        JUNK | S_ONE,  0,       0,  1},
   };
 }
 

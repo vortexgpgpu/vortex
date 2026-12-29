@@ -31,6 +31,8 @@ package VX_rtu_pkg;
     localparam RTUW_OP_WAIT   = 4'd5;  // funct3=7 sub1 — terminal block
     localparam RTUW_OP_GETWF  = 4'd6;  // funct3=6 sub2 — FP windowed read macro-op
     localparam RTUW_OP_GETW   = 4'd7;  // funct3=6 sub3 — GP windowed read macro-op
+    // the trace macro-op reads its ray from a0..a7 (x10..x17), which the kernel pins
+    localparam RTU_RAY_REG    = 10;
     localparam RTUW_OP_CB_RET = 4'd8;  // funct3=6 sub0 — callback return / continue
 
     // Per-lane window register file, one 32-bit word per slot.

@@ -74,8 +74,11 @@ module VX_fpu_fpnew
     localparam fpnew_pkg::fpu_features_t FPU_FEATURES = '{
         Width:         unsigned'(`VX_CFG_XLEN),
         EnableVectors: 1'b0,
+    // Zfinx: a narrow operand is the low bits of its x register, the upper
+    // bits ignored, so there is no NaN-box check. fpnew pads a narrow result
+    // with ones; the response path sign-extends it instead.
     `ifdef VX_CFG_XLEN_64
-        EnableNanBox:  1'b1,
+        EnableNanBox:  1'b0,
     `ifdef VX_CFG_FLEN_64
         FpFmtMask:     5'b11000 | FP16_FMT_MASK,
     `else
@@ -83,7 +86,7 @@ module VX_fpu_fpnew
     `endif
         IntFmtMask:    4'b0011
     `else
-        EnableNanBox:  (FP16_FMT_MASK != 0),
+        EnableNanBox:  1'b0,
         FpFmtMask:     5'b10000 | FP16_FMT_MASK,
         IntFmtMask:    4'b0010
     `endif
@@ -115,8 +118,19 @@ module VX_fpu_fpnew
       PipeConfig: fpnew_pkg::DISTRIBUTED
     };
 
-    localparam LS_TAGW  = TAG_WIDTH + 1 + NUM_LANES; // {tag, has_fflags, mask}
-    localparam DS_TAGW  = TAG_WIDTH + NUM_LANES;     // {tag, mask}
+    localparam LS_TAGW  = TAG_WIDTH + 2 + 1 + NUM_LANES; // {tag, res_ext, has_fflags, mask}
+    localparam DS_TAGW  = TAG_WIDTH + 2 + NUM_LANES;     // {tag, res_ext, mask}
+
+    // How a result is extended to XLEN: kept, or a single (or W integer) or
+    // half sign-extended (Zfinx/Zhinxmin; FCVT.W[U] on RV64).
+    localparam [1:0] RES_EXT_NONE = 2'd0, RES_EXT_S = 2'd1, RES_EXT_H = 2'd2;
+    function automatic logic [`VX_CFG_XLEN-1:0] res_extend(input logic [`VX_CFG_XLEN-1:0] r, input logic [1:0] ext);
+        case (ext)
+        RES_EXT_S: return `VX_CFG_XLEN'(signed'(r[31:0]));
+        RES_EXT_H: return `VX_CFG_XLEN'(signed'(r[15:0]));
+        default:   return r;
+        endcase
+    endfunction
     localparam DS_DATAW = DS_TAGW + $bits(fflags_t) + `VX_CFG_XLEN;
 
     logic [2:0][NUM_LANES-1:0][`VX_CFG_XLEN-1:0] fpu_operands;
@@ -125,6 +139,7 @@ module VX_fpu_fpnew
     reg [INST_FRM_BITS-1:0] fpu_rnd;
     reg fpu_op_mod;
     reg fpu_has_fflags;
+    reg [1:0] fpu_res_ext;
     fpnew_pkg::fp_format_e fpu_src_fmt, fpu_dst_fmt;
     fpnew_pkg::int_format_e fpu_int_fmt;
 
@@ -145,6 +160,9 @@ module VX_fpu_fpnew
         fpu_rnd         = frm;
         fpu_op_mod      = 0;
         fpu_has_fflags  = 1;
+        // a float result: dst_fmt is its format
+        fpu_res_ext     = (dst_fmt == INST_FMT_S) ? RES_EXT_S
+                        : ((dst_fmt == INST_FMT_H) ? RES_EXT_H : RES_EXT_NONE);
         fpu_operands[0] = dataa;
         fpu_operands[1] = datab;
         fpu_operands[2] = datac;
@@ -174,6 +192,8 @@ module VX_fpu_fpnew
                 fpu_op_mod  = op_type[0];
                 fpu_src_fmt = to_fpnew_fmt(src_fmt);
                 fpu_dst_fmt = fpu_src_fmt;
+                // an integer result: a W result is sign-extended on RV64
+                fpu_res_ext = (dst_fmt == INST_FMT_W) ? RES_EXT_S : RES_EXT_NONE;
             `ifdef VX_CFG_XLEN_64
                 if (dst_fmt == INST_FMT_L) begin
                     fpu_int_fmt = fpnew_pkg::INT64;
@@ -190,13 +210,13 @@ module VX_fpu_fpnew
                 end
             `endif
             end
-            INST_FPU_CMP: begin fpu_op = fpnew_pkg::CMP; end
+            INST_FPU_CMP: begin fpu_op = fpnew_pkg::CMP; fpu_res_ext = RES_EXT_NONE; end
             INST_FPU_MISC:begin
                 case (frm)
                     0,1,2: begin fpu_op = fpnew_pkg::SGNJ; fpu_rnd = {1'b0, frm[1:0]}; fpu_has_fflags = 0; end // FSGNJ
-                    3:     begin fpu_op = fpnew_pkg::CLASSIFY; fpu_has_fflags = 0; end // CLASS
-                    4,5:   begin fpu_op = fpnew_pkg::SGNJ; fpu_rnd = 3'b011; fpu_op_mod = ~frm[0]; fpu_has_fflags = 0; end // MVXW, MVWX
+                    3:     begin fpu_op = fpnew_pkg::CLASSIFY; fpu_has_fflags = 0; fpu_res_ext = RES_EXT_NONE; end // CLASS
                     6,7:   begin fpu_op = fpnew_pkg::MINMAX; fpu_rnd = {2'b00, frm[0]}; end // MIN, MAX
+                    default:; // 4, 5 (FMV) do not exist under Zfinx
                 endcase
             end
             default:;
@@ -258,7 +278,7 @@ module VX_fpu_fpnew
             .int_fmt_i      (fpu_int_fmt),
             .vectorial_op_i (1'b0),
             .simd_mask_i    (1'b1),
-            .tag_i          ({tag_in, fpu_has_fflags, mask_in}),
+            .tag_i          ({tag_in, fpu_res_ext, fpu_has_fflags, mask_in}),
             .in_valid_i     (ls_valid_in),
             .in_ready_o     (ls_ready_in[i]),
             .flush_i        (1'b0),
@@ -286,7 +306,7 @@ module VX_fpu_fpnew
             .int_fmt_i      (fpu_int_fmt),
             .vectorial_op_i (1'b0),
             .simd_mask_i    (1'b1),
-            .tag_i          ({tag_in, mask_in}),
+            .tag_i          ({tag_in, fpu_res_ext, mask_in}),
             .in_valid_i     (ds_lane_valid_in[i]),
             .in_ready_o     (ds_lane_ready_in[i]),
             .flush_i        (1'b0),
@@ -327,10 +347,15 @@ module VX_fpu_fpnew
 
     // Lockstep response
     wire [TAG_WIDTH-1:0] ls_tag_out;
+    wire [1:0] ls_res_ext;
     wire ls_has_fflags;
     wire [NUM_LANES-1:0] ls_mask;
     fflags_t ls_fflags;
-    assign {ls_tag_out, ls_has_fflags, ls_mask} = ls_tag[0];
+    assign {ls_tag_out, ls_res_ext, ls_has_fflags, ls_mask} = ls_tag[0];
+    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] ls_result_x;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_ls_ext
+        assign ls_result_x[i] = res_extend(ls_result[i], ls_res_ext);
+    end
 
     `FPU_MERGE_FFLAGS(ls_fflags, ls_status, ls_mask, NUM_LANES);
 
@@ -346,9 +371,14 @@ module VX_fpu_fpnew
     end
 
     wire [TAG_WIDTH-1:0] ds_tag_out;
+    wire [1:0] ds_res_ext;
     wire [NUM_LANES-1:0] ds_mask;
     fflags_t ds_fflags;
-    assign {ds_tag_out, ds_mask} = ds_tag[0];
+    assign {ds_tag_out, ds_res_ext, ds_mask} = ds_tag[0];
+    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] ds_result_x;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_ds_ext
+        assign ds_result_x[i] = res_extend(ds_result[i], ds_res_ext);
+    end
 
     `FPU_MERGE_FFLAGS(ds_fflags, ds_status, ds_mask, NUM_LANES);
 
@@ -362,8 +392,8 @@ module VX_fpu_fpnew
         .reset     (reset),
         .valid_in  ({ls_valid_out[0], ds_valid_out}),
         .ready_in  ({ls_ready_out, ds_ready_out}),
-        .data_in   ({{ls_result, ls_has_fflags, ls_fflags, ls_tag_out},
-                     {ds_result, 1'b1, ds_fflags, ds_tag_out}}),
+        .data_in   ({{ls_result_x, ls_has_fflags, ls_fflags, ls_tag_out},
+                     {ds_result_x, 1'b1, ds_fflags, ds_tag_out}}),
         .data_out  ({result, has_fflags, fflags, tag_out}),
         .valid_out (valid_out),
         .ready_out (ready_out),

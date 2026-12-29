@@ -37,6 +37,9 @@ module VX_scheduler import VX_gpu_pkg::*; #(
 
     // CTA context writes, to every SFU block's copy
     output cta_bcast_t      cta_bcast,
+    output gpr_layout_t     gpr_layout,
+    // warps of the running kernel the register file holds (VX_CSR_RESIDENT_WARPS)
+    output wire [NW_WIDTH:0] resident_warps,
 
     VX_kmu_bus_if.slave     kmu_bus_if,
 
@@ -46,12 +49,6 @@ module VX_scheduler import VX_gpu_pkg::*; #(
     output wire [PERF_CTR_BITS-1:0] cycles,
     output wire [PERF_CTR_BITS-1:0] instret,
     output wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
-`ifdef VX_CFG_VM_ENABLE
-    output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp,
-    input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] satp_wr_valid,
-    input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][INST_SFU_BITS-1:0] satp_wr_op,
-    input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_src,
-`endif
     output wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] mtvec,
     input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] mtvec_wr_valid,
     input wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] mtvec_wr_data,
@@ -83,11 +80,11 @@ module VX_scheduler import VX_gpu_pkg::*; #(
     wire [PC_BITS-1:0] cta_PC;
     wire [FW-1:0][`VX_CFG_NUM_THREADS-1:0] cta_tmask;
     wire [`VX_CFG_MEM_ADDR_WIDTH-1:0] cta_param;
-    wire [FW-1:0] cta_init;
     cta_lane_bcast_t [FW-1:0] cta_lane_bcast;
     wire cta_dispatcher_busy;
     wire cta_warp_done;
     wire [NW_WIDTH-1:0] cta_warp_done_wid;
+    wire [`VX_CFG_NUM_WARPS-1:0] resident_mask;
 
     VX_cta_dispatch #(
         .INSTANCE_ID (`SFORMATF(("%s-cta_dispatch", INSTANCE_ID))),
@@ -104,9 +101,11 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         .cta_PC       (cta_PC),
         .cta_tmask    (cta_tmask),
         .cta_param    (cta_param),
-        .cta_init     (cta_init),
         .cta_bcast    (cta_bcast),
         .cta_lane_bcast(cta_lane_bcast),
+        .gpr_layout   (gpr_layout),
+        .resident_mask (resident_mask),
+        .resident_warps(resident_warps),
         .busy         (cta_dispatcher_busy)
     );
 
@@ -186,33 +185,10 @@ module VX_scheduler import VX_gpu_pkg::*; #(
     assign cycles  = cycles_r;
     assign instret = instret_r;
 
-`ifdef VX_CFG_VM_ENABLE
-    // Per-core SATP CSR, written by any SFU block's CSR unit. Accesses in one
-    // cycle take effect in block order: each block reads the value the lower
-    // blocks leave. The blocks send their CSR operation and source, and the
-    // read-modify-write is applied here, so no block's write depends on the
-    // SATP it reads and the chain stays inside the scheduler.
-    reg [`VX_CFG_XLEN-1:0] satp_r;
-    wire [`VX_CFG_NUM_SFU_BLOCKS:0][`VX_CFG_XLEN-1:0] satp_chain;
-    assign satp_chain[0] = satp_r;
-    for (genvar b = 0; b < `VX_CFG_NUM_SFU_BLOCKS; ++b) begin : g_satp
-        assign satp[b] = satp_chain[b];
-        assign satp_chain[b+1] = satp_wr_valid[b] ? csr_rmw(satp_wr_op[b], satp_chain[b], satp_wr_src[b])
-                                                  : satp_chain[b];
-    end
-    always @(posedge clk) begin
-        if (reset) begin
-            satp_r <= '0;
-        end else begin
-            satp_r <= satp_chain[`VX_CFG_NUM_SFU_BLOCKS];
-        end
-    end
-`endif
-
-    // Per-core mtvec, written by any SFU block's CSR unit in block order, as
-    // SATP is. Trap redirection reads the registered vector: a warp's own
-    // mtvec write has committed before its trap issues. Only direct mode
-    // exists, so MODE (bits 1:0) reads zero.
+    // Per-core mtvec, written by any SFU block's CSR unit in block order. Trap
+    // redirection reads the registered vector: a warp's own mtvec write has
+    // committed before its trap issues. Only direct mode exists, so MODE
+    // (bits 1:0) reads zero.
     // The value a block reads and the value after its write are separate
     // vectors: one vector holding both is a combinational loop to Verilator
     // when it does not split variables (-O0).
@@ -238,6 +214,33 @@ module VX_scheduler import VX_gpu_pkg::*; #(
 
     wire [FETCH_FSW_W-1:0] wspawn_fsw = wid_to_fsw(wspawn_wid);
 
+    // A spawn activates only warps whose register sets fit the running kernel:
+    // one past the fit would share another warp's registers.
+    wire [`VX_CFG_NUM_WARPS-1:0] wspawn_wmask_fit = wspawn_wmask & resident_mask;
+
+`ifdef SIMULATION
+    // A new register layout (bases and fitting slots, from a new kernel's
+    // register count) must take effect only on a drained core: no warp
+    // active and none with an instruction not yet committed, so no register
+    // write of the previous kernel is still on its way to rows the new layout
+    // gives to another warp. The command processor guarantees it: its one
+    // launch sequencer waits for the GPU's busy to fall after every launch
+    // before it takes the next, and busy holds while any warp is active or has
+    // pending instructions. The dispatcher latches the layout at a CTA's
+    // accept, so the core must be drained in the cycle before the layout moves.
+    gpr_layout_t gpr_layout_prev;
+    reg [`VX_CFG_NUM_WARPS-1:0] resident_mask_prev;
+    reg core_drained_prev;
+    always @(posedge clk) begin
+        gpr_layout_prev    <= gpr_layout;
+        resident_mask_prev <= resident_mask;
+        core_drained_prev  <= (active_warps == '0) && (& pending_warp_empty);
+    end
+    `RUNTIME_ASSERT((gpr_layout == gpr_layout_prev && resident_mask == resident_mask_prev) || core_drained_prev,
+        ("%t: %s the register layout changed (size4 %0d -> %0d, fit %b -> %b) on a core that had not drained",
+         $time, INSTANCE_ID, gpr_layout_prev.size4, gpr_layout.size4, resident_mask_prev, resident_mask))
+`endif
+
     for (genvar p = 0; p < FW; ++p) begin : g_slices
         localparam [FETCH_FSW_W-1:0] FSW = FETCH_FSW_W'(p);
 
@@ -247,7 +250,6 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         assign slice_if[p].cta_PC       = cta_PC;
         assign slice_if[p].cta_tmask    = cta_tmask[p];
         assign slice_if[p].cta_param    = cta_param;
-        assign slice_if[p].cta_init     = cta_init[p];
 
         assign slice_if[p].warp_write   = cta_lane_bcast[p].warp_write;
         assign slice_if[p].warp_waddr   = wid_to_wfs(cta_lane_bcast[p].warp_waddr);
@@ -274,7 +276,7 @@ module VX_scheduler import VX_gpu_pkg::*; #(
         end
 
         for (genvar l = 0; l < SW; ++l) begin : g_lw
-            assign slice_if[p].wspawn_wmask[l]    = wspawn_wmask[l * FW + p];
+            assign slice_if[p].wspawn_wmask[l]    = wspawn_wmask_fit[l * FW + p];
             assign slice_if[p].bar_unlock_mask[l] = bar_unlock_mask[l * FW + p];
         end
 

@@ -31,14 +31,13 @@
 extern "C" {
 #endif
 
-#define __VX_TFU_S(name, fn)                                \
-__attribute__((always_inline))                              \
-inline float name(float x) {                                \
-  float r;                                                  \
-  __asm__ (".insn r %1, 0, 0, %0, %2, x" #fn                \
-           : "=f"(r) : "i"(RISCV_CUSTOM2), "f"(x));         \
-  return r;                                                 \
-}
+#define __VX_TFU_S(name, fn)                                  \
+  __attribute__((always_inline)) inline float name(float x) { \
+    float r;                                                  \
+    __asm__(".insn r %1, 0, 0, %0, %2, x" #fn                 \
+            : "=r"(r) : "i"(RISCV_CUSTOM2), "r"(x));          \
+    return r;                                                 \
+  }
 
 #define __VX_TFU_B(name, builtin)                             \
   __attribute__((always_inline)) inline float name(float x) { \

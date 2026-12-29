@@ -34,11 +34,11 @@ module VX_tfu_unit import VX_gpu_pkg::*; #(
     header_t                   rsp_hdr;
 
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_req_data
+        // Zfinx: the operand is the low 32 bits of its x register
         wire [`VX_CFG_XLEN-1:0] rs1 = execute_if.data.rs1_data[i];
-        if (`VX_CFG_XLEN > 32) begin : g_unbox
-            assign req_data[i] = (&rs1[`VX_CFG_XLEN-1:32]) ? rs1[31:0] : 32'h7fc00000;
-        end else begin : g_nobox
-            assign req_data[i] = rs1[31:0];
+        assign req_data[i] = rs1[31:0];
+        if (`VX_CFG_XLEN > 32) begin : g_unused
+            `UNUSED_VAR (rs1[`VX_CFG_XLEN-1:32])
         end
     end
 
@@ -86,11 +86,8 @@ module VX_tfu_unit import VX_gpu_pkg::*; #(
 
     assign result_if.data.header = rsp_hdr;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_rsp_data
-        if (`VX_CFG_XLEN > 32) begin : g_box
-            assign result_if.data.data[i] = {{(`VX_CFG_XLEN-32){1'b1}}, rsp_data[i]};
-        end else begin : g_nobox
-            assign result_if.data.data[i] = rsp_data[i];
-        end
+        // Zfinx: a single result is sign-extended to XLEN
+        assign result_if.data.data[i] = `VX_CFG_XLEN'(signed'(rsp_data[i]));
     end
 
 endmodule

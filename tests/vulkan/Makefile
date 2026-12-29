@@ -84,7 +84,7 @@ ACTIVE_TESTS = $(filter-out $(EXCLUDE),$(TESTS))
 # still runs (in the rest case) until it is sized into a list. The lists are
 # sized from measured xrtsim wall times so each case stays well inside the
 # 7,200 s case timeout on a loaded host (the CI catalog notes the figures).
-SHARD_IDS := 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 26 28 29 31 32 34 35
+SHARD_IDS := 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 26 28 29 31 32 34 35 36
 SHARD_1 := tex_lod realloc subgroup_fs texnpot dsclear depthplane msaa_cov tex_robust devcaps
 SHARD_2 := rtqdraw
 SHARD_3 := draw3d fp16 occlusion msaa_resolve unorm_round
@@ -113,8 +113,11 @@ SHARD_28 := rtqinterleave
 SHARD_29 := rtqbarrier
 SHARD_31 := rtprune
 SHARD_32 := rtquery_anyhit
-SHARD_34 := geometry gsxfb xfb viewindex primgen csstats rtfield msaa_srgb_resolve msaa2x tex_bc imgsparse sparse_image sparse_atomic rtquery_full_cpu rtpipe_cpu rtqdraw_cpu ubo ubo_multiset ubo8 manydesc pcunset robust_desc imglayers imgoob gfximg headless bigwg zeroshared compute cflow transc
-SHARD_35 := tess multiview fallback_mix gfxstats swom swom_draw3d blit_srgb tex_fmt sparsefb sparse_xfer sparse_buffer sparse_layers3d ubo_lastset descidx csmultiset dispatchq image imgfmt imgsat imgviewfmt imagedraw twoinst localarr varypack trig
+SHARD_34 := gsxfb xfb viewindex primgen csstats rtfield msaa_srgb_resolve msaa2x tex_bc imgsparse sparse_image sparse_atomic rtquery_full_cpu rtpipe_cpu rtqdraw_cpu ubo_multiset ubo8 manydesc pcunset robust_desc imglayers imgoob gfximg headless bigwg zeroshared compute cflow transc
+SHARD_35 := tess fallback_mix swom swom_draw3d blit_srgb tex_fmt sparsefb sparse_xfer sparse_buffer sparse_layers3d ubo_lastset csmultiset dispatchq imgfmt imgsat imgviewfmt twoinst localarr varypack trig
+# The software-only smoke set (isa-1-s36): geometry shaders, uniform buffers,
+# multiview, pipeline-statistics queries, descriptor indexing and storage images.
+SHARD_36 := geometry ubo multiview gfxstats descidx image imagedraw
 # isa-4-integ, the suite on xrtsim per pull request and push, is SHARD=integ:
 # the tests that drive a command-processor or AFU path rtlsim's C++ CP model
 # replaces (indirect, predicated and recorded launches, DMA of partial lines, a
