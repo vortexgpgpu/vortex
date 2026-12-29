@@ -112,7 +112,7 @@
 
   <rect x="518" y="462" width="440" height="76" rx="6" class="fsm"/>
   <text x="530" y="482" class="th">to VX_scheduler — the launch handshake</text>
-  <text x="530" y="502" class="cm">cta_fire, cta_wid, cta_PC, cta_tmask, cta_param, cta_init</text>
+  <text x="530" y="502" class="cm">cta_fire, cta_wid, cta_PC, cta_tmask, cta_param</text>
   <text x="530" y="522" class="ts">The scheduler sets active_warps[wid], warp_pcs[wid] and thread_masks[wid],</text>
   <text x="530" y="536" class="ts">and latches mscratch_r[wid] from cta_param. Nothing else crosses.</text>
 

@@ -21,8 +21,6 @@
 //  - a CTA's rank r runs on issue slice (s0 + r) % ISSUE_WIDTH, s0 the slice
 //    of its rank 0, and its ranks launch in order: the ranks launched in a
 //    cycle are consecutive, and none launches before a lower rank;
-//  - a warp asks for the startup stub exactly when its mask holds a lane the
-//    slot has not run in this context;
 //  - with a lane payload (KMU_LANE_PAYLOAD_ENABLE), payload launches (a header
 //    beat, then its payload beat) interleave with the compute ones, and each
 //    lane of a payload launch's warp starts with its launch word instead;

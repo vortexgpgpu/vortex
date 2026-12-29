@@ -2,7 +2,7 @@
 //
 // Loads a single .vxbin holding three independent kernels, resolves each
 // by name via vx_module_get_kernel, and launches all three. Each kernel
-// depends on state the module's initialization sets up:
+// depends on state the runtime sets up when it loads the module:
 //
 //   add_k / mul_k  read g_cubes[], a table filled by an .init_array
 //                  constructor (__libc_init_array).

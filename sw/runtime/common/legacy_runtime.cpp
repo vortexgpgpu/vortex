@@ -193,31 +193,25 @@ extern "C" int vx_start(vx_device_h hdevice, vx_buffer_h hkernel,
     // sits behind them and executes in order.
     uint64_t pc   = kernel->dev_address();
     uint64_t argp = args->dev_address();
-    const uint64_t tls = dev->legacy_image_tls(pc);
-    struct {
-      uint32_t addr;
-      uint32_t value;
-    } kmu_writes[] = {
-        {VX_DCR_BASE_TLS_LO, (uint32_t)(tls & 0xffffffffu)},
-        {VX_DCR_BASE_TLS_HI, (uint32_t)(tls >> 32)},
-        {VX_DCR_KMU_STARTUP_ADDR0, (uint32_t)(pc & 0xffffffffu)},
-        {VX_DCR_KMU_STARTUP_ADDR1, (uint32_t)(pc >> 32)},
-        {VX_DCR_KMU_STARTUP_ARG0, (uint32_t)(argp & 0xffffffffu)},
-        {VX_DCR_KMU_STARTUP_ARG1, (uint32_t)(argp >> 32)},
-        {VX_DCR_KMU_BLOCK_DIM_X, full_block[0]},
-        {VX_DCR_KMU_BLOCK_DIM_Y, full_block[1]},
-        {VX_DCR_KMU_BLOCK_DIM_Z, full_block[2]},
-        {VX_DCR_KMU_GRID_DIM_X, full_grid[0]},
-        {VX_DCR_KMU_GRID_DIM_Y, full_grid[1]},
-        {VX_DCR_KMU_GRID_DIM_Z, full_grid[2]},
-        {VX_DCR_KMU_LMEM_SIZE, lmem_size},
-        {VX_DCR_KMU_BLOCK_SIZE, block_size},
-        {VX_DCR_KMU_WARP_STEP_X, warp_step_x},
-        {VX_DCR_KMU_WARP_STEP_Y, warp_step_y},
-        {VX_DCR_KMU_WARP_STEP_Z, warp_step_z},
-        {VX_DCR_KMU_CLUSTER_DIM_X, 1},
-        {VX_DCR_KMU_CLUSTER_DIM_Y, 1},
-        {VX_DCR_KMU_CLUSTER_DIM_Z, 1},
+    struct { uint32_t addr; uint32_t value; } kmu_writes[] = {
+        { VX_DCR_KMU_STARTUP_ADDR0, (uint32_t)(pc & 0xffffffffu) },
+        { VX_DCR_KMU_STARTUP_ADDR1, (uint32_t)(pc >> 32)         },
+        { VX_DCR_KMU_STARTUP_ARG0,  (uint32_t)(argp & 0xffffffffu) },
+        { VX_DCR_KMU_STARTUP_ARG1,  (uint32_t)(argp >> 32)        },
+        { VX_DCR_KMU_BLOCK_DIM_X,   full_block[0] },
+        { VX_DCR_KMU_BLOCK_DIM_Y,   full_block[1] },
+        { VX_DCR_KMU_BLOCK_DIM_Z,   full_block[2] },
+        { VX_DCR_KMU_GRID_DIM_X,    full_grid[0]  },
+        { VX_DCR_KMU_GRID_DIM_Y,    full_grid[1]  },
+        { VX_DCR_KMU_GRID_DIM_Z,    full_grid[2]  },
+        { VX_DCR_KMU_LMEM_SIZE,     lmem_size     },
+        { VX_DCR_KMU_BLOCK_SIZE,    block_size    },
+        { VX_DCR_KMU_WARP_STEP_X,   warp_step_x   },
+        { VX_DCR_KMU_WARP_STEP_Y,   warp_step_y   },
+        { VX_DCR_KMU_WARP_STEP_Z,   warp_step_z   },
+        { VX_DCR_KMU_CLUSTER_DIM_X, 1 },
+        { VX_DCR_KMU_CLUSTER_DIM_Y, 1 },
+        { VX_DCR_KMU_CLUSTER_DIM_Z, 1 },
     };
     for (auto& w : kmu_writes) {
         auto r = vx_enqueue_dcr_write(to_handle(q), w.addr, w.value,

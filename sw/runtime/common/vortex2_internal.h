@@ -259,10 +259,6 @@ public:
     Queue*    legacy_default_queue();
     Event*    legacy_take_last_event();
     void      legacy_remember_last_event(Event* ev);
-    // The TLS layout (VX_DCR_BASE_TLS_LO/HI, 0 for none) of the kernel image
-    // uploaded at an address, which vx_start programs ahead of its launch.
-    void legacy_set_image_tls(uint64_t image_addr, uint64_t tls_dcr);
-    uint64_t legacy_image_tls(uint64_t image_addr);
 
     // Tracks live queues / buffers so destruction at device close can
     // be ordered.
@@ -576,7 +572,6 @@ private:
 
     Queue*                         legacy_q_     = nullptr;
     Event*                         legacy_last_  = nullptr;
-    std::map<uint64_t, uint64_t> legacy_image_tls_;
 
     // CP state — populated only when cp_enabled_ == true. The ring / head /
     // completion buffers are CP-visible host memory (HostMem): the runtime
@@ -763,12 +758,12 @@ public:
     static vx_result_t load_bytes(Device* dev, const void* bytes, size_t size,
                                   Module** out);
 
-    // Allocate, rebase and upload a parsed image (with its harts' TLS blocks)
-    // into a new buffer; *out_base is the address the image runs at and
-    // *out_tls where the harts' blocks are.
+    // Allocate, rebase and upload a parsed image into a new buffer, with each
+    // hart's TLS block filled from the image's template; *out_base is the
+    // address the image runs at and *out_tls, when given, where the blocks are.
     static vx_result_t place_image(Device *dev, const vortex::VxImage &img,
                                    Buffer **out_image, uint64_t *out_base,
-                                   vortex::VxTlsLayout *out_tls);
+                                   vortex::VxTlsLayout *out_tls = nullptr);
 
     // The DCR writes a launch of this module needs ahead of it:
     // VX_DCR_BASE_TLS_LO/HI when it has thread-locals.
@@ -789,8 +784,8 @@ private:
     Module(Device* dev, Buffer* image, uint64_t base_addr);
     ~Module();
 
-    // Run the module's initialization (__vx_module_init at init_pc) to
-    // completion: it fills the harts' TLS blocks and runs the constructors.
+    // Run the module's constructors (__vx_module_init at init_pc) to
+    // completion, as one thread.
     vx_result_t run_init(uint64_t init_pc);
 
     // Parse `bytes` (the full .vxbin content). Fills the symbol table.

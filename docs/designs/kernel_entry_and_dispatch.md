@@ -30,8 +30,8 @@ address the KMU supplies per CTA.
   shared prologue `__vx_cta_entry` (alias `_start`) is linked there.
 - **Kernel entry** (`KERNEL_ENTRY` at launch): the selected kernel's function
   address, read by the warp from CSR `VX_CSR_CTA_ENTRY`.
-- **Module initialization** (`__vx_module_init`): the harts' TLS blocks and
-  the constructors, run once when the runtime loads the module.
+- **Module initialization**: when the runtime loads the module it fills the
+  harts' TLS blocks and runs the constructors (`__vx_module_init`) once.
 
 ## 2. How do you use it
 
@@ -55,9 +55,9 @@ Image layout ([`vxbin.h`](../../sw/common/vxbin.h), all little-endian):
 
 | Part | Fields |
 |---|---|
-| header | `'VXBIN\0'`, `version` u16, `min_vma` u64, `max_vma` u64 |
+| header | `'VXBIN\0'`, `version` u16 (2), `min_vma` u64, `max_vma` u64 |
 | image | initialized bytes, loaded at `min_vma`; bss runs to `max_vma` (= `_end`) |
-| `VXLAYOUT` (optional) | N × u32 image offsets of address words; `init_off` u32 (image offset of `__vx_module_init`, with flags bit 2); N u32; `tls_size` u32 (per-hart TLS block); `align` u32; `flags` u32 (bit 0 relocatable, bit 1 8-byte address words, bit 2 the module has an initialization); `'VXLAYOUT'` |
+| `VXLAYOUT` (optional) | N × u32 image offsets of address words; `init_off` u32 (image offset of `__vx_module_init`, with flags bit 2); `tdata_off`, `tdata_size` u32 (the TLS template, with a `tls_size`); N u32; `tls_size` u32 (per-hart TLS block); `align` u32; `flags` u32 (bit 0 relocatable, bit 1 8-byte address words, bit 2 the module has constructors); `'VXLAYOUT'` |
 | `VXSYMTAB` (optional) | name strings; N × {`name_off` u32, `name_len` u16, pad u16, `pc` u64}; N u32; `'VXSYMTAB'` |
 
 Launch registers (DCR addresses in [`VX_types.toml`](../../VX_types.toml)):
@@ -86,9 +86,9 @@ sections against `--gc-sections`.
 ### 3.2 ② Pack
 
 `vxbin.py` writes the header and image, then `VXLAYOUT` (the relocation
-offsets, the per-hart TLS block size `__tls_block_size`, the alignment, and
-the offset of `__vx_module_init` when the image has thread-locals or
-constructors) and, when the ELF has `__vx_kentry_*` symbols, `VXSYMTAB`. The entry
+offsets, the per-hart TLS block size `__tls_block_size` with the image range
+of `.tdata`, the alignment, and the offset of `__vx_module_init` when the image
+has constructors) and, when the ELF has `__vx_kentry_*` symbols, `VXSYMTAB`. The entry
 `kernel_main` is listed as `main`. It refuses an image that holds an absolute
 address inside itself, which a rebase could not fix.
 
@@ -99,10 +99,10 @@ anywhere aligned to `align` otherwise. The loader adds `base − link base` to
 every recorded word, uploads the image and zeroes bss. It allocates, after the
 image, one TLS block per hart: hart h's block is at base + (h << log2), the
 stride `tls_size` rounded up to a power of two (at most 32 KiB) and the base
-aligned to NUM_THREADS blocks. When the image has an initialization, the
-loader then launches `__vx_module_init` as one thread and waits for it: it
-copies `.tdata` into every hart's block, clears `.tbss`, and runs
-`__libc_init_array`. An image without `VXLAYOUT`, or not marked relocatable,
+aligned to NUM_THREADS blocks, and writes every block from the template: the
+rebased `.tdata`, then zeros for `.tbss`. When the image has constructors, the
+loader then launches `__vx_module_init` as one thread, through the prologue,
+and waits for it: it runs `__libc_init_array`. An image without `VXLAYOUT`, or not marked relocatable,
 loads only at its link address. `VORTEX_MODULE_FORCE_RELOC=1` always places a relocatable image away
 from its link address.
 
@@ -131,7 +131,7 @@ start address.
 
 ### 3.7 ⑦ Thread-local state across launches
 
-The module's initialization fills the TLS blocks once (③), so a hart's
+The loader fills the TLS blocks once (③), so a hart's
 thread-locals keep their values from one launch of the module to the next, as
 CUDA's `__device__` globals do. A kernel that needs them reset at every launch
 must reset them itself.
@@ -147,8 +147,8 @@ instruction counts differ.
 
 **Mechanism.** The work that is the same for every launch moves out of the
 prologue: the host programs `satp`, the CSR unit derives `sp` and `tp` from
-the hart id, and the module's initialization (③) runs `__init_tls` and the
-constructors once. What remains is 6 instructions (§3.6) on every warp launch,
+the hart id, the loader fills the TLS blocks and the module's initialization
+runs the constructors once (③). What remains is 6 instructions (§3.6) on every warp launch,
 so the count is a function of the grid alone, as with NVIDIA's `MOV R1,
 c[0x0][0x28]` and AMD's per-wave prologue.
 
@@ -165,18 +165,22 @@ dispatcher's startup record and the scheduler's PC rewind are removed.
 
 ### 4.2 Module initialization off the launch path
 
-**Problem.** `__init_tls` copies the TLS template into a hart's block and
+**Problem.** Every hart's TLS block starts as a copy of the template, and
 `__libc_init_array` walks the constructor table; run from the prologue, they
-cost every launch.
+cost every launch, and one device thread copying every block costs
+cores × warps × threads copies at load.
 
-**Mechanism.** `vxbin.py` records `__vx_module_init` only for an image with
-thread-locals or constructors (②), and the loader launches it once (③).
+**Mechanism.** `vxbin.py` records the template's image range and, for an
+image with constructors, `__vx_module_init` (②). The loader writes every hart's
+block from the host in one write, the template's `.tdata` followed by the
+`.tbss` zeros, and launches `__vx_module_init` once, as one thread (③).
 
-**Gain.** No TLS or constructor work on any kernel launch; no initialization
-launch for the images that have neither, which is most kernels.
+**Gain.** No TLS or constructor work on any kernel launch or device thread; no
+initialization launch for the images without constructors, which is most
+kernels.
 
-**Cost.** One single-thread launch at module load, which copies
-cores × warps × threads blocks.
+**Cost.** cores × warps × threads blocks of host writes at module load, and
+one single-thread launch when the image has constructors.
 
 ### 4.3 One upload for many kernels
 
@@ -208,8 +212,8 @@ add per relocation at load. Not measured.
 
 | Cost | When | Size |
 |---|---|---|
-| Upload | once per module load (③), synchronous | image bytes, plus bss zeros, plus cores × warps × threads TLS blocks |
-| Initialization | once per module load (③), when the image has TLS or constructors | one single-thread launch |
+| Upload | once per module load (③), synchronous | image bytes, plus bss zeros, plus cores × warps × threads TLS blocks from the template |
+| Initialization | once per module load (③), when the image has constructors | one single-thread launch |
 | Rebase | once per module load (③) | one add per relocation, on the host |
 | Launch | per launch (⑤) | three 64-bit DCRs plus grid, block and local-memory DCRs, plus the TLS layout |
 | Prologue | once per warp launch (⑥) | 6 instructions, +2 with `gp`, +1 with `tp` |
@@ -221,6 +225,8 @@ No gate entry or counter measures it.
 - A hart's TLS block is at most 32 KiB (the 4-bit log2 stride); the loader
   refuses a larger one.
 - Thread-locals are initialized once per module load, not per launch (§3.7).
+- A legacy (non-KMU) image places its own TLS blocks at `_end` + `mhartid` ×
+  `tls_size` and initializes them, and runs its own constructors.
 - An image with an absolute address inside itself cannot be packed (§3.2);
   an image without `VXLAYOUT` cannot move.
 - The fallback `main` entry at the image base (§3.4) points at the prologue,

@@ -16,7 +16,7 @@ static uint32_t (* const ops[3])(uint32_t) = {add_k, mul_k, xor_k};
 uint32_t g_bias = BIAS_VALUE;
 uint32_t* volatile g_bias_ptr = &g_bias;
 
-// A global constructor (.init_array), run by __vx_cta_entry's prologue. The
+// A global constructor (.init_array), run once by __vx_module_init. The
 // volatile seed keeps the compiler from folding it into static data.
 static volatile uint32_t ctor_seed = CTOR_VALUE;
 uint32_t g_ctor_value;

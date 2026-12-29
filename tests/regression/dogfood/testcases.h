@@ -792,6 +792,99 @@ public:
   uint64_t num_threads_;
 };
 
+// The launch prologue's per-lane CSRs against their definitions: mhartid is
+// the lane's (core, warp, thread) position, VX_CSR_STACK_PTR is one stack base
+// less (mhartid << VX_MEM_STACK_LOG2_SIZE), and VX_CSR_TLS_PTR is one TLS base
+// plus mhartid times one power-of-two stride, which tp holds and which holds
+// the lane's thread-local. Both bases are aligned to NUM_THREADS strides.
+class Test_LANE_CSRS : public ITestCase {
+public:
+  Test_LANE_CSRS(TestSuite* suite) : ITestCase(suite, "lane-csrs") {}
+
+  static constexpr uint32_t kStackLog2 = 14;
+
+  int setup(uint32_t /*n*/, void* /*src1*/, void* /*src2*/) override {
+    RT_CHECK(vx_dev_caps(suite_->device(), VX_CAPS_NUM_CORES, &num_cores_));
+    RT_CHECK(vx_dev_caps(suite_->device(), VX_CAPS_NUM_WARPS, &num_warps_));
+    RT_CHECK(vx_dev_caps(suite_->device(), VX_CAPS_NUM_THREADS, &num_threads_));
+    return 0;
+  }
+
+  static uint64_t word(const uint32_t* rec, int i) {
+    return uint64_t(rec[4 + 2 * i]) | (uint64_t(rec[5 + 2 * i]) << 32);
+  }
+
+  int verify(uint32_t n, void* dst, const void* /*src1*/, const void* /*src2*/) override {
+    auto c = (const uint32_t*)dst;
+    const uint64_t tasks = num_cores_ * num_warps_ * num_threads_;
+    const uint32_t count = n / tasks;
+    if (count < LANE_CSRS_WORDS) {
+      std::cout << "error: lane-csrs needs -n" << LANE_CSRS_WORDS << " or more" << std::endl;
+      return 1;
+    }
+    int errors = 0;
+    uint64_t stack_base = 0;
+    for (uint64_t t = 0; t < tasks; ++t) {
+      auto rec = c + t * count;
+      const uint64_t hart = rec[0], sp = word(rec, 0);
+      const uint64_t expected = (rec[1] * num_warps_ + rec[2]) * num_threads_ + rec[3];
+      if (hart != expected || hart >= tasks) {
+        std::cout << "error at task #" << std::dec << t << ": mhartid=" << hart << ", expected " << expected
+                  << " (core " << rec[1] << ", warp " << rec[2] << ", thread " << rec[3] << ")" << std::endl;
+        ++errors;
+      }
+      if (t == 0) {
+        stack_base = sp + (hart << kStackLog2);
+      }
+      if (sp + (hart << kStackLog2) != stack_base) {
+        std::cout << "error at task #" << std::dec << t << " (hart " << hart << "): stack_ptr=0x" << std::hex << sp
+                  << ", expected 0x" << (stack_base - (hart << kStackLog2)) << std::endl;
+        ++errors;
+      }
+      if (word(rec, 2) != word(rec, 1)) {
+        std::cout << "error at task #" << std::dec << t << ": tp=0x" << std::hex << word(rec, 2)
+                  << " is not tls_ptr=0x" << word(rec, 1) << std::endl;
+        ++errors;
+      }
+    }
+    if (stack_base % (num_threads_ << kStackLog2) != 0) {
+      std::cout << "error: stack base 0x" << std::hex << stack_base << " is not aligned to the threads' stacks"
+                << std::endl;
+      ++errors;
+    }
+    // the stride the TLS pointers of all lanes agree on
+    int log2 = -1;
+    for (int l = 4; l <= 15 && log2 < 0; ++l) {
+      const uint64_t base = word(c, 1) - (uint64_t(c[0]) << l);
+      bool same = true;
+      for (uint64_t t = 1; t < tasks && same; ++t) {
+        auto rec = c + t * count;
+        same = word(rec, 1) - (uint64_t(rec[0]) << l) == base;
+      }
+      if (same && base % (num_threads_ << l) == 0) {
+        log2 = l;
+      }
+    }
+    if (log2 < 0) {
+      std::cout << "error: the lanes' TLS pointers share no base and stride" << std::endl;
+      return errors + 1;
+    }
+    for (uint64_t t = 0; t < tasks; ++t) {
+      auto rec = c + t * count;
+      if (word(rec, 3) - word(rec, 1) >= (uint64_t(1) << log2)) {
+        std::cout << "error at task #" << std::dec << t << ": thread-local at 0x" << std::hex << word(rec, 3)
+                  << " is outside the TLS block at 0x" << word(rec, 1) << std::endl;
+        ++errors;
+      }
+    }
+    return errors;
+  }
+
+  uint64_t num_cores_;
+  uint64_t num_warps_;
+  uint64_t num_threads_;
+};
+
 class Test_FTOI : public ITestCase {
 public:
   Test_FTOI(TestSuite* suite) : ITestCase(suite, "ftoi") {}
@@ -1117,6 +1210,7 @@ TestSuite::TestSuite(vx_device_h device)
   this->add_test(new Test_FDIV_SPECIAL(this));
   this->add_test(new Test_FP_NANBOX(this));
   this->add_test(new Test_FFLAGS_LANES(this));
+  this->add_test(new Test_LANE_CSRS(this));
 }
 
 TestSuite::~TestSuite() {
