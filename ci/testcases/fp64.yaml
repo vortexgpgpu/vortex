@@ -7,7 +7,7 @@ category: fp64
 defaults:
   xlen:
   - 64
-  tier: smoke
+  tier: nightly
   touches: [hw/rtl/fpu, sim/simx/fpu_unit.cpp, sim/simx/fpu_unit.h]
 tests:
 # One FP64 lane under four FPU lanes: four batches per operation.
@@ -55,6 +55,7 @@ tests:
   configs: -DVX_CFG_NUM_FP64_LANES=1 -DVX_CFG_FPU_TYPE_STD
 # Half conversions to and from each side of the split.
 - id: zfhmin-fp64l1-std
+  tier: smoke
   via: blackbox
   drivers:
   - simx

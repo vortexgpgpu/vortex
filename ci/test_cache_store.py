@@ -32,14 +32,14 @@ def write(root, rel, data, mtime=None):
         os.utime(path, (mtime, mtime))
 
 
-def run_pack(tmp_path, store, since, out, toolchain=TC, xlen="64"):
+def run_pack(tmp_path, store, since, out, tools=TC, xlen="64"):
     return cs.main(["pack", "--kind", "fsim", "--store", str(store), "--since", str(since),
-                    "--toolchain", toolchain, "--xlen", xlen, "--out", str(out)])
+                    "--tools", tools, "--xlen", xlen, "--out", str(out)])
 
 
-def run_merge(tmp_path, store, tars, limit="1M", toolchain=TC, xlen="64"):
+def run_merge(tmp_path, store, tars, limit="1M", tools=TC, xlen="64"):
     out = tmp_path / "gh_output"
-    rc = cs.main(["merge", "--kind", "fsim", "--store", str(store), "--toolchain", toolchain,
+    rc = cs.main(["merge", "--kind", "fsim", "--store", str(store), "--tools", tools,
                   "--xlen", xlen, "--max", limit, "--output", str(out)] + [str(t) for t in tars])
     return rc, out.read_text() if out.exists() else ""
 
@@ -97,12 +97,12 @@ def tar_of(tmp_path, name, files, ident):
     return path
 
 
-def test_a_store_of_another_toolchain_is_not_merged(tmp_path, no_trim):
+def test_a_store_of_other_tools_is_not_merged(tmp_path, no_trim):
     store = tmp_path / "merged"
     bad = tar_of(tmp_path, "old.tar", {"o/01/bb/m.o": ("stale", time.time())},
-                 {"kind": "fsim", "toolchain": "v3-old", "xlen": "64"})
+                 {"kind": "fsim", "tools": "v3-old", "xlen": "64"})
     other_xlen = tar_of(tmp_path, "x32.tar", {"o/02/cc/m.o": ("rv32", time.time())},
-                        {"kind": "fsim", "toolchain": TC, "xlen": "32"})
+                        {"kind": "fsim", "tools": TC, "xlen": "32"})
     rc, out = run_merge(tmp_path, store, [bad, other_xlen])
     assert rc == 0 and out == "save=\n"
     assert not (store / "o").exists()
@@ -121,7 +121,7 @@ def test_an_older_file_does_not_replace_a_newer_one(tmp_path, no_trim):
     store = tmp_path / "merged"
     now = time.time()
     write(store, "a/00/aa", "newer", now)
-    ident = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+    ident = {"kind": "fsim", "tools": TC, "xlen": "64"}
     old = tar_of(tmp_path, "old.tar", {"a/00/aa": ("older", now - 100)}, ident)
     run_merge(tmp_path, store, [old])
     assert (store / "a/00/aa").read_text() == "newer"
@@ -130,7 +130,7 @@ def test_an_older_file_does_not_replace_a_newer_one(tmp_path, no_trim):
     assert (store / "a/00/aa").read_text() == "newest"
 
 
-FSIM = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+FSIM = {"kind": "fsim", "tools": TC, "xlen": "64"}
 
 
 def test_a_use_of_an_entry_the_store_lacks_leaves_no_orphan(tmp_path, no_trim):
@@ -202,7 +202,7 @@ def test_a_built_entry_is_written_whole(tmp_path, no_trim):
 
 
 def test_a_path_out_of_the_store_is_not_written(tmp_path, no_trim):
-    ident = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+    ident = {"kind": "fsim", "tools": TC, "xlen": "64"}
     evil = tar_of(tmp_path, "evil.tar", {"../outside": ("x", time.time())}, ident)
     run_merge(tmp_path, tmp_path / "merged", [evil])
     assert not (tmp_path / "outside").exists()
@@ -212,7 +212,7 @@ def test_an_oversized_store_is_not_saved(tmp_path, no_trim):
     # the trim left the store over its limit: the job must save nothing
     store = tmp_path / "merged"
     write(store, "o/00/aa/m.o", "x" * (2 << 20), time.time() - 100)
-    ident = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+    ident = {"kind": "fsim", "tools": TC, "xlen": "64"}
     new = tar_of(tmp_path, "new.tar", {"o/01/bb/m.o": ("class", time.time())}, ident)
     rc, out = run_merge(tmp_path, store, [new], limit="1M")
     assert rc == 3 and "save=true" not in out
@@ -220,7 +220,7 @@ def test_an_oversized_store_is_not_saved(tmp_path, no_trim):
 
 def test_a_failed_trim_saves_nothing(tmp_path, monkeypatch):
     monkeypatch.setattr(cs, "trim", lambda kind, store, limit: 1)
-    ident = {"kind": "fsim", "toolchain": TC, "xlen": "64"}
+    ident = {"kind": "fsim", "tools": TC, "xlen": "64"}
     new = tar_of(tmp_path, "new.tar", {"o/01/bb/m.o": ("class", time.time())}, ident)
     rc, out = run_merge(tmp_path, tmp_path / "merged", [new])
     assert rc == 3 and "save=true" not in out
@@ -253,5 +253,87 @@ def test_the_newest_store_stays_and_the_rest_goes():
                   entry(6, KEEP + "103-1", ref="refs/pull/9/merge"),
                   entry(7, "fsim-classes-Linux-" + TC + "-x86-64-v3-isa-rtlsim-64-100-1"),
                   entry(8, "Linux-toolchain-" + TC + "-lite")])
-    assert got == {1: "superseded", 2: "superseded", 5: "another toolchain",
+    assert got == {1: "superseded", 2: "superseded", 5: "other tools",
                    6: "not on " + MASTER, 7: "legacy"}
+
+
+def test_the_tools_id_follows_the_files_alone(tmp_path, capsys):
+    def tid(d):
+        assert cs.main(["tools-id", str(d)]) == 0
+        return capsys.readouterr().out.strip()
+    a, b = tmp_path / "a" / "foldsim", tmp_path / "b" / "foldsim"
+    for d in (a, b):
+        write(d, "bin/fsim", "fsim 1")
+        write(d, "libexec/foldsim_cpu/llc", "llc 20")
+    write(b, "bin/__pycache__/fsim_ports.cpython-312.pyc", "byte code")
+    os.utime(b / "bin/fsim", (1, 1))
+    assert tid(a) == tid(b) and len(tid(a)) == 16
+    write(b, "libexec/foldsim_cpu/llc", "llc 21")
+    assert tid(a) != tid(b)
+    write(b, "libexec/foldsim_cpu/llc", "llc 20")
+    os.rename(b / "bin/fsim", b / "bin/fsim2")
+    assert tid(a) != tid(b)
+
+
+def test_no_install_has_no_tools_id(tmp_path, capsys):
+    assert cs.main(["tools-id", str(tmp_path / "absent")]) == 1
+    (tmp_path / "empty").mkdir()
+    assert cs.main(["tools-id", str(tmp_path / "empty")]) == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_an_fsim_store_needs_its_tools(tmp_path):
+    with pytest.raises(SystemExit):
+        run_merge(tmp_path, tmp_path / "s", [], tools="")
+
+
+TOOLCHAIN_NOW = "Linux-toolchain-v3.0.15-a640-"
+
+
+def cached(i, key, ref=MASTER):
+    return {"id": i, "key": key, "ref": ref, "size_in_bytes": 1 << 20,
+            "created_at": "2026-12-29T%02d:00:00Z" % i}
+
+
+# The repository's cache after a toolchain release, as GitHub listed it.
+RELEASED = [
+    cached(1, "Linux-toolchain-v3.0.13-71ef-lite"),
+    cached(2, TOOLCHAIN_NOW + "lite"),
+    cached(3, TOOLCHAIN_NOW + "full"),
+    cached(4, TOOLCHAIN_NOW + "lite", ref="refs/heads/feature/256-registers"),
+    cached(5, "Linux-toolchain-v3.0.16-b777-lite", ref="refs/pull/12/merge"),
+    cached(6, "Linux-toolchain-v3.0.16-b777-lite", ref="refs/pull/11/merge"),
+    cached(7, "beacon-ref-8fe3-36ca-58dd", ref="refs/pull/11/merge"),
+    cached(8, "beacon-ref-c39c-944c-a38a", ref="refs/pull/12/merge"),
+    cached(9, "Linux-thirdparty-71c1"),
+    cached(10, "runtimes-6ba1-52306392048"),
+    cached(11, "fsim-store-Linux-bd43-x86-64-v3-64-52564600707-1"),
+]
+
+
+def test_prune_drops_what_no_run_restores_and_keeps_the_rest():
+    got = {e["id"]: why for e, why in cs.stale(RELEASED, MASTER, TOOLCHAIN_NOW, open_pulls={12})}
+    assert got == {1: "another toolchain", 4: "held by " + MASTER,
+                   6: "pull request closed", 7: "pull request closed"}
+
+
+def test_the_store_cleanup_alone_leaves_the_released_toolchain():
+    # must-fail check on the cleanup before prune: the per-store `entries`
+    # pass of each stores leg never deletes a toolchain or Beacon entry
+    for fam, cur, keep in [("fsim-store-Linux-", "fsim-store-Linux-bd43-", "fsim-store-Linux-bd43-x86-64-v3-64-"),
+                           ("ccache-Linux-", "ccache-Linux-", "ccache-Linux-")]:
+        gone = {e["id"] for e, _ in cs.select(RELEASED, MASTER, fam, cur, keep, ["fsim-classes-"])}
+        assert not gone & {1, 4, 6, 7}
+    assert {1, 4, 6, 7} <= {e["id"] for e, _ in cs.stale(RELEASED, MASTER, TOOLCHAIN_NOW, open_pulls={12})}
+
+
+def test_prune_never_drops_the_current_toolchain_or_an_open_pull_request():
+    got = {e["id"] for e, _ in cs.stale(RELEASED, MASTER, TOOLCHAIN_NOW, open_pulls={11, 12})}
+    assert not got & {2, 3, 5, 6, 7, 8}
+
+
+def test_prune_keeps_every_toolchain_until_the_current_one_is_saved():
+    unsaved = [e for e in RELEASED if e["id"] not in (2, 3)]
+    assert 1 not in {e["id"] for e, _ in cs.stale(unsaved, MASTER, TOOLCHAIN_NOW, open_pulls={12})}
+    blank = {e["id"] for e, _ in cs.stale(RELEASED, MASTER, "Linux-toolchain--", open_pulls={11, 12})}
+    assert not blank & {1, 2, 3}

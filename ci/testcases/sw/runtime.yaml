@@ -13,20 +13,23 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 - id: runtime-1
+  tier: smoke
   via: script
   run: "make -C sw/runtime simx && make -C tests/regression/basic kernel.vxbin && make -C tests/regression/indirect kernel.vxbin && make -C tests/runtime run-simx"
 # Imported host memory (VX_MEM_IMPORT_HOST): device and host share the bytes,
 # including a host write between two launches, which must not meet a stale
 # cache line. Both backends that implement the import.
 - id: import-host
+  tier: smoke
   via: script
   drivers:
   - simx
   run: "make -C sw/runtime simx && make -C tests/regression/basic kernel.vxbin && make -C tests/runtime run-import-simx IMPORT_TESTS=test_import_host"
 - id: import-host
+  tier: smoke
   via: script
   drivers:
   - rtlsim
@@ -57,11 +60,13 @@ tests:
 # Indirect launch on the cycle-level backends: rtlsim (C++ command processor
 # over the RTL Vortex) and xrt (the RTL command processor, VX_cp_core).
 - id: indirect-rtlsim
+  tier: smoke
   via: script
   xlen: [32]
   run: "make -C sw/runtime rtlsim && make -C tests/regression/indirect kernel.vxbin && make -C tests/runtime run-rtlsim TESTS=test_indirect"
   touches: [sim/common/cmd_processor, sw/runtime/, sw/common/cp_launch_abi.h, tests/runtime/test_indirect.cpp, hw/rtl/]
 - id: indirect-xrt
+  tier: smoke
   via: script
   xlen: [32]
   run: "make -C sw/runtime xrt && make -C tests/regression/indirect kernel.vxbin && make -C tests/runtime run-xrt TESTS=test_indirect"

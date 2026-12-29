@@ -189,5 +189,81 @@ int main(int argc, char **argv) {
     std::cout << "allocation served on cycle " << sent_at << " at column " << column << " map " << engine.tmem_used_ << std::endl;
     return !freed_first || sent_at != 3 || column != 32 || engine.tmem_used_ != 3;
   }
+  if (mode == "port-held") {
+    // The scalar port's response is one register for every block (the
+    // RTL's c_rsp_*): blocks 0 and 1 each free a chunk, block 0 first, and
+    // block 0's core refuses its result for three cycles. The port then
+    // serves no block until block 0 takes its response: block 1's free
+    // waits for it, and is served in the cycle it is taken. Block 0's
+    // tmem.ld behind its free starts only once the response register no
+    // longer holds a response for block 0 (the RTL's rsp_free), the cycle
+    // after it is taken.
+    instr_trace_t frees[] = {instr_trace_t(1), instr_trace_t(2)};
+    std::array<std::unique_ptr<SimPortOut<uint32_t>>, 2> wires;
+    std::array<std::unique_ptr<SimPortIn<uint32_t>>, 2> sinks;
+    for (uint32_t b = 0; b < 2; ++b) {
+      auto &f = frees[b];
+      f.wid = b;
+      f.tmask.resize(VX_CFG_NUM_THREADS);
+      f.tmask.set(0);
+      f.op_type = TcuType::TMEM_DEALLOC;
+      f.instr_ptr = std::make_shared<Instr>(b);
+      f.instr_ptr->set_args(IntrTcuArgs{});
+      f.src_data[0].at(0).u = b * Engine::kAllocCols;
+      f.src_data[1].at(0).u = Engine::kAllocCols;
+      engine.tmem_owner_.at(b) = 0;
+      engine.op_skid_[b].push_back(&f);
+      wires[b] = std::make_unique<SimPortOut<uint32_t>>(unit.get());
+      sinks[b] = std::make_unique<SimPortIn<uint32_t>>(unit.get(), 1);
+      wires[b]->bind(sinks[b].get());
+      unit->output(b).bypass_to(*wires[b], [](instr_trace_t *) { return 0u; });
+      auto &out = unit->Outputs.at(b);
+      out.direct_ = nullptr;
+      out.resolve_first();
+    }
+    instr_trace_t load(3);
+    load.wid = 0;
+    load.tmask.resize(VX_CFG_NUM_THREADS);
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+      load.tmask.set(t);
+    }
+    load.op_type = TcuType::TMEM_LD;
+    load.instr_ptr = std::make_shared<Instr>(3);
+    load.instr_ptr->set_args(IntrTcuArgs{});
+    load.src_data[0].at(0).u = 2 * Engine::kAllocCols;
+    engine.tmem_owner_.at(2) = 0;
+    engine.op_skid_[0].push_back(&load);
+    engine.tmem_used_ = 7;
+    // block 0's result refusals, one packet per refused cycle
+    SimPortOut<uint64_t> refuse(unit.get());
+    refuse.bind(&unit->result_stall_in.at(0), 0);
+    uint64_t first = platform.cycles();
+    int freed0 = -1, freed1 = -1, loaded = -1;
+    for (int cycle = 0; cycle < 8; ++cycle) {
+      if (cycle >= 1 && cycle <= 3) {
+        refuse.send(platform.cycles(), 0);
+      }
+      platform.tick();
+      for (uint32_t b = 0; b < 2; ++b) {
+        while (!sinks[b]->empty()) {
+          sinks[b]->pop();
+        }
+      }
+      if (freed0 < 0 && (engine.tmem_used_ & 1u) == 0) {
+        freed0 = cycle;
+      }
+      if (freed1 < 0 && (engine.tmem_used_ & 2u) == 0) {
+        freed1 = cycle;
+      }
+      if (loaded < 0 && engine.op_skid_[0].empty()) {
+        loaded = cycle;
+      }
+    }
+    std::cout << "block 0 freed on cycle " << freed0 << ", block 1 on cycle " << freed1
+              << ", block 0 loaded on cycle " << loaded << " (from cycle " << first << ")" << std::endl;
+    // cycle 0: block 0's free; cycles 1-3: its response is refused; cycle
+    // 4: taken, and block 1's free is served; cycle 5: block 0's load.
+    return freed0 != 0 || freed1 != 4 || loaded != 5;
+  }
   return 2;
 }

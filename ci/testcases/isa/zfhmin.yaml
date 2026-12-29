@@ -8,10 +8,11 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
   touches: [hw/rtl/fpu, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_lsu_block.sv, hw/rtl/core/VX_csr_unit.sv, hw/dpi/dpi_float.cpp, sim/simx/fpu_unit.cpp, sim/simx/decode.cpp, sim/simx/lsu_unit.cpp, sim/simx/csr_unit.cpp, sw/common/rvfloats.cpp]
 tests:
 - id: zfhmin-1
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -28,6 +29,7 @@ tests:
   args: -n256
   configs: -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FPU_TYPE_STD
 - id: zfhmin-dsp
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim

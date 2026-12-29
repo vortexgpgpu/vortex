@@ -18,7 +18,8 @@ tests:
   shape: {cores: 1}
   env: {PROFILE: h200s, VORTEX_VM_MEGAPAGE_HEAP: 1}
   args: -n64 -t8 -m2
-  timeout: 18000
+  # No workflow runs more than 3 h: what a long_tier job leaves.
+  timeout: 9600
   lint_self_hosted: its Verilator lint peaks at 33.8 GB, over a hosted runner's 16 GB
   touches: [profiles/, VX_config.toml, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/sgemm2_dxa/]
 
@@ -56,6 +57,7 @@ tests:
   shape: {cores: 1}
   env: {PROFILE: h200s, VORTEX_VM_MEGAPAGE_HEAP: 1}
   args: -m64 -n16 -k128
-  timeout: 18000
+  # No workflow runs more than 3 h: what a long_tier job leaves.
+  timeout: 9600
   lint_self_hosted: its Verilator lint peaks at 33.2 GB, over a hosted runner's 16 GB
   touches: [profiles/, VX_config.toml, hw/rtl/tcu/, hw/rtl/dxa/, hw/rtl/mem/, sim/simx/, tests/regression/sgemm_tcu_umma/]
