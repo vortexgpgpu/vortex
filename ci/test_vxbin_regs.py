@@ -168,7 +168,8 @@ def test_both_models_are_an_error(tmp_path):
 
 def test_layout_flags_carry_the_model():
     for model in (vxbin.FP_REGS_UNKNOWN, vxbin.FP_REGS_NONE, vxbin.FP_REGS_F, vxbin.FP_REGS_X):
-        t = vxbin.build_layout_trailer(True, False, 64, 0, [], model)
+        t = vxbin.build_layout_trailer(True, False, 64, 0, None, [], None, False, model)
         assert t.endswith(b'VXLAYOUT')
         flags, = struct.unpack('<I', t[-12:-8])
-        assert flags & 3 == 1 and (flags >> 2) & 3 == model
+        # bits 0-3 relocatable, 8-byte words, module init and host TLS; 4-5 the model
+        assert flags & 0xf == 1 and (flags >> vxbin.FP_REGS_SHIFT) & 3 == model
