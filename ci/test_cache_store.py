@@ -273,3 +273,15 @@ def test_the_tools_id_follows_the_files_alone(tmp_path, capsys):
     write(b, "libexec/foldsim_cpu/llc", "llc 20")
     os.rename(b / "bin/fsim", b / "bin/fsim2")
     assert tid(a) != tid(b)
+
+
+def test_no_install_has_no_tools_id(tmp_path, capsys):
+    assert cs.main(["tools-id", str(tmp_path / "absent")]) == 1
+    (tmp_path / "empty").mkdir()
+    assert cs.main(["tools-id", str(tmp_path / "empty")]) == 1
+    assert capsys.readouterr().out == ""
+
+
+def test_an_fsim_store_needs_its_tools(tmp_path):
+    with pytest.raises(SystemExit):
+        run_merge(tmp_path, tmp_path / "s", [], tools="")

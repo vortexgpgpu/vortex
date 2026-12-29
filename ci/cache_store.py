@@ -67,8 +67,10 @@ def identity(a):
 def tools_id(a):
     """The first 16 hex digits of a digest over every file of `a.dir`: its
     path, and its contents (a link: its target). Python's byte-code caches are
-    left out: the interpreter writes them where the install runs."""
+    left out: the interpreter writes them where the install runs. An install
+    that is not there, or holds no file, has no identity: exit 1."""
     h = hashlib.sha256()
+    found = 0
     for root, dirs, files in os.walk(a.dir):
         dirs[:] = sorted(d for d in dirs if d != "__pycache__")
         for f in sorted(files):
@@ -81,6 +83,10 @@ def tools_id(a):
                     for chunk in iter(lambda: fh.read(1 << 20), b""):
                         h.update(chunk)
             h.update(b"\0")
+            found += 1
+    if not found:
+        print("::error::%s: no install to identify" % a.dir, file=sys.stderr)
+        return 1
     print(h.hexdigest()[:16])
     return 0
 
@@ -350,6 +356,8 @@ def main(argv=None):
     p = sub.add_parser("tools-id")
     p.add_argument("dir", help="the install, e.g. tools/foldsim")
     a = ap.parse_args(argv)
+    if a.cmd in ("pack", "merge") and a.kind == "fsim" and not a.tools:
+        ap.error("an fsim store needs --tools")
     return {"pack": pack, "merge": merge, "entries": entries, "tools-id": tools_id}[a.cmd](a)
 
 

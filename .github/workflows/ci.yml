@@ -382,7 +382,10 @@ jobs:
       # compiled with, so a store restored across releases only ever misses.
       - name: Key the fsim class store
         id: fsim
-        run: echo "tools=$(python3 ci/cache_store.py tools-id tools/foldsim)" >> "$GITHUB_OUTPUT"
+        run: |
+          tools=$(python3 ci/cache_store.py tools-id tools/foldsim)
+          echo "fsim tools: $tools"
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
   # build — one build tree per xlen, shared by all that xlen's test cells.
