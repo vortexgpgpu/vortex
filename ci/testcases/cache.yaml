@@ -280,8 +280,10 @@ tests:
     cores: 3
 # An I-cache with four ports and read merging off: its responses cross the
 # staged network VX_cache builds, which SimX models in every cache that does
-# not merge reads. SimX was 1.5% fast here with a single crossbar.
+# not merge reads. SimX was 1.1% fast here with a single crossbar. Nightly
+# (X-EV-9): sim_gate holds the default shapes, which never reach this network.
 - id: icache-4port-nomerge
+  tier: nightly
   via: blackbox
   drivers:
   - simx
