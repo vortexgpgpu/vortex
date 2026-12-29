@@ -1484,13 +1484,17 @@ private:
       bank_req.flags   = core_req.flags;
       bank_req.lookup_release = !is_amo_passthru && this->hitsAtLookup(core_req);
 #if VX_CFG_EXT_A_ENABLED
+      bool amo_miss = false;
       {
         const bool resident = this->sector_resident(core_req.addr);
         this->amo_hold(bank_req, resident);
         if (config_.is_llc && memop_is_atomic(core_req.op) && !resident) {
           amo_alloc_cycle_ = SimPlatform::instance().cycles();
+          amo_miss = true;
         }
       }
+#else
+      const bool amo_miss = false;
 #endif
       pipe_req_.push(bank_req, config_.latency);
       DT(3, this->name() << " core-req: " << core_req);
@@ -1507,7 +1511,8 @@ private:
         pipe_core_lines_.push_back({params_.addr_set_id(core_req.addr),
                                     params_.addr_tag(core_req.addr),
                                     params_.addr_sector_id(core_req.addr),
-                                    bank_req.write});
+                                    bank_req.write,
+                                    amo_miss});
       }
 #if VX_CFG_EXT_A_ENABLED
       if (is_amo_passthru) ++pending_amo_probes_;
@@ -2639,6 +2644,8 @@ private:
     uint64_t addr_tag;
     uint32_t sector_id;
     bool     write;
+    // an LLC atomic admitted as a miss: its MSHR entry dates from S0
+    bool amo_miss;
   };
   std::vector<pipe_line_t> pipe_core_lines_;
 
@@ -2962,9 +2969,25 @@ private:
     // a head the registered probe stands for: an atomic pending on its line;
     // otherwise an atomic pending anywhere
     if (core_fresh_) {
-      return mshr_.has_amo();
+      return mshr_.has_amo() || this->pipeAmoMissBusy(nullptr);
     }
-    return mshr_.has_amo_on_line(params_.addr_set_id(addr), params_.addr_tag(addr));
+    const uint32_t set_id = params_.addr_set_id(addr);
+    const uint64_t addr_tag = params_.addr_tag(addr);
+    return mshr_.has_amo_on_line(set_id, addr_tag) || this->pipeAmoMissBusy(&set_id, addr_tag);
+  }
+
+  // An atomic that misses takes its MSHR entry at S0 in the RTL bank, where
+  // the probe sees it from the cycle after S1 for the rest of the bank's
+  // LATENCY stages; this model enqueues it only at pipe exit. Until then the
+  // in-pipe mirror stands for the entry: on its line, or on any line when
+  // set_id is null.
+  bool pipeAmoMissBusy(const uint32_t *set_id, uint64_t addr_tag = 0) const {
+    for (const auto &l : pipe_core_lines_) {
+      if (l.amo_miss && (set_id == nullptr || (l.set_id == *set_id && l.addr_tag == addr_tag))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   // A fill starts a replay chain that may carry an atomic, so it waits until

@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -238,6 +239,44 @@ def pytest_generate_tests(metafunc):
     metafunc.parametrize("case", params)
 
 
+@pytest.fixture(autouse=True)
+def _driver_build_time(request):
+    """The seconds a case spent on sim builds, as its junit property
+    `build_s`: the rows blackbox.sh and sim_build appended to VX_BUILD_TIMES
+    while the case ran (cases run serially in a cell). ci/record_runtimes.py
+    holds them apart from the case's own time. A case that builds no sim
+    itself records none."""
+    path = os.environ.get("VX_BUILD_TIMES")
+    case = getattr(getattr(request.node, "callspec", None), "params", {}).get("case")
+    if not path or case is None or not case.needs_sim:
+        yield
+        return
+    start = os.path.getsize(path) if os.path.exists(path) else 0
+    yield
+    secs = 0.0
+    if os.path.exists(path):
+        with open(path) as fh:
+            fh.seek(start)
+            for row in fh.read().splitlines():
+                cols = row.split("\t")
+                if len(cols) > 3 and cols[3] == "0":
+                    secs += float(cols[2])
+    # user_properties, as record_property fills it, without its warning
+    # under junit_family xunit2: junitxml writes them either way.
+    request.node.user_properties.append(("build_s", round(secs)))
+
+
+def _log_build(case, env, secs, rc):
+    """A row of VX_BUILD_TIMES, in blackbox.sh's columns: driver, engine,
+    seconds, exit status, app, CONFIGS."""
+    path = os.environ.get("VX_BUILD_TIMES")
+    if path:
+        with open(path, "a") as fh:
+            fh.write("\t".join([case.marker_driver or "", env.get("SIM_TOOL", "verilator"),
+                                 "%.1f" % secs, str(rc), os.path.basename(case.sim_dir),
+                                 env.get("CONFIGS", "")]) + "\n")
+
+
 # Sim builds are deduped per (driver, configs) build-key. Cases run serially
 # within a cell (parallelism is across GitHub matrix cells, each its own build
 # tree), so this cache builds each sim once and successive CONFIGS never clobber
@@ -266,7 +305,9 @@ def sim_build(case):
         # does the same: `make -C sim/<d> clean && CONFIGS=… make -C sim/<d>`.
         tc.execute(["make", "-C", case.sim_dir, "clean"])
         argv, env = case.build_command(ambient_xlen())
+        t0 = time.time()
         rc = tc.execute(argv, env)
+        _log_build(case, env, time.time() - t0, rc)
         if rc != 0:
             pytest.fail("sim build failed (exit {}): {}".format(rc, " ".join(argv)))
         _BUILT.add(key)

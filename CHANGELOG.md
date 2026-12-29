@@ -256,6 +256,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **CI lints the RTL on a default-branch push only when `lint-scope` asks; `setup-vortex` installs the baseline apt group.**
+  *Why:* A push diffs from its last green commit, so the lint it passed ran again; Vulkan packages delayed every job's setup.
 - **Round-robin arbiters of up to 8 requests find the next request with OR trees** (`VX_rr_arbiter` `OR_TREE`, now the default
   there); same grants. *Why:* two carry chains put ~8 levels before the grant: issue scoreboard 16 → 10, CP crossbar arbiters
   17 → 12 levels (Beacon `core`, `cp`); the CP completion's shove address is now a register, off the AXI write address.
@@ -475,6 +477,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX: a write-back cache admits core requests as the RTL does.** A parked chain keeps its fill's writeback reservation, and
   the push bound and the queue's almost-full flag see the RTL's register delays. *Why:* SimX admitted requests the RTL holds:
   demo at 256 registers in a packed file ran 4.6 % fast (24,098 vs 25,260 rtlsim cycles), now 25,257.
+- **A CI cell runs only the tiers its run plans, and small cells share a job.** A push no longer runs `full` and
+  `nightly` cases. Cells under 30 minutes of one driver and XLEN pack into jobs of up to 90 (`debug+scope+stress`).
+  *Why:* the tier filter only chose which cells to plan; a full run drops from 149 to 90 jobs.
+- **CI build stores: one fsim class store per XLEN and a shared SimX ccache.** Cells pack what they compiled as
+  artifacts; a master-only `stores` job merges, trims (2.5 GB, 1 GB) and saves them. *Why:* ~77 per-cell stores of 480 MB a
+  run overflowed the 10 GB cache, so 21 cold fsim builds cost 11.3 runner-h and SimX rebuilt 856 times from empty.
+- **CI shards are planned on cold sim builds.** Each case reports its sim build time (junit `build_s`), and
+  `record_runtimes.py` records it apart at the most any run took. *Why:* a warm class cache made a run's builds 3x
+  faster, so the next plan merged `tensor_wg` rtlsim-64 from 3 shards into 1; it then ran cold and hit the job timeout.
 - **Aggregate test targets under `make -j`.** An app with its own `CONFIGS` builds its runtime and kernel library in a
   directory of that configuration, under a lock. *Why:* siblings relinked the shared libraries while one loaded them,
   and could load another configuration's simulator (`regression:isa-1:simx`, `sw:hip-1:simx`, ...).
