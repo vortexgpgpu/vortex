@@ -201,6 +201,8 @@ passes `ci` as the path.
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
 | `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--runner hosted` (the default) lints every build but the `sim_gate` images' and those of the cases marked `lint_self_hosted: <reason>`, `--runner self-hosted` those (`SELF_HOSTED_LINT`, §4.1); `--list` prints them, `--shard i/n` takes every n-th, `--report` writes each lint's seconds and memory; each lint prints a line (seconds, peak memory) as it ends, and a build rerun alone is named before it starts |
 | `lint-scope` | what of `rtl-lint` a diff needs: `full` (it escalates rtlsim, xrtsim or opaesim, changes the planner or is indeterminate), `changed` (test cases or test Makefiles alone) or `none` |
+| `lint-plan` | the `rtl-lint` jobs as JSON, one per shard of a full lint or one per XLEN for the builds new since a base: `--full`, from one diff (`--changed-from`) or from each XLEN's and shard's own base (`--cell-bases`, §4.1) |
+| `cell-keys` | every cell and `rtl-lint` key a push reads a base for (`ci/last_green.py --want`) |
 | `perf-varies` | the cases whose PERF totals vary from run to run on any engine (`perf_varies: <reason>`), and why |
 
 Selection is ordinary pytest:
@@ -777,7 +779,7 @@ The planner lists the jobs longest first, as GitHub starts them in matrix order.
 | `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending, `check_geom_setup_gen.sh`, which regenerates the checked-in geometry setup engine and fails on a difference, and `check_foldsim_discovery.sh`, which fails on a Foldsim manifest, class list or lift list coming back: Foldsim discovers the classes in the RTL) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
-| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`); a push to the default branch diffs from its last green commit like any other push |
+| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`); a push plans each XLEN and each shard from its own last pass (`testcase.py lint-plan`, §4.1), so a red shard runs again alone |
 | `tests` | one job per cell, shard or pack: `pytest ci -m "<expression>"` (`testcase.py expr`: the cell's categories, driver and tiers), JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
 | `stores` | after a default-branch run's cells, one job per shared build store (the fsim class store of each XLEN, the SimX ccache): merges what the cells packed, trims the store to its limit, saves it as one cache entry and deletes the entries it superseded; once per run it also deletes the toolchain entries of another release (once the current one is saved), the copies other branches hold of the default branch's entries, and the toolchain and Beacon reference entries of closed pull requests (`ci/cache_store.py prune`); advisory, and no job needs it |
 | `runtimes` | on a push or a scheduled leg (a dispatch) of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
@@ -941,7 +943,7 @@ runs from waiting behind pull requests and behind each other:
 |---|---|---|
 | a push runs CI on the default branch only | `ci.yml` `on.push.branches` | a pull request's commit runs once (its `pull_request` run), not twice; a branch without a pull request runs CI by dispatch |
 | a new push supersedes the previous run on the same pull request or branch, which is cancelled | `ci.yml` `concurrency` | a superseded commit frees its slots at once |
-| the default branch's pushes share one concurrency group that never cancels the run in flight | `ci.yml` `concurrency` | GitHub keeps that run and only the newest push waiting, and cancels a waiting run a newer push replaces: a merge waits for at most one master run, never for a backlog. The newest run covers the skipped commits, as a push plans from the last commit CI passed (below). The default branch's schedule and dispatch runs keep a group per commit |
+| the default branch's pushes share one concurrency group that never cancels the run in flight | `ci.yml` `concurrency` | GitHub keeps that run and only the newest push waiting, and cancels a waiting run a newer push replaces: a merge waits for at most one master run, never for a backlog. The newest run covers the skipped commits, as a push plans each cell from its last pass (below). The default branch's schedule and dispatch runs keep a group per commit |
 | optional: a pull request's `tests` run at most `CI_PR_MAX_PARALLEL` cells at a time (repository variable; unset, no cap) | `ci.yml` `tests.strategy.max-parallel` | one large pull request cannot hold the slots; the default branch's runs are never capped |
 | a close cancels its pull request's CI run through the run's concurrency group, and a sweep on the close and every 10 minutes force-cancels the unfinished runs of closed pull requests | `cancel-closed-pr.yml` (§4.7) | a closed pull request's run, which nothing will merge, frees its slots |
 
@@ -969,9 +971,7 @@ driver at every tier is 115 runner-hours, which no run fits in three hours on
 20 slots, so the nightly and weekly coverage runs as legs that each do, two
 hours apart, clear of `asic_gate` (04:00) and `sim_parts` (05:00). Together
 they plan every case the single weekly run did (`ci/test_wall_budget.py`). A
-dispatch, not a `schedule` event: `ci/last_green.py` counts a passing schedule
-run as one that ran every driver. A dispatch's `xlen` input narrows it to one
-build tree; its concurrency group carries its inputs, so two legs on one commit
+dispatch's `xlen` input narrows it to one build tree; its concurrency group carries its inputs, so two legs on one commit
 never replace each other.
 
 #### Escalations
@@ -982,20 +982,36 @@ The event policy is a floor. Two conditions raise it:
 |---|---|---|
 | the toolchain cache missed | every driver at the event's tiers, and all of `rtl-lint` | the toolchain will be rebuilt, which affects everything; the scheduled legs run the other tiers within the day and the week, and every tier of every driver does not fit one run |
 | the diff touches RTL, DPI models, a simulator's own sources, or a configuration TOML | the driver that elaborates it is added | SimX is a separate C++ model and cannot exercise the RTL; an RTL change with SimX-only coverage is untested |
-| the diff is indeterminate — no passing run to compare against | every driver | there is no base to compare against |
+| the diff is indeterminate — no passing run to compare against | every driver (on a push: of that cell) | there is no base to compare against |
 
 AFU paths additionally force the `xrtsim` and `opaesim` drivers. `profiles/`,
 `VX_config.toml` and `sim/simx/` also force the `profile` trigger (§3.6).
 
-A push diffs from the last commit CI passed (`ci/last_green.py`), not from
-the previous push. A run that failed, was cancelled, or stopped before a
-driver verified nothing, so the changes it carried stay in the diff until a
-run passes. Diffing from the previous push lets an RTL change escape: its own
-run fails before rtlsim, the next push touches only SimX, plans simx alone and
-passes, and master reads green over RTL that never elaborated. Only push and
-schedule runs on commits that carry `ci/last_green.py` count: a dispatch run
-may have narrowed its drivers, and an older run was planned from the previous
-push.
+A push plans each cell from the newest commit where that cell passed
+(`ci/last_green.py`), not from the previous push, nor from the newest commit
+where the whole run passed. A cell is a (category, driver, XLEN), read from
+the run's job names (a packed job carries several, a sharded cell passes when
+all its shards do), or an `rtl-lint` key: an XLEN (all its lint jobs passed)
+or one shard of a full lint. A cell that failed, was cancelled, or never ran
+verified nothing, so the changes it carried stay in its diff until it passes.
+Diffing from the previous push lets an RTL change escape: its own run fails
+before rtlsim, the next push touches only SimX, plans simx alone and passes,
+and master reads green over RTL that never elaborated. Diffing every cell from
+the last whole-run pass keeps that property but lets one red cell drag every
+cell's diff back with it: each push then plans every driver, takes hours, and
+is red again. Per cell, a red cell re-runs alone: `matrix --cell-bases` plans
+a cell when its own diff forces its driver in (or touches its `sim_gate`
+suite), and `lint-plan --cell-bases` leaves out a shard whose own diff needs
+no lint. A cell with no pass among the newest 100 runs, or any API failure,
+has an indeterminate diff and is planned as one. A cell counts only when it
+ran the smoke tier at least: a cell planned without it (a nightly leg's) names
+its tiers in its job name, `tests (vulkan, simx, 32, 1/7, full,nightly)`, and
+counts for nothing, as does a cell a dispatch ran on another engine than
+fsim. Pull-request runs do not count (they tested a merge commit), nor do runs
+on commits whose `ci/last_green.py` reads another `JOB_NAMES` (an older run
+named a leg's cells without their tiers). The scan reads at most 40 counted
+runs' jobs, and only the keys of the push's tier (`cell-keys --tier`), so its
+API cost is bounded; a key no run in that window passed is indeterminate.
 
 `touches` supports path-scaled selection of cases as well
 (`matrix --changed-from`, `select`). `ci.yml` applies the diff to driver

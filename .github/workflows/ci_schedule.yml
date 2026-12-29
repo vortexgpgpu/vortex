@@ -9,8 +9,8 @@
 # no two compete for the slots, nor with asic_gate (04:00) or sim_parts
 # (05:00).
 #
-# A dispatch, not a schedule event of ci.yml: ci/last_green.py counts a passing
-# schedule run as one that ran every driver, which a leg does not.
+# A dispatch, not a schedule event of ci.yml: the dispatch inputs carry the
+# leg, and its concurrency group carries them, so legs never replace each other.
 #
 # The crons below and ci/schedules.py's LEGS name the same times
 # (ci/test_wall_budget.py).

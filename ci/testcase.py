@@ -16,8 +16,12 @@ never expanded here (build32/ and build64/ are separate trees).
   testcase.py lint
       validate every case; exit non-zero on any error
   testcase.py matrix [--drivers=simx,rtlsim] [--tier=smoke,full] [--xlen=32] [--changed-from=REF]
-                    [--gate-changed-from=REF]
+                    [--gate-changed-from=REF] [--cell-bases=FILE]
       JSON (category x driver x xlen) cells for the GitHub matrix
+  testcase.py lint-plan [--full | --changed-from=REF | --cell-bases=FILE]
+      JSON rtl-lint jobs
+  testcase.py cell-keys
+      JSON keys of every cell and rtl-lint job a plan reads a base for
   testcase.py select --changed-from=REF
       categories whose touches[] intersect the diff (path-scaling)
   testcase.py expr --cell=CATEGORY[+CATEGORY...] --driver=DRIVER [--tier=smoke,full]
@@ -732,38 +736,155 @@ def _touched(case, changed):
     return any(f.startswith(prefix) for prefix in case.touches for f in changed)
 
 
+def _driver_ok(case, drivers):
+    """Whether a run of `drivers` (None: every driver) plans `case`. A triggered
+    case is planned with its trigger's driver, or by name; a driverless case
+    without one runs in its category's host cell, planned by the name `host`."""
+    if drivers is None:
+        return True
+    if case.trigger:
+        return case.trigger in drivers or TRIGGERS.get(case.trigger) in drivers
+    return (case.marker_driver or "host") in drivers
+
+
+def _tier_ok(case, tiers):
+    """Whether a run of `tiers` (None: every tier) plans `case`. An opt-in tier
+    is never swept in by the "everything" default: it needs hardware or a
+    licensed tool a hosted runner lacks."""
+    if case.tier in OPT_IN_TIERS and not (tiers and case.tier in tiers):
+        return False
+    return not tiers or case.tier in tiers
+
+
+def _gate_ok(case, gate_changed):
+    """A sim_gate suite runs when the diff touches its cases (each suite's
+    `touches` names the shared code too, so a change to it runs them all); an
+    indeterminate diff (None) runs every suite."""
+    return (gate_changed is None or case.category not in SIM_GATE_SUITES + (SIM_GATE_VARIANTS,)
+            or _touched(case, gate_changed))
+
+
 def _filter(cases, args):
     drivers = set(args.drivers.split(",")) if getattr(args, "drivers", None) else None
     tiers = set(args.tier.split(",")) if getattr(args, "tier", None) else None
     changed = _changed_files(args.changed_from) if getattr(args, "changed_from", None) else None
-    # A pull request runs the sim_gate suites its diff touches (each suite's
-    # `touches` names the shared code too, so a change to it runs them all); an
-    # indeterminate diff runs every suite.
     gate_ref = getattr(args, "gate_changed_from", None)
     gate_changed = _changed_files(gate_ref) if gate_ref and set(gate_ref) - set("0") else None
     out = []
     for c in cases:
-        # A triggered case is planned with its trigger's driver, or by name.
-        # A driverless case without one runs in its category's host cell,
-        # planned by the name `host`.
-        if drivers and (c.trigger not in drivers and TRIGGERS.get(c.trigger) not in drivers
-                        if c.trigger else (c.marker_driver or "host") not in drivers):
-            continue
-        # An opt-in tier is never swept in by the "everything" default (an empty
-        # --tier): it needs hardware or a licensed tool a hosted runner lacks.
-        if c.tier in OPT_IN_TIERS and not (tiers and c.tier in tiers):
-            continue
-        if tiers and c.tier not in tiers:
+        if not _driver_ok(c, drivers) or not _tier_ok(c, tiers):
             continue
         # Path-scaling: only a case that DECLARES touches is subject to the diff
         # filter. A case with no touches has no path opinion and always runs, so
         # enabling --changed-from never silently drops an un-annotated category.
         if changed is not None and c.touches and not _touched(c, changed):
             continue
-        if gate_changed is not None and c.category in SIM_GATE_SUITES + (SIM_GATE_VARIANTS,) \
-                and not _touched(c, gate_changed):
+        if not _gate_ok(c, gate_changed):
             continue
         out.append(c)
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Per-cell bases. A push plans each cell from the newest commit where that
+# cell passed (ci/last_green.py), not from the newest commit where the whole
+# run passed: one red cell then re-runs itself, and leaves the others planned
+# from their own passes. A cell is keyed `category/driver/xlen` (a packed job
+# carries several, a sharded cell's shards one); rtl-lint's are
+# `rtl-lint/<xlen>` (every lint job of that XLEN passed) and
+# `rtl-lint/<xlen>/<i>of<n>` (one shard of a full lint).
+# --------------------------------------------------------------------------- #
+
+# The XLENs and the shards per XLEN of a full rtl-lint (ci.yml's rtl-lint job).
+LINT_XLENS = (32, 64)
+LINT_SHARDS = 2
+
+
+def cell_key(category, driver, xlen):
+    return "{}/{}/{}".format(category, driver, xlen)
+
+
+def lint_key(xlen, shard=None, shards=None):
+    return "rtl-lint/{}".format(xlen) + ("/{}of{}".format(shard, shards) if shard else "")
+
+
+def cell_keys(cases, tiers=None):
+    """Every key a plan of `tiers` (None: every tier) can read a base for:
+    each cell it plans, and every rtl-lint key."""
+    keys = {cell_key(cell_name(c), c.marker_driver or "host", x)
+            for c in cases if _tier_ok(c, tiers) for x in c.xlens}
+    for x in LINT_XLENS:
+        keys.add(lint_key(x))
+        keys.update(lint_key(x, i, LINT_SHARDS) for i in range(1, LINT_SHARDS + 1))
+    return sorted(keys)
+
+
+class CellBases:
+    """{key: the newest commit where it passed}, as ci/last_green.py prints it.
+    `changes(key)` is the files changed since that commit, or None when the
+    key has none or the diff is indeterminate: the caller then plans the cell
+    as for an indeterminate diff."""
+
+    def __init__(self, bases):
+        self.bases = {k: v for k, v in bases.items() if v and set(v) - set("0")}
+        self._diffs = {}
+
+    @classmethod
+    def load(cls, path):
+        try:
+            with open(path) as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            data = {}
+        return cls(data if isinstance(data, dict) else {})
+
+    def base(self, key):
+        return self.bases.get(key)
+
+    def changes(self, key):
+        sha = self.base(key)
+        if sha is None:
+            return None
+        if sha not in self._diffs:
+            self._diffs[sha] = _changed_files(sha)
+        return self._diffs[sha]
+
+
+def cell_planned(case, drivers, changed):
+    """Whether a push plans `case` in a cell whose base diff is `changed`
+    (None: indeterminate). `drivers` is the event's floor, planned whatever the
+    diff; the diff adds the drivers it forces in (drivers_for_changes), and
+    selects the sim_gate suites it touches. An indeterminate diff plans every
+    driver and every suite."""
+    if changed is None:
+        return True
+    return _driver_ok(case, set(drivers or ()) | drivers_for_changes(changed)) and _gate_ok(case, changed)
+
+
+def _cell_plan(cases, args):
+    """[(case, xlen)] a run plans. With --cell-bases each (case, xlen) is
+    planned from its own cell's base (cell_planned); else from the event's
+    single diff (_filter)."""
+    path = getattr(args, "cell_bases", None)
+    if not path:
+        return [(c, x) for c in _filter(cases, args) for x in c.xlens]
+    bases = CellBases.load(path)
+    drivers = set(args.drivers.split(",")) if getattr(args, "drivers", None) else set()
+    tiers = _tiers(getattr(args, "tier", None) or "")
+    out, why = [], {}
+    for c in cases:
+        if not _tier_ok(c, tiers):
+            continue
+        for x in c.xlens:
+            key = cell_key(cell_name(c), c.marker_driver or "host", x)
+            changed = bases.changes(key)
+            if cell_planned(c, drivers, changed):
+                out.append((c, x))
+                if not _driver_ok(c, drivers) or c.category in SIM_GATE_SUITES + (SIM_GATE_VARIANTS,):
+                    why[key] = ("no passing run" if changed is None
+                                else "changes since {}".format(bases.base(key)[:9]))
+    for key in sorted(why):
+        sys.stderr.write("cell {}: {}\n".format(key, why[key]))
     return out
 
 
@@ -1085,15 +1206,14 @@ def cmd_matrix(args):
     tiers = _tiers(tier)
     cases = load_all()
     cells = {}
-    for c in _filter(cases, args):
+    for c, xlen in _cell_plan(cases, args):
         drv = c.marker_driver or "host"
-        for xlen in c.xlens:
-            if xfilter and xlen not in xfilter:
-                continue
-            name = cell_name(c)
-            cells.setdefault((name, drv, xlen), {
-                "category": name, "driver": drv, "xlen": xlen, "tier": tier,
-            })
+        if xfilter and xlen not in xfilter:
+            continue
+        name = cell_name(c)
+        cells.setdefault((name, drv, xlen), {
+            "category": name, "driver": drv, "xlen": xlen, "tier": tier,
+        })
     # A cell's needs are those of every case its -m expression runs, not only of
     # the cases this event's filters planned it for.
     members, needs = {}, {}
@@ -1189,14 +1309,67 @@ def cmd_lint_scope(args):
     --changed-from` lints those); else `none`. A change that escalates only
     SimX, the hardware profiles or the logic gate needs none."""
     ref = args.changed_from
-    changed = None if not ref or set(ref) <= set("0") else _changed_files(ref)
+    print(lint_scope(None if not ref or set(ref) <= set("0") else _changed_files(ref)))
+    return 0
+
+
+def lint_scope(changed):
+    """cmd_lint_scope's answer for the files `changed` (None: indeterminate)."""
     engines = {driver_marker(d) for d in ENGINE_DRIVERS}
     if changed is None or drivers_for_changes(changed) & engines or "ci/testcase.py" in changed:
-        print("full")
-    elif any(f.startswith("ci/testcases/") or _test_makefile(f) for f in changed):
-        print("changed")
+        return "full"
+    if any(f.startswith("ci/testcases/") or _test_makefile(f) for f in changed):
+        return "changed"
+    return "none"
+
+
+def _lint_job(xlen, shard=1, shards=LINT_SHARDS, base=""):
+    return {"xlen": xlen, "shard": shard, "shards": shards, "from": base}
+
+
+def lint_plan(scope_of, base_of):
+    """The rtl-lint jobs of a run: [{xlen, shard, shards, from}], one per
+    shard of a full lint, or one per XLEN that lints only the builds new since
+    `from`. `scope_of(key)` is lint_scope of a key's diff, `base_of(key)` its
+    base.
+
+    An XLEN's lint is planned from the base of `rtl-lint/<xlen>`, the newest
+    commit where all of its lint passed: a full lint, or the builds new since
+    the commit before, which chains. A full lint leaves out a shard whose own
+    diff needs none (`rtl-lint/<xlen>/<i>of<n>`): no change since its pass
+    reaches the RTL or the list of builds, so its builds are those it passed
+    and lint the same; a red shard runs again alone."""
+    jobs = []
+    for x in LINT_XLENS:
+        scope = scope_of(lint_key(x))
+        if scope == "full":
+            jobs += [_lint_job(x, i) for i in range(1, LINT_SHARDS + 1)
+                     if scope_of(lint_key(x, i, LINT_SHARDS)) != "none"]
+        elif scope == "changed":
+            jobs.append(_lint_job(x, 1, 1, base_of(lint_key(x))))
+    return jobs
+
+
+def cmd_lint_plan(args):
+    """The rtl-lint jobs as JSON: all of them with --full; from one diff with
+    --changed-from (a pull request); from each key's own base with
+    --cell-bases (a push)."""
+    if args.full:
+        jobs = lint_plan(lambda k: "full", lambda k: "")
+    elif args.cell_bases:
+        bases = CellBases.load(args.cell_bases)
+        jobs = lint_plan(lambda k: lint_scope(bases.changes(k)), lambda k: bases.base(k) or "")
     else:
-        print("none")
+        ref = args.changed_from
+        changed = None if not ref or set(ref) <= set("0") else _changed_files(ref)
+        scope = lint_scope(changed)
+        jobs = lint_plan(lambda k: scope, lambda k: ref)
+    print(json.dumps(jobs))
+    return 0
+
+
+def cmd_cell_keys(args):
+    print(json.dumps(cell_keys(load_all(), _tiers(args.tier or ""))))
     return 0
 
 
@@ -1787,7 +1960,21 @@ def main(argv=None):
     m.add_argument("--changed-from", dest="changed_from")
     m.add_argument("--gate-changed-from", dest="gate_changed_from",
                    help="plan only the sim_gate suites whose touches[] hit the diff from this ref")
+    m.add_argument("--cell-bases", dest="cell_bases",
+                   help="JSON {cell key: base} (ci/last_green.py): plan each cell from its own base,"
+                        " with --drivers the drivers planned whatever the diff")
     m.set_defaults(func=cmd_matrix)
+
+    k = sub.add_parser("cell-keys", help="JSON list of every key a plan can read a base for")
+    k.add_argument("--tier", default="", help="comma-separated tiers the plan runs (blank = all)")
+    k.set_defaults(func=cmd_cell_keys)
+
+    lp = sub.add_parser("lint-plan", help="JSON rtl-lint jobs: [{xlen, shard, shards, from}]")
+    g = lp.add_mutually_exclusive_group()
+    g.add_argument("--full", action="store_true", help="every shard of every XLEN")
+    g.add_argument("--changed-from", dest="changed_from", help="from one diff (lint-scope)")
+    g.add_argument("--cell-bases", dest="cell_bases", help="from each rtl-lint key's own base")
+    lp.set_defaults(func=cmd_lint_plan)
 
     s = sub.add_parser("select", help="categories whose touches[] hit a diff")
     s.add_argument("--drivers")
