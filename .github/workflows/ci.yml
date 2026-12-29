@@ -459,7 +459,11 @@ jobs:
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .
-          VX_XLEN=${{ matrix.xlen }} python3 ci/testcase.py rtl-lint --runner hosted --shard ${{ matrix.shard }}/$LINT_SHARDS \
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # at most 130 min of the job's 140.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
+          VX_XLEN=${{ matrix.xlen }} timeout -s INT -k 2m ${LIMIT}m python3 ci/testcase.py rtl-lint --runner hosted --shard ${{ matrix.shard }}/$LINT_SHARDS \
             ${LINT_FROM:+--changed-from "$LINT_FROM"}
 
   # ---------------------------------------------------------------------------
