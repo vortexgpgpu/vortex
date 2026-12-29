@@ -11,18 +11,22 @@ defaults:
   - 64
   tier: smoke
 tests:
+# The suite cases run make with -k: a failing test does not stop the tests and
+# the benchmarks after it, and the case still fails.
 - id: riscv-1
   via: make-run
   drivers:
   - simx
   dir: tests/riscv
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: riscv-2
   via: make-run
   drivers:
   - rtlsim
   dir: tests/riscv
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 # Zfinx, Zdinx and Zhinxmin conformance: the upstream F and D tests (rv*uf,
 # rv64ud) with their operands and results in x registers, plus the Zhinxmin
 # conversions (tests/riscv/isa/zfinx). Every value, rounding mode and fflags

@@ -6,18 +6,22 @@ defaults:
   - 64
   tier: smoke
 tests:
+# The suite cases run make with -k: a failing app does not stop the apps after
+# it, and the case still fails.
 - id: hip-1
   via: make-run
   drivers:
   - simx
   dir: tests/hip
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: hip-4
   via: make-run
   drivers:
   - xrt
   dir: tests/hip
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 # The atomics apps: atomicAdd compiles to AMOs, which the default build leaves
 # out (no A extension), so the run-simx sweep skips them and these cases build
 # them with it.
