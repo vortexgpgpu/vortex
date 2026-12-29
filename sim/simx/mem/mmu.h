@@ -98,8 +98,8 @@ protected:
 
 private:
   // An entry holds its walk's result once filled and drains one parked
-  // request a cycle; it stays live, and a same-page miss joins it, until its
-  // queue empties.
+  // request a cycle; it stays live, and a same-page miss joins it, until the
+  // drain selects it with an empty queue and nothing parks on it that cycle.
   struct MshrEntry {
     bool valid = false;
     bool issued = false;

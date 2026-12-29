@@ -812,7 +812,10 @@ units bound through ports:
   registered entries and match vectors are. The drain selection and its
   lagging pointer, an entry's queue room and each port's parked count are
   taken as the cycle starts, as the RTL registers them, so a port's hit joins
-  its page's entry while the port's last parked request is draining. With
+  its page's entry while the port's last parked request is draining. The
+  drain does not wait for its lane: a drained request waits in its port's
+  replay or kill-response queue, where the RTL holds the drain until the
+  lane's output stage (or, for a kill, its response buffer) takes it. With
   writing data-side clients a flush token holds while its port has requests
   in the miss station. Each port is its client's two-entry output buffer,
   ahead of the lane's two-entry input stage; both readies are registers, so a
