@@ -25,7 +25,7 @@
 
   <!-- ══════════ register format ══════════ -->
   <rect x="24" y="56" width="1352" height="170" class="grp"/>
-  <text x="36" y="80" class="tb">Operand format — a 64-bit lane (FLEN = 64)</text>
+  <text x="36" y="80" class="tb">Operand format — a 64-bit x register (Zdinx, FLEN = 64)</text>
 
   <text x="40" y="112" class="ts">double precision</text>
   <rect x="200" y="94" width="40" height="30" class="f64"/>
@@ -36,9 +36,9 @@
   <text x="728" y="114" class="mono" text-anchor="middle">mantissa 52</text>
 
   <text x="40" y="162" class="ts">single precision,</text>
-  <text x="40" y="178" class="ts">NaN-boxed</text>
+  <text x="40" y="178" class="ts">sign-extended</text>
   <rect x="200" y="144" width="420" height="30" class="ones"/>
-  <text x="410" y="164" class="mono" text-anchor="middle">all ones [63:32]</text>
+  <text x="410" y="164" class="mono" text-anchor="middle">copies of s [63:32]</text>
   <rect x="620" y="144" width="28" height="30" class="f32"/>
   <text x="634" y="164" class="mono" text-anchor="middle">s</text>
   <rect x="648" y="144" width="112" height="30" class="f32"/>
@@ -48,7 +48,7 @@
 
   <text x="1064" y="106" class="ts">The format comes from the instruction's</text>
   <text x="1064" y="122" class="ts">dst_fmt, never from the operand's width.</text>
-  <text x="1064" y="146" class="ts">An F32 result is boxed on the way out.</text>
+  <text x="1064" y="146" class="ts">An F32 result is sign-extended on the way out.</text>
   <text x="1064" y="162" class="ts">The arithmetic cores read the low half</text>
   <text x="1064" y="178" class="ts">of an F32 operand and ignore the rest.</text>
   <text x="40" y="212" class="tt">Lanes are XLEN wide, so double precision requires XLEN = 64. On a 32-bit build the lane is the F32 value alone.</text>
@@ -154,9 +154,9 @@
   <text x="1082" y="388" class="ts">min, max</text>
   <text x="1082" y="408" class="ts">compare         EQ, LT, LE</text>
   <text x="1082" y="428" class="ts">classify</text>
-  <text x="1082" y="448" class="ts">move            float ↔ integer register</text>
+  <text x="1082" y="448" class="ts">(no moves: Zfinx has no f registers)</text>
   <text x="1082" y="480" class="ts">field positions are selected by dst_fmt;</text>
-  <text x="1082" y="496" class="ts">canonical NaNs and boxing are generated</text>
+  <text x="1082" y="496" class="ts">canonical NaNs and sign extension are made</text>
   <text x="1082" y="512" class="ts">per format</text>
 
   <text x="1062" y="572" class="ts">Comparators and muxes only, off the hot</text>

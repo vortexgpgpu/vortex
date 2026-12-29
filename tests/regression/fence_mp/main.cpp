@@ -84,7 +84,7 @@ static void launch(uint32_t num_blocks, uint32_t num_threads, vx_event_h* launch
     block_dim[0] = num_threads;
   } else {
     uint32_t n = kernel_arg.num_tasks;
-    RT_CHECK(vx_device_max_occupancy_grid(device, 1, &n, grid_dim, block_dim));
+    RT_CHECK(vx_kernel_max_occupancy_grid(kernel, 1, &n, 0, grid_dim, block_dim));
   }
   vx_launch_info_t li = {};
   li.struct_size  = sizeof(li);

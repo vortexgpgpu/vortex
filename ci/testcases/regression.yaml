@@ -21,6 +21,8 @@ defaults:
   - 64
   tier: nightly
 tests:
+# The suite cases run make with -k: a failing app does not stop the apps after
+# it, and the case still fails.
 - id: isa-1
   tier: smoke
   via: make-run
@@ -28,6 +30,7 @@ tests:
   - simx
   dir: tests/regression
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: isa-2
   tier: smoke
   via: make-run
@@ -35,6 +38,7 @@ tests:
   - rtlsim
   dir: tests/regression
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: trap-simd
   via: blackbox
   drivers:
@@ -46,17 +50,17 @@ tests:
   configs: "-DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4"
   shape:
     threads: 8
-# Fetch groups of two that end on a trap, a branch, a split or a join, over two
+# 8-byte fetch words that end on a trap, a branch, a split or a join, over two
 # fetch slices whose L0s of four lines miss often.
-- id: l0-fg2-trap_order
+- id: l0-w8-trap_order
   via: blackbox
   drivers:
   - rtlsim
   app: trap_order
   xlen: [32, 64]
-  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2"
+  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4"
   touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/cache/VX_icache_l0.sv]
-- id: l0-fg2-diverge
+- id: l0-w8-diverge
   tier: smoke
   via: blackbox
   drivers:
@@ -64,7 +68,7 @@ tests:
   app: diverge
   args: -n4
   xlen: [32, 64]
-  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2"
+  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4"
   touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/cache/VX_icache_l0.sv]
 # The trap kernel's CSR read-modify-write on a warp that takes two SFU packets:
 # every lane reads the value from before the write.
@@ -106,6 +110,62 @@ tests:
   - rtlsim
   app: trap_war
   configs: "-DVX_CFG_EXT_C_ENABLE"
+# A kernel that names x255 (256 registers per thread): it runs on a 256-register
+# device, and on a smaller one the load fails with VX_ERR_KERNEL_REGS. Built by
+# a compiler without the register note, the image loads anywhere and the test
+# stops before the launch on the smaller devices.
+- id: kernel-regs
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+- id: kernel-regs-256
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_RV_REGS=256"
+# Occupancy: the warps the CTA dispatcher keeps resident for the kernel's
+# register count (VX_CSR_RESIDENT_WARPS, read by the kernel) equal the runtime's
+# (vx_kernel_get_max_block_size), on register files holding half the warps: a
+# 32-register kernel on the default 64-register device, and a kernel naming
+# x255 (every register) on a 256-register one.
+- id: kernel-regs-fit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=256"
+  env: {KERNEL_WIN: 0}
+  shape:
+    warps: 16
+- id: kernel-regs-256-fit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
+  shape:
+    warps: 16
+# Back to back at a reduced register file: the kernel naming x63 (64 registers,
+# 16 warps fit) alternates with the same code at every register (8 fit), each
+# launch changing the register layout; every launch's results and resident
+# count must be its own (the layout changes only on a drained core, which the
+# RTL and SimX assert).
+- id: kernel-regs-256-b2b
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
+  env: {KERNEL_WIN: 1}
+  shape:
+    warps: 16
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own
@@ -285,13 +345,19 @@ tests:
 # SimX and the RTL.
 - id: ldst-wide-order-fullgpu64
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  driver: simx
   xlen: [64]
   env: {PROFILE: fullgpu64}
   app: ldst_wide
   configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
+- id: ldst-wide-order-fullgpu64
+  via: blackbox
+  driver: rtlsim
+  xlen: [64]
+  env: {PROFILE: fullgpu64}
+  app: ldst_wide
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
+  lint_self_hosted: its Verilator lint peaks over 40 GB (killed at 41.9 GB under a 40 GB cap), over a hosted runner's 16 GB
 # Half-width ALU, FPU and LSU: each lane gather commits an instruction's two
 # passes in one beat, and the last block of each row runs half masked.
 - id: mixfu-lanes
@@ -587,6 +653,19 @@ tests:
   shape:
     threads: 32
     cores: 4
+# A DXA build aligns each CTA's local-memory slot to a bank row (128 bytes
+# at 32 lanes and XLEN 32), wider than a memory block: the active CTAs the
+# runtime reports for footprints just under a share of local memory are the
+# slots the dispatcher fills.
+- id: occupancy-lmem-pitch
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: occupancy
+  configs: -DVX_CFG_EXT_DXA_ENABLE
+  shape:
+    threads: 32
 - id: dogfood-1
   via: blackbox
   drivers:

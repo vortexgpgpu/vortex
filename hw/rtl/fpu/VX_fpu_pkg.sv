@@ -38,24 +38,11 @@ package VX_fpu_pkg;
         logic NX; // 0-Inexact
     } fflags_t;
 
-    // A single-precision operand that is not NaN-boxed in a 64-bit FP register
-    // reads as the canonical NaN.
-    function automatic logic [31:0] fp_unbox_s(input logic [63:0] x);
-        if ((`VX_CFG_FLEN > 32) && ~(&x[63:32])) begin
-            return 32'h7FC00000;
-        end
-        return x[31:0];
-    endfunction
-
-    // The same for the operand of a unit that takes either format: only a
-    // single-precision operand is unboxed.
-    function automatic logic [`VX_CFG_FLEN-1:0] fp_unbox_fmt(input logic [`VX_CFG_FLEN-1:0] x, input logic is_s);
-        logic [63:0] x64;
-        x64 = 64'(x);
-        if (is_s) begin
-            x64[31:0] = fp_unbox_s(x64);
-        end
-        return `VX_CFG_FLEN'(x64);
+    // Zfinx: a single-precision value sits in an x register, so an operand is
+    // the register's low 32 bits (the upper bits are ignored) and an RV64
+    // result is sign-extended to the register width.
+    function automatic logic [`VX_CFG_XLEN-1:0] fp_sext_s(input logic [31:0] x);
+        return `VX_CFG_XLEN'(signed'(x));
     endfunction
 
 endpackage

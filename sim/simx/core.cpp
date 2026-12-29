@@ -100,16 +100,6 @@ static uint32_t gather_merge_lanes(uint32_t fu) {
   return (lanes < VX_CFG_SIMD_WIDTH) ? lanes : 0;
 }
 
-// Instructions a fetch L0 hit returns: the aligned group around the fetched one.
-static constexpr uint32_t FETCH_GROUP = VX_CFG_ICACHE_L0_FETCH_GROUP;
-static_assert(FETCH_GROUP == 1 || FETCH_GROUP == 2, "a fetch group is 1 or 2 instructions");
-#ifndef VX_CFG_ICACHE_L0_ENABLE
-static_assert(FETCH_GROUP == 1, "a fetch group is read from the fetch L0");
-#endif
-#ifdef VX_CFG_EXT_C_ENABLE
-static_assert(FETCH_GROUP == 1, "a fetch group holds 4-byte instructions only");
-#endif
-
 class Core::Impl {
 public:
   explicit Impl(Core *simobject)
@@ -133,8 +123,6 @@ public:
       , fu_full_seen_(VX_CFG_ISSUE_WIDTH, BitVector<>((uint32_t)FUType::Count, 0))
       , ibuf_inflight_(VX_CFG_NUM_WARPS, 0)
       , ibuf_full_r_(VX_CFG_NUM_WARPS, false)
-      , ibuf_room_r_(VX_CFG_NUM_WARPS, false)
-      , group_next_(VX_CFG_FETCH_WIDTH, nullptr)
       , ibuf_queued_(VX_CFG_NUM_WARPS, 0)
       , ibuf_queue_full_r_(VX_CFG_NUM_WARPS, false)
       , last_issue_(VX_CFG_NUM_WARPS, 0)
@@ -557,6 +545,7 @@ public:
     std::fill(pending_instrs_.begin(), pending_instrs_.end(), 0);
     std::fill(pending_alm_empty_sent_.begin(), pending_alm_empty_sent_.end(), true);
     pending_total_ = 0;
+    set_regs_r_ = CtaDispatcher::set_regs(0);
     pending_ifetches_ = 0;
     ifetches_sent_ = 0;
 
@@ -569,8 +558,6 @@ public:
     std::fill(ibuf_full_r_.begin(), ibuf_full_r_.end(), false);
     ibuf_any_full_ = false;
     queue_flags_idle_ = false;
-    std::fill(ibuf_room_r_.begin(), ibuf_room_r_.end(), false);
-    std::fill(group_next_.begin(), group_next_.end(), nullptr);
     std::fill(ibuf_queued_.begin(), ibuf_queued_.end(), 0);
     std::fill(ibuf_queue_full_r_.begin(), ibuf_queue_full_r_.end(), false);
 
@@ -719,6 +706,7 @@ public:
       }
     }
     std::cerr << "}, " << *uop_trace << std::endl;
+    scoreboard_->dump_tables(std::cerr, wid);
     std::abort();
   }
 
@@ -728,6 +716,14 @@ public:
     perf_stats_.stalled_warps += scheduler_->stalled_warps().count();
 
     scheduler_->schedule_begin();
+    // The CTA dispatcher changes the register layout only on a drained core:
+    // a warp of the previous kernel still in flight would keep registers the
+    // new layout gives away.
+    uint32_t set_regs = scheduler_->cta_dispatcher()->cur_set_regs();
+    VX_ASSERT(set_regs == set_regs_r_ || pending_total_ == 0,
+              "the register set changed from " << set_regs_r_ << " to " << set_regs
+                                               << " registers with instructions in flight");
+    set_regs_r_ = set_regs;
 
     // Each frontend slice picks among its own warps whose ibuffer is not full; a
     // buffer is full at exactly IBUF_SIZE entries, a flag registered at the end
@@ -773,7 +769,6 @@ public:
     for (uint32_t w = 0; w < VX_CFG_NUM_WARPS; ++w) {
       ibuf_full_r_.at(w) = (ibuf_inflight_.at(w) == VX_CFG_IBUF_SIZE);
       ibuf_any_full_ |= ibuf_full_r_.at(w);
-      ibuf_room_r_.at(w) = (ibuf_inflight_.at(w) < VX_CFG_IBUF_SIZE);
       ibuf_queue_full_r_.at(w) = (ibuf_queued_.at(w) >= VX_CFG_IBUF_SIZE);
     }
 
@@ -830,11 +825,19 @@ public:
            << ", PC=0x" << std::hex << trace->PC << " (#" << std::dec << trace->uuid << ")");
   }
 
+  // Whether decode consumes this instruction alone: a window write that does
+  // not fuse with the next word of its fetch word (RTL VX_decode is_rwin).
+  static bool rwin_alone(const instr_trace_t *trace) {
+    return Decoder::decode_rwin(trace->code).valid && !(trace->code2_valid && !Decoder::decode_rwin(trace->code2).valid);
+  }
+
   // Decode passes an instruction straight into its warp's buffer, so a full
   // buffer holds it at the fetch output. The buffer's full flag is registered:
-  // a slot it frees this cycle takes an instruction from the next.
+  // a slot it frees this cycle takes an instruction from the next. A window
+  // write that decode consumes alone takes no buffer entry, so a full buffer
+  // does not hold it (RTL: fetch_if.ready = req_ready || is_rwin).
   bool fetch_offer(SimPortIn<instr_trace_t*>& decode_latch, instr_trace_t* trace) {
-    if (ibuf_queue_full_r_.at(trace->wid)) {
+    if (ibuf_queue_full_r_.at(trace->wid) && !rwin_alone(trace)) {
       if (!trace->log_once(true)) {
         DT(4, simobject_->name() << " ibuffer-stall: " << *trace);
       }
@@ -975,9 +978,18 @@ public:
       assert(mem_rsp.data && "icache response must carry line payload");
       uint32_t offset = trace->PC & (VX_CFG_MEM_BLOCK_SIZE - 1);
       std::memcpy(&trace->code, mem_rsp.data->data() + offset, sizeof(uint32_t));
-      if (FETCH_GROUP > 1 && !group_last(trace)) {
-        std::memcpy(&trace->group_code, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
+#ifndef VX_CFG_EXT_C_ENABLE
+      // An 8-byte fetch word: the instruction at PC, and with it the word after
+      // it when PC is the word's lower half, so that decode takes a window write
+      // and the instruction it names together. With C, or without register
+      // windows, the fetch word is 4 bytes (RWIN_FUSED_FETCH in the RTL), so a
+      // window write never fuses.
+      trace->code2_valid = RWIN_EN && ((offset & 4) == 0);
+      trace->code2 = 0;
+      if (trace->code2_valid) {
+        std::memcpy(&trace->code2, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
       }
+#endif
       if (this->fetch_offer(decode_latch, trace)) {
         this->fetch_rsp_taken(f);
       }
@@ -998,65 +1010,65 @@ public:
     }
   }
 
-  // The instruction is the last of its fetch group.
-  static bool group_last(const instr_trace_t *trace) {
-    return (trace->PC & (4 * FETCH_GROUP - 1)) == 4 * (FETCH_GROUP - 1);
-  }
-
-  // The instruction after first in its fetch group. Its warp stays suspended
-  // since first's schedule, so it keeps first's thread mask.
-  instr_trace_t *group_follow(const instr_trace_t *first) {
-    auto trace = trace_pool_.allocate(1);
-    new (trace) instr_trace_t(scheduler_->take_uuid(first->wid));
-    trace->cid = first->cid;
-    trace->wid = first->wid;
-    trace->cta_id = first->cta_id;
-    trace->PC = first->PC + 4;
-    trace->tmask = first->tmask;
-    trace->code = first->group_code;
-    DT(3, simobject_->name() << "-pipeline schedule: " << *trace);
-    return trace;
-  }
-
-  // One frontend slice's decoder: it feeds the issue slice of each decoded
-  // warp. The second instruction of a fetch group goes before the slice's next
-  // icache response.
+  // One frontend slice's decoder: it feeds the issue slice of each decoded warp.
   void decode_slice(uint32_t f) {
     auto &decode_latch = *decode_latch_.at(f);
-    auto &group_next = group_next_.at(f);
-    if (auto trace = group_next) {
-      group_next = nullptr;
-      this->pending_add(trace->wid);
-      ++ibuf_inflight_.at(trace->wid);
-      ++ibuf_queued_.at(trace->wid);
-      this->decode_instr(trace);
-      return;
-    }
     if (decode_latch.empty()) {
       return;
     }
     auto trace = decode_latch.peek();
-    if (this->decode_instr(trace)) {
-      group_next = this->group_follow(trace);
-    }
+    this->decode_instr(trace);
     decode_latch.pop();
   }
 
-  // Returns whether decode takes the next instruction of the fetch group in the
-  // next cycle.
-  bool decode_instr(instr_trace_t *trace) {
-    // the icache response took the buffer slot this instruction lands in
-    auto& ibuffer = ibuffers_.at(trace->wid);
-    assert(!ibuffer->full());
+  void decode_instr(instr_trace_t *trace) {
+    auto &ibuffer = ibuffers_.at(trace->wid);
 
     // Decode: fill trace metadata from instruction bits. The decoder
     // recognises RVC encoding (low 2 bits != 11), expands internally, and
     // stamps IntrBrArgs.is_rvc.
-    auto& warp = scheduler_->warp(trace->wid);
-    auto instr = decoder_->decode(trace->code, trace->uuid, (warp.mstatus & MSTATUS_FS) == 0);
-    if (instr->fs_dirty()) {
-      warp.mstatus |= MSTATUS_FS;
+    // A window write (vx_rwin, vx_rpfx) fuses with the instruction after it in
+    // its fetch word, unless that is another window write: decode takes both in
+    // one step. One left alone is consumed here: it takes a fetch slot, but no
+    // ibuffer entry or issue slot.
+    auto rwin_op = Decoder::decode_rwin(trace->code);
+    uint32_t win = scheduler_->reg_window(trace->wid);
+    auto &pfx = scheduler_->reg_prefix(trace->wid);
+    bool under_pfx = (pfx >= 0);
+    if (under_pfx) {
+      win = pfx;
+      pfx = -1;
     }
+    if (rwin_op.valid) {
+      if (!rwin_op.prefix) {
+        scheduler_->set_reg_window(trace->wid, rwin_op.win);
+      }
+      scheduler_->advance_pc(trace, 4);
+      if (trace->code2_valid && !Decoder::decode_rwin(trace->code2).valid) {
+        ++(rwin_op.prefix ? rwin_stats_.rpfx_fused : rwin_stats_.rwin_fused);
+        win = rwin_op.win;
+        under_pfx = rwin_op.prefix;
+        trace->PC += 4;
+        trace->code = trace->code2;
+      } else {
+        scheduler_->set_dec_prefix(trace->wid, false);
+        ++(rwin_op.prefix ? rwin_stats_.rpfx_alone : rwin_stats_.rwin_alone);
+        if (rwin_op.prefix) {
+          pfx = rwin_op.win;
+        }
+        scheduler_->resume(trace->wid);
+        DT(3, simobject_->name() << "-pipeline decode: rwin=0x" << std::hex << rwin_op.win << std::dec << ", " << *trace);
+        this->ibuf_release(trace->wid);
+        this->pending_remove(trace->wid);
+        trace->~instr_trace_t();
+        trace_pool_.deallocate(trace, 1);
+        return;
+      }
+    }
+    scheduler_->set_dec_prefix(trace->wid, under_pfx);
+    auto instr = decoder_->decode(trace->code, trace->uuid, win);
+    // the icache response took the buffer slot this instruction lands in
+    assert(!ibuffer->full());
     DP(1, "Instr: " << *instr << " (#" << trace->uuid << ")");
     trace->instr_ptr   = instr;
     trace->fu_type     = instr->get_fu_type();
@@ -1091,10 +1103,7 @@ public:
 
     // Resume warp for non-stalling instructions (ALU, FPU);
     // stalling instructions (LSU, SFU, TCU, branches) stay suspended until commit.
-    // A fetch group keeps its warp suspended up to its last instruction, a
-    // stalling one, or the room in the warp's buffer.
-    bool group_more = FETCH_GROUP > 1 && !trace->fetch_stall && !group_last(trace) && ibuf_room_r_.at(trace->wid);
-    if (!trace->fetch_stall && !group_more) {
+    if (!trace->fetch_stall) {
       scheduler_->resume(trace->wid);
     }
 
@@ -1103,8 +1112,6 @@ public:
     // insert to ibuffer
     trace->ibuf_time = SimPlatform::instance().cycles();
     ibuffer->push(trace, 1);
-
-    return group_more;
   }
 
   void issue() {
@@ -1197,7 +1204,9 @@ public:
 
         this->check_issue_timeout(iw, wid, trace, uop_trace);
 
-        if (scoreboard_->in_use(uop_trace)) {
+        auto sb_block = scoreboard_->blocked(uop_trace);
+        if (sb_block != Scoreboard::Block::None) {
+          scoreboard_->count_stall(sb_block, uop_trace);
           if (!uop_trace->log_once(true) && 4 <= VX_DBG_DEBUG_LEVEL) {
             // The dependents are listed for the trace once per stall.
             auto uses = scoreboard_->get_uses(uop_trace);
@@ -1688,6 +1697,47 @@ public:
 
   // ----- Public-facing API (called from outer Core trampolines) -----
 
+  ~Impl() {
+    this->print_sb_stats();
+    this->print_rwin_stats();
+  }
+
+  // In a debug build, which checks the scoreboard for missed hazards: stall
+  // cycles by cause, summed over warps, and the table peak.
+  void print_sb_stats() const {
+#ifndef NDEBUG
+    const auto &s = scoreboard_->stats();
+    std::ostringstream line;
+    line << "sb-stats: " << simobject_->name()
+         << " dep_stalls=" << s.dep_stalls << " false_dep_stalls=" << s.false_dep_stalls
+         << " table_full_stalls=" << s.table_full_stalls
+         << " table_peak=" << s.table_peak
+         << " instrs=" << perf_stats_.instrs << " cycles=" << perf_stats_.cycles;
+    std::cout << line.str() << std::endl;
+#endif
+  }
+
+  // In a debug build: the window writes decode fused and took alone.
+  void print_rwin_stats() const {
+#ifndef NDEBUG
+    const auto &s = rwin_stats_;
+    uint64_t fused = s.rwin_fused + s.rpfx_fused;
+    uint64_t alone = s.rwin_alone + s.rpfx_alone;
+    if (fused + alone == 0) {
+      return;
+    }
+    // Formatted on a fresh stream: std::cout is shared with the host program,
+    // which may have left it in another base.
+    std::ostringstream line;
+    line << "rwin-stats: " << simobject_->name()
+         << " fused=" << fused << " alone=" << alone
+         << " rwin_fused=" << s.rwin_fused << " rwin_alone=" << s.rwin_alone
+         << " rpfx_fused=" << s.rpfx_fused << " rpfx_alone=" << s.rpfx_alone
+         << " instrs=" << perf_stats_.instrs;
+    std::cout << line.str() << std::endl;
+#endif
+  }
+
   bool running() const {
     // committed stores wait in the LSU request queue until sent to memory
     return scheduler_->running() || pending_total_ != 0 || !this->lsu_drained();
@@ -1935,11 +1985,21 @@ private:
   std::vector<uint32_t> pending_instrs_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
   std::vector<bool> pending_alm_empty_sent_ = std::vector<bool>(VX_CFG_NUM_WARPS, true);
   uint32_t pending_total_ = 0;
+  // The CTA dispatcher's register set as of the last schedule.
+  uint32_t set_regs_r_ = 0;
 
   uint64_t pending_ifetches_;
   uint32_t ifetches_sent_ = 0; // sent by the last fetch, still in the request register
 
   mutable PerfStats perf_stats_;
+  // window writes decode fused with the instruction after them, and those it
+  // consumed alone
+  struct {
+    uint64_t rwin_fused = 0;
+    uint64_t rwin_alone = 0;
+    uint64_t rpfx_fused = 0;
+    uint64_t rpfx_alone = 0;
+  } rwin_stats_;
 
   // [iw][fu] commit staging: FU outputs land here one registered stage
   // before retirement; commit() grants among them fixed-priority.
@@ -2004,8 +2064,6 @@ private:
   std::vector<bool> ibuf_full_r_;
   bool ibuf_any_full_ = false;     // any ibuf_full_r_ set (schedule())
   bool queue_flags_idle_ = false;  // update_queue_full() since the last full tick
-  std::vector<bool> ibuf_room_r_;  // [wid] room for one more instruction, registered
-  std::vector<instr_trace_t *> group_next_; // [slice] the fetch group's instruction decode takes next
   std::vector<uint32_t> ibuf_queued_;      // [wid] instructions past the icache, not yet staged
   std::vector<bool>     ibuf_queue_full_r_; // [wid] full flag from ibuf_queued_, registered
   std::vector<uint64_t> last_issue_;   // [wid] cycle of the warp's last issue

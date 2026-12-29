@@ -14,13 +14,8 @@ typedef struct {
 } mixfu_result_t;
 
 inline float mixfu_fma(float a, float b, float c) {
-#ifdef __riscv
-  float r;
-  __asm__("fmadd.s %0, %1, %2, %3" : "=f"(r) : "f"(a), "f"(b), "f"(c));
-  return r;
-#else
+  // one fmadd.s: the kernels build with -fno-math-errno
   return __builtin_fmaf(a, b, c);
-#endif
 }
 
 // Eight independent FMA chains interleaved with eight independent integer

@@ -43,10 +43,11 @@ else
 	ZACAS_EXT :=
 endif
 
+# FP is Zfinx (Zdinx on RV64), so Zfhmin is Zhinxmin: half conversions on x registers
 ifneq (,$(filter -DVX_CFG_EXT_ZFHMIN_ENABLE, $(XCONFIGS)))
-	ZFHMIN_EXT := _zfhmin
+	ZHINXMIN_EXT := _zhinxmin
 else
-	ZFHMIN_EXT :=
+	ZHINXMIN_EXT :=
 endif
 
 # The TFU as a compiler extension: with fast math, f32 exp/log/sin/cos/tanh
@@ -59,19 +60,48 @@ else
 	TFU_FEATURES :=
 endif
 
+# The wide loads and stores as a compiler extension: vx_flw.d/.q and
+# vx_fsw.d/.q on register groups of 2 and 4 x registers (Zfinx).
+ifneq (,$(filter -DVX_CFG_EXT_LDST_WIDE_ENABLE, $(XCONFIGS)))
+	LDST_WIDE_FEATURES := -Xclang -target-feature -Xclang +xvortexldstwide
+else
+	LDST_WIDE_FEATURES :=
+endif
+
+# The tensor core as a compiler extension: vx_wmma, vx_wgmma and vx_tcu_ld,
+# whose register fields name the fragment and accumulator groups the compiler
+# allocates, and their builtins. A kernel built for a device without the TCU
+# cannot select them, and its image does not claim the extension.
+ifneq (,$(filter -DVX_CFG_EXT_TCU_ENABLE, $(XCONFIGS)))
+	TCU_FEATURES := -Xclang -target-feature -Xclang +xvortextcu
+else
+	TCU_FEATURES :=
+endif
+
 ifeq ($(XLEN),64)
-	VX_CFLAGS += -march=rv64imafd$(C_EXT)$(ZACAS_EXT)$(ZFHMIN_EXT) -mabi=lp64d
+	VX_CFLAGS += -march=rv64ima$(C_EXT)_zdinx$(ZACAS_EXT)$(ZHINXMIN_EXT) -mabi=lp64
 	STARTUP_ADDR ?= 0x180000000
 else
-	VX_CFLAGS += -march=rv32imaf$(C_EXT)$(ZACAS_EXT)$(ZFHMIN_EXT) -mabi=ilp32f
+	VX_CFLAGS += -march=rv32ima$(C_EXT)_zfinx$(ZACAS_EXT)$(ZHINXMIN_EXT) -mabi=ilp32
 	STARTUP_ADDR ?= 0x80000000
 endif
+
+# Kernels are compiled for the device's registers per thread
+# (VX_CFG_NUM_RV_REGS): the compiler allocates up to that many through the
+# register windows and records the count in the image, which the loader checks
+# against the device. The flag is in the config stamp, so a new count rebuilds
+# the kernel. The libraries a kernel links (libc, libcrt, the kernel library)
+# stay in x0-x31 and window 0 and serve every count.
+NUM_RV_REGS := $(patsubst -DVX_CFG_NUM_RV_REGS=%,%,$(filter -DVX_CFG_NUM_RV_REGS=%,$(XCONFIGS)))
+LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(NUM_RV_REGS)
 
 LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+LLVM_CFLAGS += $(TCU_FEATURES)
 LLVM_CFLAGS += $(TFU_FEATURES)
+LLVM_CFLAGS += $(LDST_WIDE_FEATURES)
 # No errno from libm on the device: fmaf, sqrtf and the like compile inline
 LLVM_CFLAGS += -fno-math-errno
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +zicond
@@ -187,7 +217,7 @@ all: $(APP) kernel.vxbin kernel.dump
 # Makefiles + blackbox.sh-driven runtime builds (mv -f).
 $(CONFIG_STAMP): FORCE
 	@TMP=$@.tmp.$$$$ ; \
-	 printf '%s\n' '$(VX_CFLAGS)' '$(CXXFLAGS)' '$(LDFLAGS)' > $$TMP ; \
+	 printf '%s\n' '$(LLVM_CFLAGS)' '$(VX_CFLAGS)' '$(CXXFLAGS)' '$(LDFLAGS)' > $$TMP ; \
 	 if ! cmp -s $$TMP $@ 2>/dev/null; then \
 	   mv -f $$TMP $@ ; \
 	 else \

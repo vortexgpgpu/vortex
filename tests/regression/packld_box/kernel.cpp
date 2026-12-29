@@ -2,40 +2,27 @@
 #include <vx_intrinsics.h>
 #include "common.h"
 
-// Read the FULL 64-bit FP container produced by a packed load.
-//
-// The packed load and the fmv.x.d are fused into ONE asm block using an
-// explicit FP register. As two separate statements the compiler is free to
-// spill the float through a 32-bit fsw/flw pair, which would destroy (or
-// silently recreate) the upper half -- exactly the bits under test. The
-// instruction encoding is identical to vx_intrinsics.h's vx_packlb_f /
+// Read the full x register written by a packed load. Zfinx holds a single in
+// an x register sign-extended to XLEN, so on RV64 the upper word must copy
+// bit 31. The register is XLEN wide: on RV32 the upper word stored is zero.
+// The instruction encoding is identical to vx_intrinsics.h's vx_packlb_f /
 // vx_packlh_f: custom0, funct7=4, funct3=1/2.
-
-//The inline functions are needed to prevent register spilling. 
-// Register spilling silently erases the bug by doing proper NaN-boxing. 
-// Uncomment the two lines to see all the tests pass.
 __attribute__((always_inline))
 inline uint64_t packlb_bits(const void* base, size_t stride) {
-    uint64_t bits;
+    unsigned long bits;
     __asm__ volatile (
-        ".insn r %1, 1, 4, ft0, %2, %3\n\t"
-        //"fsw  ft0, 12(sp)\n\t" /
-        //"flw  ft0, 12(sp)\n\t"
-        "fmv.x.d %0, ft0"
-        : "=r"(bits) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "ft0", "memory"
+        ".insn r %1, 1, 4, %0, %2, %3"
+        : "=&r"(bits) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory"
     );
     return bits;
 }
 
 __attribute__((always_inline))
 inline uint64_t packlh_bits(const void* base, size_t stride) {
-    uint64_t bits;
+    unsigned long bits;
     __asm__ volatile (
-        ".insn r %1, 2, 4, ft0, %2, %3\n\t"
-        //"fsw  ft0, 12(sp)\n\t"
-        //"flw  ft0, 12(sp)\n\t"
-        "fmv.x.d %0, ft0"
-        : "=r"(bits) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "ft0", "memory"
+        ".insn r %1, 2, 4, %0, %2, %3"
+        : "=&r"(bits) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory"
     );
     return bits;
 }
@@ -49,7 +36,7 @@ inline uint64_t packlh_bits(const void* base, size_t stride) {
 //     → result = h0 | (h1<<16)
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     auto src_ptr  = reinterpret_cast<const uint8_t*>(arg->src_addr);
-    // uint64_t, not float: a float store would drop the NaN-box half
+    // uint64_t, not float: a float store would drop the upper word
     auto dst_lb   = reinterpret_cast<uint64_t*>(arg->dst_lb_addr);
     auto dst_lh   = reinterpret_cast<uint64_t*>(arg->dst_lh_addr);
 

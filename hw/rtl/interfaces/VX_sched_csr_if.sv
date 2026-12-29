@@ -18,6 +18,8 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
     wire [PERF_CTR_BITS-1:0]        cycles;
     wire [PERF_CTR_BITS-1:0]        instret;
     wire [`VX_CFG_NUM_WARPS-1:0]    active_warps;
+    // warps of the running kernel the register file holds (VX_CSR_RESIDENT_WARPS)
+    wire [NW_WIDTH:0]               resident_warps;
     wire [`VX_CFG_NUM_THREADS-1:0]  thread_mask;  // selected by csr_rd_wid
 
     // Read port: slave sends wid, master returns the selected warp's mscratch
@@ -50,8 +52,6 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
     logic [`VX_CFG_XLEN-1:0]               csr_mcause;
     logic [NUM_TRAP_CSRS-1:0]       trap_csr_wr_valid;
     logic [`VX_CFG_XLEN-1:0]               trap_csr_wr_data;
-    // An mstatus access stalls its warp from decode; this releases it (csr_wr_wid).
-    logic                           csr_unlock;
 
     // The per-core mtvec lives in the core scheduler.
     logic [`VX_CFG_XLEN-1:0]               csr_mtvec;
@@ -62,6 +62,7 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         output cycles,
         output instret,
         output active_warps,
+        output resident_warps,
         output thread_mask,
         output mscratch,
         output cta_rank,
@@ -80,7 +81,6 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         input  csr_wr_data,
         input  trap_csr_wr_valid,
         input  trap_csr_wr_data,
-        input  csr_unlock,
         input  mtvec_wr_valid,
         input  mtvec_wr_data
     );
@@ -89,6 +89,7 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         input  cycles,
         input  instret,
         input  active_warps,
+        input  resident_warps,
         input  thread_mask,
         input  mscratch,
         input  cta_rank,
@@ -107,7 +108,6 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         output csr_wr_data,
         output trap_csr_wr_valid,
         output trap_csr_wr_data,
-        output csr_unlock,
         output mtvec_wr_valid,
         output mtvec_wr_data
     );

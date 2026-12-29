@@ -505,6 +505,8 @@ import VX_tcu_pkg::*;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] mtvec_wr_data;
 
     cta_bcast_t cta_bcast;
+    gpr_layout_t gpr_layout;
+    wire [NW_WIDTH:0] sched_resident_warps;
 
     VX_scheduler #(
         .INSTANCE_ID (`SFORMATF(("%s-scheduler", INSTANCE_ID)))
@@ -528,6 +530,8 @@ import VX_tcu_pkg::*;
     `endif
         .committed_warps(committed_warps),
         .cta_bcast      (cta_bcast),
+        .gpr_layout     (gpr_layout),
+        .resident_warps (sched_resident_warps),
         .kmu_bus_if     (kmu_bus_if),
         .gbar_bus_if    (gbar_bus_if),
         .cycles         (sched_cycles),
@@ -768,6 +772,7 @@ import VX_tcu_pkg::*;
             `endif
                 .clk                  (clk),
                 .reset                (reset),
+                .gpr_layout (gpr_layout),
                 .core_id              (core_id),
                 .slice_id             (ISSUE_ISW_W'(i)),
             `ifdef PERF_ENABLE
@@ -787,6 +792,7 @@ import VX_tcu_pkg::*;
                 .cycles               (sched_cycles),
                 .instret              (sched_instret),
                 .active_warps         (sched_active_warps),
+                .resident_warps       (sched_resident_warps),
                 .all_lsu_sched_empty  (lsu_sched_empty),
                 .all_lsu_sched_sent   (lsu_sched_sent),
                 .all_lsu_store_empty  (lsu_store_empty),
@@ -899,6 +905,7 @@ import VX_tcu_pkg::*;
             .cycles               (sched_cycles),
             .instret              (sched_instret),
             .active_warps         (sched_active_warps),
+            .resident_warps       (sched_resident_warps),
             .lsu_sched_empty      (lsu_sched_empty),
             .lsu_sched_sent       (lsu_sched_sent),
             .lsu_store_empty      (lsu_store_empty),
@@ -1025,6 +1032,7 @@ import VX_tcu_pkg::*;
                 `endif
                     .clk                  (clk),
                     .reset                (reset),
+                    .gpr_layout (gpr_layout),
                     .core_id              (core_id),
                     .slice_id             (ISSUE_ISW_W'(i)),
                 `ifdef PERF_ENABLE
@@ -1107,6 +1115,7 @@ import VX_tcu_pkg::*;
 
                 .clk            (clk),
                 .reset          (reset),
+                .gpr_layout (gpr_layout),
 
             `ifdef PERF_ENABLE
                 .issue_perf     (pipeline_perf.issue),

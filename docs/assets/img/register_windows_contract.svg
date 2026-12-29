@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 640" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="The register-window contract. Left: a 5-bit register field f under a window w names register x(32w + f); at 256 registers there are 8 windows of 32 registers, and only x0 in window 0 is hardwired to zero. Right: one warp's windows over time. Code starts in window 0, sets sticky windows with vx_rwin or one-shot windows with vx_rpfx, and returns every window to 0 before a call, a return and any instruction that can trap. Trap entry saves the windows and sets them to 0; MRET restores them. At vx_split and vx_join both paths of the warp have the same windows.">
+  <title>The register-window contract: register numbering, window 0 at calls, returns and traps, equal windows at split and join.</title>
+  <defs>
+    <marker id="rwc_arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <style>
+    .box   { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit  { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .core  { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .fld   { fill:#fbfcfd; stroke:#5a7184; stroke-width:1.2; }
+    .fldw  { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.2; }
+    .w0    { fill:#fdf6e3; stroke:#b58900; stroke-width:1.2; }
+    .wn    { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.2; }
+    .tb    { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .t     { fill:#1b2733; font-size:14px; }
+    .ts    { fill:#44525f; font-size:12.5px; }
+    .tt    { fill:#5a6772; font-size:12px; font-style:italic; }
+    .mono  { fill:#1b2733; font-size:12px; font-family:Menlo, Consolas, monospace; }
+    .flow  { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#rwc_arr); }
+    .tl    { stroke:#444; stroke-width:2.2; fill:none; }
+    .ev    { stroke:#c0392b; stroke-width:1.5; stroke-dasharray:5 4; }
+    .lbl   { fill:#1c6ca8; font-size:12px; }
+    .red   { fill:#c0392b; font-size:12.5px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1300" height="640" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Register windows — the register a field names, and the window contract compiled code keeps</text>
+
+  <!-- left: addressing -->
+  <rect x="24" y="60" width="430" height="556" rx="8" class="box"/>
+  <text x="40" y="86" class="tb">A register field under a window</text>
+
+  <rect x="56" y="106" width="110" height="30" class="fldw"/>
+  <text x="111" y="126" class="mono" text-anchor="middle">window w</text>
+  <rect x="166" y="106" width="150" height="30" class="fld"/>
+  <text x="241" y="126" class="mono" text-anchor="middle">field f (5 bits)</text>
+  <text x="56" y="154" class="ts">w: RWIN_BITS = log2(NUM_RV_REGS) − 5 bits,</text>
+  <text x="56" y="170" class="ts">one per field (rd, rs1, rs2, rs3) per warp</text>
+  <path d="M186 178 L186 204" class="flow"/>
+  <text x="200" y="196" class="mono">register = x(32w + f)</text>
+
+  <text x="56" y="230" class="t">256 registers: 8 windows of 32</text>
+  <!-- window strip -->
+  <rect x="56"  y="244" width="370" height="34" class="w0"/>
+  <text x="66"  y="266" class="mono">w0: x0 (zero) x1 … x31 — ABI, calls, libraries</text>
+  <rect x="56"  y="282" width="370" height="30" class="wn"/>
+  <text x="66"  y="302" class="mono">w1: x32 … x63 (x32 is an ordinary register)</text>
+  <rect x="56"  y="316" width="370" height="30" class="wn"/>
+  <text x="66"  y="336" class="mono">w2: x64 … x95</text>
+  <rect x="56"  y="350" width="370" height="30" class="wn"/>
+  <text x="66"  y="370" class="mono">w3 … w6: x96 … x223</text>
+  <rect x="56"  y="384" width="370" height="30" class="wn"/>
+  <text x="66"  y="404" class="mono">w7: x224 … x255</text>
+
+  <text x="56" y="440" class="t">vx_rwin wd, ws1, ws2, ws3</text>
+  <text x="56" y="458" class="ts">sets the warp's four windows until the next vx_rwin</text>
+  <text x="56" y="484" class="t">vx_rpfx wd, ws1, ws2, ws3</text>
+  <text x="56" y="502" class="ts">windows for the warp's next instruction only</text>
+  <text x="56" y="530" class="ts">Both: custom-2 (0x5B), funct7 1 and 2; consumed at</text>
+  <text x="56" y="546" class="ts">decode, never issued. 64 registers: windows 0–1;</text>
+  <text x="56" y="562" class="ts">128: 0–3. Callee-saved, argument and return</text>
+  <text x="56" y="578" class="ts">registers are all in window 0; x32 and up are</text>
+  <text x="56" y="594" class="ts">caller-saved.</text>
+
+  <!-- right: contract timeline -->
+  <rect x="480" y="60" width="796" height="556" rx="8" class="core"/>
+  <text x="496" y="86" class="tb">One warp's windows (rd, rs1, rs2, rs3) through a kernel</text>
+
+  <!-- timeline axis -->
+  <path d="M510 200 L1250 200" class="tl"/>
+  <text x="510" y="226" class="tt">program order →</text>
+
+  <!-- entry -->
+  <line x1="530" y1="120" x2="530" y2="200" class="ev"/>
+  <text x="514" y="114" class="red">entry</text>
+  <rect x="514" y="236" width="70" height="26" class="w0"/><text x="549" y="254" class="mono" text-anchor="middle">0,0,0,0</text>
+  <text x="508" y="282" class="ts">window 0</text>
+
+  <!-- rwin -->
+  <line x1="620" y1="120" x2="620" y2="200" class="ev"/>
+  <text x="590" y="114" class="red">vx_rwin 1,1,2,0</text>
+  <rect x="596" y="236" width="70" height="26" class="wn"/><text x="631" y="254" class="mono" text-anchor="middle">1,1,2,0</text>
+  <text x="594" y="282" class="ts">sticky</text>
+
+  <!-- rpfx -->
+  <line x1="700" y1="140" x2="700" y2="200" class="ev"/>
+  <text x="672" y="134" class="red">vx_rpfx</text>
+  <text x="706" y="160" class="ts">next</text>
+  <text x="706" y="175" class="ts">instruction</text>
+  <text x="706" y="190" class="ts">only</text>
+
+  <!-- call -->
+  <line x1="790" y1="120" x2="790" y2="200" class="ev"/>
+  <text x="760" y="114" class="red">call / ret</text>
+  <rect x="756" y="236" width="70" height="26" class="w0"/><text x="791" y="254" class="mono" text-anchor="middle">0,0,0,0</text>
+  <text x="742" y="282" class="ts">window 0 at the call,</text>
+  <text x="742" y="298" class="ts">in the callee, at its ret</text>
+
+  <!-- split / join -->
+  <line x1="905" y1="120" x2="905" y2="200" class="ev"/>
+  <text x="880" y="114" class="red">vx_split</text>
+  <line x1="1010" y1="120" x2="1010" y2="200" class="ev"/>
+  <text x="988" y="114" class="red">vx_join</text>
+  <path d="M905 160 C930 140 985 140 1010 160" fill="none" stroke="#3a7d44" stroke-width="1.8"/>
+  <path d="M905 160 C930 180 985 180 1010 160" fill="none" stroke="#3a7d44" stroke-width="1.8"/>
+  <text x="944" y="138" class="ts">then</text>
+  <text x="944" y="193" class="ts">else</text>
+  <rect x="872" y="236" width="70" height="26" class="wn"/><text x="907" y="254" class="mono" text-anchor="middle">W</text>
+  <rect x="976" y="236" width="70" height="26" class="wn"/><text x="1011" y="254" class="mono" text-anchor="middle">W</text>
+  <text x="862" y="282" class="ts">equal windows at split and join:</text>
+  <text x="862" y="298" class="ts">both paths share one window state</text>
+
+  <!-- trap -->
+  <line x1="1110" y1="120" x2="1110" y2="200" class="ev"/>
+  <text x="1080" y="114" class="red">trap → MRET</text>
+  <rect x="1076" y="236" width="70" height="26" class="w0"/><text x="1111" y="254" class="mono" text-anchor="middle">0,0,0,0</text>
+  <text x="1064" y="282" class="ts">handler in window 0</text>
+
+  <!-- exit -->
+  <line x1="1220" y1="120" x2="1220" y2="200" class="ev"/>
+  <text x="1206" y="114" class="red">exit</text>
+  <rect x="1186" y="236" width="70" height="26" class="w0"/><text x="1221" y="254" class="mono" text-anchor="middle">0,0,0,0</text>
+
+  <!-- rules -->
+  <rect x="500" y="330" width="756" height="270" rx="6" class="unit"/>
+  <text x="516" y="356" class="tb">Who keeps what</text>
+  <text x="516" y="382" class="t">Compiler (every function it emits)</text>
+  <text x="530" y="402" class="ts">• windows at 0 at function entry and exit, at calls and returns, and at instructions that can trap</text>
+  <text x="530" y="420" class="ts">• windows equal at vx_split and vx_join; a group (TCU fragment, wide or matrix load) inside one window</text>
+  <text x="530" y="438" class="ts">• every window at 0 before an inline asm statement, and assumed 0 after it</text>
+  <text x="516" y="466" class="t">Hardware (decode, per warp)</text>
+  <text x="530" y="486" class="ts">• a new warp life (CTA launch, wspawn) starts in window 0 with no pending prefix</text>
+  <text x="530" y="504" class="ts">• trap entry saves the windows and sets them to 0; MRET restores them (one level, no CSR)</text>
+  <text x="530" y="522" class="ts">• a window wider than RWIN_BITS keeps its low bits; only the full register number 0 is hardwired</text>
+  <text x="516" y="550" class="t">Hand-written asm</text>
+  <text x="530" y="570" class="ts">• restores vx_rwin 0,0,0,0 before it ends; declares every register it reads or writes through a window</text>
+  <text x="530" y="588" class="ts">  as an operand or a clobber (x(32w + f), not the field's window-0 name)</text>
+</svg>

@@ -2,7 +2,7 @@
  * Copyright © 2026  Vortex GPGPU
  * SPDX-License-Identifier: MIT
  *
- * Which Vortex devices vortexpipe offers: every vortexpipe kernel is compiled for rv32imaf / rv64imafd, so a
+ * Which Vortex devices vortexpipe offers: every vortexpipe kernel is compiled for rv32ima_zfinx / rv64ima_zdinx, so a
  * device built without the RISC-V A extension cannot run them -- SimX stops at
  * the first AMO, and the RTL retires it as something else and renders wrong
  * pixels without a word. vortexpipe must refuse such a device when it opens it:

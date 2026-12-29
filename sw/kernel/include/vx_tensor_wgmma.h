@@ -60,20 +60,6 @@ private:
   template <>
   struct is_smem_desc<smem_matrix_desc> : std::true_type {};
 
-  // WGMMA flags encoding (rs2 field):
-  //   bit 0     : is_sparse
-  //   bits [2:1]: cd_nregs — 0=8, 1=16, 2=32
-  //   bit 3     : a_from_smem
-  //   bit 4     : reserved, must be 1 (decode ignores it; set so binaries
-  //               built before the bit was retired keep one encoding)
-  static constexpr int cd_nregs_code = (NRC_ == 8) ? 0 : (NRC_ == 16) ? 1
-                                                                      : 2;
-
-  template <bool a_is_smem>
-  static constexpr int wgmma_flags() {
-    return (is_sparse ? 1 : 0) | (cd_nregs_code << 1) | ((a_is_smem ? 1 : 0) << 3) | (1 << 4);
-  }
-
   // The TCU requires one LMEM bank per thread.
   static constexpr uint32_t smem_bank_row_bytes = NT * (__riscv_xlen / 8);
 
@@ -329,16 +315,7 @@ public:
   static __attribute__((always_inline)) void load_sp_metadata(Frag &frag, const void *meta_sp_ptr) {
     static_assert(Frag::Use == frag_use_t::matrix_a, "sparse metadata load is only valid for matrix_a fragment");
     (void)frag;
-    uintptr_t addr = reinterpret_cast<uintptr_t>(meta_sp_ptr);
-    // .insn r CUSTOM-1, funct3=2, funct7=2, rd=slot, rs1=base, rs2=fmt
-    //   rs2[4:0] = fmt_s (input format id) — immediate-style, no register read.
-    //   rd[3:0]  = slot selector — immediate-style, no GPR writeback.
-    __asm__ volatile(".insn r %[insn], 2, 2, x0, %[base], x%[fmt]"
-                     :
-                     : [insn] "i"(RISCV_CUSTOM0),
-                       [base] "r"(addr),
-                       [fmt] "i"(It::id)
-                     : "memory");
+    __builtin_riscv_vx_tcu_ld(meta_sp_ptr, 0, It::id);
   }
 
   template <typename Frag>
@@ -407,8 +384,7 @@ public:
   // WG_COMMIT: arrive on a.bar_id, without blocking the warp, once its
   // earlier MMAs have read their operands. Their results need no arrival.
   static __attribute__((always_inline)) void commit(arrival a) {
-    __asm__ volatile(".insn r %0, 3, 2, x0, %1, %2" ::"i"(RISCV_CUSTOM0), "r"(a.bar_id), "r"(a.arg)
-                     : "memory");
+    __builtin_riscv_vx_wg_commit(a.bar_id, a.arg);
   }
 
   // commit_group / wait_group<N> over Depth local barriers.
@@ -442,176 +418,31 @@ private:
     }
     assert(smem_desc_valid(op_b, true) && "WGMMA B descriptor breaks the TCU alignment rule (vx_make_smem_desc)");
 
-    constexpr int flags = wgmma_flags<a_is_smem>();
-
-    // --- SS path: both from smem ---
-    if constexpr (a_is_smem && b_is_smem) {
-      register uint32_t ra __asm__("a0") = op_a.value;
-      register uint32_t rb __asm__("a1") = op_b.value;
-
-      if constexpr (NRC_ == 32) {
-        register float fd0 __asm__("f0") = frag_c.data[0];
-        register float fd1 __asm__("f1") = frag_c.data[1];
-        register float fd2 __asm__("f2") = frag_c.data[2];
-        register float fd3 __asm__("f3") = frag_c.data[3];
-        register float fd4 __asm__("f4") = frag_c.data[4];
-        register float fd5 __asm__("f5") = frag_c.data[5];
-        register float fd6 __asm__("f6") = frag_c.data[6];
-        register float fd7 __asm__("f7") = frag_c.data[7];
-        register float fd8 __asm__("f8") = frag_c.data[8];
-        register float fd9 __asm__("f9") = frag_c.data[9];
-        register float fd10 __asm__("f10") = frag_c.data[10];
-        register float fd11 __asm__("f11") = frag_c.data[11];
-        register float fd12 __asm__("f12") = frag_c.data[12];
-        register float fd13 __asm__("f13") = frag_c.data[13];
-        register float fd14 __asm__("f14") = frag_c.data[14];
-        register float fd15 __asm__("f15") = frag_c.data[15];
-        register float fd16 __asm__("f16") = frag_c.data[16];
-        register float fd17 __asm__("f17") = frag_c.data[17];
-        register float fd18 __asm__("f18") = frag_c.data[18];
-        register float fd19 __asm__("f19") = frag_c.data[19];
-        register float fd20 __asm__("f20") = frag_c.data[20];
-        register float fd21 __asm__("f21") = frag_c.data[21];
-        register float fd22 __asm__("f22") = frag_c.data[22];
-        register float fd23 __asm__("f23") = frag_c.data[23];
-        register float fd24 __asm__("f24") = frag_c.data[24];
-        register float fd25 __asm__("f25") = frag_c.data[25];
-        register float fd26 __asm__("f26") = frag_c.data[26];
-        register float fd27 __asm__("f27") = frag_c.data[27];
-        register float fd28 __asm__("f28") = frag_c.data[28];
-        register float fd29 __asm__("f29") = frag_c.data[29];
-        register float fd30 __asm__("f30") = frag_c.data[30];
-        register float fd31 __asm__("f31") = frag_c.data[31];
-
-        __asm__ volatile(".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-                         : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
-                           "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7),
-                           "+f"(fd8), "+f"(fd9), "+f"(fd10), "+f"(fd11),
-                           "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15),
-                           "+f"(fd16), "+f"(fd17), "+f"(fd18), "+f"(fd19),
-                           "+f"(fd20), "+f"(fd21), "+f"(fd22), "+f"(fd23),
-                           "+f"(fd24), "+f"(fd25), "+f"(fd26), "+f"(fd27),
-                           "+f"(fd28), "+f"(fd29), "+f"(fd30), "+f"(fd31)
-                         : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags), "r"(ra), "r"(rb));
-
-        frag_d.data = {
-            fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7,
-            fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15,
-            fd16, fd17, fd18, fd19, fd20, fd21, fd22, fd23,
-            fd24, fd25, fd26, fd27, fd28, fd29, fd30, fd31};
+    // vx_wgmma names its accumulator group in rd: the compiler allocates it
+    // (any group aligned to its size, in any window), places a register A
+    // fragment at x56..x59 and the descriptors in a0/a1, and encodes the
+    // formats and flags.
+    using acc_t = detail::reg_group_t<NRC_>;
+    const acc_t c = detail::to_reg_group<NRC_>(frag_c.data);
+    acc_t d;
+    if constexpr (a_is_smem) {
+      if constexpr (NRC_ == 8) {
+        d = __builtin_riscv_vx_wgmma_ss_8(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
       } else if constexpr (NRC_ == 16) {
-        register float fd0 __asm__("f0") = frag_c.data[0];
-        register float fd1 __asm__("f1") = frag_c.data[1];
-        register float fd2 __asm__("f2") = frag_c.data[2];
-        register float fd3 __asm__("f3") = frag_c.data[3];
-        register float fd4 __asm__("f4") = frag_c.data[4];
-        register float fd5 __asm__("f5") = frag_c.data[5];
-        register float fd6 __asm__("f6") = frag_c.data[6];
-        register float fd7 __asm__("f7") = frag_c.data[7];
-        register float fd8 __asm__("f8") = frag_c.data[8];
-        register float fd9 __asm__("f9") = frag_c.data[9];
-        register float fd10 __asm__("f10") = frag_c.data[10];
-        register float fd11 __asm__("f11") = frag_c.data[11];
-        register float fd12 __asm__("f12") = frag_c.data[12];
-        register float fd13 __asm__("f13") = frag_c.data[13];
-        register float fd14 __asm__("f14") = frag_c.data[14];
-        register float fd15 __asm__("f15") = frag_c.data[15];
-
-        __asm__ volatile(".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-                         : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
-                           "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7),
-                           "+f"(fd8), "+f"(fd9), "+f"(fd10), "+f"(fd11),
-                           "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
-                         : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
-                           "r"(ra), "r"(rb));
-
-        frag_d.data = {
-            fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7,
-            fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15};
-      } else { // NRC == 8
-        register float fd0 __asm__("f0") = frag_c.data[0];
-        register float fd1 __asm__("f1") = frag_c.data[1];
-        register float fd2 __asm__("f2") = frag_c.data[2];
-        register float fd3 __asm__("f3") = frag_c.data[3];
-        register float fd4 __asm__("f4") = frag_c.data[4];
-        register float fd5 __asm__("f5") = frag_c.data[5];
-        register float fd6 __asm__("f6") = frag_c.data[6];
-        register float fd7 __asm__("f7") = frag_c.data[7];
-
-        __asm__ volatile(".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-                         : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
-                           "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-                         : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
-                           "r"(ra), "r"(rb));
-
-        frag_d.data = {fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7};
+        d = __builtin_riscv_vx_wgmma_ss_16(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
+      } else {
+        d = __builtin_riscv_vx_wgmma_ss_32(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
       }
-    }
-    // --- RS path: A from registers, B from smem (NRC <= 16, NRA = 4) ---
-    else if constexpr (!a_is_smem && b_is_smem) {
+    } else {
       static_assert(OpA::NR == 4, "WGMMA RS requires NRA=4");
-      register uint32_t rb __asm__("a1") = op_b.value;
-
-      if constexpr (NRC_ == 16) {
-        register float fd0 __asm__("f0") = frag_c.data[0];
-        register float fd1 __asm__("f1") = frag_c.data[1];
-        register float fd2 __asm__("f2") = frag_c.data[2];
-        register float fd3 __asm__("f3") = frag_c.data[3];
-        register float fd4 __asm__("f4") = frag_c.data[4];
-        register float fd5 __asm__("f5") = frag_c.data[5];
-        register float fd6 __asm__("f6") = frag_c.data[6];
-        register float fd7 __asm__("f7") = frag_c.data[7];
-        register float fd8 __asm__("f8") = frag_c.data[8];
-        register float fd9 __asm__("f9") = frag_c.data[9];
-        register float fd10 __asm__("f10") = frag_c.data[10];
-        register float fd11 __asm__("f11") = frag_c.data[11];
-        register float fd12 __asm__("f12") = frag_c.data[12];
-        register float fd13 __asm__("f13") = frag_c.data[13];
-        register float fd14 __asm__("f14") = frag_c.data[14];
-        register float fd15 __asm__("f15") = frag_c.data[15];
-
-        register float fa0 __asm__("f24") = op_a.data[0];
-        register float fa1 __asm__("f25") = op_a.data[1];
-        register float fa2 __asm__("f26") = op_a.data[2];
-        register float fa3 __asm__("f27") = op_a.data[3];
-
-        __asm__ volatile(".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-                         : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
-                           "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7),
-                           "+f"(fd8), "+f"(fd9), "+f"(fd10), "+f"(fd11),
-                           "+f"(fd12), "+f"(fd13), "+f"(fd14), "+f"(fd15)
-                         : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
-                           "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3),
-                           "r"(rb));
-
-        frag_d.data = {
-            fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7,
-            fd8, fd9, fd10, fd11, fd12, fd13, fd14, fd15};
-      } else { // NRC == 8
-        register float fd0 __asm__("f0") = frag_c.data[0];
-        register float fd1 __asm__("f1") = frag_c.data[1];
-        register float fd2 __asm__("f2") = frag_c.data[2];
-        register float fd3 __asm__("f3") = frag_c.data[3];
-        register float fd4 __asm__("f4") = frag_c.data[4];
-        register float fd5 __asm__("f5") = frag_c.data[5];
-        register float fd6 __asm__("f6") = frag_c.data[6];
-        register float fd7 __asm__("f7") = frag_c.data[7];
-
-        register float fa0 __asm__("f24") = op_a.data[0];
-        register float fa1 __asm__("f25") = op_a.data[1];
-        register float fa2 __asm__("f26") = op_a.data[2];
-        register float fa3 __asm__("f27") = op_a.data[3];
-
-        __asm__ volatile(".insn r %[insn], 1, 2, x%[fmd], x%[fms], x%[flags]"
-                         : "+f"(fd0), "+f"(fd1), "+f"(fd2), "+f"(fd3),
-                           "+f"(fd4), "+f"(fd5), "+f"(fd6), "+f"(fd7)
-                         : [insn] "i"(RISCV_CUSTOM0), [fmd] "i"(Ot::id), [fms] "i"(It::id), [flags] "i"(flags),
-                           "f"(fa0), "f"(fa1), "f"(fa2), "f"(fa3),
-                           "r"(rb));
-
-        frag_d.data = {fd0, fd1, fd2, fd3, fd4, fd5, fd6, fd7};
+      const auto a = detail::to_reg_group<4>(op_a.data);
+      if constexpr (NRC_ == 8) {
+        d = __builtin_riscv_vx_wgmma_rs_8(c, a, op_b.value, It::id, Ot::id, is_sparse);
+      } else {
+        d = __builtin_riscv_vx_wgmma_rs_16(c, a, op_b.value, It::id, Ot::id, is_sparse);
       }
     }
+    detail::from_reg_group<NRC_>(frag_d.data, d);
   }
 };
 

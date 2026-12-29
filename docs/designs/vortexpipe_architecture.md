@@ -195,8 +195,13 @@ the OM aperture cannot address. A texture op the unit has no form for compiles
    `no-kernel`.
 3. **Compile and link**: clang from the Vortex toolchain with
    `+xvortex +zicond`, `-O3`, `-ffixed-x31`, `-disable-loop-idiom-all`,
-   `-vortex-divergence-max-bbs=65536`, `-march=rv32imaf` or `rv64imafd`
-   (plus `_zacas`), linked with `libvortex2.a`. A variant that uses a software
+   `-vortex-divergence-max-bbs=65536`, `-march=rv32ima_zfinx` or
+   `rv64ima_zdinx` (plus `_zacas` when the device has Zacas; no
+   `_zhinxmin`) with the `ilp32` (`lp64`) ABI, and `-mllvm
+   -riscv-vortex-max-regs=<count>` from `VX_CAPS_NUM_RV_REGS` when the device
+   has more than 32 registers; linked with `libvortex2.a`. The count is part
+   of the shader cache key ([register_windows.md §2.8](register_windows.md)).
+   A device without Zfinx or A is refused, as one without A was. A variant that uses a software
    unit co-compiles [`gfx_sw_abi.cpp`](../../sw/gfx/gfx_sw_abi.cpp) (and
    [`gfx_tess_abi.cpp`](../../sw/gfx/gfx_tess_abi.cpp) for tessellation);
    image helpers from [`gfx_image_abi.cpp`](../../sw/gfx/gfx_image_abi.cpp)

@@ -1,0 +1,118 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 720" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="Register-file allocation from compile to operand read. One: the toolchain records the registers the kernel names in a note. Two: the loader refuses an image that needs more registers than the device has and keeps the count per kernel. Three: the runtime admits a launch only when a CTA, or a cluster's CTAs, fit the register file, and writes the count to VX_DCR_KMU_NUM_REGS. Four: the KMU latches the count. Five: the CTA dispatcher computes which warp slots fit and the register layout, and places warps only in fitting slots. Six: the warp scheduler masks wspawn with the resident mask, and VX_CSR_RESIDENT_WARPS reads the count. Seven: the scoreboard tracks each warp's registers with a write in flight. Eight: the operand collector reads a register at its warp's set base plus the register number.">
+  <title>Register-file allocation: note, load check, launch admission, KMU, CTA dispatcher fit and layout, warp scheduler, scoreboard, operand collector.</title>
+  <defs>
+    <marker id="rfa_arr" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#444"/>
+    </marker>
+  </defs>
+  <style>
+    .box   { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
+    .unit  { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.5; }
+    .mem   { fill:#fdf6e3; stroke:#b58900; stroke-width:1.5; }
+    .core  { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.5; }
+    .sw    { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.5; }
+    .grp   { fill:none; stroke:#8899aa; stroke-width:1.2; stroke-dasharray:6 4; }
+    .tb    { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .t     { fill:#1b2733; font-size:14px; }
+    .ts    { fill:#44525f; font-size:12.5px; }
+    .tt    { fill:#5a6772; font-size:12px; font-style:italic; }
+    .mono  { fill:#1b2733; font-size:12px; font-family:Menlo, Consolas, monospace; }
+    .flow  { stroke:#444; stroke-width:1.8; fill:none; marker-end:url(#rfa_arr); }
+    .lbl   { fill:#1c6ca8; font-size:12px; }
+    .num   { fill:#c0392b; font-size:19px; font-weight:bold; }
+  </style>
+
+  <rect x="0" y="0" width="1300" height="720" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Register-file allocation — a kernel's register count from the compiler to the operand read</text>
+
+  <!-- host software -->
+  <rect x="24" y="56" width="1252" height="214" rx="8" class="grp"/>
+  <text x="36" y="76" class="tt">host and toolchain</text>
+
+  <rect x="44" y="88" width="360" height="166" rx="6" class="sw"/>
+  <text x="56" y="114" class="num">①</text><text x="82" y="113" class="tb">compile and link</text>
+  <text x="56" y="136" class="ts">clang -mllvm -riscv-vortex-max-regs=N</text>
+  <text x="56" y="152" class="ts">allocates up to N registers per thread</text>
+  <text x="56" y="174" class="ts">assembler and ld.lld write .note.vortex:</text>
+  <text x="56" y="190" class="mono">named = 32 × (highest window + 1)</text>
+  <text x="56" y="212" class="ts">vxbin.py: VXREGS trailer, and named / 4</text>
+  <text x="56" y="228" class="ts">in each kernel's VXSYMTAB regs field</text>
+
+  <rect x="470" y="88" width="360" height="166" rx="6" class="sw"/>
+  <text x="482" y="114" class="num">②</text><text x="508" y="113" class="tb">load</text>
+  <text x="482" y="136" class="ts">Module::place_image (vx_module_load_*)</text>
+  <text x="482" y="158" class="ts">named > VX_CAPS_NUM_RV_REGS:</text>
+  <text x="482" y="174" class="mono">VX_ERR_KERNEL_REGS</text>
+  <text x="482" y="196" class="ts">regs field > 63: VX_ERR_INVALID_VALUE</text>
+  <text x="482" y="218" class="ts">Kernel::num_regs = regs × 4</text>
+  <text x="482" y="234" class="ts">(0: the whole set)</text>
+
+  <rect x="896" y="88" width="360" height="166" rx="6" class="sw"/>
+  <text x="908" y="114" class="num">③</text><text x="934" y="113" class="tb">admit the launch</text>
+  <text x="908" y="136" class="ts">check_launch_admission (queue.cpp), for</text>
+  <text x="908" y="152" class="ts">vx_enqueue_launch and command batches:</text>
+  <text x="908" y="174" class="mono">fit = gpr_fit_warps(caps, num_regs)</text>
+  <text x="908" y="196" class="ts">CTA warps × cluster CTAs > fit:</text>
+  <text x="908" y="212" class="mono">VX_ERR_OUT_OF_RESOURCES</text>
+  <text x="908" y="234" class="ts">else write VX_DCR_KMU_NUM_REGS = num_regs</text>
+
+  <path d="M404 170 L466 170" class="flow"/><text x="410" y="162" class="lbl">.vxbin</text>
+  <path d="M830 170 L892 170" class="flow"/><text x="836" y="162" class="lbl">kernel</text>
+
+  <!-- device -->
+  <rect x="24" y="290" width="1252" height="410" rx="8" class="grp"/>
+  <text x="36" y="310" class="tt">device: command processor and core</text>
+
+  <rect x="44" y="322" width="250" height="150" rx="6" class="unit"/>
+  <text x="56" y="348" class="num">④</text><text x="82" y="347" class="tb">KMU</text>
+  <text x="56" y="370" class="ts">latches VX_DCR_KMU_NUM_REGS</text>
+  <text x="56" y="386" class="ts">(0x025) with the launch:</text>
+  <text x="56" y="408" class="ts">0, or above NUM_RV_REGS, is the</text>
+  <text x="56" y="424" class="ts">whole set (asserted in simulation)</text>
+  <text x="56" y="450" class="mono">kmu_req.num_regs = R</text>
+
+  <rect x="340" y="322" width="420" height="150" rx="6" class="unit"/>
+  <text x="352" y="348" class="num">⑤</text><text x="378" y="347" class="tb">CTA dispatcher: fit and layout</text>
+  <text x="352" y="370" class="ts">at a CTA accepted from idle (layout_load):</text>
+  <text x="352" y="390" class="mono">warp_fits[w] = (w/NC + 1)·R ≤ GPR_ROWS</text>
+  <text x="352" y="408" class="mono">gpr_layout.size4 = ⌈R/4⌉</text>
+  <text x="352" y="430" class="ts">places warps only in fitting slots; asserts the CTA</text>
+  <text x="352" y="446" class="ts">and cluster fit; NC = ISSUE_WIDTH × NUM_OPCS</text>
+
+  <rect x="806" y="322" width="450" height="150" rx="6" class="core"/>
+  <text x="818" y="348" class="num">⑥</text><text x="844" y="347" class="tb">warp scheduler</text>
+  <text x="818" y="370" class="ts">resident_mask = warp_fits_r (a prefix of the slots)</text>
+  <text x="818" y="390" class="ts">wspawn activates mask &amp; resident_mask only</text>
+  <text x="818" y="410" class="mono">VX_CSR_RESIDENT_WARPS (0xFC5) = popcount</text>
+  <text x="818" y="432" class="ts">asserts: layout changes only on a drained core</text>
+  <text x="818" y="448" class="ts">(no active warp, no write pending)</text>
+
+  <path d="M294 397 L336 397" class="flow"/><text x="298" y="389" class="lbl">R</text>
+  <path d="M760 397 L802 397" class="flow"/><text x="764" y="389" class="lbl">fit</text>
+
+  <rect x="44" y="500" width="560" height="180" rx="6" class="core"/>
+  <text x="56" y="526" class="num">⑦</text><text x="82" y="525" class="tb">scoreboard (per warp)</text>
+  <text x="56" y="548" class="ts">the registers with a write in flight, from issue to writeback:</text>
+  <text x="56" y="568" class="ts">≤ 128 registers: a busy bit per register (SB_TABLE_SIZE × 8 = NUM_RV_REGS)</text>
+  <text x="56" y="588" class="ts">256 registers: 12 entries, each an aligned sector of 8 registers</text>
+  <text x="56" y="604" class="ts">{tag, 8 pending bits}; writes to one sector share its entry</text>
+  <text x="56" y="626" class="ts">an operand waits while its pending bit is set; a write to a sector</text>
+  <text x="56" y="642" class="ts">without an entry waits for a free one (never on the regression suite)</text>
+  <text x="56" y="664" class="mono">VX_scoreboard_table, SimX scoreboard.cpp</text>
+
+  <rect x="650" y="500" width="606" height="180" rx="6" class="mem"/>
+  <text x="662" y="526" class="num">⑧</text><text x="688" y="525" class="tb">operand collector and register banks</text>
+  <text x="662" y="548" class="ts">warp w → collector w mod NC, set slot s = w / NC; GPR_ROWS rows, 4 banks</text>
+  <text x="662" y="570" class="mono">row(w, x) = base(s) + x</text>
+  <text x="662" y="592" class="ts">full file (default GPR_ROWS): base = s × NUM_RV_REGS, static,</text>
+  <text x="662" y="608" class="ts">the row is {slot, register}: no adder</text>
+  <text x="662" y="630" class="ts">smaller file (h100, a100): base = s × R from gpr_layout,</text>
+  <text x="662" y="646" class="ts">selected with the request and registered; one add before the RAM</text>
+  <text x="662" y="668" class="mono">VX_opc_unit (g_static_base / g_packed_base)</text>
+
+  <path d="M1076 254 L1076 286 L170 286 L170 318" class="flow"/>
+  <text x="900" y="280" class="lbl">DCR write, then the launch</text>
+  <path d="M700 472 L700 496" class="flow"/><text x="708" y="490" class="lbl">gpr_layout</text>
+  <path d="M1030 472 L1030 496" class="flow"/><text x="1038" y="490" class="lbl">warps, gpr_layout</text>
+  <path d="M604 590 L646 590" class="flow"/><text x="606" y="582" class="lbl">issue</text>
+</svg>

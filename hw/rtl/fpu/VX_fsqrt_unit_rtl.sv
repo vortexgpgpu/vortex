@@ -579,7 +579,7 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         else                                     res_s = norm_s;
     end
 
-    // Pack into FLEN: F64 fills the width; F32 is NaN-boxed (upper bits ones).
+    // Pack into FLEN: F64 fills the width; F32 is sign-extended (Zfinx).
     wire [FLEN-1:0] nrm_result;
     if (HAS_D) begin : g_pack_d
         wire [63:0] nan_d     = 64'h7FF8000000000000;
@@ -595,7 +595,7 @@ module VX_fsqrt_unit_rtl import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             else if (r_is_zero | exact_zero | ftz_flush) res_d = zero_d;
             else                                     res_d = norm_d;
         end
-        assign nrm_result = r_act_d ? FLEN'(res_d) : {{(FLEN-32){1'b1}}, res_s};
+        assign nrm_result = r_act_d ? FLEN'(res_d) : FLEN'(signed'(res_s));
     end else begin : g_pack_s
         assign nrm_result = FLEN'(res_s);
         `UNUSED_VAR (fin_man_d)

@@ -53,12 +53,15 @@ extern "C" {
 
 constexpr uint32_t kRegBits = VX_CFG_XLEN;
 
+// Zfinx: a single sits in an x register, sign-extended to XLEN; an input is
+// its low 32 bits, the upper bits ignored.
 inline uint64_t nan_box(uint32_t value) {
-  return nanbox::box(value, 32, kRegBits);
+  return uint64_t(int64_t(int32_t(value)));
 }
 
+// Zhinxmin: a half sits sign-extended in an x register; inputs ignore the upper bits.
 inline uint64_t nan_box16(uint32_t value) {
-  return nanbox::box(value, 16, kRegBits);
+  return uint64_t(int64_t(int16_t(value)));
 }
 
 inline uint64_t nan_box19(uint32_t value) {
@@ -74,11 +77,12 @@ inline uint64_t nan_box4(uint32_t value) {
 }
 
 inline int64_t check_boxing(int64_t a) {
-  return nanbox::is_boxed(a, 32, kRegBits) ? a : nan_box(0x7fc00000);
+  return uint32_t(a);
 }
 
 inline int64_t check_boxing16(int64_t a, uint16_t nan_value) {
-  return nanbox::is_boxed(a, 16, kRegBits) ? a : nan_box16(nan_value);
+  (void)nan_value;
+  return uint16_t(a);
 }
 
 inline int64_t check_boxing19(int64_t a, uint32_t nan_value) {

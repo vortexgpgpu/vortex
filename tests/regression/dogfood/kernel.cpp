@@ -5,7 +5,7 @@
 typedef void (*PFN_Kernel)(kernel_arg_t* __UNIFORM__ arg);
 
 inline float __ieee754_sqrtf (float x) {
-  asm ("fsqrt.s %0, %1" : "=f" (x) : "f" (x));
+  asm ("fsqrt.s %0, %1" : "=r" (x) : "r" (x));
   return x;
 }
 
@@ -271,18 +271,30 @@ void kernel_fdiv_special(kernel_arg_t* __UNIFORM__ arg) {
 	}
 }
 
-#ifdef VX_CFG_FLEN_64
-// Zero the upper word of a single-precision register, leaving it improperly NaN-boxed.
+#if __riscv_xlen == 64
+// Zero the upper word of a single-precision register. Zfinx keeps singles
+// sign-extended in the x registers and FP operations ignore the upper word.
 inline float unbox_f32(float x) {
 	float r;
-	uint64_t t;
-	asm volatile ("fmv.x.w %1, %2\n slli %1, %1, 32\n srli %1, %1, 32\n fmv.d.x %0, %1" : "=f"(r), "=&r"(t) : "f"(x));
+	asm volatile ("slli %0, %1, 32\n srli %0, %0, 32" : "=r"(r) : "r"(x));
 	return r;
+}
+
+// A single-precision result as its x register holds it: Zfinx sign-extends
+// it from bit 31. Any other upper word turns the result into a NaN, which
+// the host's check then reports.
+inline float check_sext_f32(float x) {
+	int64_t raw, ext;
+	asm volatile ("mv %0, %2\n addiw %1, %2, 0" : "=&r"(raw), "=&r"(ext) : "r"(x));
+	return (raw == ext) ? x : __builtin_nanf("");
 }
 #endif
 
-// Six cases per element: sqrt, div and each FMA operand (a, b, c) take an
-// improperly NaN-boxed input once, plus one case with every input boxed.
+// The Zfinx register contract of singles at XLEN 64. Six cases per element:
+// sqrt, div and each FMA operand (a, b, c) take an input with a zeroed upper
+// word once (the operation must ignore it), plus one case with every input
+// sign-extended; every result must come back sign-extended. At XLEN 32 the
+// cases are plain arithmetic.
 void kernel_fp_nanbox(kernel_arg_t* __UNIFORM__ arg) {
 	size_t count  = arg->task_size;
 	auto src0_ptr = (float*)arg->src0_addr;
@@ -295,7 +307,7 @@ void kernel_fp_nanbox(kernel_arg_t* __UNIFORM__ arg) {
 		auto a = src0_ptr[offset+i];
 		auto b = src1_ptr[offset+i];
 		auto ua = a, ub = b;
-	#ifdef VX_CFG_FLEN_64
+	#if __riscv_xlen == 64
 		ua = unbox_f32(a);
 		ub = unbox_f32(b);
 	#endif
@@ -303,11 +315,14 @@ void kernel_fp_nanbox(kernel_arg_t* __UNIFORM__ arg) {
 		switch ((offset + i) % 6) {
 		case 0:  c = __ieee754_sqrtf(ua) / b; break;
 		case 1:  c = __ieee754_sqrtf(a) / ub; break;
-		case 2:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=f"(c) : "f"(ua), "f"(b), "f"(b)); break;
-		case 3:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=f"(c) : "f"(a), "f"(ub), "f"(a)); break;
-		case 4:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=f"(c) : "f"(a), "f"(b), "f"(ub)); break;
+		case 2:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=r"(c) : "r"(ua), "r"(b), "r"(b)); break;
+		case 3:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=r"(c) : "r"(a), "r"(ub), "r"(a)); break;
+		case 4:  asm volatile ("fmadd.s %0, %1, %2, %3" : "=r"(c) : "r"(a), "r"(b), "r"(ub)); break;
 		default: c = __ieee754_sqrtf(a) / b; break;
 		}
+	#if __riscv_xlen == 64
+		c = check_sext_f32(c);
+	#endif
 		dst_ptr[offset+i] = c;
 	}
 }
@@ -327,14 +342,14 @@ void kernel_fflags_lanes(kernel_arg_t* __UNIFORM__ arg) {
 		auto a = src0_ptr[offset+i];
 		auto b = src1_ptr[offset+i];
 		// keep the operands live in the lanes the branch below masks off
-		asm volatile ("" : "+f"(a), "+f"(b));
+		asm volatile ("" : "+r"(a), "+r"(b));
 		if (!fflags_lane_masked(lane, i, num_threads)) {
 			float c;
 			uint32_t flags;
 			if ((i + wid) & 1) {
-				asm volatile ("csrwi fflags, 0\n fadd.s %0, %2, %3\n frflags %1" : "=&f"(c), "=&r"(flags) : "f"(a), "f"(b));
+				asm volatile ("csrwi fflags, 0\n fadd.s %0, %2, %3\n frflags %1" : "=&r"(c), "=&r"(flags) : "r"(a), "r"(b));
 			} else {
-				asm volatile ("csrwi fflags, 0\n fdiv.s %0, %2, %3\n frflags %1" : "=&f"(c), "=&r"(flags) : "f"(a), "f"(b));
+				asm volatile ("csrwi fflags, 0\n fdiv.s %0, %2, %3\n frflags %1" : "=&r"(c), "=&r"(flags) : "r"(a), "r"(b));
 			}
 			dst_ptr[offset+i] = flags;
 		}
@@ -470,14 +485,12 @@ void kernel_bar(kernel_arg_t* __UNIFORM__ arg) {
 	uint32_t count = arg->task_size;
 	uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
 	uint32_t num_threads = vx_num_threads();
-	uint32_t num_warps = vx_num_warps();
 
 	auto src0_ptr = (uint32_t*)arg->src0_addr;
 	auto dst_ptr  = (uint32_t*)arg->dst_addr;
 
 	// the block's first warp fills every word of the block while the other
-	// warps go straight to the barrier (a block fills a core, so the block's
-	// warps are the core's warps)
+	// warps go straight to the barrier
 	if (threadIdx.x < num_threads) {
 		uint32_t offset = blockIdx.x * blockDim.x * count;
 		for (uint32_t i = threadIdx.x, n = blockDim.x * count; i < n; i += num_threads) {
@@ -488,8 +501,10 @@ void kernel_bar(kernel_arg_t* __UNIFORM__ arg) {
 	// memory fence
 	vx_fence();
 
-	// local barrier
-	vx_barrier(0, num_warps);
+	// the block's barrier: its own id and warp count. The block holds the
+	// warps the kernel's registers fit, which on a smaller register file are
+	// fewer than the core's, and another block may share the core.
+	__syncthreads();
 
 	// update this task's words
 	for (uint32_t i = 0; i < count; ++i) {

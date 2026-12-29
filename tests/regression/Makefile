@@ -6,7 +6,7 @@ TESTS := \
     minimal trap                                                      \
     basic demo dogfood dropout dotproduct dotproduct2 mstress io_addr \
     arith printf diverge diverge_large diverge_ptrarg sort fence      \
-    trap_order trap_war                                               \
+    trap_order trap_war kernel_regs                                   \
     fence_mp ldst_order                                               \
     vecadd vecadd_v1 sgemm sgemmx sgemm_v1 conv3 relu sgemv           \
     sgemm2 sgemm2_v1 madmax mixfu intfp_mix stencil3d raycast bfs jacobi \
@@ -19,7 +19,8 @@ TESTS := \
     occupancy multikernel indirect reopen module_reload module_reloc single_cta \
     flush_coherence lazy_fetch sector_merge raw_order cache_ways chase \
     display                                                           \
-    vm_test vm_fault vm_stress vm_sparse trap_illegal cp_host_alias wb_drain
+    vm_test vm_fault vm_stress vm_sparse trap_illegal cp_host_alias wb_drain \
+    rwin rp_bigmul rp_epilogue rp_fft rp_keccak rp_softmax rp_sortnet
 
 # --- common exclude list ---------------------------------------------
 EXCLUDE :=

@@ -32,15 +32,15 @@
   <text x="24" y="34" class="tb" font-size="20">Vortex FPU — between issue and commit: front end, native backend, and per-operation cores</text>
   <rect x="40" y="50" width="400" height="62" rx="6" class="core"/>
   <text x="52" y="72" class="tb">issue</text>
-  <text x="52" y="92" class="ts">F, D and Zfhmin instructions; mstatus.FS gates them;</text>
-  <text x="52" y="106" class="ts">operands read from the register files</text>
+  <text x="52" y="92" class="ts">Zfinx, Zdinx and Zhinxmin instructions;</text>
+  <text x="52" y="106" class="ts">operands read from the x registers</text>
   <rect x="500" y="50" width="400" height="62" rx="6" class="unit"/>
   <text x="512" y="72" class="tb">SFU → TFU</text>
   <text x="512" y="92" class="ts">special functions (custom-2) run beside the FPU,</text>
   <text x="512" y="106" class="ts">through the SFU; their pipeline is in §7</text>
   <rect x="960" y="50" width="400" height="62" rx="6" class="core"/>
   <text x="972" y="72" class="tb">commit</text>
-  <text x="972" y="92" class="ts">result to the FP or integer register file;</text>
+  <text x="972" y="92" class="ts">result to the x register file;</text>
   <text x="972" y="106" class="ts">fflags OR-ed into the warp's fcsr</text>
   <path d="M110,112 L110,162" class="flow"/>
   <text x="118" y="128" class="lbl">FPU instructions</text>
@@ -111,7 +111,7 @@
   <text x="216" y="560" class="ts">FLEN ≥ 64 only</text>
   <rect x="52" y="606" width="292" height="56" rx="4" class="box"/>
   <text x="62" y="626" class="ts">result mux on dst_fmt, delayed by</text>
-  <text x="62" y="642" class="ts">FMA_LATENCY; F32 result NaN-boxed</text>
+  <text x="62" y="642" class="ts">FMA_LATENCY; F32 result sign-extended</text>
   <text x="52" y="690" class="tt">separate datapaths: F32 is the hot path</text>
   <text x="52" y="708" class="tt">latency 8 (F32 build) / 12 (F64 build)</text>
 
@@ -128,7 +128,7 @@
   <text x="398" y="562" class="t">DSP: VX_fdiv_unit + VX_fsqrt_unit</text>
   <text x="398" y="582" class="ts">vendor IP in FLEN-32 FPGA builds, else soft</text>
   <rect x="388" y="606" width="292" height="56" rx="4" class="box"/>
-  <text x="398" y="626" class="ts">the unit packs and NaN-boxes at the</text>
+  <text x="398" y="626" class="ts">the unit packs and extends at the</text>
   <text x="398" y="642" class="ts">active format; no result mux</text>
   <text x="388" y="690" class="tt">merged datapath: sized for the widest format</text>
   <text x="388" y="708" class="tt">latency 17 (F32 build) / 32 (F64 build)</text>
@@ -147,22 +147,22 @@
   <text x="734" y="582" class="ts">one unpack, align and round tree</text>
   <rect x="724" y="606" width="292" height="56" rx="4" class="box"/>
   <text x="734" y="626" class="ts">result is XLEN wide: an integer, or a</text>
-  <text x="734" y="642" class="ts">boxed float</text>
+  <text x="734" y="642" class="ts">sign-extended float</text>
   <text x="724" y="690" class="tt">merged datapath: conversion is cross-format</text>
   <text x="724" y="708" class="tt">latency 5 (XLEN 32) / 6 (XLEN 64)</text>
 
   <!-- NCP -->
   <rect x="1048" y="396" width="312" height="330" rx="6" class="unit"/>
   <text x="1060" y="418" class="tb">NCP core</text>
-  <text x="1060" y="438" class="ts">SGNJ, MIN, MAX, CMP, CLASS, FMV</text>
+  <text x="1060" y="438" class="ts">SGNJ, MIN, MAX, CMP, CLASS</text>
   <rect x="1060" y="450" width="288" height="40" rx="4" class="box"/>
   <text x="1070" y="468" class="ts">VX_pe_serializer</text>
   <text x="1070" y="483" class="tt">lanes ÷ FNCP_PE_RATIO units</text>
   <rect x="1060" y="502" width="288" height="92" rx="4" class="pe"/>
   <text x="1070" y="522" class="t">VX_fncp_unit</text>
   <text x="1070" y="542" class="ts">FLEN wide, format from dst_fmt</text>
-  <text x="1070" y="560" class="ts">an F32 operand that is not NaN-boxed</text>
-  <text x="1070" y="576" class="ts">reads as the canonical quiet NaN</text>
+  <text x="1070" y="560" class="ts">an F32 operand is the low 32 bits</text>
+  <text x="1070" y="576" class="ts">of its x register, the rest ignored</text>
   <rect x="1060" y="606" width="288" height="56" rx="4" class="box"/>
   <text x="1070" y="626" class="ts">result is XLEN wide: compare and</text>
   <text x="1070" y="642" class="ts">classify results go to an integer register</text>
