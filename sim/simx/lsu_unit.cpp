@@ -654,21 +654,22 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 				std::abort();
 			}
 			if (is_write || is_amo) {
-        // Stores carry rs2 as data; AMOs carry rs2 as the RMW operand
-        // (LR has no rs2 operand, so the captured value is 0).
-        e.data = rs2_data[t].u64;
-      }
-      if (is_cas) {
-        e.amo_cmp = trace->src_data[2][t].u64;
-      }
-      if (pair) {
-        // the operand is the rs2 pair; the comparand was staged by AMO_CMP
-        e.data = (uint64_t)(uint32_t)rs2_data[t].u | ((uint64_t)(uint32_t)trace->src_data[2][t].u << 32);
-        e.amo_cmp = is_cas ? pair->cmp.at(t) : 0;
-      }
-    }
-    state.addr_list.push_back(e);
-  }
+				// Stores carry rs2 as data; AMOs carry rs2 as the RMW operand
+				// (LR encodes rs2 = x0, so the captured value is 0).
+				e.data = rs2_data[t].u64;
+			}
+			if (is_cas) {
+				e.amo_cmp = trace->src_data[2][t].u64;
+			}
+			if (pair) {
+				// the operand is the rs2 pair; the comparand was staged by AMO_CMP
+				e.data = (uint64_t)(uint32_t)rs2_data[t].u
+				       | ((uint64_t)(uint32_t)trace->src_data[2][t].u << 32);
+				e.amo_cmp = is_cas ? pair->cmp.at(t) : 0;
+			}
+		}
+		state.addr_list.push_back(e);
+	}
 #ifdef LSU_WIDE_ENABLE
   if (slots > 1) {
     // Every slot of a thread rides a lane of the thread's own D-cache

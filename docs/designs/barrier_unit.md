@@ -421,7 +421,8 @@ Tests, in [`ci/testcases/`](../../ci/testcases/):
 | `async_gbarrier`, `gbar_phase`, `gbar_retire` | global barriers across cores and clusters, phase advance, a warp that exits after arriving |
 | `bar-vis-multi-arrival`, `umma_ops-two-commits` | more arrivals than warps: three arrivals per warp, or two `tc.commit`s beside every warp |
 | `bar-vis-count-overflow`, `umma-commit-count-overflow`, `async-gbarrier-count-overflow` | negative controls: a count above its field, or above the device's cores, stops both models |
-| `model_parity-async-gbarrier*`, `model_parity-bar-vis`, `parity-vm-bar-vis*` | SimX against RTL cycles |
+| `sim_simt:async_gbarrier` | global barriers on the one-core sim_gate image, where the core completes them itself (`USE_GBAR` is 0): SimX against RTL cycles, and RTL cycles against their baseline |
+| `parity-vm-bar-vis*` | a barrier under VM waits for its core's requests in the dMMU lanes and across the L1 link (rtlsim) |
 | `sim_variants:bar-vis-scoped` | scoped draining on, in the sim_gate image: SimX against RTL cycles, and RTL cycles against their baseline |
 
 | Knob | Default | Effect |
