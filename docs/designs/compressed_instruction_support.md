@@ -94,7 +94,8 @@ test binaries are built from upstream riscv-tests, not checked in.
 1. **`rv64uc-p-rvc` is skipped, not passing**
    ([`tests/riscv/isa/Makefile:44-52`](../../tests/riscv/isa/Makefile#L44)):
    the upstream test expects a misaligned-`C.FLD` trap that the Vortex LSU
-   does not raise. RV64C coverage depends on misaligned-access trap
+   does not raise, and `C.FLD` expands to `FLD`, which the Zfinx FPU does not
+   have (an illegal instruction). RV64C coverage depends on misaligned-access trap
    support — worth tracking as a prerequisite.
 2. **A-extension in the SimX LSU aborts** (orthogonal to RVC) — blocks the
    combined `imac`+A path the RVC march flags imply.

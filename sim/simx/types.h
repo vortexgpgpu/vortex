@@ -164,15 +164,22 @@ struct op_string_t {
 enum class RegType {
   None,
   Integer,
-  Float,
   Count
 };
+
+// Zfinx: FP operands name x registers. The one TCU operand a macro-op still
+// addresses implicitly, vx_wgmma's register A fragment, sits in block 1 (x56
+// up); the RTU ray window is a0..a7.
+inline constexpr RegType FpRegType = RegType::Integer;
+inline constexpr uint32_t FP_IMPLICIT_BASE = 32;
+inline constexpr uint32_t RTU_RAY_REG = 10;
 
 inline std::ostream &operator<<(std::ostream &os, const RegType& type) {
   switch (type) {
   case RegType::None: break;
-  case RegType::Integer: os << "x"; break;
-  case RegType::Float:   os << "f"; break;
+  case RegType::Integer:
+    os << "x";
+    break;
   default: assert(false);
   }
   return os;
@@ -608,8 +615,6 @@ enum class FpuType {
   FCMP,
   FSGNJ,
   FCLASS,
-  FMVXW,
-  FMVWX,
   FMINMAX,
 };
 
@@ -636,9 +641,9 @@ inline std::ostream &operator<<(std::ostream &os, const FpuType& type) {
   case FpuType::F2F:    os << "F2F"; break;
   case FpuType::FCMP:   os << "FCMP"; break;
   case FpuType::FSGNJ:  os << "FSGNJ"; break;
-  case FpuType::FCLASS: os << "FCLASS"; break;
-  case FpuType::FMVXW:  os << "FMVXW"; break;
-  case FpuType::FMVWX:  os << "FMVWX"; break;
+  case FpuType::FCLASS:
+    os << "FCLASS";
+    break;
   case FpuType::FMINMAX: os << "FMIN_MAX"; break;
   default:
     assert(false);
@@ -779,14 +784,14 @@ inline std::ostream &operator<<(std::ostream &os, const TexType& type) {
 //   sub-op=4 CB_RET release a yielded ray with an action code
 //                   (ACCEPT / IGNORE / TERMINATE). rs1 = action.
 enum class GfxwType {
-  CB_RET,     // funct3=6 sub0: release a parked callback context
-  TRACE,    // single-issue trace macro-op (expands to CFG/ORIGIN/DIR/ARM uops)
-  WAIT,     // single-op block — parks until terminal, returns status
-            // (parks/revives so it survives an async callback trap)
-  GETWF,    // FP windowed regfile read (collapses N contiguous
-            // float-slot vx_rt_get into one macro-op; callback read path)
-  GETW,     // GP twin of GETWF (integer slots, no NaN-box). vx_rt_wait
-            // reads t/u/v via GETWF and the IDs via GETW after the WAIT block.
+  CB_RET, // funct3=6 sub0: release a parked callback context
+  TRACE,  // single-issue trace macro-op (expands to CFG/ORIGIN/DIR/ARM uops)
+  WAIT,   // single-op block — parks until terminal, returns status
+          // (parks/revives so it survives an async callback trap)
+  GETWF,  // FP windowed regfile read (collapses N contiguous
+          // float-slot vx_rt_get into one macro-op; callback read path)
+  GETW,   // integer twin of GETWF (raw slots, no sign extension). vx_rt_wait
+          // reads t/u/v via GETWF and the IDs via GETW after the WAIT block.
 };
 
 struct IntrGfxwArgs {
@@ -1445,10 +1450,13 @@ struct WarpCtl {
 
 // The draw kick from the KMU to a cluster's raster engine: a grid-less launch
 // is a draw, and its fragment launches belong to the draw's context and start
-// at the program image base, as a CTA does.
+// at the program image base, as a CTA does. The fragment shader is in the same
+// image, so its launches take the image's register count (VX_DCR_KMU_NUM_REGS,
+// which the RTL raster launch snoops).
 struct FrameKick {
   uint8_t ctx_id;
   uint64_t startup_pc;
+  uint32_t num_regs;
 };
 
 // The RTU and the primitive-order merge observe warp starts: a warp's active

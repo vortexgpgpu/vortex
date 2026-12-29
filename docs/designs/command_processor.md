@@ -508,7 +508,11 @@ FPU and on older devices; see
 [floating_point_unit.md §3.4](floating_point_unit.md)), and `[58:57]` where
 the TFU keeps pace with the FP divider and square root
 (`VX_ISA_TFU_RCP_FAST`, `VX_ISA_TFU_RSQRT_FAST`; see
-[floating_point_unit.md §2.3](floating_point_unit.md)).
+[floating_point_unit.md §2.3](floating_point_unit.md)), `[59]` the Zfinx FPU
+(`VX_ISA_EXT_ZFINX`), `[60]` Zdinx (`VX_ISA_EXT_ZDINX`), `[61]` the
+descriptor-mode depth compare (`VX_ISA_EXT_TEX_DESC_CMP`), and `[63:62]` log2
+of the x registers per thread over 32 (`VX_CAPS_NUM_RV_REGS`, decoded by
+`VX_ISA_RV_REGS`; 0, so 32, on devices built before the field existed).
 
 **Feature bits live in `CP_DEV_CAPS` (`0x008`), not `GPU_DEV_CAPS`** — the
 upper byte of the CP's own caps word is free, and the Emulation CP uses it

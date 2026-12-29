@@ -295,10 +295,12 @@ is `{lane, req_fields}`). Its four operations:
    kept per entry for the drain.
 4. **Drain.** One token per cycle. The drain selection is computed one cycle
    ahead from `(valid ∧ filled) | landing fill`, rotated by a pointer that
-   advances past each pop, and presented as the RAM read address — so the
-   token and payload RAMs read with registered addresses and add no latency,
-   and an entry fed a steady join stream cannot starve the others. An entry
-   frees when its queue empties.
+   advances past each pop a cycle late (an entry can win two pops in a row),
+   and presented as the RAM read address — so the token and payload RAMs
+   read with registered addresses and add no latency, and an entry fed a
+   steady join stream cannot starve the others. The selected entry frees
+   when its queue empties with no push that cycle; an entry freeing this
+   cycle can still be selected for one dead cycle.
 
 The associative state (`valid`, `vpn`, `issued`, `filled`, `fault`) is
 flip-flops, because an all-entry parallel compare cannot come from an
@@ -725,12 +727,12 @@ already drained, so no completion handshake crosses the socket boundary. This
 is what keeps `satp`, flush, and fault ports off the socket interface — only
 the miss/fill bus crosses it.
 
-### 8.3 The kernel's `csrw satp`
+### 8.3 The `satp` CSR
 
-`__vx_cta_entry` in [`vx_start.S`](../../sw/kernel/src/vx_start.S) still
-writes the `satp` CSR with the page-table base and mode. In RTL
-`sched_csr_if.csr_satp` is a readback mirror that `VX_core` explicitly
-ignores; in SimX `CsrUnit` stores it for `csrr` and drives nothing. The DCR
+The kernel does not write `satp`: the host programs the DCR pair, and every
+core's `VX_dcr_data` keeps a copy that the `satp` CSR reads back
+(`sched_csr_if.csr_satp`, a stable CSR value). A `csrw satp` is ignored. SimX
+fans the DCR value to every core's `CsrUnit` from `Socket::set_satp`. The DCR
 pair is the single source of truth on both targets, which is what makes a
 launch-time root change atomic across every TLB level.
 
@@ -807,7 +809,13 @@ units bound through ports:
   `TlbMissOut/TlbFillIn` link. Fills install, then re-check each parked
   request's own permission and either replay it translated or kill it. An
   install is seen by lookups from the cycle after its fill, as the RTL's
-  registered entries and match vectors are. With
+  registered entries and match vectors are. The drain selection and its
+  lagging pointer, an entry's queue room and each port's parked count are
+  taken as the cycle starts, as the RTL registers them, so a port's hit joins
+  its page's entry while the port's last parked request is draining. The
+  drain does not wait for its lane: a drained request waits in its port's
+  replay or kill-response queue, where the RTL holds the drain until the
+  lane's output stage (or, for a kill, its response buffer) takes it. With
   writing data-side clients a flush token holds while its port has requests
   in the miss station. Each port is its client's two-entry output buffer,
   ahead of the lane's two-entry input stage; both readies are registers, so a
@@ -1013,7 +1021,7 @@ Grades: ✅ done · ⚠️ partial · ❌ pending.
 | Multi-walker, level-counted PTW with walk cache | ✅ | Sv32 and Sv39 from one RTL |
 | Superpage fills preserved at every level | ✅ | level stored, splice on hit |
 | Structural fault kill + first-fault DCR report | ✅ | walker faults only |
-| Single DCR translation root, flush done-tree, socket snoop | ✅ | `csrw satp` is a mirror |
+| Single DCR translation root, flush done-tree, socket snoop | ✅ | the `satp` CSR reads the DCR value back |
 | Host-shadowed page tables, batched PT flush, randomized VA | ✅ | `VMManager` |
 | Emulation CP MMU-aware DMA | ✅ | `cp_translate_page`, per page |
 | Null translations for sparse reservations | ✅ | RTL + SimX + CP; `VX_MEM_SPARSE`, `vx_buffer_bind` |

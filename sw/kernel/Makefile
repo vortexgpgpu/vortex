@@ -1,10 +1,11 @@
 ROOT_DIR := $(realpath ../..)
 include $(ROOT_DIR)/config.mk
 
+# FP is Zfinx (Zdinx on RV64): FP values live in the x registers.
 ifeq ($(XLEN),64)
-CFLAGS += -march=rv64imafd -mabi=lp64d
+CFLAGS += -march=rv64ima_zdinx -mabi=lp64
 else
-CFLAGS += -march=rv32imaf -mabi=ilp32f
+CFLAGS += -march=rv32ima_zfinx -mabi=ilp32
 endif
 
 INC_DIR := $(VORTEX_HOME)/sw/kernel/include

@@ -18,6 +18,8 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
     wire [PERF_CTR_BITS-1:0]        cycles;
     wire [PERF_CTR_BITS-1:0]        instret;
     wire [`VX_CFG_NUM_WARPS-1:0]    active_warps;
+    // warps of the running kernel the register file holds (VX_CSR_RESIDENT_WARPS)
+    wire [NW_WIDTH:0]               resident_warps;
     wire [`VX_CFG_NUM_THREADS-1:0]  thread_mask;  // selected by csr_rd_wid
 
     // Read port: slave sends wid, master returns the selected warp's mscratch
@@ -30,13 +32,11 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
     cta_lane_t [`VX_CFG_NUM_THREADS-1:0] cta_lane;
 
 `ifdef VX_CFG_VM_ENABLE
+    // the device satp, as the host programmed it through the MMU DCRs
     logic [`VX_CFG_XLEN-1:0]        csr_satp;
-    // SATP write: the CSR operation and its source; the master applies the
-    // read-modify-write.
-    logic                           satp_wr_valid;
-    logic [INST_SFU_BITS-1:0]       satp_wr_op;
-    logic [`VX_CFG_XLEN-1:0]        satp_wr_src;
 `endif
+    // the running module's TLS layout, VX_DCR_BASE_TLS_LO/HI
+    logic [`VX_CFG_XLEN-1:0]        csr_tls;
 
     // Write port: slave notifies scheduler of MSCRATCH CSR writes
     logic                           csr_wr_valid;
@@ -52,10 +52,8 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
     logic [`VX_CFG_XLEN-1:0]               csr_mcause;
     logic [NUM_TRAP_CSRS-1:0]       trap_csr_wr_valid;
     logic [`VX_CFG_XLEN-1:0]               trap_csr_wr_data;
-    // An mstatus access stalls its warp from decode; this releases it (csr_wr_wid).
-    logic                           csr_unlock;
 
-    // The per-core mtvec lives in the core scheduler, as SATP does.
+    // The per-core mtvec lives in the core scheduler.
     logic [`VX_CFG_XLEN-1:0]               csr_mtvec;
     logic                           mtvec_wr_valid;
     logic [`VX_CFG_XLEN-1:0]               mtvec_wr_data;
@@ -64,6 +62,7 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         output cycles,
         output instret,
         output active_warps,
+        output resident_warps,
         output thread_mask,
         output mscratch,
         output cta_rank,
@@ -74,17 +73,14 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         output csr_mcause,
     `ifdef VX_CFG_VM_ENABLE
         output csr_satp,
-        input  satp_wr_valid,
-        input  satp_wr_op,
-        input  satp_wr_src,
     `endif
+        output csr_tls,
         input  csr_rd_wid,
         input  csr_wr_valid,
         input  csr_wr_wid,
         input  csr_wr_data,
         input  trap_csr_wr_valid,
         input  trap_csr_wr_data,
-        input  csr_unlock,
         input  mtvec_wr_valid,
         input  mtvec_wr_data
     );
@@ -93,6 +89,7 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         input  cycles,
         input  instret,
         input  active_warps,
+        input  resident_warps,
         input  thread_mask,
         input  mscratch,
         input  cta_rank,
@@ -103,17 +100,14 @@ interface VX_sched_csr_if import VX_gpu_pkg::*; ();
         input  csr_mcause,
     `ifdef VX_CFG_VM_ENABLE
         input  csr_satp,
-        output satp_wr_valid,
-        output satp_wr_op,
-        output satp_wr_src,
     `endif
+        input  csr_tls,
         output csr_rd_wid,
         output csr_wr_valid,
         output csr_wr_wid,
         output csr_wr_data,
         output trap_csr_wr_valid,
         output trap_csr_wr_data,
-        output csr_unlock,
         output mtvec_wr_valid,
         output mtvec_wr_data
     );

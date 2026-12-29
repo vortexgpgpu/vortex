@@ -109,10 +109,10 @@ int main(int argc, char **argv) {
     return 1;
   }
 
-  // Every launch, compute or draw, takes the next 8-bit context: VX_cta_dispatch
-  // keys a slot's startup record on it, so no two consecutive launches may share
-  // one, through the wrap. A draw (grid-less start) hands its context to the
-  // raster engines with its kick; their fragment launches belong to that draw.
+  // Every launch, compute or draw, takes the next 8-bit context, so no two
+  // consecutive launches share one, through the wrap. A draw (grid-less start)
+  // hands its context to the raster engines with its kick; their fragment
+  // launches belong to that draw.
   // As the host does, each launch starts once the previous one has drained; a
   // compute launch is one CTA, and every other draw's kick is held off a while.
   tick = write_dcr(sim, VX_DCR_KMU_GRID_DIM_Y, 1, tick);
@@ -218,9 +218,10 @@ int main(int argc, char **argv) {
   }
 
   // The launch tail is the grid's last wave: the cores times the CTAs a core
-  // holds at once, by LMEM slots and by warps (every warp slot if a CTA fits
-  // none). Each grid's CTAs carry `tail` exactly from that many before its
-  // end; a start right after a wave DCR write marks the whole grid.
+  // holds at once, by LMEM slots and by the warps whose registers fit (every
+  // warp slot if a CTA fits none). Each grid's CTAs carry `tail` exactly from
+  // that many before its end; a start right after a wave DCR write marks the
+  // whole grid.
   int waves = 0;
   {
     sim->pm_valid  = 0;
@@ -228,23 +229,31 @@ int main(int argc, char **argv) {
     sim->kick_ready = 1;
     const int nc = VX_CFG_NUM_CLUSTERS * VX_CFG_NUM_CORES;
     const int nw = VX_CFG_NUM_WARPS, nt = VX_CFG_NUM_THREADS;
+    const int gpr_nc = VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS;
+    const int align = (VX_CFG_NUM_GPR_BANKS > 4) ? VX_CFG_NUM_GPR_BANKS : 4;
+    const int rv_regs = VX_CFG_NUM_RV_REGS;
     std::mt19937 rng(5);
     for (int t = 0; t < 40; ++t) {
+      int regs = (t % 5 == 0) ? 0 : 1 + int(rng() % rv_regs);
       int warps = 1 + int(rng() % ((t % 7 == 0) ? 2 * nw : nw));
       int bsize = (warps - 1) * nt + 1 + int(rng() % nt);
       int lmem  = (t % 3 == 0) ? 0 : int(rng() % VX_CFG_LMEM_SIZE);
       int grid  = 1 + int(rng() % (3 * nw));
       bool hurry = (t % 11 == 10);
       tick = write_dcr(sim, VX_DCR_KMU_GRID_DIM_X, grid, tick);
+      tick = write_dcr(sim, VX_DCR_KMU_NUM_REGS, regs, tick);
       tick = write_dcr(sim, VX_DCR_KMU_LMEM_SIZE, lmem, tick);
       tick = write_dcr(sim, VX_DCR_KMU_BLOCK_SIZE, bsize, tick);
       if (!hurry) {
         tick = sim.step(tick, 2 * (nw + 8));
       }
+      int r = (regs == 0 || regs > rv_regs) ? rv_regs : regs;
+      int set = (r + align - 1) / align * align;
+      int fit = std::min(nw, int(VX_CFG_GPR_ROWS / set) * gpr_nc);
       uint32_t stride = vortex::lmem_slot_pitch(lmem);
       int slots = (stride == 0) ? nw : std::max(1, std::min(nw, int(VX_CFG_LMEM_SIZE / stride)));
       int cta_warps = (bsize + nt - 1) / nt;
-      int ctas = std::min(slots, nw / cta_warps);
+      int ctas = std::min(slots, fit / cta_warps);
       int wave = hurry ? grid : nc * ((ctas == 0) ? nw : ctas);
       sim->start = 1;
       tick = sim.step(tick, 2);
@@ -255,8 +264,8 @@ int main(int argc, char **argv) {
         if (sim->out_valid && sim->out_ready && sim->out_kind == 0) {
           bool exp = (grid - seen) <= wave;
           if (bool(sim->out_tail) != exp) {
-            std::printf("FAILED: grid %d, %d warps, %d B: CTA %d tail %d, expected %d (wave %d)\n",
-                        grid, cta_warps, lmem, seen, int(sim->out_tail), int(exp), wave);
+            std::printf("FAILED: grid %d, %d regs, %d warps, %d B: CTA %d tail %d, expected %d (wave %d)\n",
+                        grid, regs, cta_warps, lmem, seen, int(sim->out_tail), int(exp), wave);
             return 1;
           }
           ++seen;

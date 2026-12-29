@@ -216,6 +216,20 @@ def test_dram_scheduler_window_fits_ramulator(window, ok):
             gc.resolve_config(VX_CONFIG, flags, xlen=32)
 
 
+@pytest.mark.parametrize("flags, ok", [
+    ("-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1", False),  # 8192 rows
+    ("-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=1", True),   # 4096 rows
+    ("-DVX_CFG_ISSUE_WIDTH=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_OPCS=8", False),      # 128 collectors
+    ("-DVX_CFG_ISSUE_WIDTH=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_OPCS=8", True),        # 64 collectors
+])
+def test_register_file_fits_its_caps_word(flags, ok):
+    if ok:
+        gc.resolve_config(VX_CONFIG, flags, xlen=64)
+    else:
+        with pytest.raises(ValueError, match="the register file's caps word"):
+            gc.resolve_config(VX_CONFIG, flags, xlen=64)
+
+
 def test_cflags_of_a_rejected_configuration_exit_non_zero():
     p = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
                         "--cflags=-DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_FMA_PE_RATIO=2 -DVX_CFG_XLEN=32"],
@@ -467,3 +481,40 @@ def test_the_zero_gate_requires_the_tfr_fedp(engine):
     with pytest.raises(ValueError, match="VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_FEDP_TYPE=TFR"):
         gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_{engine}", xlen=32)
     gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_TFR", xlen=32)
+
+
+
+def _csr_config(tmp_path, body):
+    path = tmp_path / "VX_types.toml"
+    path.write_text(body)
+    return str(path)
+
+
+def test_a_csr_address_is_rejected_when_reused(tmp_path):
+    same = _csr_config(tmp_path, "[csr_cta]\nVX_CSR_A = 0xCE5\nVX_CSR_B = 0xCE5\n")
+    with pytest.raises(ValueError, match=r"\[csr_cta\] VX_CSR_B = 0xce5 is the address of \[csr_cta\] VX_CSR_A"):
+        gc._load_config(same)
+    across = _csr_config(tmp_path, "[csr_gpgpu]\nVX_CSR_A = 0xCE5\n[csr_cta]\nVX_CSR_B = 0xCE5\n")
+    with pytest.raises(ValueError, match=r"\[csr_cta\] VX_CSR_B = 0xce5 is the address of \[csr_gpgpu\] VX_CSR_A"):
+        gc._load_config(across)
+    gc._load_config(_csr_config(tmp_path, "[csr_gpgpu]\nVX_CSR_A = 0xCE5\n[csr_cta]\nVX_CSR_B = 0xCE6\n"))
+
+
+def test_only_the_mpm_classes_alias_each_other(tmp_path):
+    gc._load_config(_csr_config(tmp_path, "[csr_mpm_core]\nVX_CSR_A = 0xB03\n[csr_mpm_tex]\nVX_CSR_B = 0xB03\n"))
+    clash = _csr_config(tmp_path, "[csr_mpm_core]\nVX_CSR_A = 0xB03\n[csr_cta]\nVX_CSR_B = 0xB03\n")
+    with pytest.raises(ValueError, match=r"\[csr_cta\] VX_CSR_B = 0xb03 is the address of \[csr_mpm_core\] VX_CSR_A"):
+        gc._load_config(clash)
+    reverse = _csr_config(tmp_path, "[csr_cta]\nVX_CSR_A = 0xB03\n[csr_mpm_core]\nVX_CSR_B = 0xB03\n")
+    with pytest.raises(ValueError, match=r"\[csr_mpm_core\] VX_CSR_B = 0xb03 is the address of \[csr_cta\] VX_CSR_A"):
+        gc._load_config(reverse)
+
+
+def test_an_mpm_class_does_not_reuse_its_own_address(tmp_path):
+    same = _csr_config(tmp_path, "[csr_mpm_core]\nVX_CSR_A = 0xB03\nVX_CSR_B = 0xB03\n")
+    with pytest.raises(ValueError, match=r"\[csr_mpm_core\] VX_CSR_B = 0xb03 is the address of \[csr_mpm_core\] VX_CSR_A"):
+        gc._load_config(same)
+
+
+def test_the_repository_csr_addresses_are_unique():
+    gc._load_config(os.path.join(REPO, "VX_types.toml"))

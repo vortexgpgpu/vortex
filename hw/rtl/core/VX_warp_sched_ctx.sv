@@ -30,7 +30,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
 
     // CTA launch
     input wire              cta_hit,
-    input wire              cta_init,
     input wire [PC_BITS-1:0] cta_PC,
     input wire [`VX_CFG_NUM_THREADS-1:0] cta_tmask,
     input wire [`VX_CFG_MEM_ADDR_WIDTH-1:0] cta_param,
@@ -52,8 +51,12 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // decode
     input wire              dec_hit,
     input wire              dec_unlock,
-    input wire              dec_group_next,
-    input wire              dec_fs_dirty,
+    // a window write fused with the instruction after it (8 bytes)
+    input wire              dec_fused,
+    // decode consumed a window write alone: its ibuffer slot is free
+    input wire              dec_drop,
+    // the instruction decoded runs under a vx_rpfx
+    input wire              dec_pfx,
 `ifdef VX_CFG_EXT_C_ENABLE
     input wire              dec_is_rvc,
 `endif
@@ -61,6 +64,10 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // the warp's ALU port
     input sched_branch_t    branch,
     input wire              br_hit,
+    // the port's trap restart PC: the trap's own, or its prefix's when the
+    // trapping warp's last decoded instruction ran under a vx_rpfx (dec_pfx_o)
+    input wire [PC_BITS-1:0] trap_epc,
+    output wire             dec_pfx_o,
 
     // the warp's SFU port
     input sched_wctl_t      wctl,
@@ -98,9 +105,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     output wire [`VX_CFG_MEM_ADDR_WIDTH-1:0] mscratch,
     output wire [`VX_CFG_XLEN-1:0] mstatus,
     output wire [`VX_CFG_XLEN-1:0] mepc,
-    output wire [TRAP_CAUSE_BITS-1:0] mcause,
-    output wire             fs_off,
-    output wire             ibuf_room
+    output wire [TRAP_CAUSE_BITS-1:0] mcause
 );
     `UNUSED_SPARAM (INSTANCE_ID)
     `UNUSED_VAR ({branch.valid, branch.wid})
@@ -110,45 +115,38 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     `UNUSED_VAR ({lid, slice_id})
 `endif
 
-    // The count reaches one above the capacity, which ibuf_room must tell from
-    // an empty buffer.
-    localparam IBUF_CW = $clog2(`VX_CFG_IBUF_SIZE + FETCH_GROUP);
+    localparam IBUF_CW = $clog2(`VX_CFG_IBUF_SIZE + 1);
 
-    // M is the only privilege mode, so mstatus keeps MIE/MPIE/FS, and mepc
-    // keeps the bits that can be set.
+    // M is the only privilege mode, so mstatus keeps MIE/MPIE, and mepc keeps
+    // the bits that can be set. The FPU is Zfinx, so mstatus.FS is read-only
+    // zero and does not gate FP instructions.
 `ifdef VX_CFG_EXT_C_ENABLE
     localparam MEPC_LSB  = 1;
 `else
     localparam MEPC_LSB  = 2;
 `endif
-    // FS resets to Initial so that FP code runs without first writing mstatus.
-    // Without F, FS is read-only zero.
-`ifdef VX_CFG_EXT_F_ENABLE
-    localparam [1:0] FS_RESET = 2'b01;
-    localparam [1:0] FS_WMASK = 2'b11;
-`else
-    localparam [1:0] FS_RESET = 2'b00;
-    localparam [1:0] FS_WMASK = 2'b00;
-`endif
 
     function automatic logic [`VX_CFG_XLEN-1:0] mstatus_value(
         input logic       mie,
-        input logic       mpie,
-        input logic [1:0] fs
+        input logic       mpie
     );
         mstatus_value = '0;
         mstatus_value[`VX_CSR_MSTATUS_MIE]      = mie;
         mstatus_value[`VX_CSR_MSTATUS_MPIE]     = mpie;
         mstatus_value[`VX_CSR_MSTATUS_MPP +: 2] = 2'b11;
-        mstatus_value[`VX_CSR_MSTATUS_FS +: 2]  = fs;
-        mstatus_value[`VX_CFG_XLEN-1]           = (fs == 2'b11); // SD
     endfunction
 
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0] mscratch_r;
     reg mstatus_mie_r, mstatus_mpie_r;
-    reg [1:0] mstatus_fs_r;
     reg [`VX_CFG_XLEN-1:MEPC_LSB] mepc_r;
     reg [TRAP_CAUSE_BITS-1:0] mcause_r;
+    // The warp's last decoded instruction ran under a vx_rpfx. A trap restarts
+    // such an instruction at its prefix, the word before it, so that mret
+    // re-executes it in the prefix's windows; a handler that skips it skips
+    // both words. Every instruction that can trap stalls its warp at decode
+    // until it resolves, so the trapping one is the warp's last decoded. The
+    // scheduler forms the restart PC once per ALU port (trap_epc).
+    reg dec_pfx_r;
 
     reg active_r, active_n;
     reg stalled_r, stalled_n;
@@ -156,35 +154,16 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     reg [PC_BITS-1:0] pc_r;
     wire [PC_BITS-1:0] pc_n;
 
-    assign mstatus = mstatus_value(mstatus_mie_r, mstatus_mpie_r, mstatus_fs_r);
+    assign mstatus = mstatus_value(mstatus_mie_r, mstatus_mpie_r);
     assign mepc    = {mepc_r, MEPC_LSB'(0)};
-    assign fs_off  = (mstatus_fs_r == 2'b00);
-
-    // The second instruction of the warp's fetch group takes its PC step and its
-    // instruction-buffer slot at decode; the warp is stalled from its schedule
-    // until then.
-    wire group_adv;
-    logic [IBUF_CW-1:0] ibuf_size_r;
-    if (FETCH_GROUP > 1) begin : g_fetch_group
-        assign group_adv = dec_hit && dec_group_next;
-        assign ibuf_room = (ibuf_size_r < IBUF_CW'(`VX_CFG_IBUF_SIZE));
-    end else begin : g_no_fetch_group
-        assign group_adv = 1'b0;
-        assign ibuf_room = 1'b0;
-        `UNUSED_VAR (dec_group_next)
-    end
 
     // Next PC: every source is formed in parallel and the last writer in the
     // update order below wins, through a one-hot select, so no source (the
     // increments in particular) feeds a chain of muxes. The increments are
-    // carry-select: the upper bits' +1/-1 is formed beside the lower add.
+    // carry-select: the upper bits' +1 is formed beside the lower add.
     localparam PC_LO = (PC_BITS > 32) ? 32 : PC_BITS;
     localparam PC_HI = PC_BITS - PC_LO;
-    wire [PC_BITS-1:0] pc_inc, pc_rewind;
-    // Reusing a warp for the next CTA skips the one-time prologue and rewinds to the
-    // kernel's per-CTA dispatch window: a fixed 20-byte (5-instruction) sequence that
-    // reloads the entry pointer and kargs before re-calling.
-    wire [PC_LO:0] rewind_lo = {1'b0, pc_r[PC_LO-1:0]} - (PC_LO+1)'(from_fullPC(`VX_CFG_XLEN'(20)));
+    wire [PC_BITS-1:0] pc_inc;
 `ifdef VX_CFG_EXT_C_ENABLE
     wire [PC_LO:0] inc_lo = {1'b0, pc_r[PC_LO-1:0]}
                           + (PC_LO+1)'(from_fullPC(dec_is_rvc ? `VX_CFG_XLEN'(2) : `VX_CFG_XLEN'(4)));
@@ -194,14 +173,10 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     if (PC_HI != 0) begin : g_pc_hi
         wire [PC_HI-1:0] pc_hi = pc_r[PC_BITS-1:PC_LO];
         wire [PC_HI-1:0] pc_hi_p1 = pc_hi + PC_HI'(1);
-        wire [PC_HI-1:0] pc_hi_m1 = pc_hi - PC_HI'(1);
-        assign pc_inc    = {(inc_lo[PC_LO] ? pc_hi_p1 : pc_hi), inc_lo[PC_LO-1:0]};
-        assign pc_rewind = {(rewind_lo[PC_LO] ? pc_hi_m1 : pc_hi), rewind_lo[PC_LO-1:0]};
+        assign pc_inc = {(inc_lo[PC_LO] ? pc_hi_p1 : pc_hi), inc_lo[PC_LO-1:0]};
     end else begin : g_pc_lo
         `UNUSED_VAR (inc_lo[PC_LO])
-        `UNUSED_VAR (rewind_lo[PC_LO])
-        assign pc_inc    = inc_lo[PC_LO-1:0];
-        assign pc_rewind = rewind_lo[PC_LO-1:0];
+        assign pc_inc = inc_lo[PC_LO-1:0];
     end
 
     wire pc_from_cta  = cta_hit;
@@ -212,8 +187,11 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     // Every redirect source stalls its warp from schedule until it resolves, so
     // no redirect writes a warp's PC on the cycle that warp decode-advances.
     wire pc_from_inc  = dec_hit;
+    `UNUSED_VAR (dec_fused)
 `else
-    wire pc_from_inc  = (sched_fire && sched_sel) || group_adv;
+    // a fused window write and its instruction are 8 bytes: decode adds the
+    // second 4
+    wire pc_from_inc  = (sched_fire && sched_sel) || (dec_hit && dec_fused);
 `endif
     // a trap enters at mtvec, MRET/SRET/URET restores the saved PC from mepc
     wire [PC_BITS-1:0] br_pc = branch.is_trap ? from_fullPC(mtvec)
@@ -231,7 +209,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         .N     (6)
     ) pc_mux (
         .data_in  ({pc_inc, br_pc, join_pc, wspawn_pc,
-                    (cta_init ? cta_PC : pc_rewind), pc_r}),
+                    cta_PC, pc_r}),
         .sel_in   (pc_win),
         .data_out (pc_n)
     );
@@ -247,10 +225,6 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
         end
 
         if (dec_hit && dec_unlock) begin
-            stalled_n = 0;
-        end
-
-        if (csr_wr.unlock && csr_wr_hit) begin
             stalled_n = 0;
         end
 
@@ -331,9 +305,9 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             mscratch_r     <= '0;
             mstatus_mie_r  <= 1'b0;
             mstatus_mpie_r <= 1'b0;
-            mstatus_fs_r   <= FS_RESET;
             mepc_r         <= '0;
             mcause_r       <= '0;
+            dec_pfx_r      <= 1'b0;
         end else begin
             active_r  <= active_n;
             stalled_r <= stalled_n;
@@ -348,19 +322,17 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             if (cta_hit) begin
                 mscratch_r <= cta_param;
             end
+            if (dec_hit) begin
+                dec_pfx_r <= dec_pfx;
+            end
             if (csr_wr.valid && csr_wr_hit) begin
                 mscratch_r <= csr_wr.data;
-            end
-
-            if (dec_hit && dec_fs_dirty) begin
-                mstatus_fs_r <= 2'b11;
             end
 
             if (csr_wr_hit) begin
                 if (csr_wr.trap_valid[TRAP_CSR_MSTATUS]) begin
                     mstatus_mie_r  <= csr_wr.trap_data[`VX_CSR_MSTATUS_MIE];
                     mstatus_mpie_r <= csr_wr.trap_data[`VX_CSR_MSTATUS_MPIE];
-                    mstatus_fs_r   <= csr_wr.trap_data[`VX_CSR_MSTATUS_FS +: 2] & FS_WMASK;
                 end
                 if (csr_wr.trap_valid[TRAP_CSR_MEPC]) begin
                     mepc_r <= csr_wr.trap_data[`VX_CFG_XLEN-1:MEPC_LSB];
@@ -374,7 +346,7 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
             if (br_hit && branch.is_trap) begin
                 mstatus_mie_r  <= 1'b0;
                 mstatus_mpie_r <= mstatus_mie_r;
-                mepc_r   <= (`VX_CFG_XLEN-MEPC_LSB)'(to_fullPC(branch.dest) >> MEPC_LSB);
+                mepc_r   <= (`VX_CFG_XLEN-MEPC_LSB)'(to_fullPC(trap_epc) >> MEPC_LSB);
                 mcause_r <= branch.trap_cause;
             end
             if (br_hit && branch.is_mret) begin
@@ -390,23 +362,40 @@ module VX_warp_sched_ctx import VX_gpu_pkg::*; #(
     assign pc       = pc_r;
     assign mscratch = mscratch_r;
     assign mcause   = mcause_r;
+    assign dec_pfx_o = dec_pfx_r;
 
     `RUNTIME_ASSERT(~(cta_hit && active_r), ("%t: *** %s CTA launch into active warp %0d", $time, INSTANCE_ID, wfs_to_wid(lid, slice_id)))
 
     // ibuffer occupancy: registered full keeps arbitration off the critical path
-    logic [IBUF_CW-1:0] ibuf_size_n;
+    logic [IBUF_CW-1:0] ibuf_size_r, ibuf_size_n;
     logic ibuf_full_r;
-    wire ibuf_incr = (sched_fire && sched_sel) || group_adv;
+    wire ibuf_incr = sched_fire && sched_sel;
     // The next size and full are chosen by the late push/pop: the size from
     // the registered size and its two neighbours, the full from compares of
     // the registered size (equal, one below, one above the capacity).
+    // A window write that decode consumes alone gives its slot back. Its warp
+    // is stalled from its schedule until that decode, so it never takes a slot
+    // in the same cycle; the pop of an older instruction may come with it.
+    // The drop is early (registered at decode), so it picks the candidates
+    // ahead of the late push and pop, which select among four, as without it.
+    wire ibuf_drop = dec_hit && dec_drop;
+    `RUNTIME_ASSERT(~(ibuf_incr && ibuf_drop), ("%t: *** %s warp %0d scheduled while decode dropped its window write", $time, INSTANCE_ID, wfs_to_wid(lid, slice_id)))
     wire [IBUF_CW-1:0] ibuf_size_p1 = ibuf_size_r + IBUF_CW'(1);
     wire [IBUF_CW-1:0] ibuf_size_m1 = ibuf_size_r - IBUF_CW'(1);
-    assign ibuf_size_n = (ibuf_incr == ibuf_pop) ? ibuf_size_r : (ibuf_incr ? ibuf_size_p1 : ibuf_size_m1);
+    wire [IBUF_CW-1:0] ibuf_size_m2 = ibuf_size_r - IBUF_CW'(2);
     wire size_eq  = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE));
     wire size_eqm = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE - 1));
     wire size_eqp = (ibuf_size_r == IBUF_CW'(`VX_CFG_IBUF_SIZE + 1));
-    wire ibuf_full_n = (ibuf_incr == ibuf_pop) ? size_eq : (ibuf_incr ? size_eqm : size_eqp);
+    // no push: the size after the drop, with and without a pop (two slots
+    // freed leave at most the capacity less two)
+    wire [IBUF_CW-1:0] size_keep = ibuf_drop ? ibuf_size_m1 : ibuf_size_r;
+    wire [IBUF_CW-1:0] size_pop  = ibuf_drop ? ibuf_size_m2 : ibuf_size_m1;
+    wire full_keep = ibuf_drop ? size_eqp : size_eq;
+    wire full_pop  = ~ibuf_drop && size_eqp;
+    assign ibuf_size_n = ibuf_incr ? (ibuf_pop ? ibuf_size_r : ibuf_size_p1)
+                                   : (ibuf_pop ? size_pop : size_keep);
+    wire ibuf_full_n   = ibuf_incr ? (ibuf_pop ? size_eq : size_eqm)
+                                   : (ibuf_pop ? full_pop : full_keep);
     always @(posedge clk) begin
         if (reset) begin
             ibuf_size_r <= '0;

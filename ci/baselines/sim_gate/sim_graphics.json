@@ -1,9 +1,9 @@
 {
   "sim_graphics:draw3d-evilskull:rtlsim": {
     "64": {
-      "config_hash": "1b508f0c9c6073b3",
-      "cycles": 158974,
-      "instrs": 167912
+      "config_hash": "1c5c0d03a64d1720",
+      "cycles": 156454,
+      "instrs": 162130
     },
     "app": "gfx_draw3d",
     "args": "-w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png",
@@ -12,9 +12,9 @@
   },
   "sim_graphics:om:rtlsim": {
     "64": {
-      "config_hash": "8b91ad12c526cce8",
-      "cycles": 34084,
-      "instrs": 36832
+      "config_hash": "816c5c01dc246dfe",
+      "cycles": 33424,
+      "instrs": 34816
     },
     "app": "gfx_om",
     "args": "-w 128 -h 128 -r whitebox_128.png",
@@ -23,9 +23,9 @@
   },
   "sim_graphics:raster:rtlsim": {
     "64": {
-      "config_hash": "1e8aa17268483e3a",
-      "cycles": 5156,
-      "instrs": 2514
+      "config_hash": "6aeb209563db2252",
+      "cycles": 5126,
+      "instrs": 2432
     },
     "app": "gfx_raster",
     "args": "-w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png",
@@ -34,9 +34,9 @@
   },
   "sim_graphics:rt_evict:rtlsim": {
     "64": {
-      "config_hash": "cc0e58fc5e010fa1",
-      "cycles": 44974,
-      "instrs": 3616
+      "config_hash": "e38f8f00003fae29",
+      "cycles": 43561,
+      "instrs": 3200
     },
     "app": "rt_evict",
     "args": "",
@@ -45,9 +45,9 @@
   },
   "sim_graphics:rt_nested:rtlsim": {
     "64": {
-      "config_hash": "ed3c859af1de134a",
-      "cycles": 308672,
-      "instrs": 232704
+      "config_hash": "ef58a210dce81268",
+      "cycles": 306000,
+      "instrs": 232064
     },
     "app": "rt_nested",
     "args": "",
@@ -56,9 +56,9 @@
   },
   "sim_graphics:rt_raycast:rtlsim": {
     "64": {
-      "config_hash": "da231296ce01fd6a",
-      "cycles": 39293,
-      "instrs": 7152
+      "config_hash": "2ab23c70ced5a562",
+      "cycles": 38078,
+      "instrs": 6192
     },
     "app": "rt_raycast",
     "args": "",
@@ -67,9 +67,9 @@
   },
   "sim_graphics:tex:rtlsim": {
     "64": {
-      "config_hash": "81b05289496d821e",
-      "cycles": 11887,
-      "instrs": 6624
+      "config_hash": "da266753e030f063",
+      "cycles": 11731,
+      "instrs": 6272
     },
     "app": "gfx_tex",
     "args": "-i toad.png -r toad_ref_f0.png -f 0 -g 0",

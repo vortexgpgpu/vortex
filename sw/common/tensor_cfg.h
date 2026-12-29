@@ -166,6 +166,31 @@ inline const char* fmt_string(uint32_t fmt) {
   }
 }
 
+// Whether fmt is one of the formats above; the other 5-bit codes are reserved.
+inline constexpr bool fmt_defined(uint32_t fmt) {
+  switch (fmt) {
+  case fp32::id:
+  case fp16::id:
+  case bf16::id:
+  case fp8::id:
+  case bf8::id:
+  case tf32::id:
+  case mxfp8::id:
+  case mxbf8::id:
+  case mxfp4::id:
+  case nvfp4::id:
+  case lnsf4::id:
+  case int32::id:
+  case int8::id:
+  case uint8::id:
+  case int4::id:
+  case uint4::id:
+    return true;
+  default:
+    return false;
+  }
+}
+
 // WGMMA shared-memory matrix descriptor (32-bit): the slab's byte offset from
 // the local memory base in [17:0], and its row stride in 4-byte words in
 // [31:18], 0 selecting the block-major layout. Every legal base is a multiple

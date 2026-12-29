@@ -72,7 +72,7 @@ void run(uint32_t mode, uint32_t count, Buf& src, Buf& dst, Buf* aux, void* out,
   arg.dst_addr = dst.addr;
   arg.aux_addr = aux ? aux->addr : 0;
   uint32_t grid[1], block[1];
-  CHECK(vx_device_max_occupancy_grid(dev, 1, &count, grid, block));
+  CHECK(vx_kernel_max_occupancy_grid(kern, 1, &count, 0, grid, block));
   vx_launch_info_t li{};
   li.struct_size = sizeof(li);
   li.kernel      = kern;
@@ -322,14 +322,15 @@ void test_box(std::mt19937& rng) {
   aux.write(g.data());
   std::vector<uint64_t> out(n * ZF_BOX_OUTS);
   run(ZF_MODE_BOX, n, src, dst, &aux, out.data(), dst.size);
-  uint64_t box = (xlen == 64) ? 0xffffffffffff0000ull : 0xffff0000ull;
   for (uint32_t i = 0; i < n; ++i) {
     const uint64_t* o = &out[i * ZF_BOX_OUTS];
-    uint64_t r0 = box | h[i];
-    uint64_t r1 = box | (g[i] & 0xffff);
+    // Zhinxmin: no NaN-boxing; a half is sign-extended in an x register and
+    // fcvt.s.h ignores the bits above it. The moves are plain x registers.
+    uint64_t r0 = uint32_t(sext16(h[i]));
+    uint64_t r1 = g[i];
     uint64_t r2 = (uint64_t)sext16(h[i]);
-    uint64_t r3 = ((g[i] >> 16) == 0xffff) ? rv_htof_s(uint16_t(g[i]), 0, nullptr) : 0x7fc00000u;
-    uint64_t r4 = (uint64_t)sext16(g[i]);
+    uint64_t r3 = rv_htof_s(uint16_t(g[i]), 0, nullptr);
+    uint64_t r4 = uint64_t(int64_t(int32_t(g[i])));
     if (o[0] != r0) {
       report("flh box", h[i], 0, r0, o[0]);
     }
@@ -370,7 +371,7 @@ int main(int argc, char** argv) {
   CHECK(vx_module_load_file(dev, kernel_file, &mod));
   CHECK(vx_module_get_kernel(mod, "main", &kern));
 
-  std::printf("zfhmin: xlen=%u dynamic frm=%u\n", xlen, frm_dyn);
+  std::printf("zfhmin: xlen=%u zhinxmin dynamic frm=%u\n", xlen, frm_dyn);
   auto f32 = f32_inputs(rng);
   auto f64 = f64_inputs(rng);
   if (phases & 0x01) {

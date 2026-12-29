@@ -96,8 +96,9 @@ CONFIGS += -DVX_DBG_TEX_DESC_BAD=$(TEX_DESC_BAD)
 endif
 
 # The RISC-V A extension, which VX_config.toml leaves off by default. vortexpipe
-# compiles every kernel for -march=rv32imaf (the 'a' is implied by the toolchain
-# target) and advertises Vulkan's integer atomics, so a shader that uses one
+# compiles every kernel for -march=rv32ima_zfinx (rv64ima_zdinx on RV64), for the
+# device's register count (VX_CAPS_NUM_RV_REGS, read at run time), and
+# advertises Vulkan's integer atomics, so a shader that uses one
 # emits an AMO the hardware must be configured to execute. Without this the
 # decoder produces an AMO the LSU was compiled not to accept and the run aborts
 # with "build mismatch" — which is what a build honestly reports, but only after

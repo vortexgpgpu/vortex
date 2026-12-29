@@ -88,6 +88,7 @@ module VX_decompressor import VX_gpu_pkg::*; #(
     // Icache response.
     input  wire                         rsp_valid,
     input  wire [31:0]                  rsp_word,
+    input  wire                         rsp_rwin,   // rsp_word is a window write (predecoded)
     input  wire [PC_BITS-1:0]           rsp_PC,
     input  wire [`VX_CFG_NUM_THREADS-1:0] rsp_tmask,
     input  wire [NCTA_WIDTH-1:0]        rsp_cta_id,
@@ -126,8 +127,11 @@ module VX_decompressor import VX_gpu_pkg::*; #(
     // (BUF_RVC), or the straddle low half in payload[15:0] with payload[31:16]=0
     // for a cross-word 32-bit (BUF_32HI/BUF_32RDY). The RVC expansion is done at
     // stash time (stage 0) so stage 1 needs no decompress16.
+    // lo_ext3: a straddle low half's opcode is custom-2, the first half of the
+    // window-write predecode (the high half's funct7 completes it).
     typedef struct packed {
         logic [31:0]              payload;
+        logic                     lo_ext3;
         logic [UUID_WIDTH-1:0]    uuid;
         logic [`VX_CFG_NUM_THREADS-1:0]  tmask;
         logic [NCTA_WIDTH-1:0]    cta_id;
@@ -150,8 +154,12 @@ module VX_decompressor import VX_gpu_pkg::*; #(
     // For S1_D, BRAM read is don't-care; ctx.{uuid, tmask} are latched
     // from rsp. payload32 holds the expanded 32-bit RVC (S1_D), or the straddle
     // high half in payload32[15:0] (S1_B/S1_BR); both are formed in stage 0.
+    // hi_rwin: a straddle's high half has a window write's funct7 (S1_B/S1_BR
+    // only), registered here so that stage 1's window-write bit is a gate of
+    // registers.
     typedef struct packed {
         logic [31:0]               payload32;
+        logic                      hi_rwin;
         logic [PC_BITS-1:0]        PC;
         logic [WID_W-1:0]          wid;
         logic [UUID_WIDTH-1:0]     uuid;
@@ -479,6 +487,13 @@ module VX_decompressor import VX_gpu_pkg::*; #(
     // pre-expanded here (stage 0), a straddle low half is stored raw in [15:0].
     wire [31:0] stash_payload = rsp_high_c ? decompress16(rsp_high)
                                            : {16'b0, rsp_high};
+    // a straddle low half (rsp_high, not compressed) with the custom-2 opcode
+    // (without register windows nothing is predecoded)
+    wire        stash_ext3    = RWIN_EN && ~rsp_high_c && (rsp_high[6:0] == INST_EXT3);
+    // a straddle high half's funct7 (instr[31:25], the half's [15:9]) of a window write
+    function automatic logic rwin_funct7 (input logic [6:0] funct7);
+        return RWIN_EN && ((funct7 == 7'h01) || (funct7 == 7'h02));
+    endfunction
 
     // ------------------------------------------------------------------
     // Stage 1 register: pending slow-path emit (drains into fetch_if)
@@ -658,6 +673,7 @@ module VX_decompressor import VX_gpu_pkg::*; #(
                 s1_ctx_in.tmask     = sched_tmask;
                 s1_ctx_in.cta_id    = sched_cta_id;
                 s1_ctx_in.payload32 = 32'(hi_hw[sched_wid]); // straddle high half -> [15:0]
+                s1_ctx_in.hi_rwin   = rwin_funct7(hi_hw[sched_wid][15:9]);
                 state_n[sched_wid]  = BUF_EMPTY;
 
             end else if (rsp_discard) begin
@@ -677,6 +693,7 @@ module VX_decompressor import VX_gpu_pkg::*; #(
                 s1_ctx_in.PC        = buf_pc[rsp_wid];
                 s1_ctx_in.wid       = rsp_wid;
                 s1_ctx_in.payload32 = 32'(rsp_low); // straddle high half -> [15:0]
+                s1_ctx_in.hi_rwin   = rwin_funct7(rsp_low[15:9]);
                 slow_rsp_ready      = 1'b1;
                 state_n[rsp_wid]    = BUF_EMPTY;
 
@@ -702,7 +719,7 @@ module VX_decompressor import VX_gpu_pkg::*; #(
                 slow_rsp_ready      = 1'b1;
                 buf_we    = 1'b1;
                 buf_waddr = rsp_wid;
-                buf_wdata = '{payload: stash_payload, uuid: rsp_uuid, tmask: rsp_tmask, cta_id: rsp_cta_id};
+                buf_wdata = '{payload: stash_payload, lo_ext3: stash_ext3, uuid: rsp_uuid, tmask: rsp_tmask, cta_id: rsp_cta_id};
                 buf_pc_n[rsp_wid] = buf_hw_pc;
                 if (rsp_high_c) begin
                     state_n[rsp_wid] = BUF_RVC;
@@ -734,7 +751,7 @@ module VX_decompressor import VX_gpu_pkg::*; #(
                 slow_rsp_ready      = 1'b1;
                 buf_we    = 1'b1;
                 buf_waddr = rsp_wid;
-                buf_wdata = '{payload: stash_payload, uuid: rsp_uuid, tmask: rsp_tmask, cta_id: rsp_cta_id};
+                buf_wdata = '{payload: stash_payload, lo_ext3: stash_ext3, uuid: rsp_uuid, tmask: rsp_tmask, cta_id: rsp_cta_id};
                 buf_pc_n[rsp_wid]  = rsp_PC;
                 state_n[rsp_wid]   = BUF_32HI;
                 spec_n[rsp_wid]    = 1'b0; // warp is committed to this straddle PC
@@ -825,6 +842,9 @@ module VX_decompressor import VX_gpu_pkg::*; #(
             end
             default: ; // S1_NONE
         endcase
+        // An RVC expands to no window write; a straddle is one when both
+        // halves say so (hi_rwin is set for S1_B and S1_BR only).
+        fsm_data.rwin = s1_ctx.hi_rwin && buf_rdata.lo_ext3;
     end
 
     // ------------------------------------------------------------------
@@ -841,6 +861,7 @@ module VX_decompressor import VX_gpu_pkg::*; #(
         fast_data.PC     = rsp_PC;
         fast_data.instr  = rsp_word;
         fast_data.is_rvc = 1'b0;
+        fast_data.rwin   = rsp_rwin;
     end
 
     assign fetch_if.valid = s1_valid | fast_path;

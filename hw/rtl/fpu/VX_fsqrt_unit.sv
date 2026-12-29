@@ -176,8 +176,8 @@ module VX_fsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 .data_in  (fmt[0]),
                 .data_out (is_d)
             );
-            // F32 results are NaN-boxed into the F64 register.
-            assign result = (F64_ONLY || is_d) ? res_d : {32'hffffffff, res_s};
+            // F32 results are sign-extended to 64 bits (Zfinx).
+            assign result = (F64_ONLY || is_d) ? res_d : 64'(signed'(res_s));
             assign fflags = (F64_ONLY || is_d) ? fflags_d : fflags_s;
         `endif
         end else begin : g_f32

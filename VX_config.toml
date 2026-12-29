@@ -36,14 +36,15 @@ VX_CFG_CLOCK_GATING_ENABLE = false
 # Builds virtual memory: the per-socket MMUs and L1 TLBs, the cluster L2 TLB and page-table walkers for Sv32/Sv39 translation.
 VX_CFG_VM_ENABLE = false
 
-# Enables the RISC-V D extension (double-precision floating point) by setting FLEN to 64; on by default at XLEN 64.
+# Enables double precision (Zdinx: doubles in x registers) by setting FLEN to 64; XLEN 64 only, on by default there.
 VX_CFG_EXT_D_ENABLE = "expr: $VX_CFG_XLEN_64"
 # Derived: floating-point register width in bits, 64 when the D extension is built, otherwise 32; set VX_CFG_EXT_D_ENABLE instead.
 VX_CFG_FLEN = "expr: 64 if $VX_CFG_EXT_D_ENABLE else 32"
 
 # Enables the RISC-V M extension: integer multiply and divide instructions.
 VX_CFG_EXT_M_ENABLE = true
-# Enables the RISC-V F extension: single-precision floating-point instructions, the FP register file and the FPU.
+# The FPU, as Zfinx: FP instructions read and write the x registers; there are
+# no f registers, FP loads/stores or FP<->integer moves (misa.F stays clear).
 VX_CFG_EXT_F_ENABLE = true
 # Enables the RISC-V C extension: 16-bit compressed instructions, expanded by a decompressor in the fetch stage.
 VX_CFG_EXT_C_ENABLE = false
@@ -62,10 +63,10 @@ VX_CFG_EXT_AMO64_ENABLE = false
 
 # Enables the Zicond extension: the czero.eqz and czero.nez integer conditional-zero instructions in the ALU.
 VX_CFG_EXT_ZICOND_ENABLE = true
-# Zfhmin: half-precision load/store, move and fp16<->fp32/fp64 conversion (no
-# half arithmetic). Requires F.
+# Zfhmin as Zhinxmin: fp16<->fp32 conversions on x registers, half results
+# sign-extended (no half arithmetic, loads, stores or moves). Requires F.
 VX_CFG_EXT_ZFHMIN_ENABLE = false
-# Builds the tensor core unit, which executes warp matrix multiply-accumulate (WMMA) instructions on an FEDP array.
+# Builds the tensor core unit, which executes warp matrix multiply-accumulate (WMMA) instructions on an FEDP array. Needs register windows (VX_CFG_NUM_RV_REGS of 64 or more).
 VX_CFG_EXT_TCU_ENABLE = false
 # Reserved for a DMA extension: no RTL, SimX or software source reads it yet.
 VX_CFG_EXT_DMA_ENABLE = false
@@ -118,13 +119,27 @@ VX_CFG_EXT_RTU_ENABLE = false
 # Builds the TFU inside the SFU: approximate rcp, rsqrt, exp2, log2, sinpi, cospi and tanh instructions on custom-2; requires F.
 VX_CFG_EXT_TFU_ENABLE = false
 # Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words
-# to or from an aligned FP register group, one flw/fsw uop per word. Requires
-# F with FLEN 32 (no D).
+# to or from an aligned x-register group at x32 up, one lw/sw uop per word.
+# Needs register windows (VX_CFG_NUM_RV_REGS of 64 or more).
 VX_CFG_EXT_LDST_WIDE_ENABLE = false
 # Matrix loads and stores (vx_ldm, vx_stm): a warp's matrix fragment, one
-# flw/fsw uop per register, in the fragment register layout the TCU reads.
-# Requires F; does not require the TCU.
+# lw/sw uop per register, in the fragment register layout the TCU reads.
+# Needs register windows (VX_CFG_NUM_RV_REGS of 64 or more); does not require the TCU.
 VX_CFG_EXT_LDST_MATRIX_ENABLE = false
+# Registers per thread: 32, or 64, 128 or 256 reached through register
+# windows. vx_rwin sets a window per operand field (rd, rs1, rs2, rs3), and
+# register = window * 32 + field; vx_rpfx gives windows to the next
+# instruction only. The compiler allocates the TCU fragments and the wide and
+# matrix load/store register groups in the windows like any other value. At 32
+# there are no windows: the front end fetches 4-byte words, vx_rwin and
+# vx_rpfx are illegal instructions, and the TCU and the wide and matrix loads
+# and stores, whose register groups sit above x31, are not built.
+# The default register file (VX_CFG_GPR_ROWS) holds this many rows for every
+# warp. The default is 64, two windows; kernels that keep more state live, and
+# the tensor profiles, set 128 or 256.
+# Kernels are compiled for this count (-riscv-vortex-max-regs), and the loader
+# refuses a kernel that names more registers than the device has.
+VX_CFG_NUM_RV_REGS = 64
 # Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet.
 VX_CFG_VLEN = "expr: $VX_CFG_XLEN * 4"
 
@@ -157,6 +172,20 @@ error = "VX_CFG_NUM_THREADS must be a power of two"
 [[check]]
 rule = "expr: (1 << clog2($VX_CFG_ISSUE_WIDTH)) == $VX_CFG_ISSUE_WIDTH"
 error = "VX_CFG_ISSUE_WIDTH must be a power of two"
+
+[[check]]
+# A register's bank is its number's low bits, and a warp's register set is
+# allocated in whole rows of every bank, at least 4 registers (GPR_ALIGN in
+# VX_gpu_pkg.sv): the register file holds whole sets of that unit and at least
+# one full set.
+rule = "expr: $VX_CFG_NUM_GPR_BANKS >= 1 and (1 << clog2($VX_CFG_NUM_GPR_BANKS)) == $VX_CFG_NUM_GPR_BANKS and $VX_CFG_NUM_RV_REGS % max(4, $VX_CFG_NUM_GPR_BANKS) == 0 and $VX_CFG_GPR_ROWS >= $VX_CFG_NUM_RV_REGS and $VX_CFG_GPR_ROWS % max(4, $VX_CFG_NUM_GPR_BANKS) == 0"
+error = "VX_CFG_NUM_GPR_BANKS must be a power of two dividing VX_CFG_NUM_RV_REGS, and VX_CFG_GPR_ROWS a multiple of max(4, VX_CFG_NUM_GPR_BANKS) holding at least VX_CFG_NUM_RV_REGS"
+
+[[check]]
+# The register file's caps word (GPU_RF_CAPS, read by the runtime) has 11 bits
+# for VX_CFG_GPR_ROWS / 4 and 7 for the collector count.
+rule = "expr: $VX_CFG_GPR_ROWS // 4 < 2048 and $VX_CFG_ISSUE_WIDTH * $VX_CFG_NUM_OPCS < 128"
+error = "VX_CFG_GPR_ROWS must be below 8192 and VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS below 128: the register file's caps word has no room for more"
 
 [[check]]
 rule = "expr: $VX_CFG_BAR_DRAIN_SCOPE == 0 or $VX_CFG_BAR_DRAIN_SCOPE == 1"
@@ -226,9 +255,20 @@ rule = "expr: not $VX_CFG_FPU_TYPE_FPNEW or max($VX_CFG_FMA_PE_RATIO, $VX_CFG_FM
 error = "VX_CFG_FPU_TYPE FPNEW requires every VX_CFG_*_PE_RATIO to be 1; use the STD or DSP FPU for serialized lanes"
 
 [[check]]
-# A fetch group is one 8-byte row of the fetch L0 and holds no 16-bit instruction.
-rule = "expr: $VX_CFG_ICACHE_L0_FETCH_GROUP == 1 or ($VX_CFG_ICACHE_L0_FETCH_GROUP == 2 and $VX_CFG_ICACHE_L0_ENABLE and not $VX_CFG_EXT_C_ENABLE)"
-error = "VX_CFG_ICACHE_L0_FETCH_GROUP is 1 or 2, and 2 requires VX_CFG_ICACHE_L0_ENABLE and no VX_CFG_EXT_C_ENABLE"
+rule = "expr: $VX_CFG_NUM_RV_REGS in (32, 64, 128, 256)"
+error = "VX_CFG_NUM_RV_REGS must be 32, 64, 128 or 256"
+
+[[check]]
+# The tensor core's register groups (the WGMMA A fragment at x56..x59 among
+# them) and the wide and matrix load/store register groups sit above x31,
+# in register windows.
+rule = "expr: $VX_CFG_NUM_RV_REGS >= 64 or not ($VX_CFG_EXT_TCU_ENABLED or $VX_CFG_EXT_LDST_WIDE_ENABLED or $VX_CFG_EXT_LDST_MATRIX_ENABLED)"
+error = "VX_CFG_EXT_TCU_ENABLE, VX_CFG_EXT_LDST_WIDE_ENABLE and VX_CFG_EXT_LDST_MATRIX_ENABLE need register windows: VX_CFG_NUM_RV_REGS of 64 or more"
+
+[[check]]
+# Zdinx keeps a double in one x register; the RV32 register pairs are not built.
+rule = "expr: not $VX_CFG_EXT_D_ENABLE or $VX_CFG_XLEN_64"
+error = "VX_CFG_EXT_D_ENABLE requires XLEN 64: Zdinx keeps a double in one x register"
 
 [[check]]
 rule = "expr: not $VX_CFG_LMEM_RD_ROW_ENABLE or $VX_CFG_LMEM_WR_ROW_ENABLE"
@@ -321,9 +361,16 @@ VX_CFG_SIMD_WIDTH = "expr: $VX_CFG_NUM_THREADS"
 # scoreboard issues only while the target unit holds a dispatch credit, so a
 # collector waits on a busy unit only for the ALU and FPU credits beyond their
 # queue depth; more collectors only hide register bank conflicts.
+# Each owns the register banks of its warps, so with one per slice a warp can
+# take up to its slice's share of the register file.
 VX_CFG_NUM_OPCS = 1
 # Register-file banks per operand collector; operands in the same bank are read in different cycles.
 VX_CFG_NUM_GPR_BANKS = 4
+# Registers per operand collector: by default a full set of x registers for
+# each of its warps. A smaller file holds fewer warps of a kernel that uses
+# every register and more of one that uses few (VX_DCR_KMU_NUM_REGS); it must
+# hold at least one full set.
+VX_CFG_GPR_ROWS = "expr: $VX_CFG_NUM_RV_REGS * (($VX_CFG_NUM_WARPS // $VX_CFG_ISSUE_WIDTH + $VX_CFG_NUM_OPCS - 1) // $VX_CFG_NUM_OPCS)"
 # Vector register-file banks, reserved for the vector unit: no RTL, SimX or software source reads it yet.
 VX_CFG_NUM_VGPR_BANKS = 2
 
@@ -677,13 +724,6 @@ VX_CFG_ICACHE_MEM_PORTS = 1
 VX_CFG_ICACHE_L0_ENABLE = true
 # Fetch L0 lines per fetch slice, in two-way sets: a power of two, at least 4.
 VX_CFG_ICACHE_L0_LINES = 32
-# Instructions a fetch L0 hit returns, the aligned group around the fetched one:
-# 1, or 2 (one 8-byte row of the L0) with the L0 and without the C extension.
-# Decode takes the warp's next instruction of the group the cycle after the
-# first, before it releases the warp, unless the first one stalls the warp or
-# fills its instruction buffer. 2 helps up to 4 warps per fetch slice and is
-# mixed from 8 up.
-VX_CFG_ICACHE_L0_FETCH_GROUP = 1
 # banks behind the fetch-slice request ports; with the fetch L0 the slices share
 # one port, which a bank serves
 VX_CFG_ICACHE_NUM_BANKS = "expr: 1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))"
@@ -1039,9 +1079,8 @@ VX_CFG_RTU_NUM_SLOTS       = "expr: $VX_CFG_SOCKET_SIZE / $VX_CFG_NUM_RTU_CORES"
 # Open traces a warp may hold at once, each in a staging entry of the warp's own.
 VX_CFG_RTU_TRACE_DEPTH     = 4
 # Derived: in-flight ray contexts, not a free knob: a SLOT OWNS ITS CONTEXTS (one per
-# thread of the warp it is tracing), so the two cannot be set independently. They used to
-# be, and the "extra contexts idle" configuration that allowed was a machine in which
-# slots bought residency but never traversal parallelism.
+# thread of the warp it is tracing), so the two cannot be set independently: contexts
+# beyond the slots' would buy residency but never traversal parallelism.
 # Raising slots past 1 MEASURES WORSE (rt_raycast, rtlsim: 1 slot 197,404 cy; 2 slots
 # +3.7%; 4 slots +28.5%) — more contexts spread a saturated front end across more
 # claimants and lengthen every ray's serial chain. Widen the front end before revisiting.
@@ -1217,11 +1256,12 @@ VX_CFG_NUM_OCACHES      = "expr: max(1, up($VX_CFG_NUM_OM_CORES / 4))"
 
 [isa_signatures]
 
-# Derived: the misa CSR standard-extension bits, encoded from the VX_CFG_EXT_*_ENABLE knobs.
-VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | ($VX_CFG_EXT_D_ENABLED << 3) | (0 << 4) | ($VX_CFG_EXT_F_ENABLED << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
+# Derived: the misa CSR standard-extension bits, encoded from the VX_CFG_EXT_*_ENABLE knobs. F and D stay clear:
+# the FPU is Zfinx (Zdinx at FLEN 64), which the custom signature reports.
+VX_CFG_MISA_STD = "expr: ($VX_CFG_EXT_A_ENABLED << 0) | (0 << 1) | ($VX_CFG_EXT_C_ENABLED << 2) | (0 << 3) | (0 << 4) | (0 << 5) | (0 << 6) | (0 << 7) | (1 << 8) | (0 << 9) | (0 << 10) | (0 << 11) | ($VX_CFG_EXT_M_ENABLED << 12) | (0 << 13) | (0 << 14) | (0 << 15) | (0 << 16) | (0 << 17) | (0 << 18) | (0 << 19) | (0 << 20) | (0 << 21) | (0 << 22) | (1 << 23) | (0 << 24) | (0 << 25)"
 
-# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs, from bit 23 where the FPU departs from IEEE 754, and from bit 25 where the TFU outruns the FP divider and square root, and bit 29 for the descriptor-mode depth compare.
-VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22) | ($VX_CFG_FPU_FTZ << 23) | ($VX_CFG_FPU_RNE_ONLY << 24) | ($VX_CFG_TFU_RCP_FAST << 25) | ($VX_CFG_TFU_RSQRT_FAST << 26) | (($VX_CFG_EXT_TEX_ENABLED & $VX_CFG_TEX_DESC_CMP_ENABLED) << 29)"
+# Derived: the Vortex custom-extension signature the device reports, encoded from the cache and VX_CFG_EXT_*_ENABLE knobs, from bit 23 where the FPU departs from IEEE 754, from bit 25 where the TFU outruns the FP divider and square root, at bit 27 the Zfinx FPU, at bit 28 Zdinx, at bit 29 the descriptor-mode depth compare, and at bits 30-31 log2 of the x registers per thread over 32.
+VX_CFG_MISA_EXT = "expr: ($VX_CFG_ICACHE_ENABLED << 0) | ($VX_CFG_DCACHE_ENABLED << 1) | ($VX_CFG_L2_ENABLED << 2) | ($VX_CFG_L3_ENABLED << 3) | ($VX_CFG_LMEM_ENABLED << 4) | ($VX_CFG_EXT_ZICOND_ENABLED << 5) | ($VX_CFG_EXT_TCU_ENABLED << 9) | ($VX_CFG_EXT_DXA_ENABLED << 10) | ($VX_CFG_EXT_TEX_ENABLED << 6) | ($VX_CFG_EXT_RASTER_ENABLED << 7) | ($VX_CFG_EXT_OM_ENABLED << 8) | ($VX_CFG_EXT_RTU_ENABLED << 11) | ($VX_CFG_EXT_TFU_ENABLED << 12) | ($VX_CFG_EXT_ZFHMIN_ENABLED << 13) | ($VX_CFG_EXT_LDST_WIDE_ENABLED << 14) | ($VX_CFG_EXT_LDST_MATRIX_ENABLED << 15) | ($VX_CFG_EXT_ZACAS_ENABLED << 16) | ($VX_CFG_EXT_AMO64_ENABLED << 17) | ($VX_CFG_EXT_OM_SRGB_ENABLED << 18) | ($VX_CFG_EXT_TEX_FMT_ENABLED << 19) | (($VX_CFG_EXT_TEX_FMT_ENABLED & $VX_CFG_TEX_FMT_BPTC_ENABLED) << 20) | ($VX_CFG_EXT_GEOM_ENABLED << 21) | ($VX_CFG_EXT_TEX_ENABLED << 22) | ($VX_CFG_FPU_FTZ << 23) | ($VX_CFG_FPU_RNE_ONLY << 24) | ($VX_CFG_TFU_RCP_FAST << 25) | ($VX_CFG_TFU_RSQRT_FAST << 26) | ($VX_CFG_EXT_F_ENABLED << 27) | (($VX_CFG_EXT_F_ENABLED & $VX_CFG_EXT_D_ENABLED) << 28) | (($VX_CFG_EXT_TEX_ENABLED & $VX_CFG_TEX_DESC_CMP_ENABLED) << 29) | (clog2($VX_CFG_NUM_RV_REGS // 32) << 30)"
 
 [toolchain]
 ASIC = false
