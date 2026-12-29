@@ -1196,11 +1196,11 @@ def sim_gate_image(case):
 # The knobs a variant may set over the image: one side of an exclusive choice,
 # a memory mechanism the image leaves off, or an opt-in mode it leaves off (the
 # scoped barrier drain) (_VARIANT_CHOICES), and what a choice requires
-# (_VARIANT_NEEDS). A needed knob is set only beside a choice that needs it, so no variant changes it alone: UMMA has no WGMMA swizzling; row
-# engines need VX_CFG_LMEM_STORE_MERGE_UNIT=1 when store merging is on; two
-# DXA ports need two socket memory ports (D-cache banks); SM groups exclude the
-# cluster's graphics caches; slice binding needs one L2 slice per memory
-# channel.
+# (_VARIANT_NEEDS). A needed knob is set only beside a choice that needs it, so
+# no variant changes it alone: UMMA has no WGMMA swizzling; row engines need
+# VX_CFG_LMEM_STORE_MERGE_UNIT=1 when store merging is on; two DXA ports need
+# two socket memory ports (D-cache banks); SM groups exclude the cluster's
+# graphics caches; slice binding needs one L2 slice per memory channel.
 _VARIANT_CHOICES = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_TYPE_UMMA",
                     "VX_CFG_LMEM_WR_ROW_ENABLE", "VX_CFG_LMEM_RD_ROW_ENABLE",
                     "VX_CFG_DXA_MEM_PORTS", "VX_CFG_DXA_LMEM_ROW",
@@ -1229,12 +1229,14 @@ _VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
 # them. Above 128 registers the scoreboard keeps a sectored in-flight table,
 # and fewer rows than a full set per warp pack the sets by the kernel's count
 # and bound the resident warps; the image, at 64 registers, builds neither.
+_VARIANT_CHOICES |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 _VARIANT_KNOBS |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 
 
 # The front end without C, the default build: an 8-byte fetch word, where a
 # window write fuses with the instruction after it. The image builds C, whose
 # 4-byte word takes every window write alone.
+_VARIANT_CHOICES |= {"VX_CFG_EXT_C_DISABLE"}
 _VARIANT_KNOBS |= {"VX_CFG_EXT_C_DISABLE"}
 
 
