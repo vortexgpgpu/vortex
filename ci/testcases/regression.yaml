@@ -321,6 +321,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  - rtlsim
   xlen: [64]
   env: {PROFILE: fullgpu64}
   app: ldst_wide
