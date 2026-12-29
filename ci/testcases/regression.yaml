@@ -21,6 +21,8 @@ defaults:
   - 64
   tier: nightly
 tests:
+# The suite cases run make with -k: a failing app does not stop the apps after
+# it, and the case still fails.
 - id: isa-1
   tier: smoke
   via: make-run
@@ -28,6 +30,7 @@ tests:
   - simx
   dir: tests/regression
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: isa-2
   tier: smoke
   via: make-run
@@ -35,6 +38,7 @@ tests:
   - rtlsim
   dir: tests/regression
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: trap-simd
   via: blackbox
   drivers:

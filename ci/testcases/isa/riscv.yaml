@@ -11,6 +11,8 @@ defaults:
   - 64
   tier: smoke
 tests:
+# The suite cases run make with -k: a failing test does not stop the tests and
+# the benchmarks after it, and the case still fails.
 - id: riscv-1
   via: make-run
   drivers:
@@ -20,12 +22,14 @@ tests:
   configs+: "-DVX_CFG_EXT_D_ENABLE"
   dir: tests/riscv
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: riscv-2
   via: make-run
   drivers:
   - rtlsim
   dir: tests/riscv
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 # rv64ud on rtlsim, as riscv-1 runs it on simx. A 32-bit RTL hart has no D: its
 # stack interleave needs FLEN <= XLEN (VX_lsu_agu).
 - id: riscv-2d
