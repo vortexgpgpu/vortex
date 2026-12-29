@@ -122,29 +122,14 @@ jobs:
             && echo "ASIC gate armed for tonight" \
             || echo "::warning::could not enable asic_gate.yml; the next qualifying push retries"
       - run: pip install --quiet pyyaml
-      # Resolve the toolchain identity once per run: probed below, and handed to
-      # every setup-vortex so all jobs key the cache `tools` is saved under
+      # Resolve the toolchain identity once per run, handed to every setup-vortex
+      # so all jobs key the cache `tools` is saved under
       # (`${{ runner.os }}-toolchain-<rev>-<sha>-<profile>`) on the same commit.
       - name: Read toolchain rev
         id: vers
         run: |
           rev=$(bash ci/toolchain_rev.sh)
           echo "toolchain=$rev" >> "$GITHUB_OUTPUT"
-      # Probe (lookup-only, no download) whether this toolchain has a cache. A
-      # MISS — deleted, expired (GitHub's 7-day eviction), the pinned tag moved to
-      # new prebuilts, or first run — means the build job will REBUILD the
-      # toolchain, which affects every driver. We force full coverage on that.
-      # Either profile counts as a hit: the toolchain is the same prebuilt commit,
-      # and a run forced to full coverage only ever saves the `full` cache, so
-      # requiring `lite` would force full coverage again on every later push.
-      - name: Probe toolchain cache
-        id: tc
-        uses: actions/cache/restore@v4
-        with:
-          path: tools
-          key: ${{ runner.os }}-toolchain-${{ steps.vers.outputs.toolchain }}-lite
-          restore-keys: ${{ runner.os }}-toolchain-${{ steps.vers.outputs.toolchain }}-
-          lookup-only: true
       # The per-case times the shards are balanced on, as the newest master
       # run recorded them (the runtimes job below); the committed table until
       # one has. The entries are keyed on the committed table, so committing a
@@ -176,7 +161,6 @@ jobs:
           IN_DRIVERS: ${{ github.event.inputs.drivers }}
           IN_TIER: ${{ github.event.inputs.tier }}
           IN_XLEN: ${{ github.event.inputs.xlen }}
-          TOOLCHAIN_CACHE_HIT: ${{ steps.tc.outputs.cache-matched-key != '' }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
@@ -190,19 +174,6 @@ jobs:
             workflow_dispatch) DRIVERS="$IN_DRIVERS"; TIER="$IN_TIER" ;;
             *)                 DRIVERS="simx"; TIER="smoke" ;;
           esac
-          # Toolchain (re)built -> every driver. If the toolchain cache missed
-          # (deleted / out-of-date / evicted / key changed / first run) the build
-          # will rebuild the toolchain, which affects EVERY driver — so validate
-          # them all at the event's tiers; the scheduled legs run the other
-          # tiers within the day (nightly) and the week. Every tier of every
-          # driver does not fit one run's three hours (ci/wall_budget.py). A
-          # workflow_dispatch is an explicit choice, so leave it.
-          if [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; then
-            if [ "${TOOLCHAIN_CACHE_HIT:-}" != "true" ]; then
-              echo "toolchain cache miss -> rebuild -> every driver at tiers $TIER, all of rtl-lint"
-              DRIVERS=""; TOOLCHAIN_REBUILT=true
-            fi
-          fi
           # Change-aware driver escalation: simx is a separate C++ model and cannot
           # exercise the RTL, so a change under hw/rtl, hw/dpi, sim/rtlsim|xrtsim|
           # opaesim, or vendored RTL must force the matching sim driver in even on a
@@ -210,8 +181,11 @@ jobs:
           # suites too, and what of rtl-lint runs: all of it for a change that
           # reaches the RTL or this planner (or an indeterminate one); only the
           # builds new since the base for a change to the test cases alone
-          # (testcase.py lint-scope); else none. A run of every tier, or after a
-          # toolchain rebuild, lints all of it.
+          # (testcase.py lint-scope); else none. A run of every tier lints all
+          # of it. A new toolchain (VERSION's TOOLCHAIN_REV since the base) is an
+          # indeterminate diff: every driver at the event's tiers and all of
+          # rtl-lint. A toolchain cache miss alone (evicted) only rebuilds the
+          # cache: the same prebuilt release tests the same.
           #
           # A push plans each cell (category x driver x xlen, and each rtl-lint
           # shard) from the newest commit where that cell passed
@@ -241,7 +215,7 @@ jobs:
             [ -n "$TIER" ] && F="--gate-changed-from=$PR_BASE"
             LINT="--changed-from=$PR_BASE"
           fi
-          if [ -z "$TIER" ] || [ "${TOOLCHAIN_REBUILT:-}" = true ]; then
+          if [ -z "$TIER" ]; then
             LINT="--full"
           fi
           [ -n "$DRIVERS" ] && F="$F --drivers=$DRIVERS"

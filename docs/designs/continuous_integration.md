@@ -752,7 +752,7 @@ the largest profile's 2048 per core.
 | driver | SimX only. A profile's rtlsim model needs 17-29 GiB and 30-55 minutes to build, more than a hosted runner has |
 | shape | one SM whatever the part's core count, so a case fits a hosted runner: 1.7 GiB at most and about 3.5 minutes (measured on 4 cores: SimX build 1-2 minutes, both runs about 2) |
 | width | the XLEN the profile models (`fullgpu32` and `tinygpu` 32, the others 64), in that width's build tree |
-| when | `trigger: profile`, which follows no driver: the cells run when a diff forces it in through `_DRIVER_PATHS` (`profiles/`, `VX_config.toml`, `sim/simx/`, the category's file), when the diff is indeterminate or the toolchain cache missed, in the weekly integration leg, and on a dispatch that names it |
+| when | `trigger: profile`, which follows no driver: the cells run when a diff forces it in through `_DRIVER_PATHS` (`profiles/`, `VX_config.toml`, `sim/simx/`, the category's file), when the diff is indeterminate (a new toolchain among them), in the weekly integration leg, and on a dispatch that names it |
 | coverage | `ci/testcase.py lint` requires exactly one case per profile file, named after it, at its XLEN: a profile added without a case fails the plan |
 
 The cases are driverless `script` cases, so a cell rebuilds SimX once per
@@ -987,7 +987,7 @@ The event policy is a floor. Two conditions raise it:
 
 | condition | effect | reason |
 |---|---|---|
-| the toolchain cache missed | every driver at the event's tiers, and all of `rtl-lint` | the toolchain will be rebuilt, which affects everything; the scheduled legs run the other tiers within the day and the week, and every tier of every driver does not fit one run |
+| a new toolchain: `VERSION`'s `TOOLCHAIN_REV` differs from the base's (a cell's last pass, a pull request's base) | every driver at the event's tiers, and all of `rtl-lint` (`_changed_files` reads the diff as indeterminate) | the new prebuilts rebuild every driver's sims and kernels; the scheduled legs run the other tiers within the day and the week, and every tier of every driver does not fit one run. A toolchain cache miss alone (GitHub evicted the entry) rebuilds the cache and plans as usual: the same pinned release tests the same |
 | the diff touches RTL, DPI models, a simulator's own sources, or a configuration TOML | the driver that elaborates it is added | SimX is a separate C++ model and cannot exercise the RTL; an RTL change with SimX-only coverage is untested |
 | the diff is indeterminate — no passing run to compare against | every driver (on a push: of that cell) | there is no base to compare against |
 

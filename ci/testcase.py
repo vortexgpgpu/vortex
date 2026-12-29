@@ -719,17 +719,38 @@ def drivers_for_changes(changed):
     return out
 
 
+def _toolchain_rev(ref):
+    """VERSION's TOOLCHAIN_REV at `ref`, or None if git cannot read it."""
+    out = subprocess.run(["git", "show", ref + ":VERSION"], capture_output=True, text=True)
+    if out.returncode != 0:
+        return None
+    revs = [line.split("=", 1)[1].strip() for line in out.stdout.splitlines()
+            if line.startswith("TOOLCHAIN_REV=")]
+    return revs[0] if revs else None
+
+
 def _changed_files(ref):
     """Files changed vs `ref`, or None if the diff is indeterminate (bad/zero
-    base, missing history) — callers treat None as 'fall back to full coverage'."""
+    base, missing history) — callers treat None as 'fall back to full coverage'.
+    A new toolchain (VERSION's TOOLCHAIN_REV) is indeterminate too: it rebuilds
+    every driver's sims and kernels. Another change to VERSION is not."""
     out = subprocess.run(["git", "diff", "--name-only", ref + "...HEAD"],
                          capture_output=True, text=True)
+    base = ref
     if out.returncode != 0:  # fall back to a two-dot diff if no merge base
         out = subprocess.run(["git", "diff", "--name-only", ref],
                              capture_output=True, text=True)
+    else:
+        mb = subprocess.run(["git", "merge-base", ref, "HEAD"], capture_output=True, text=True)
+        base = mb.stdout.strip() if mb.returncode == 0 else ref
     if out.returncode != 0:
         return None
-    return [line for line in out.stdout.splitlines() if line]
+    changed = [line for line in out.stdout.splitlines() if line]
+    if "VERSION" in changed:
+        old = _toolchain_rev(base)
+        if old is None or old != _toolchain_rev("HEAD"):
+            return None
+    return changed
 
 
 def _touched(case, changed):
