@@ -29,6 +29,11 @@
 // buffer. A request that held an output slot through its input-stage cycle
 // would let the lane forward only two hits in three cycles.
 //
+// The L1 TLB's miss station drains one parked request a cycle, from an entry
+// selected a cycle ahead by a round-robin pointer that moves past each drain
+// a cycle late, as the RTL's does: an entry that is selected again before
+// the pointer moves drains twice in a row.
+//
 // A shared-TLB superpage fill lands in the megapage array: a later lookup of
 // another page inside it hits without a walk.
 //
@@ -211,6 +216,38 @@ struct L1RateBench {
   }
 };
 
+// Records the tag and the cycle of each request the unit sends it.
+class Recorder : public SimObject<Recorder> {
+public:
+  SimPortIn<MemReq> in{this, 4, &Recorder::take};
+  using SimObject<Recorder>::SimObject;
+  bool take(MemReq &req) {
+    tags.push_back(req.tag);
+    cycles.push_back(SimPlatform::instance().cycles());
+    return true;
+  }
+  std::vector<uint32_t> tags;
+  std::vector<uint64_t> cycles;
+};
+
+// The L1 TLB's miss station with the order of its replays recorded.
+struct L1DrainBench {
+  Mmu::Ptr mmu = Mmu::Create("mmu", 1, VX_CFG_DTLB_SIZE, 0, false);
+  Stub<MemReq, MemRsp>::Ptr core = Stub<MemReq, MemRsp>::Create("core");
+  Recorder::Ptr cache = Recorder::Create("cache");
+  Sink<MemRsp>::Ptr rsp = Sink<MemRsp>::Create("rsp");
+  Stub<TlbReq, TlbRsp>::Ptr l2 = Stub<TlbReq, TlbRsp>::Create("l2tlb");
+
+  L1DrainBench() {
+    core->req_out.bind(&mmu->ReqIn.at(0));
+    core->rsp_out.bind(&mmu->RspIn.at(0));
+    mmu->ReqOut.at(0).bind(&cache->in);
+    mmu->RspOut.at(0).bind(&rsp->in);
+    mmu->TlbMissOut.bind(&l2->held);
+    l2->rsp_out.bind(&mmu->TlbFillIn);
+  }
+};
+
 // The shared TLB's walk station, its link to the walker held by the test.
 struct L2Bench {
   // One client, on lookup port 0.
@@ -285,6 +322,49 @@ void test_l1_hit_rate(L1RateBench &b) {
          std::to_string(span) + " cycles, not one a cycle");
   }
   std::cout << "L1 TLB hit rate: " << hits << " hits in " << span << " cycles" << std::endl;
+}
+
+void test_l1_drain_order(L1DrainBench &b) {
+  constexpr uint64_t vpn_a = FIRST_VPN;
+  constexpr uint64_t vpn_b = FIRST_VPN + 1;
+  b.mmu->set_satp(SATP_t(uint64_t(1) << VX_VM_PAGE_LOG2_SIZE, 0).get_satp());
+
+  // Two misses on each of two pages, interleaved: entry 0 parks tags 1 and 3
+  // (page A), entry 1 tags 2 and 4 (page B).
+  const uint64_t vpns[] = {vpn_a, vpn_b, vpn_a, vpn_b};
+  for (uint32_t i = 0; i < 4; ++i) {
+    b.core->req_out.send(MemReq(MemOp::LD, vpns[i] << VX_VM_PAGE_LOG2_SIZE, nullptr, 0xf, i + 1));
+    tick();
+  }
+  TlbReq walk_a = wait_issue(b.l2->held, "L1 TLB drain");
+  TlbReq walk_b = wait_issue(b.l2->held, "L1 TLB drain");
+  tick(4);
+  if (!b.cache->tags.empty()) {
+    fail("L1 TLB drain: an access was forwarded before its fill");
+  }
+
+  // Page A fills a cycle ahead of page B. A is selected for the first drain;
+  // the pointer has not moved past it when the second drain is selected, so
+  // A drains both its requests before B, in four consecutive cycles.
+  b.l2->rsp_out.send(fill_for(walk_a.slot, walk_a.vpn));
+  tick();
+  b.l2->rsp_out.send(fill_for(walk_b.slot, walk_b.vpn));
+  for (uint32_t i = 0; i < 64 && b.cache->tags.size() < 4; ++i) {
+    tick();
+  }
+  const std::vector<uint32_t> expected = {1, 3, 2, 4};
+  if (b.cache->tags != expected) {
+    std::string seq;
+    for (auto tag : b.cache->tags) {
+      seq += std::to_string(tag) + " ";
+    }
+    fail("L1 TLB drain: replay order " + seq + "(expected 1 3 2 4)");
+  }
+  if (b.cache->cycles.back() - b.cache->cycles.front() != 3) {
+    fail("L1 TLB drain: four replays took " +
+         std::to_string(b.cache->cycles.back() - b.cache->cycles.front() + 1) + " cycles, not four");
+  }
+  std::cout << "L1 TLB drain: an entry selected before the pointer moves drains twice in a row" << std::endl;
 }
 
 void test_l2_walk_issue(L2Bench &b) {
@@ -446,6 +526,7 @@ void test_l2_launch_keep(L2Bench &b) {
 int main() {
   L1Bench l1;
   L1RateBench l1_rate;
+  L1DrainBench l1_drain;
   L2Bench l2;
   L2Bench l2_mega;
   L1Bench l1_launch;
@@ -453,6 +534,7 @@ int main() {
   SimPlatform::instance().reset();
   test_l1_miss_issue(l1);
   test_l1_hit_rate(l1_rate);
+  test_l1_drain_order(l1_drain);
   test_l2_walk_issue(l2);
   test_l2_mega_fill(l2_mega);
   // A launch resets every unit, so these run last.
