@@ -30,7 +30,8 @@ tests:
 # models. On rtlsim it runs as one case per SHARD_<k> list of
 # tests/raytracing/Makefile, plus the rest: as one case it outgrew the case
 # timeout. The rtlsim shards leave out the apps (PARITY_RUN) whose own case
-# below already runs them on rtlsim.
+# below already runs them on rtlsim, and those (RV32_COVERED) whose RV32 RTL
+# coverage other cases hold.
 - id: rt_suite
   via: make-run
   drivers:
@@ -40,14 +41,14 @@ tests:
   configs: -DVX_CFG_EXT_RTU_ENABLE
 - {id: rt_suite-s1, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 1}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 4436}
 - {id: rt_suite-s2, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 2}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 3295}
-- {id: rt_suite-s3, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 3}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 3339}
 - {id: rt_suite-s4, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 4}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 2019}
 - {id: rt_suite-s5, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 5}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 1879}
 - {id: rt_suite-rest, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: rest}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 699}
 
 # The same suite on RV64. There rt_smoke_chs puts its scene and payload above
 # 4 GiB, so a trace that narrows either pointer misses or loses its payload, and
-# the FP hit-window reads must come back NaN-boxed.
+# the FP hit-window reads must come back NaN-boxed. On rtlsim it is also the RV64
+# run of the PARITY_RUN apps whose own case runs on RV32 only.
 - id: rt_suite-x64
   via: make-run
   xlen:
@@ -409,7 +410,6 @@ tests:
 # opacity against the ray's opacity and cull flags and SKIP_AABBS.
 - id: model_parity-rt_smoke_abort
   driver: rtlsim
-  xlen: [32, 64]
   via: blackbox
   app: rt_smoke_abort
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -426,13 +426,11 @@ tests:
 # geometry.
 - id: model_parity-rt_smoke_leave
   driver: rtlsim
-  xlen: [32, 64]
   via: blackbox
   app: rt_smoke_leave
   configs: -DVX_CFG_EXT_RTU_ENABLE
 - id: model_parity-rt_smoke_proc_inst_flags
   driver: rtlsim
-  xlen: [32, 64]
   via: blackbox
   app: rt_smoke_proc_inst_flags
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -454,7 +452,6 @@ tests:
 # and the resume, with lane 0 and the config-gather lanes masked in some warps.
 - id: model_parity-rt_perlane
   driver: rtlsim
-  xlen: [32, 64]
   via: blackbox
   app: rt_perlane
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -465,7 +462,6 @@ tests:
 # overwrote it in the hit window); rt_smoke_async_batch keeps four open.
 - id: model_parity-rt_nested
   driver: rtlsim
-  xlen: [32, 64]
   via: blackbox
   app: rt_nested
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -482,7 +478,6 @@ tests:
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
 - id: model_parity-rt_smoke_async_batch
   driver: rtlsim
-  xlen: [32, 64]
   via: blackbox
   app: rt_smoke_async_batch
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -493,13 +488,11 @@ tests:
 # anew.
 - id: model_parity-rt_smoke_deep_stack
   driver: rtlsim
-  xlen: [32, 64]
   via: blackbox
   app: rt_smoke_deep_stack
   configs: -DVX_CFG_EXT_RTU_ENABLE
 - id: model_parity-rt_smoke_deep_tlas
   driver: rtlsim
-  xlen: [32, 64]
   via: blackbox
   app: rt_smoke_deep_tlas
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -509,7 +502,6 @@ tests:
 # RTCache, the acknowledged SPILLED notice, the restore and its re-walk).
 - id: model_parity-rt_evict
   driver: rtlsim
-  xlen: [32, 64]
   via: blackbox
   app: rt_evict
   configs: -DVX_CFG_EXT_RTU_ENABLE
