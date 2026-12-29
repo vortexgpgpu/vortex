@@ -423,6 +423,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **CI shards are planned on cold sim builds.** Each case reports its sim build time (junit `build_s`), and
+  `record_runtimes.py` records it apart at the most any run took. *Why:* a warm class cache made a run's builds 3x
+  faster, so the next plan merged `tensor_wg` rtlsim-64 from 3 shards into 1; it then ran cold and hit the job timeout.
 - **Aggregate test targets under `make -j`.** An app with its own `CONFIGS` builds its runtime and kernel library in a
   directory of that configuration, under a lock. *Why:* siblings relinked the shared libraries while one loaded them,
   and could load another configuration's simulator (`regression:isa-1:simx`, `sw:hip-1:simx`, ...).
