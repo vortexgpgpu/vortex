@@ -2085,6 +2085,44 @@ def cmd_replay(args):
     return 0
 
 
+def _tier(leaves):
+    return json.loads(leaves.get("tier", '"smoke"'))  # testcase.py's default tier
+
+
+def smoke_additions(diff, paths):
+    """[(path, case, est_s)] of each case the diff adds to the smoke tier or
+    moves into it, from the catalog files it changes."""
+    old_all, new = {}, []
+    for c in diff.matching(paths):
+        old_all.update(parse_testcases(diff.old(c), effective=True)[1])
+        new.append((c.path, parse_testcases(diff.new(c), effective=True)[1]))
+    out = []
+    for path, cases in new:
+        for cid, leaves in sorted(cases.items()):
+            if cid.startswith("builds ") or _tier(leaves) != "smoke":
+                continue
+            if cid not in old_all or _tier(old_all[cid]) != "smoke":
+                out.append((path, cid, json.loads(leaves.get("est_s", "null"))))
+    return out
+
+
+def cmd_smoke(args):
+    repo, policy = _open(args)
+    try:
+        base = repo.merge_base(repo.commit(args.base), repo.commit(args.head))
+        head = repo.commit(args.head)
+        diff = Diff(repo, base, head, repo.changes(base, head))
+        paths = next(d["paths"] for d in policy["detectors"] if d["kind"] == "testcase_coverage")
+        added = smoke_additions(diff, paths)
+    finally:
+        repo.close()
+    for path, cid, est in added:
+        print("smoke + {} {}: est_s {}".format(path, cid, est if est is not None else "(none)"))
+    if not added:
+        print("no case added to smoke")
+    return 0
+
+
 def cmd_lint_policy(args):
     try:
         with open(args.policy, encoding="utf-8") as fh:
@@ -2134,6 +2172,11 @@ def main(argv=None):
     r.set_defaults(func=cmd_replay)
 
     sub.add_parser("lint-policy", help="validate the policy file").set_defaults(func=cmd_lint_policy)
+
+    m = sub.add_parser("smoke", help="the cases base...head adds to the smoke tier, with est_s")
+    m.add_argument("--base", required=True)
+    m.add_argument("--head", required=True)
+    m.set_defaults(func=cmd_smoke)
 
     args = p.parse_args(argv)
     try:
