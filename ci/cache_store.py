@@ -20,6 +20,8 @@ default-branch run.
            over it, so the job saves nothing
   entries  the merge job: delete the cache entries the save superseded, those
            of other tools or another branch, and the legacy per-cell entries
+  prune    the merge job, once per run: delete the toolchain and Beacon
+           reference entries nothing can restore any more (see stale())
 
 Every tar carries its store's identity (kind, tools, xlen); merge skips a tar
 of another identity. fsim checks every entry against the tools that read it in
@@ -305,19 +307,59 @@ def select(entries, ref, family, current, keep, drop):
     return doomed
 
 
+# The families prune keeps clean. The build stores are entries' (above).
+TOOLCHAIN = "Linux-toolchain-"
+BEACON_REF = "beacon-ref-"
+PULL_REF = re.compile(r"refs/pull/(\d+)/merge$")
+
+
+def stale(entries, ref, toolchain, open_pulls):
+    """The toolchain and Beacon reference entries no run can use any more,
+    each with its reason, from GitHub's list (id, key, ref):
+      - a toolchain on `ref` (the default branch) of another release than
+        `toolchain`, the current key prefix, once `ref` holds the current one:
+        no run of `ref` names it again, and a pull request's run checks out
+        its merge into `ref`;
+      - an entry of another branch that `ref` holds under the same key: every
+        branch restores `ref`'s;
+      - an entry of a pull request that is no longer open (`open_pulls`).
+    Another branch's own entries otherwise stay: a pull request bringing a new
+    toolchain restores its own until it merges."""
+    on_ref = {e["key"] for e in entries if e["ref"] == ref}
+    released = any(k.startswith(toolchain) for k in on_ref)
+    doomed = []
+    for e in entries:
+        k = e["key"]
+        if not k.startswith((TOOLCHAIN, BEACON_REF)):
+            continue
+        pull = PULL_REF.match(e["ref"])
+        if e["ref"] == ref:
+            if released and k.startswith(TOOLCHAIN) and not k.startswith(toolchain):
+                doomed.append((e, "another toolchain"))
+        elif k in on_ref:
+            doomed.append((e, "held by " + ref))
+        elif pull and int(pull.group(1)) not in open_pulls:
+            doomed.append((e, "pull request closed"))
+    return doomed
+
+
 def gh(*args):
     return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
 
 
-def entries(a):
+def listed(a):
+    """The repository's cache entries, or None when GitHub does not list them."""
     try:
         out = gh("api", "--paginate", "repos/%s/actions/caches?per_page=100" % a.repo,
                  "--jq", ".actions_caches[]")
     except subprocess.CalledProcessError as exc:
         print("::warning::could not list the cache entries: %s" % exc.stderr.strip())
-        return 0
-    listed = [json.loads(line) for line in out.splitlines() if line.strip()]
-    for e, why in select(listed, a.ref, a.family, a.current, a.keep, a.drop):
+        return None
+    return [json.loads(line) for line in out.splitlines() if line.strip()]
+
+
+def delete(a, doomed):
+    for e, why in doomed:
         print("delete %s (%d MB, %s): %s" % (e["key"], e["size_in_bytes"] >> 20, e["ref"], why))
         if a.dry_run:
             continue
@@ -326,6 +368,23 @@ def entries(a):
         except subprocess.CalledProcessError as exc:
             print("::warning::could not delete %s: %s" % (e["key"], exc.stderr.strip()))
     return 0
+
+
+def entries(a):
+    got = listed(a)
+    return delete(a, select(got, a.ref, a.family, a.current, a.keep, a.drop)) if got is not None else 0
+
+
+def prune(a):
+    got = listed(a)
+    if got is None:
+        return 0
+    try:
+        out = gh("api", "--paginate", "repos/%s/pulls?state=open&per_page=100" % a.repo, "--jq", ".[].number")
+    except subprocess.CalledProcessError as exc:
+        print("::warning::could not list the open pull requests: %s" % exc.stderr.strip())
+        return 0
+    return delete(a, stale(got, a.ref, a.toolchain, {int(n) for n in out.split()}))
 
 
 def main(argv=None):
@@ -353,12 +412,17 @@ def main(argv=None):
     p.add_argument("--drop", action="append", default=[], help="a legacy key prefix to delete")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "vortexgpgpu/vortex"))
     p.add_argument("--dry-run", action="store_true")
+    p = sub.add_parser("prune")
+    p.add_argument("--ref", required=True, help="the default branch, e.g. refs/heads/master")
+    p.add_argument("--toolchain", required=True, help="the current toolchain's key prefix, e.g. Linux-toolchain-v3.0.15-<sha>-")
+    p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "vortexgpgpu/vortex"))
+    p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("tools-id")
     p.add_argument("dir", help="the install, e.g. tools/foldsim")
     a = ap.parse_args(argv)
     if a.cmd in ("pack", "merge") and a.kind == "fsim" and not a.tools:
         ap.error("an fsim store needs --tools")
-    return {"pack": pack, "merge": merge, "entries": entries, "tools-id": tools_id}[a.cmd](a)
+    return {"pack": pack, "merge": merge, "entries": entries, "prune": prune, "tools-id": tools_id}[a.cmd](a)
 
 
 if __name__ == "__main__":

@@ -754,6 +754,12 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 
 ## 4. Workflows
 
+**No workflow runs more than 3 h.** Each job states `timeout-minutes` ≤ 180, and along any chain of `needs` the
+timeouts add up to ≤ 180. A job over 30 min first runs `ci/run_deadline.py`, which stops it once the run has spent its
+budget (a job that waited for a runner) and bounds the job's own command by what is left. A case's `timeout` fits the
+job that runs its tier. `ci/test_workflow_budget.py` enforces all four. A gate or tier that cannot fit is split or
+loses coverage; it does not get a longer timeout.
+
 ![ci.yml](../assets/img/ci_workflow.svg)
 
 ### 4.1 `ci.yml`
@@ -766,7 +772,7 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, none otherwise, a SimX-only change included (`testcase.py lint-scope`); a push to the default branch diffs from its last green commit like any other push |
 | `tests` | one job per cell, shard or pack: `pytest ci -m "<expression>"` (`testcase.py expr`: the cell's categories, driver and tiers), JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
-| `stores` | after a default-branch run's cells, one job per shared build store (the fsim class store of each XLEN, the SimX ccache): merges what the cells packed, trims the store to its limit, saves it as one cache entry and deletes the entries it superseded (`ci/cache_store.py`); advisory, and no job needs it |
+| `stores` | after a default-branch run's cells, one job per shared build store (the fsim class store of each XLEN, the SimX ccache): merges what the cells packed, trims the store to its limit, saves it as one cache entry and deletes the entries it superseded; once per run it also deletes the toolchain entries of another release (once the current one is saved), the copies other branches hold of the default branch's entries, and the toolchain and Beacon reference entries of closed pull requests (`ci/cache_store.py prune`); advisory, and no job needs it |
 | `runtimes` | on a push or the weekly full run of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
@@ -824,13 +830,14 @@ cache entry, written once per default-branch run:
 | restore | every cell | the newest `fsim-store-<os>-<tools>-x86-64-v3-<xlen>-*` and `ccache-<os>-*`, where `<tools>` is the digest of fsim's install, `tools/foldsim` (`cache_store.py tools-id`, in `setup`); without an fsim store on these tools, the newest `fsim-store-<os>-<toolchain>-x86-64-v3-<xlen>-*` |
 | pack | every default-branch cell | the files the cell wrote into each store after its restore (what it compiled, and the entries it used), as a tar in a 1-day artifact, which counts against no cache budget (`cache_store.py pack`) |
 | merge | `stores` | the tars into the restored store; a tar of other tools or another XLEN is skipped. A file is replaced by a newer one, but an fsim entry is taken whole from one build: its objects carry the unit index that build gave it, which its `meta.json` records. An entry the store lacks comes from the tar with its newest `meta.json`; one it holds keeps its files, and a newer `meta.json` (a hit) only refreshes its last use; a `meta.json` without its files is dropped (`cache_store.py merge`) |
-| trim | `stores` | fsim's store to 3 GB (xlen 32) or 3.5 GB (xlen 64), over one run's classes (2.5 GB, 3.4 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 1 GB (`ccache --cleanup`). A store left over its limit is not saved |
+| trim | `stores` | fsim's store to 3 GB (xlen 32) or 3.5 GB (xlen 64), over one run's classes (2.5 GB, 3.4 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 3 GB, over one run's SimX objects (`ccache --cleanup`). A store left over its limit is not saved |
 | save | `stores` | the store under a new key; the entries it superseded, those of other tools or another branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`) |
 
 - one store per XLEN, not per cell: per-cell entries of about 480 MB, one per
   cell per run, would overflow the repository's 10 GB cache budget within a
   run, so a cell would mostly restore another cell's store and compile cold. Three
-  entries (3 GB + 3.5 GB + 1 GB, about 2.6 GB compressed) leave the toolchain
+  entries (3 GB + 3.5 GB + 3 GB, about 4.6 GB compressed: ccache's objects are
+  compressed already) leave the toolchain
   (1.4 GB), third_party and the runtimes their share;
 - fsim checks every entry against the tools that read it, so a store
   decides only how much is reused, never what is built. ccache is content

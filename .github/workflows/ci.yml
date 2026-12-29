@@ -66,6 +66,7 @@ jobs:
   # ---------------------------------------------------------------------------
   plan:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     permissions:
       actions: write
       contents: read
@@ -262,6 +263,7 @@ jobs:
   # ---------------------------------------------------------------------------
   boundaries:
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -291,6 +293,7 @@ jobs:
   style:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -364,6 +367,7 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     outputs:
       fsim_tools: ${{ steps.fsim.outputs.tools }}
     steps:
@@ -398,6 +402,7 @@ jobs:
       matrix:
         xlen: [32, 64]
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -447,6 +452,7 @@ jobs:
         xlen: [32, 64]
         shard: ${{ fromJSON(needs.plan.outputs.rtl_lint_shards || '[1,2]') }}
     runs-on: ubuntu-22.04
+    timeout-minutes: 140
     env:
       VX_SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
       LINT_FROM: ${{ needs.plan.outputs.rtl_lint_from }}
@@ -456,6 +462,13 @@ jobs:
         with:
           # --changed-from reads the base's test cases from history
           fetch-depth: ${{ needs.plan.outputs.rtl_lint_from && '0' || '1' }}
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 5 --need 10) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Setup Vortex
         uses: ./.github/actions/setup-vortex
         with:
@@ -493,7 +506,7 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cells) }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    timeout-minutes: 140
     env:
       CELL: ${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}${{ matrix.shards && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}
       VX_SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
@@ -528,6 +541,13 @@ jobs:
           # trees, whose .git files point into an uncached .git/modules).
           fetch-depth: ${{ matrix.category == 'logic_gate' && github.event_name == 'pull_request' && '0' || '1' }}
           submodules: ${{ matrix.category == 'logic_gate' && github.event_name == 'pull_request' && 'recursive' || 'false' }}
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 15 --need 10) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Setup Vortex
         uses: ./.github/actions/setup-vortex
         with:
@@ -661,7 +681,11 @@ jobs:
           # Interrupted before the job's timeout, pytest still writes the junit
           # report, so the runtimes job records the cases a too-long shard did
           # finish and the next plan splits it; a cancelled job records nothing.
-          VX_XLEN=${{ matrix.xlen }} timeout -s INT -k 2m 170m python3 -m pytest ci -m "$EXPR" --strict-markers \
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # at most 130 min of the job's 140.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
+          VX_XLEN=${{ matrix.xlen }} timeout -s INT -k 2m ${LIMIT}m python3 -m pytest ci -m "$EXPR" --strict-markers \
             "${SHARD[@]}" -v \
             --junitxml="$GITHUB_WORKSPACE/junit-$CELL.xml"
       - uses: actions/upload-artifact@v4
@@ -785,9 +809,9 @@ jobs:
   # stores — after a default-branch run's cells, merge what they packed into
   # the fsim class store of each XLEN and the SimX ccache, trim each to its
   # limit, save it as one cache entry, and delete the entries it superseded
-  # (ci/cache_store.py). Three entries in all (about 6 GB), so the toolchain,
-  # third_party and runtimes keep their share of the repository's 10 GB cache
-  # budget. Advisory: a failed merge leaves the previous stores in place.
+  # and the stale toolchain and Beacon entries (ci/cache_store.py). Three
+  # entries in all (about 6 GB), so the toolchain, third_party and runtimes
+  # keep their share of the repository's 10 GB cache budget. Advisory: a failed merge leaves the previous stores in place.
   # ---------------------------------------------------------------------------
   stores:
     needs: [plan, setup, tests]
@@ -796,16 +820,18 @@ jobs:
     permissions:
       actions: write
       contents: read
-    timeout-minutes: 30
+      pull-requests: read
+    timeout-minutes: 10
     continue-on-error: true
     strategy:
       fail-fast: false
       matrix:
         include:
-          # one run's classes: 2.5 GB (xlen 32), 3.4 GB (xlen 64)
+          # one run's classes: 2.5 GB (xlen 32), 3.4 GB (xlen 64); one run's
+          # SimX objects: up to 3 GB (2.1 GB new over a 0.9 GB restore)
           - {store: fsim, xlen: 32, path: .fsim_classes, max: 3072M}
           - {store: fsim, xlen: 64, path: .fsim_classes, max: 3584M}
-          - {store: ccache, xlen: '', path: .ccache, max: 1G}
+          - {store: ccache, xlen: '', path: .ccache, max: 3G}
     name: stores (${{ matrix.store }}${{ matrix.xlen && format(', {0}', matrix.xlen) || '' }})
     env:
       # fsim's tools, the store's identity; blank for the ccache
@@ -878,6 +904,17 @@ jobs:
         run: |
           python3 ci/cache_store.py entries --ref "$REF" --family "$FAMILY" \
             --current "$CURRENT" --keep "$PREFIX" --drop fsim-classes-
+      # Once per run, in the ccache leg: the toolchain entries of another
+      # release, the copies other branches hold of this branch's entries, and
+      # the toolchain and Beacon reference entries of closed pull requests,
+      # whether or not this store merged.
+      - name: Delete the stale cache entries
+        if: ${{ !cancelled() && matrix.store == 'ccache' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
+        run: python3 ci/cache_store.py prune --ref "$REF" --toolchain "$RUNNER_OS-toolchain-$TOOLCHAIN-"
 
   # ---------------------------------------------------------------------------
   # runtimes — a default-branch push records the case times its cells measured,
@@ -890,6 +927,7 @@ jobs:
     # each run's times are merged into the newest recorded table.
     if: always() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.tests.result == 'success' || needs.tests.result == 'failure')
     runs-on: ubuntu-22.04
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
       - name: Key the recorded runtimes
@@ -915,6 +953,7 @@ jobs:
 
   complete:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     needs: [plan, boundaries, setup, build, rtl-lint, tests]
     if: always()
     steps:

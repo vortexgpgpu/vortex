@@ -273,6 +273,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Regression moves to the nightly tier, with a smoke suite of 54 entries.** It runs each mechanism once per driver (150 of
   430 cases); 2 rtlsim cases that repeated another case's run exactly are removed. *Why:* 428 of the 432 cases were smoke and a
   PR ran all 432; a push saves 2.8 runner-h (SimX) to 6.8 (all drivers), a PR 6.8.
+- **No workflow runs more than 3 h.** Job timeouts ≤ 180 min, also summed along `needs`; a late job stops at its
+  deadline step (`ci/run_deadline.py`); case timeouts fit their job (`ci/test_workflow_budget.py`). *Why:* the ASIC gate ran
+  6-35 h, the FPGA gate hit its 12 h limit daily, the weekly CI 13-28 h.
 - **DXA moves to the nightly tier, with a smoke suite of 33 entries.** It runs each DXA path once per driver (108 of 261
   cases); no case is removed. *Why:* all 261 were smoke and a PR ran them all; a push saves 1.6 runner-h (SimX) to 4.1 (all
   drivers), a PR 4.1.
