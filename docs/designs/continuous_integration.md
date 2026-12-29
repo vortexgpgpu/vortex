@@ -199,7 +199,7 @@ passes `ci` as the path.
 | `drivers` | the drivers a diff forces in (§4.1) |
 | `select` | the categories whose `touches` a diff hits |
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
-| `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--runner hosted` (the default) lints every build but the `sim_gate` images' and those of the cases marked `lint_self_hosted: <reason>`, `--runner self-hosted` those (`SELF_HOSTED_LINT`, §4.1); `--list` prints them, `--shard i/n` takes every n-th, `--report` writes each lint's seconds and memory; each lint prints a line (seconds, peak memory) as it ends, and a build rerun alone is named before it starts |
+| `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--runner hosted` (the default) lints every build but the `sim_gate` images' and those of the cases marked `lint_self_hosted: <reason>`, `--runner self-hosted` those (`SELF_HOSTED_LINT`, §4.1), with `--lint-self-hosted-only` only the latter; `--list` prints them, `--shard i/n` takes every n-th, `--report` writes each lint's seconds and memory; each lint prints a line (seconds, peak memory) as it ends, and a build rerun alone is named before it starts |
 | `lint-scope` | what of `rtl-lint` a diff needs: `full` (it escalates rtlsim, xrtsim or opaesim, changes the planner or is indeterminate), `changed` (test cases or test Makefiles alone) or `none` |
 | `perf-varies` | the cases whose PERF totals vary from run to run on any engine (`perf_varies: <reason>`), and why |
 
@@ -266,9 +266,15 @@ and carry no baseline.
 h200s) and the rtx5080 graphics pipeline, at 4 SMs so the L2 is shared, on a
 self-hosted runner. Their cases carry the same check. After them, its `lint`
 job runs Verilator's lint of every `sim_gate` image, the suites' and the
-parts', one at a time (`testcase.py rtl-lint --runner self-hosted --jobs 1`):
-a lint of these images takes 25-81 GB, more than `ci.yml`'s hosted `rtl-lint`
-has (§4.1). The runner keeps fsim's class store in its tool cache across
+parts', and of every `lint_self_hosted` case, one at a time (`testcase.py
+rtl-lint --runner self-hosted --jobs 1`): a lint of these images takes 25-81 GB,
+more than `ci.yml`'s hosted `rtl-lint` has (§4.1). The cases, and with them the
+images' lint, run on schedule only once the repository variable
+`SIM_PARTS_RUNNER` is `true`. Until then a night lints only the
+`lint_self_hosted` cases (`--lint-self-hosted-only`), whose builds lint nowhere
+else, one build per job, each under a 98 GB `RLIMIT_DATA` (15 % over the
+largest's data), so one that outgrows its measured peak fails alone. The
+runner keeps fsim's class store in its tool cache across
 nights, trimmed by size as a cell's is below, so only a night whose RTL,
 configuration or tools changed recompiles classes. The suite builds without
 Foldsim's batched form (`FSIM_BATCH_MIN=0` in the yaml's defaults): its

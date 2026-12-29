@@ -340,7 +340,7 @@ tests:
   env: {PROFILE: fullgpu64}
   app: ldst_wide
   configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
-  lint_self_hosted: its Verilator lint peaks over 40 GB (killed at 41.9 GB under a 40 GB cap), over a hosted runner's 16 GB
+  lint_self_hosted: its Verilator lint peaks over 64 GB (84.6 GB of data, killed under a 64 GB cap, 2026-12-29), over a hosted runner's 16 GB
 # Half-width ALU, FPU and LSU: each lane gather commits an instruction's two
 # passes in one beat, and the last block of each row runs half masked.
 - id: mixfu-lanes
