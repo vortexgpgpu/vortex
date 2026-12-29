@@ -260,8 +260,10 @@ public:
     Event*    legacy_take_last_event();
     void      legacy_remember_last_event(Event* ev);
     // Whether the host printed the performance report (vx_dump_perf) after
-    // its last vx_start; vx_dev_close does not print it a second time.
-    void legacy_set_perf_dumped(bool dumped);
+    // its last legacy launch completed; vx_dev_close does not print it again.
+    // A launch clears it, and a report printed while one is pending is not
+    // the final one.
+    void legacy_note_perf_dumped();
     bool legacy_perf_dumped();
 
     // Tracks live queues / buffers so destruction at device close can

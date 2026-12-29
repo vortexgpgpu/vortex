@@ -509,8 +509,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Fixed
 
 - **The legacy `vx_dev_close` prints the performance report again when `VORTEX_PROFILING` is set**, after the pending
-  launch drains, unless the host printed it with `vx_dump_perf` since its last `vx_start`. *Why:* a host that left the
-  report to close, as the 2.x runtime did, printed no `PERF:` line; `runtime-1` checks the report count.
+  launch drains, unless the host printed it with `vx_dump_perf` after its last launch completed. *Why:* a host that left
+  the report to close, as the 2.x runtime did, printed no `PERF:` line; `runtime-1` checks the report count.
 - **A case env's make flags no longer split an RTL build's lint.** `rtl-lint` keys a build without `MAKEFLAGS`, `MFLAGS` and
   `MAKELEVEL`. *Why:* cases with `MAKEFLAGS: -k` linted three `sim/rtlsim` and `sim/xrtsim` builds twice at each XLEN.
 - **SimX's L1 MMUs drain the miss station on the RTL's registered schedule.** Drain pick, pointer, entry free and lane

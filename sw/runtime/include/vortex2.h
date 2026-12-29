@@ -409,8 +409,9 @@ vx_result_t vx_device_mpm_query   (vx_device_h dev, uint32_t mpm_class,
 // Dump the formatted MPM performance-counter report (per core / cluster /
 // cache) to `stream` (NULL -> stdout). The VORTEX_PROFILING environment
 // variable selects the MPM class: a VX_DCR_MPM_CLASS_* number, or `all`; the
-// instrs/cycles/IPC summary is printed for every class. The legacy
-// vx_dev_close also prints it when VORTEX_PROFILING is set (vortex.h).
+// instrs/cycles/IPC summary is printed for every class. With VORTEX_PROFILING
+// set, the legacy vx_dev_close prints it too, unless the host already printed
+// the final report with vx_dump_perf (vortex.h).
 vx_result_t vx_device_dump_perf   (vx_device_h dev, FILE* stream);
 
 // Compute the maximum-occupancy block / grid for `global_dim` work

@@ -32,7 +32,7 @@ int vx_dev_open(vx_device_h* hdevice);
 
 // Close the device when all the operations are done. With VORTEX_PROFILING
 // set, first prints the performance report (vx_dump_perf) to stdout, unless
-// the host printed it after its last vx_start.
+// the host printed it with vx_dump_perf after its last launch completed.
 int vx_dev_close(vx_device_h hdevice);
 
 // return device configurations
