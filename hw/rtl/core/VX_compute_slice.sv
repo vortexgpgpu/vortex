@@ -63,10 +63,8 @@ import VX_tcu_pkg::*;
     input cta_bcast_t       cta_bcast,
 `ifdef VX_CFG_VM_ENABLE
     input wire [`VX_CFG_XLEN-1:0] satp,
-    output wire             satp_wr_valid,
-    output wire [INST_SFU_BITS-1:0] satp_wr_op,
-    output wire [`VX_CFG_XLEN-1:0] satp_wr_src,
 `endif
+    input wire [`VX_CFG_XLEN-1:0] tls,
     input wire [`VX_CFG_XLEN-1:0] mtvec,
     output wire             mtvec_wr_valid,
     output wire [`VX_CFG_XLEN-1:0] mtvec_wr_data,
@@ -167,7 +165,6 @@ import VX_tcu_pkg::*;
     assign fs_sched_if.cta_PC           = slice_sched_if.cta_PC;
     assign fs_sched_if.cta_tmask        = slice_sched_if.cta_tmask;
     assign fs_sched_if.cta_param        = slice_sched_if.cta_param;
-    assign fs_sched_if.cta_init         = slice_sched_if.cta_init;
     assign fs_sched_if.warp_write       = slice_sched_if.warp_write;
     assign fs_sched_if.warp_waddr       = slice_sched_if.warp_waddr;
     assign fs_sched_if.warp_wdata       = slice_sched_if.warp_wdata;
@@ -297,10 +294,8 @@ import VX_tcu_pkg::*;
     assign sched_csr_if.cta_lane     = csr_rd[0].cta_lane;
 `ifdef VX_CFG_VM_ENABLE
     assign sched_csr_if.csr_satp     = satp;
-    assign satp_wr_valid             = sched_csr_if.satp_wr_valid;
-    assign satp_wr_op                = sched_csr_if.satp_wr_op;
-    assign satp_wr_src               = sched_csr_if.satp_wr_src;
 `endif
+    assign sched_csr_if.csr_tls      = tls;
     assign sched_csr_if.csr_mtvec    = mtvec;
     assign mtvec_wr_valid            = sched_csr_if.mtvec_wr_valid;
     assign mtvec_wr_data             = sched_csr_if.mtvec_wr_data;

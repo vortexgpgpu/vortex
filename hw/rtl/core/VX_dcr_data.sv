@@ -29,9 +29,52 @@ module VX_dcr_data import VX_gpu_pkg::*; #(
 
     // DCR-triggered cache flush
     VX_dcr_flush_if.master  dcr_flush_if,
-    output fence_op_t       flush_op
+    output fence_op_t       flush_op,
+
+    // Launch state the CSRs read
+`ifdef VX_CFG_VM_ENABLE
+    output wire [`VX_CFG_XLEN-1:0] satp,
+`endif
+    output wire [`VX_CFG_XLEN-1:0] tls
 );
     `UNUSED_SPARAM (INSTANCE_ID)
+
+    // Launch state ////////////////////////////////////////////////////////////
+
+    // The host writes these between launches: the device satp, which the satp
+    // CSR reads back, and the running module's TLS layout, which VX_CSR_TLS_PTR
+    // reads.
+    wire dcr_wr = dcr_bus_if.req_valid && dcr_bus_if.req_data.rw;
+
+    reg [`VX_CFG_XLEN-1:0] tls_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            tls_r <= '0;
+        end else if (dcr_wr && dcr_bus_if.req_data.addr == `VX_DCR_BASE_TLS_LO) begin
+            tls_r[31:0] <= dcr_bus_if.req_data.data;
+    `ifdef VX_CFG_XLEN_64
+        end else if (dcr_wr && dcr_bus_if.req_data.addr == `VX_DCR_BASE_TLS_HI) begin
+            tls_r[63:32] <= dcr_bus_if.req_data.data;
+    `endif
+        end
+    end
+    assign tls = tls_r;
+
+`ifdef VX_CFG_VM_ENABLE
+    reg [`VX_CFG_XLEN-1:0] satp_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            satp_r <= '0;
+        end else if (dcr_wr && dcr_bus_if.req_data.addr == `VX_DCR_MMU_SATP_LO) begin
+            satp_r[31:0] <= dcr_bus_if.req_data.data;
+    `ifdef VX_CFG_XLEN_64
+        end else if (dcr_wr && dcr_bus_if.req_data.addr == `VX_DCR_MMU_SATP_HI) begin
+            satp_r[63:32] <= dcr_bus_if.req_data.data;
+    `endif
+        end
+    end
+    assign satp = satp_r;
+`endif
 
     // MPM perf-counter readback via DCR interface ////////////////////////////
 

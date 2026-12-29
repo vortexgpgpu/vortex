@@ -538,6 +538,33 @@ void kernel_imul64(kernel_arg_t* __UNIFORM__ arg) {
 	}
 }
 
+// A thread-local gives the image per-hart TLS blocks, so the launch prologue
+// sets tp from VX_CSR_TLS_PTR.
+static __thread uint32_t s_lane_probe;
+
+// Each lane records what the launch prologue reads: its hart id and the ids it
+// is formed from, VX_CSR_STACK_PTR, VX_CSR_TLS_PTR, tp and its thread-local.
+void kernel_lane_csrs(kernel_arg_t* __UNIFORM__ arg) {
+	uint32_t count = arg->task_size;
+	if (count < LANE_CSRS_WORDS)
+		return;
+	uint32_t gid = blockIdx.x * blockDim.x + threadIdx.x;
+	auto rec = (uint32_t*)arg->dst_addr + gid * count;
+	s_lane_probe = gid;
+	uintptr_t tp;
+	asm volatile ("mv %0, tp" : "=r"(tp));
+	rec[0] = csr_read(VX_CSR_MHARTID);
+	rec[1] = vx_core_id();
+	rec[2] = vx_warp_id();
+	rec[3] = vx_thread_id();
+	const uint64_t words[] = {(uint64_t)csr_read(VX_CSR_STACK_PTR), (uint64_t)csr_read(VX_CSR_TLS_PTR), (uint64_t)tp,
+	                          (uint64_t)(uintptr_t)&s_lane_probe};
+	for (uint32_t i = 0; i < 4; ++i) {
+		rec[4 + 2 * i] = (uint32_t)words[i];
+		rec[5 + 2 * i] = (uint32_t)(words[i] >> 32);
+	}
+}
+
 static const PFN_Kernel sc_tests[] = {
 	kernel_iadd, kernel_imul, kernel_idiv, kernel_idiv_mul,
 	kernel_fadd, kernel_fsub, kernel_fmul, kernel_fmadd,
@@ -547,6 +574,7 @@ static const PFN_Kernel sc_tests[] = {
 	kernel_iclamp, kernel_trigo, kernel_bar, kernel_gbar,
 	kernel_imul64,
 	kernel_fdiv_special, kernel_fp_nanbox, kernel_fflags_lanes,
+	kernel_lane_csrs,
 };
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {

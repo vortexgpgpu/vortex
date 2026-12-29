@@ -37,8 +37,6 @@ typedef struct {
   // where early-Z did not test).
   uint32_t samples;
   uint32_t zmask_exports;
-
-  uint32_t draw_id;       // 1, 2, ... in launch order (0 is the TLS initial value)
 } kernel_arg_t;
 
 // A distinct colour per draw-wide primitive index, never the clear colour.
