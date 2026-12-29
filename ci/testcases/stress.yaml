@@ -4,10 +4,11 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
   configs: -DVERILATOR_RESET_VALUE=1
 tests:
 - id: dogfood-1
+  tier: smoke
   via: blackbox
   drivers:
   - opae
@@ -31,6 +32,7 @@ tests:
 # response pool that lets the AFU's write path race its own refills;
 # stencil3d's eviction/refill pattern is the trigger.
 - id: axi-store-order
+  tier: smoke
   via: blackbox
   drivers:
   - xrt

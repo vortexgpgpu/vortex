@@ -23,7 +23,9 @@ defaults:
   tier: parts
   xlen: [64]
   configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1
-  timeout: 14400
+  # No workflow runs more than 3 h: what a sim_parts case job leaves after
+  # the toolchain, both builds and the lint job.
+  timeout: 5400
   # Without Foldsim's batched form: its generated check of a 4-SM part's top class compiles for hours. The form is an
   # execution strategy only; cycles are identical.
   env: {FSIM_BATCH_MIN: "0"}

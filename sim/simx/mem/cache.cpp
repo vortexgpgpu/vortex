@@ -4090,7 +4090,10 @@ private:
 // VX_stream_omega. Their order determines which DXA beats can share a row.
 class CacheRspOmega {
 public:
-  CacheRspOmega(Cache *owner, uint32_t banks, uint32_t ports, uint32_t crsq)
+  // `stream_bufs`: the cache has no non-cacheable layer, so VX_cache gets
+  // CORE_OUT_BUF 3 (2 behind a shared cluster) instead of the 1 VX_cache_wrap
+  // gives it in front of the bypass.
+  CacheRspOmega(Cache *owner, uint32_t banks, uint32_t ports, uint32_t crsq, bool stream_bufs)
       : flush_(owner, 2)
       , port_bits_(log2ceil(ports))
       , stages_(omega_stages(banks, ports))
@@ -4098,9 +4101,11 @@ public:
       , last_(stages_ * width_, 1) {
     flush_.set_registered_ready(true);
     links_.emplace_back(owner, banks, crsq);
-    // VX_cache_wrap uses a pipe register before the bypass. With three
-    // or more stages VX_stream_omega registers ready on the inner links.
-    const bool skid = stages_ >= 3;
+    // Before the bypass VX_cache_wrap asks for a pipe register (OUT_BUF 1),
+    // and with three or more stages VX_stream_omega registers ready on the
+    // inner links. Without the bypass every switch has a two-entry stream
+    // buffer with a registered ready (OUT_BUF 3 or 2).
+    const bool skid = stream_bufs || stages_ >= 3;
     for (uint32_t s = 1; s < stages_; ++s) {
       links_.emplace_back(owner, width_, skid ? 2 : 1);
       for (auto &q : links_.back()) {
@@ -4110,6 +4115,9 @@ public:
   }
 
   void reset() { std::fill(last_.begin(), last_.end(), 1); }
+
+  static void put(SimPortIn<MemRsp> &port, MemRsp &&rsp) { port.push(std::move(rsp), 1); }
+  static void put(SimPortOut<MemRsp> &port, MemRsp &&rsp) { port.send(std::move(rsp), 1); }
 
   SimPortIn<MemRsp> &input(uint32_t bank) { return links_.front().at(bank); }
 
@@ -4122,13 +4130,16 @@ public:
     return true;
   }
 
-  void tick(SimPortInArray<MemRsp> &outputs) {
+  // The last stage drives `outputs`: the cache's own ports, or, without the
+  // non-cacheable layer, the core-response ports themselves.
+  template <typename Outputs>
+  void tick(Outputs &outputs) {
     const uint32_t mask = (1u << port_bits_) - 1;
     for (uint32_t s = stages_; s-- > 0;) {
       const bool final_stage = (s + 1 == stages_);
       auto &src = links_[s];
-      auto &dst = final_stage ? outputs : links_[s + 1];
-      for (uint32_t base = 0; base < dst.size(); base += 2) {
+      const uint32_t dst_size = final_stage ? outputs.size() : links_[s + 1].size();
+      for (uint32_t base = 0; base < dst_size; base += 2) {
         // The perfect shuffle rotates the input lane left one bit.
         SimPortIn<MemRsp> *in[2] = {};
         for (uint32_t k = 0; k < 2; ++k) {
@@ -4139,9 +4150,8 @@ public:
             in[k] = &flush_;
           }
         }
-        for (uint32_t p = 0; p < 2 && base + p < dst.size(); ++p) {
-          auto &out = dst.at(base + p);
-          if (out.full()) {
+        for (uint32_t p = 0; p < 2 && base + p < dst_size; ++p) {
+          if (final_stage ? outputs.at(base + p).full() : links_[s + 1].at(base + p).full()) {
             continue;
           }
           auto &last = last_[s * width_ + base + p];
@@ -4157,8 +4167,10 @@ public:
             auto rsp = in[k]->pop();
             if (final_stage) {
               rsp.tag >>= port_bits_;
+              put(outputs.at(base + p), std::move(rsp));
+            } else {
+              links_[s + 1].at(base + p).push(std::move(rsp), 1);
             }
-            out.push(std::move(rsp), 1);
             in[k] = nullptr;
             last = k;
             break;
@@ -4316,9 +4328,10 @@ public:
       // one buffered arbiter per core port over the bank lanes
       VX_ASSERT(config_.core_out_buf, "read merging needs a registered core-response port");
       core_rsp_delay_ = 1;
-    } else if (config_.nc_enable && config_.core_out_buf && (num_banks > 2 || config_.num_inputs > 2)) {
-      // a staged network past two ports on either side
-      omega_.emplace(simobject, num_banks, config_.num_inputs, crsq);
+    } else if (num_banks > 2 || config_.num_inputs > 2) {
+      // a staged network past two ports on either side, as every cache that
+      // does not merge reads builds it; its switches register their outputs
+      omega_.emplace(simobject, num_banks, config_.num_inputs, crsq, !use_nc_arb());
       bank_rsp_in_ = SimPortInArray<MemRsp>(simobject, config_.num_inputs, 1);
     } else if (config_.core_out_buf) {
       bank_core_xbar_ = MemCrossBar::Create(sname, ArbiterType::RoundRobin, config_.num_inputs, num_banks, bank_sel, 0,
@@ -4495,7 +4508,12 @@ public:
     }
 
     if (omega_) {
-      omega_->tick(bank_rsp_in_);
+      // without the non-cacheable layer the last stage is the response port
+      if (use_nc_arb()) {
+        omega_->tick(bank_rsp_in_);
+      } else {
+        omega_->tick(core_rsp_out_);
+      }
     }
     if (bound_) {
       return;

@@ -78,6 +78,8 @@ public:
   SimPortIn<BranchCtl> branch_ctl_in;
   SimPortIn<WarpCtl>  warp_ctl_in;
   SimPortIn<uint32_t> bar_unlock_in;
+  // The barrier unit's activity this cycle, for the stall watchdog.
+  SimPortIn<bool> bar_active_in;
   // Warps an SFU unit releases from a decode stall when the stalling op retires.
   SimPortIn<uint32_t> sched_unlock_in;
   // Writes of the scheduler-held CSRs, from the CSR unit.

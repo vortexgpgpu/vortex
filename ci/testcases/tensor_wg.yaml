@@ -1,25 +1,7 @@
 # Test cases for `tensor_wg`, drafted from regression.sh.in (review/collapse).
 #
-# Every case is in the nightly tier; the cases marked `tier: smoke` are the
-# smoke suite. WGMMA: block-major and row-major/K-major operands, A from
-# registers, descriptor bases advanced along K and coincident bases, the
-# swizzled gather at 8 and 16 threads, a B fetch key reused across launches,
-# an LMEM bank row narrower than the warp, sparse and MX operands, the TFR
-# datapath's zero gate, the accumulator stored with vx_stm, two LSU blocks on
-# the TCU read port, int8, and FlashAttention-2 on SimX. UMMA: the TMEM GEMM,
-# warp MMAs beside tc.mma, commits on a barrier with arrive.expect_tx, a
-# barrier taking two commits beside every warp, a commit count over the
-# arrival-count field, sparse metadata through tc.cp, A from TMEM and from its
-# last columns at 32 threads, a build without FEDP2K, MX scales from the side
-# column, a build without warp MMAs, FlashAttention-4, four threads, the
-# engine's tc.cp (also over the TCU read port at XLEN 32) and op queue
-# contention, the ahead B fetcher, and the TMEM checks: cluster capacity, the
-# copy bound, a dealloc the CTA does not own (SimX), and an allocation that
-# waits for a hole.
-# Nightly only: the RTL leg of the dealloc check, UMMA at 16 threads and with
-# one TCU block, metadata past column 511 (model_parity-umma-32t-high-side), B
-# fetched one and three blocks ahead, the swizzled gather with store merging,
-# and FlashAttention-2 on RTL.
+# Every case is in the nightly tier but those marked `tier: smoke`, the
+# category's representatives per unit, driver and XLEN (ci/smoke_budget.py).
 category: tensor_wg
 defaults:
   xlen:
@@ -45,6 +27,18 @@ tests:
   - simx
   app: sgemm_tcu_wg
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
+  args: -m 64 -n 64 -k 64
+# Each of the two consumer warps commits every group five times: a group's
+# barrier counts 10 arrivals on a core of 8 warps. WG_COMMIT's count is of arrivals, as a local
+# barrier's is; both models stopped this program when the count was limited to
+# the core's warps.
+- id: sgemm_tcu_wg-ring-commits
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=16 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1 -DRING_COMMITS=5
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-3
   via: blackbox
@@ -87,7 +81,6 @@ tests:
 # banks x 64 bits under 8 threads, the h100 profile's ratio (16 x 64 / 32). A B
 # row is one tcu block (NUM_THREADS words), not NUM_BANKS words.
 - id: sgemm_tcu_wg-lmem-narrow
-  tier: smoke
   via: blackbox
   xlen:
   - 64
@@ -149,7 +142,6 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_FETCH_WIDTH=2 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-10
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -158,7 +150,6 @@ tests:
   args: -m 64 -n 64 -k 64
 
 - id: sgemm_tcu_wg-fedp2k
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -179,7 +170,6 @@ tests:
 # Descriptors whose base is a K-slice into a bank row (a descriptor advanced
 # along K): row-major A and K-major B read from the exact base (issue #454).
 - id: sgemm_tcu_wg-a-offset
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -188,7 +178,6 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DA_PAD_K=1 -DA_OFF_K=1 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-b-offset
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -231,7 +220,6 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DSWIZZLE=3
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-swizzle-16
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -251,7 +239,6 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DSWIZZLE=3
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-swizzle-fedp2k-8
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -333,7 +320,6 @@ tests:
 # launch's last B fetch was keyed on. XLEN 32 only: the test needs a B row that
 # is one LMEM bank row (at XLEN 64 a bank row holds two).
 - id: sgemm_tcu_wg-b-relaunch
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -437,7 +423,6 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SPARSE_ENABLE -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DSPARSE=1
   args: -m 64 -n 64 -k 64
 - id: sgemm_tcu_wg-sp-8
-  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -454,7 +439,6 @@ tests:
   args: -m 64 -n 64 -k 128
 # NRC > 8: the warp tile is wider than the WMMA tile, so the MX scale index needs the extra bits.
 - id: sgemm_tcu_wg-mx-nrc16
-  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -471,7 +455,6 @@ tests:
   args: -m 64 -n 64 -k 64
 
 - id: sgemm_tcu_wg-sp-fedp2k-ss
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -488,7 +471,6 @@ tests:
   args: -m 64 -n 64 -k 128
 
 - id: sgemm_tcu_wg-mx-fedp2k-ss
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -512,7 +494,6 @@ tests:
   args: -m 64 -n 64 -k 128
 # Two LSU blocks stage the tiles directly, without a DXA writer.
 - id: model_parity-lmem-wgmma-rdport
-  tier: smoke
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox
@@ -524,7 +505,6 @@ tests:
     -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE
 # The WGMMA int8 datapath on rtlsim.
 - id: model_parity-wgmma-int8
-  tier: smoke
   driver: rtlsim
   xlen: [32]
   via: blackbox
@@ -565,7 +545,6 @@ tests:
 # The WGMMA accumulator stored with vx_stm in 8-register chunks
 # (VX_CFG_EXT_LDST_MATRIX_ENABLE).
 - id: sgemm_tcu_wg-ldm-1
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -574,7 +553,6 @@ tests:
   args: -m 64 -n 64 -k 64
   touches: [hw/rtl/tcu, hw/rtl/core/VX_uop_packld.sv, hw/rtl/core/VX_decode.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, hw/rtl/VX_gpu_pkg.sv, sw/kernel/include/vx_tensor, sw/kernel/include/vx_intrinsics.h, tests/regression/sgemm_tcu_wg/]
 - id: model_parity-wgmma-ldm
-  tier: smoke
   driver: rtlsim
   xlen: [32]
   via: blackbox
@@ -593,7 +571,6 @@ tests:
   configs: -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sw/kernel/include/vx_tensor, tests/regression/flash_attn]
 - id: flash_attn_tcu_wg-fp16
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -612,7 +589,6 @@ tests:
   touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sw/kernel/include/vx_tensor, tests/regression/flash_attn]
 # Coincident descriptor bases must still select distinct A and B buffers.
 - id: sgemm_tcu_wg-ab-alias
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -626,7 +602,6 @@ tests:
 # through arrive.expect_tx. Four barrier events keep the ordinary arrival count
 # as narrow as a warp ID, so both counts need the extra arrival.
 - id: async_barrier-umma-arrive-tx
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   app: async_barrier
@@ -640,7 +615,6 @@ tests:
 # Tensor memory: the accumulator in TMEM. A producer warp stages the K loop
 # for an MMA warp's tc.mma ops.
 - id: sgemm_tcu_umma
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -654,7 +628,6 @@ tests:
 # Warp MMAs (tcu.wmma) on two blocks while tc.mma streams on all four: the
 # blocks take steps at different times and write back in different cycles.
 - id: model_parity-umma-mixwmma
-  tier: smoke
   driver: rtlsim
   via: blackbox
   app: sgemm_tcu_umma
@@ -666,7 +639,6 @@ tests:
 # The done commit posts as a marker on an idle engine, and the warps load the
 # last fragments as soon as it arrives.
 - id: sgemm_tcu_umma-marker
-  tier: nightly
   via: blackbox
   drivers:
   - simx
@@ -679,7 +651,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_MARKER_COMMIT
 # Sparse MMAs: 2:4 compressed A, K-tile metadata read from TMEM.
 - id: sgemm_tcu_umma-sparse
-  tier: nightly
   via: blackbox
   drivers:
   - simx
@@ -692,7 +663,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE
 - id: model_parity-umma-sparse
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -702,7 +672,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE
 # tc.cp (tcgen05.cp): the TCU moves the staged sparse metadata into TMEM.
 - id: sgemm_tcu_umma-sparse-cp
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -715,7 +684,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE -DUMMA_CP
 - id: model_parity-umma-sparse-cp
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -725,7 +693,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE -DUMMA_CP
 # A from TMEM: the MMA reads A over the TMEM port instead of loading a stage.
 - id: model_parity-umma-a
-  tier: smoke
   driver: rtlsim
   via: blackbox
   app: sgemm_tcu_umma
@@ -737,7 +704,6 @@ tests:
 # Sparse A from TMEM: compressed A and its tc.cp-copied metadata both in TMEM.
 - id: model_parity-umma-sparse-a
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -749,7 +715,6 @@ tests:
 # Tensor memory without FEDP2K: a tile spans two FEDP-width K-tiles, and a
 # sparse K-tile carries one metadata row. NT=16 is where FEDP2K cannot build.
 - id: model_parity-umma-nofedp2k
-  tier: smoke
   driver: rtlsim
   via: blackbox
   app: sgemm_tcu_umma
@@ -762,7 +727,6 @@ tests:
 # so the retired-instruction count does not depend on timing.
 - id: model_parity-umma-sparse-nofedp2k
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -772,7 +736,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE
 - id: model_parity-umma-nofedp2k-nt16
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -783,7 +746,6 @@ tests:
 # FlashAttention-4 schedule: two Q tiles ping-pong between softmax warp groups and
 # the TCU, so TMEM transfers run alongside the CTA's MMAs on other columns.
 - id: flashattention4
-  tier: nightly
   via: blackbox
   drivers:
   - simx
@@ -796,7 +758,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32
 - id: model_parity-flashattention4
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: flashattention4
   xlen: [32, 64]
@@ -807,7 +768,6 @@ tests:
 # MX MMAs on TMEM: the step's A and B scales from the side column (A latched
 # by the prologue, B rows read on the free RAM port), copied in by tc.cp.
 - id: sgemm_tcu_umma-mxfp8
-  tier: nightly
   via: blackbox
   drivers:
   - simx
@@ -820,7 +780,6 @@ tests:
     -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=mxfp8 -DOTYPE=fp32 -DWGMMA_NRC=32
 - id: sgemm_tcu_umma-mxfp4
-  tier: nightly
   via: blackbox
   drivers:
   - simx
@@ -848,7 +807,6 @@ tests:
 # UMMA builds without per-warp MMAs (VX_CFG_TCU_WMMA_DISABLE): no landing
 # queue or metadata store; sparse metadata and MX scales come from TMEM.
 - id: sgemm_tcu_umma-nowmma-sparse-cp
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -861,7 +819,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE -DUMMA_CP
 - id: model_parity-umma-nowmma
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -870,7 +827,6 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_WMMA_DISABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 - id: sgemm_tcu_umma-nowmma-mxfp8
-  tier: nightly
   via: blackbox
   drivers:
   - simx
@@ -897,7 +853,6 @@ tests:
 # TMEM across warp widths and input types (fp16 at NT=8 is above). FEDP2K's
 # B block fills one LMEM bank row only at NT 8 and 32.
 - id: model_parity-umma-nt4-tf32
-  tier: smoke
   driver: rtlsim
   via: blackbox
   app: sgemm_tcu_umma
@@ -908,7 +863,6 @@ tests:
     -DVX_CFG_TCU_TF32_ENABLE -DITYPE=tf32 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 - id: model_parity-umma-nt16-int8
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -918,7 +872,6 @@ tests:
     -DVX_CFG_TCU_INT8_ENABLE -DITYPE=int8 -DOTYPE=int32 -DWGMMA_NRC=32 -DPIPE_N=2
 - id: model_parity-umma-nt32-bf16
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -931,7 +884,6 @@ tests:
 # TMEM register group at x0: tmem.ld into it writes nothing, tmem.st of it
 # stores zeros.
 - id: umma_ops
-  tier: nightly
   via: blackbox
   drivers:
   - simx
@@ -942,7 +894,6 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: umma_ops-cp
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -955,7 +906,6 @@ tests:
 # Two tc.commits beside every warp of a 4-warp core: the barrier takes six
 # arrivals, more than the warps plus one.
 - id: umma_ops-two-commits
-  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -969,7 +919,6 @@ tests:
 # A tc.commit count above the RTL's arrival-count field (33 > 2^5) stops both
 # models; the warps' own count stays legal, so the tc.commit check is the one that fires.
 - id: umma-commit-count-overflow
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   app: umma_ops
@@ -1018,7 +967,6 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-ops
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: umma_ops
   xlen: [32, 64]
@@ -1027,7 +975,6 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 # B fetched two blocks ahead and A a bank row per read.
 - id: umma_ops-ahead
-  tier: nightly
   via: blackbox
   drivers:
   - simx
@@ -1038,7 +985,6 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-ops-ahead
-  tier: smoke
   driver: rtlsim
   via: blackbox
   app: umma_ops
@@ -1048,7 +994,6 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-ahead
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -1061,7 +1006,6 @@ tests:
 # the 32-thread cases run on XLEN 64 only.
 - id: model_parity-umma-ops-32t
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: umma_ops
   xlen: [64]
@@ -1070,7 +1014,6 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=512 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-32t
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [64]
@@ -1080,7 +1023,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 - id: model_parity-umma-ops-32t-ahead
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: umma_ops
   xlen: [64]
@@ -1089,7 +1031,6 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=512 -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-32t-ahead
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [64]
@@ -1100,7 +1041,6 @@ tests:
 # D and compressed A occupy columns 0 through 575, so the metadata needs bit 9.
 - id: model_parity-umma-32t-high-side
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [64]
@@ -1112,7 +1052,6 @@ tests:
 # tc.mma and tc.cp. Also check one and three blocks ahead.
 - id: model_parity-umma-sparse-ahead
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -1122,7 +1061,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DUMMA_SPARSE -DUMMA_CP
 - id: model_parity-umma-ops-cp-ahead
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: umma_ops
   xlen: [32, 64]
@@ -1131,7 +1069,6 @@ tests:
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
 - id: model_parity-umma-b-ahead1
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: sgemm_tcu_umma
   xlen: [32, 64]
@@ -1141,7 +1078,6 @@ tests:
     -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
 - id: model_parity-umma-ops-ahead3
   driver: rtlsim
-  tier: nightly
   via: blackbox
   app: umma_ops
   xlen: [32, 64]
@@ -1154,7 +1090,6 @@ tests:
 - id: tmem-cluster-slice-capacity
   touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
     sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
-  tier: nightly
   via: blackbox
   drivers: [simx]
   xlen: [64]
@@ -1162,7 +1097,6 @@ tests:
   args: -l4,1,128
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=128 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DEXT_SCHED_STALL_TIMEOUT=5000 -DTMEM_CLUSTER_CHECK=32 -DTMEM_CLUSTER_FITS
 - id: tmem-a-last-1k
-  tier: nightly
   via: blackbox
   drivers: [simx, rtlsim]
   xlen: [64]
@@ -1170,7 +1104,6 @@ tests:
   args: -m2 -n64 -s1 -i1
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=128 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DEXT_SCHED_STALL_TIMEOUT=5000 -DTMEM_A_LAST
 - id: tmem-a-last-2k
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   xlen: [64]
@@ -1178,7 +1111,6 @@ tests:
   args: -m2 -n64 -s1 -i1
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=128 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DEXT_SCHED_STALL_TIMEOUT=5000 -DTMEM_A_LAST -DVX_CFG_TCU_FEDP2K
 - id: tmem-free-outside-map
-  tier: nightly
   via: blackbox
   drivers: [rtlsim]
   xlen: [64]
@@ -1190,7 +1122,6 @@ tests:
 # The same control on Verilator, whose failed assertion ends the process from
 # the simulation thread: the run must exit nonzero, not finish and pass.
 - id: tmem-free-outside-map-verilator
-  tier: nightly
   via: blackbox
   drivers: [rtlsim]
   xlen: [64]
@@ -1201,7 +1132,6 @@ tests:
   expect_fail: true
   fail_match: TMEM dealloc of columns the CTA does not own
 - id: tmem-free-shift-width
-  tier: smoke
   via: blackbox
   drivers: [simx]
   xlen: [64]
@@ -1211,7 +1141,6 @@ tests:
   expect_fail: true
   fail_match: TMEM dealloc of 32 columns at column 1024 that the CTA does not own
 - id: tmem-cluster-column-capacity
-  tier: smoke
   touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
     sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
   via: blackbox
@@ -1223,7 +1152,6 @@ tests:
 - id: tmem-cluster-fits
   touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
     sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
-  tier: nightly
   via: blackbox
   drivers: [simx]
   xlen: [64]
@@ -1231,7 +1159,6 @@ tests:
   args: -l2,1,128
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_TMEM_COLS=128 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DEXT_SCHED_STALL_TIMEOUT=5000 -DTMEM_CLUSTER_CHECK=64 -DTMEM_CLUSTER_FITS
 - id: umma-copy-overrun
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   xlen: [64]
@@ -1241,7 +1168,6 @@ tests:
   expect_fail: true
   fail_match: copy source exceeds LMEM
 - id: tmem-explicit-deallocation
-  tier: nightly
   via: blackbox
   drivers: [simx]
   xlen: [64]
@@ -1252,7 +1178,6 @@ tests:
   fail_match: previous CTA were never deallocated
 
 - id: sgemm_tcu_umma-single-block
-  tier: nightly
   via: blackbox
   drivers:
   - simx
@@ -1267,7 +1192,6 @@ tests:
 - id: tmem-solo-budget-overflow
   touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
     sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
-  tier: nightly
   via: blackbox
   drivers: [simx, rtlsim]
   xlen: [64]
@@ -1278,7 +1202,6 @@ tests:
 - id: tmem-allocation-wait
   touches: [hw/rtl/tcu, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sw/kernel/include/vx_umma.h,
     sw/runtime/common/queue.cpp, hw/rtl/VX_kmu.sv, sim/simx/kmu/, tests/regression/cta_cluster/]
-  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   xlen: [64]
