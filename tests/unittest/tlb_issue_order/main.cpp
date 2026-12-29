@@ -213,7 +213,8 @@ struct L1RateBench {
 
 // The shared TLB's walk station, its link to the walker held by the test.
 struct L2Bench {
-  L2Tlb::Ptr l2 = L2Tlb::Create("l2tlb", 1);
+  // One client, on lookup port 0.
+  L2Tlb::Ptr l2 = L2Tlb::Create("l2tlb", std::vector<uint32_t>{0});
   Stub<TlbReq, TlbRsp>::Ptr l1 = Stub<TlbReq, TlbRsp>::Create("l1tlb");
   Sink<TlbRsp>::Ptr fills = Sink<TlbRsp>::Create("fills");
   Stub<TlbReq, TlbRsp>::Ptr ptw = Stub<TlbReq, TlbRsp>::Create("ptw");
