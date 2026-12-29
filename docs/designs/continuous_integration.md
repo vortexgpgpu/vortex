@@ -880,9 +880,17 @@ spinning until the kill.
 A shard compiles a sim once for the cases that share it, in the first of them
 it runs, so the planner weighs a sim build once per shard, not per case. The
 cases of one sim stay in one shard; a group over the budget is cut into pieces
-that each carry the build. The recorder finds the case that paid each build
-from the order its shard ran the cases in, and records the build apart from
-that case's time. The budget is 120 minutes for the `sim_gate` suites
+that each carry the build. Each case reports the seconds its own sim builds
+took (`blackbox.sh` and the `sim_build` fixture append them to
+`VX_BUILD_TIMES`; conftest writes their sum as the case's junit property
+`build_s`), and the recorder records that build apart from the case's time,
+at its cold cost: the most any run took since the committed table. A build
+from a warm class cache takes seconds, and a cell planned on that runs out of
+time when the cache is gone; the store of a cell can be deleted, evicted, or
+keyed apart when its shard count changes. A case recorded with its build in
+its time seeds the cold cost with the difference. A report without `build_s`
+falls back to the order its shard ran the cases in: the first of each sim
+group paid the build. The budget is 120 minutes for the `sim_gate` suites
 and 90 minutes for the other cells: the same cases run up to 1.8 times slower
 on one runner than on another. A case no run has recorded on its XLEN weighs
 its `est_s`, else its time on the other XLEN, else 120 seconds.
