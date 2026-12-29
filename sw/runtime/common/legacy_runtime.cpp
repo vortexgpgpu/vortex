@@ -66,7 +66,7 @@ extern "C" int vx_dev_close(vx_device_h hdevice) {
     // the host printed it after its last vx_start. The launch has drained
     // above, so the counters are final.
     if (getenv("VORTEX_PROFILING") && !dev->legacy_perf_dumped()) {
-        vx_device_dump_perf(hdevice, stdout);
+      vx_device_dump_perf(hdevice, stdout);
     }
     return to_int(vx_device_release(hdevice));
 }
