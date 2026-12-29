@@ -128,8 +128,8 @@ EXCLUDED = {
         "reason": "the RTU's ray-context pool and fused walk; it turns on in the fullgpu "
                   "feature-completion change, which re-records the sim_gate suites and "
                   "every fullgpu RTU entry",
-        "measured_by": "the gpu_rtx5080 build (rtx5080 profile) and the rt_prune_pool and "
-                       "rt_nested_shared_reserve cases"},
+        "measured_by": "the gpu_rtx5080 build (rtx5080 profile) and the rt_prune_pool_fused, "
+                       "rt_prune_pool_diet and rt_nested_shared_reserve cases"},
     "VX_CFG_RTU_PASS_DIET_ENABLE": {
         "category": "image",
         "reason": "the fused walk's pass diet, which needs the context pool; it turns on "
