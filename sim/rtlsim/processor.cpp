@@ -57,14 +57,15 @@ typedef Vrtlsim_shim Device;
 #endif
 
 #include <algorithm>
+#include <atomic>
+#include <cout_drainer.h>
 #include <cstdlib>
 #include <cstring>
-#include <iostream>
 #include <fstream>
-#include <iomanip>
-#include <mem.h>
 #include <host_monitor.h>
-#include <cout_drainer.h>
+#include <iomanip>
+#include <iostream>
+#include <mem.h>
 
 #include <VX_config.h>
 #include <ostream>
@@ -278,6 +279,14 @@ public:
 #endif
   }
 
+  void shutdown() {
+    shutdown_.store(true, std::memory_order_release);
+  }
+
+  bool is_shutdown() const {
+    return shutdown_.load(std::memory_order_acquire);
+  }
+
   void cout_flush() {
     for (auto& buf : print_bufs_) {
       auto str = buf.second.str();
@@ -309,7 +318,7 @@ public:
     // then busy never re-asserts after the start pulse. Bound the wait so such a
     // frame drains immediately instead of spinning forever. Real work asserts
     // busy within a few cycles of start, far below this window.
-    for (uint32_t i = 0; !device_->busy && i < NO_WORK_TIMEOUT; ++i) {
+    for (uint32_t i = 0; !device_->busy && i < NO_WORK_TIMEOUT && !this->is_shutdown(); ++i) {
       this->tick();
     }
 
@@ -320,7 +329,7 @@ public:
     // it's drained here (cf. Device::drain_cout). Drainer is only wired
     // by sim/rtlsim/main.cpp — the runtime path leaves it null so the
     // runtime's own drainer is the sole COUT consumer.
-    while (device_->busy) {
+    while (device_->busy && !this->is_shutdown()) {
       this->tick();
       if (cout_drainer) cout_drainer->tick();
       if (monitor && monitor->enabled() && monitor->tick(*ram_))
@@ -1100,6 +1109,9 @@ private:
 #endif
   Device* device_;
 
+  // Set from another thread (close or exit) to end a run in progress.
+  std::atomic<bool> shutdown_{false};
+
   RAM* ram_;
 
 #ifdef VCD_OUTPUT
@@ -1126,6 +1138,10 @@ void Processor::attach_ram(RAM* mem) {
 
 void Processor::run(HostMonitor* monitor, CoutDrainer* cout_drainer) {
   impl_->run(monitor, cout_drainer);
+}
+
+void Processor::shutdown() {
+  impl_->shutdown();
 }
 
 int Processor::dcr_write(uint32_t addr, uint32_t value) {

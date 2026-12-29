@@ -19,7 +19,12 @@ Conventions:
   when the configuration is generated; override any knob with `-D<NAME>=<value>`
   through `CONFIGS`.
 - Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`;
-  a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.
+  a default-true knob is turned off with `-DVX_CFG_X_DISABLE`. The RTL tests a boolean
+  with `` `ifdef ``, so a raw `-DX=0` reads as on: the flows that merge `CONFIGS`
+  (`--merge-configs`) rewrite it to `X_DISABLE`, or drop it for a knob that is off by
+  default, and refuse it for a knob that is on (by default or in the profile) and has no
+  `_DISABLE` form; the flows that take `CONFIGS` raw (`sim/rtlsim`, a direct SimX build)
+  need the `X_DISABLE` form ([build_configuration_system.md](designs/build_configuration_system.md) §4.1).
 - An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).
 - A knob named after a feature (`VX_CFG_X_*` for `VX_CFG_X_ENABLE`, and `VX_CFG_Y_*` for
   `VX_CFG_EXT_Y_ENABLE`) has no effect while the feature is off; one whose name does not

@@ -50,7 +50,7 @@ struct kmu_req_t {
 // A launch lane's return message from the core's dispatcher, sent when either
 // field changes: `admitted` marks the admission of a launch the lane carried,
 // and `idle_ready` is the dispatcher's ready while no launch is presented to
-// it, whether it would admit a CTA alone in its cluster now.
+// it, whether it would admit and start a CTA alone in its cluster now.
 struct kmu_credit_t {
   bool admitted;
   bool idle_ready;
@@ -150,10 +150,13 @@ private:
   // Each dispatcher's last reported idle ready. A message of the grid's tail
   // binds only to a core that reported it can start a CTA now (late binding).
   std::vector<bool> idle_ready_;
-  // The tail: the last CTAs of a grid, as many as the device has warp slots.
-  // Earlier ones fill the lanes by room: while CTAs remain for any core that
-  // frees a slot, binding early costs nothing.
+  // The tail: the grid's last wave, the CTAs the device holds at once (the
+  // cores times the CTAs whose slots and warps a core fits; every warp slot
+  // if a CTA fits none). Earlier ones fill the lanes by room: while CTAs
+  // remain for any core that frees a slot, binding early costs nothing.
   uint32_t tail_ctas_;
+  // The wave of the launch's descriptor (VX_kmu counts it as the DCRs land).
+  uint32_t wave_ctas() const;
   // Whether the CTA presented in the last cycle was in the tail: steering
   // decides late binding one cycle behind the CTA it sends.
   bool tail_seen_;

@@ -377,7 +377,8 @@ says what its model approximates.
 - [`graphics_parity.yaml`](../../ci/testcases/graphics_parity.yaml): a
   2-draw scene over multi-core × multi-cluster configurations, on SimX and
   rtlsim, each matching one reference image with tolerance 0;
-- `model_parity-draw3d*`, `perf_gate-draw3d` and the `gfx_draw3d`,
+- the `draw3d-evilskull` case of the `sim_graphics` gate suite
+  ([`sim_graphics.yaml`](../../ci/testcases/sim_graphics.yaml)) and the `gfx_draw3d`,
   `gfx_frag_order` cases of
   [`graphics.yaml`](../../ci/testcases/graphics.yaml) (all units together).
 

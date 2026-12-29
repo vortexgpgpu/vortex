@@ -14,6 +14,7 @@ fails only when the run moved too.
 """
 
 import os
+import re
 import sys
 
 import pytest
@@ -22,6 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import gate_report as gr  # noqa: E402
 import sim_baseline as pb  # noqa: E402
 import test_runner as tr  # noqa: E402
+import testcase as tc  # noqa: E402
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
@@ -166,22 +168,31 @@ def test_app_macro(tmp_path):
 
 
 def test_real_config_feature_off_is_absent(tmp_path):
-    """Master's own toml: NVFP4 is off by default, so deleting it is no change."""
+    """Master's own toml: clock gating is off by default, so deleting it is no change."""
     with open(os.path.join(REPO, "VX_config.toml")) as fh:
         config = fh.read()
     with open(os.path.join(REPO, "VX_types.toml")) as fh:
         types = fh.read()
+    # The knob must stand alone, as a feature removed from the toml would: no
+    # derived value reads it (deleting a TCU format, which the TFR latency
+    # tiers read, leaves them undefined) and it owns no knobs (deleting
+    # VX_CFG_VM_ENABLE alone would put the VM_* knobs it hides in effect).
+    feature = "VX_CFG_CLOCK_GATING"
+    assert not re.search(r"\$" + feature + r"_ENABLED?\b", config + types)
+    assert re.findall(r"^" + feature + r"_\w+ *=", config, re.M) == [feature + "_ENABLE ="]
     lines = config.splitlines(keepends=True)
-    i = next(n for n, ln in enumerate(lines) if ln.startswith("VX_CFG_TCU_NVFP4_ENABLE"))
+    i = next(n for n, ln in enumerate(lines) if ln.startswith(feature + "_ENABLE "))
     assert lines[i - 1].startswith("#")
     without = "".join(lines[:i - 1] + lines[i + 1:])
     assert same(tmp_path, {"config": config, "types": types},
                 {"config": without, "types": types})
-    nvfp4 = "-DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE"
     # VX_CFG_EXT_TCU_ENABLE owns every VX_CFG_TCU_* knob: without the tensor
-    # core, its formats have no effect.
+    # core, its number formats have no effect. (Its structural modes, MX among
+    # them, are refused without it: a [[require]] rule.)
+    formats = "-DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE"
     assert same(tmp_path, {"config": config, "types": types},
-                {"config": config, "types": types, "configs": nvfp4})
+                {"config": config, "types": types, "configs": formats})
+    nvfp4 = "-DVX_CFG_TCU_MX_ENABLE " + formats
     assert not same(tmp_path, {"config": config, "types": types, "configs": "-DVX_CFG_EXT_TCU_ENABLE"},
                     {"config": config, "types": types, "configs": "-DVX_CFG_EXT_TCU_ENABLE " + nvfp4})
 
@@ -207,3 +218,22 @@ def test_perf_config_check(monkeypatch, hash_, instrs, cycles, config_ok):
     tr._perf_checks(Case(), 32, instrs, cycles, False, v)
     verdict = {name: ok for name, ok, _ in v.rows}["perf config"]
     assert verdict == ("PASS" if config_ok else "FAIL")
+
+
+# Which sim_gate cases are checked against their baseline.
+
+@pytest.mark.parametrize("parity_cycles", ["gate", "report"])
+def test_reported_cycle_parity_keeps_the_baseline_check(parity_cycles):
+    """`parity_cycles: report` relaxes the SimX/RTL cycle gap only: the rtlsim
+    leg is still checked against its baseline."""
+    case = tc.Spec("sim_tensor", {"id": "k", "check": "sim_gate", "app": "demo",
+                                  "parity_cycles": parity_cycles}, "rtlsim", {})
+    assert case.legs[-1] == "rtlsim"
+    assert case.gates_perf
+
+
+def test_an_engine_parity_case_has_no_baseline_check():
+    case = tc.Spec("engine", {"id": "x", "check": "sim_gate", "app": "demo",
+                              "legs": ["xrt:verilator", "xrt:fsim"],
+                              "parity_cycles": "report"}, "xrt", {})
+    assert not case.gates_perf
