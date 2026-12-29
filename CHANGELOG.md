@@ -235,6 +235,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The gates a change selects pass before its PR opens ([X-EV-10](docs/guidelines/shared/evidence.md)).** `ci/precheck.sh` lists
   them with their commands, and ends NOT RUN until the gate ledger the gate cases write holds a pass for HEAD.
   *Why:* No rule asked for a passing `sim_gate` or `logic_gate` before review; a PR said only "run".
+- **Vulkan moves to the nightly tier, with a smoke suite of 44 entries.** It runs each Vulkan path once per driver (70 of 314
+  cases; the weekly xrtsim shards stay `long`); no case is removed. *Why:* a push ran 306 of them and a PR all 313; a push
+  saves 6.4 runner-h (SimX) to 9.1 (all drivers), a PR 10.2.
 - **Graphics, ray tracing and the graphics parity matrix move to the nightly tier, with a smoke suite of 35 entries.** It runs
   each unit and path once per driver (100 of 1032 cases); 20 rtlsim cases that repeated another case's run exactly are removed.
   *Why:* a push ran 1034 of these cases and a PR all 1052; a push saves 3.2 runner-h (SimX) to 7.3 (all drivers), a PR 8.0.
