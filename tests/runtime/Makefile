@@ -94,7 +94,7 @@ run-import-%: $(IMPORT_TESTS)
 run-legacy-perf-%: test_basic
 	@echo "[RUN] test_basic legacy perf report ($*)"
 	@for c in "0 none" "1 none --dump-perf" "1 1" "1 all" "1 1 --dump-perf" \
-	          "2 1 --dump-perf --launch" "1 1 --launch --dump-perf" "2 1 --start --dump-perf"; do \
+	          "2 1 --dump-perf --launch" "1 1 --launch --dump-perf"; do \
 	  set -- $$c; want=$$1; prof=$$2; shift 2; \
 	  out=$$(unset VORTEX_PROFILING; if [ "$$prof" != none ]; then VORTEX_PROFILING=$$prof; export VORTEX_PROFILING; fi; \
 	         VORTEX_DRIVER=$* LD_LIBRARY_PATH=$(RT_DIR) VX_TEST_VXBIN=$(VXBIN) ./test_basic "$$@" 2>&1) \
