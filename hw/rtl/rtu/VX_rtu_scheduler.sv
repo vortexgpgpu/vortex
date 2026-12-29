@@ -2549,7 +2549,10 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     rq              = 1'b1;
                     rq_fz           = pop_fz;
                     rq_fzp          = ~pop_fz;
-                end else if (word_x.in_blas && (sp_q == word_x.blas_floor)) begin
+                end else if (word_a.in_blas && (sp_q == word_x.blas_floor)) begin
+                    // word_a: the CS_INST_NEXT pass that leaves the last
+                    // instance has just cleared in_blas, and its pop takes the
+                    // TLAS row in this same pass
                     word_a.follow = 1'b0;
                     word_a.cstate = CS_INST_NEXT;
                     wake_a        = 1'b1;
@@ -3754,6 +3757,15 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         wire [NUM_LANES-1:0] bw_yld = yld_q[32'(bw_slot) * NUM_LANES +: NUM_LANES];
         wire [NUM_LANES-1:0] bw_ans = ans_q[32'(bw_slot) * NUM_LANES +: NUM_LANES];
         wire [NUM_LANES-1:0] res_rel = bw_yld & bw_ans & ~res_rewalk;
+        // a restored slot keeps a context only for its candidate lanes (any-hit
+        // and procedural): its closest-hit and miss lanes held none before the
+        // spill, as their walks had ended
+        wire [NUM_LANES-1:0] load_keep;
+        for (genvar l = 0; l < NUM_LANES; ++l) begin : g_load_keep
+            assign load_keep[l] = slot_load_yld[l]
+                && ((slot_load_cbtype[l] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT))
+                 || (slot_load_cbtype[l] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC)));
+        end
         wire [NUM_CTX-1:0] rel_n, rwk_n;
         for (genvar c = 0; c < NUM_CTX; ++c) begin : g_rel
             wire [SLOT_W-1:0]     os = SLOT_W'(32'(ctx_tl_q[c]) / NUM_LANES);
@@ -3764,7 +3776,7 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                 && ((fe_exec_rel[L] && (fe_sel_q[L] == CTX_TAG_W'(c)))
                  || (bw_job_done && bw_is_res && (os == bw_slot) && res_rel[ol])
                  || (slot_clear_valid && (os == slot_clear_slot))
-                 || (slot_load_valid && (os == slot_load_slot) && ~slot_load_yld[ol]));
+                 || (slot_load_valid && (os == slot_load_slot) && ~load_keep[ol]));
             assign rwk_n[c] = bound && (os == bw_slot) && res_rewalk[ol];
         end
         // the re-walked contexts wake a cycle after the RES commit, so the

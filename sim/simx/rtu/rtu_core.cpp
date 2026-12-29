@@ -839,6 +839,7 @@ public:
     bool pick_ready = false, pick_back = false;
     fill_pick_ = -1;
     int32_t blocked = -1;
+    uint32_t slot_short = 0; // the cores with an entry short of a slot, not only of contexts
     for (uint32_t i = 0; i < traces_.size(); ++i) {
       TraceEntry &te = traces_.at(i);
       if (!te.in_use || te.tslot >= 0) {
@@ -870,6 +871,9 @@ public:
       if (free_slots == 0 || !slot_ok || pool_short) {
         if (blocked < 0) {
           blocked = int32_t(i);
+        }
+        if (free_slots == 0 || !slot_ok) {
+          slot_short |= 1u << te.src;
         }
         continue;
       }
@@ -935,10 +939,11 @@ public:
     }
 #ifndef VX_DBG_RTU_EAGER_EVICT
     if (blocked >= 0) {
-      evict_for(uint32_t(blocked));
+      evict_for(uint32_t(blocked), (slot_short >> traces_.at(uint32_t(blocked)).src) & 1u);
     }
 #else
     (void)blocked;
+    (void)slot_short;
 #endif
   }
 
@@ -984,7 +989,9 @@ public:
     return te.state == TraceState::HELD || te.state == TraceState::CBWAIT || te.state == TraceState::DELIVERED;
   }
 
-  void evict_for(uint32_t waiting) {
+  // Short only of contexts (slot_short false), it spills only a trace that
+  // holds some: one that holds none frees nothing the waiting entry needs.
+  void evict_for(uint32_t waiting, bool slot_short) {
     if (evicting_ >= 0) {
       return; // one spill at a time
     }
@@ -1006,7 +1013,7 @@ public:
       if (!is_parked(v) || v.restoring) {
         return;
       }
-      if (victim < 0 && !v.pinned) {
+      if (victim < 0 && !v.pinned && (slot_short || v.held_lanes != 0)) {
         victim = o;
       }
     }

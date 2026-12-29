@@ -623,6 +623,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // trace arming only makes a just-written record unsafe once it has its own
     // record, and launches are spaced by a whole fill).
     reg [NUM_STG-1:0]   grantable_r;
+    reg [NUM_STG-1:0]   slot_fit_r;   // ... with a slot for it (grantable_r less the pool test)
     reg [NUM_SLOTS-1:0] single_r;
 
     wire [NUM_STG-1:0] ctx_fit;   // the context pool holds the entry's lanes (g_ctx_resv)
@@ -675,6 +676,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         wire grantable = (n_free != '0) && slot_ok && ctx_fit[i];
         always @(posedge clk) begin
             grantable_r[i] <= grantable;
+            slot_fit_r[i]  <= (n_free != '0) && slot_ok;
             grant_go_r[i]  <= grantable && (~rst_pend_r[SRC] || (stg_spl[i] && stg_rst[i]));
         end
     end
@@ -1128,8 +1130,9 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // ── the eviction engine ───────────────────────────────────────────
     // A staged trace (or a spilled one asked back) that the reservation rule
     // holds back makes the lowest slot of its core holding a parked trace, not
-    // pinned, the victim, once every occupied slot of the core is parked. One
-    // eviction at a time.
+    // pinned, the victim, once every occupied slot of the core is parked (with
+    // the pool, one held back only by the pool picks among the parked traces
+    // that hold contexts). One eviction at a time.
     localparam [1:0] EV_IDLE = 2'd0, EV_SPILL = 2'd1, EV_ACK = 2'd2;
     reg [1:0]            ev_state;
     reg [SLOT_W-1:0]     ev_slot;
@@ -1140,10 +1143,34 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     reg                  ev_dirty;    // it moved on: the eviction is off
     reg [AW-1:0]         ev_addr;
 
-    wire [NUM_STG-1:0] stg_blocked = ((stg_armed & stg_full) | (stg_spl & stg_rst)) & ~grantable_r;
+    wire [NUM_STG-1:0] stg_wants   = (stg_armed & stg_full) | (stg_spl & stg_rst);
+    wire [NUM_STG-1:0] stg_blocked = stg_wants & ~grantable_r;
     wire [NUM_SRCS-1:0] src_blocked;
+    // With the pool, an entry short only of contexts evicts only a trace that
+    // holds some (a yielded any-hit or procedural lane keeps its context); one
+    // short of a slot evicts any parked trace.
+    wire [NUM_SLOTS-1:0] ev_frees;
     for (genvar c = 0; c < NUM_SRCS; ++c) begin : g_src_blocked
         assign src_blocked[c] = (| stg_blocked[c * H +: H]);
+    end
+    if (CTX_POOL != 0) begin : g_ev_ctx
+        wire [NUM_SRCS-1:0] src_slot_short;
+        for (genvar c = 0; c < NUM_SRCS; ++c) begin : g_src
+            assign src_slot_short[c] = (| (stg_wants[c * H +: H] & ~slot_fit_r[c * H +: H]));
+        end
+        for (genvar s = 0; s < NUM_SLOTS; ++s) begin : g_held
+            wire [NUM_LANES-1:0] held;
+            for (genvar l = 0; l < NUM_LANES; ++l) begin : g_l
+                assign held[l] = sch_yld_s[s][l]
+                    && ((sch_cbtype_s[s][l] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT))
+                     || (sch_cbtype_s[s][l] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC)));
+            end
+            assign ev_frees[s] = src_slot_short[s / P] || (| held);
+        end
+    end else begin : g_ev_ctx
+        // every block is a slot block
+        `UNUSED_VAR (slot_fit_r)
+        assign ev_frees = '1;
     end
     // only a partition gone quiet: no trace in its slots traversing, filling,
     // writing a record or resuming, so none of them frees a slot by itself
@@ -1168,6 +1195,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     localparam DBG_EV_BITS = `VX_DBG_RTU_EAGER_EVICT_BITS;
     `UNUSED_VAR (src_blocked)
     `UNUSED_VAR (src_quiet)
+    `UNUSED_VAR (ev_frees)
     reg [15:0] dbg_ev_lfsr;
     reg [NUM_SLOTS-1:0] dbg_ev_parked;
     reg [NUM_SLOTS-1:0][DBG_EV_BITS-1:0] dbg_ev_wait;
@@ -1194,7 +1222,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 `else
     for (genvar s = 0; s < NUM_SLOTS; ++s) begin : g_ev_able
         always @(posedge clk) begin
-            ev_able_r[s] <= parked[s] && ~pinned[s] && src_blocked[s / P] && src_quiet[s / P];
+            ev_able_r[s] <= parked[s] && ~pinned[s] && src_blocked[s / P] && src_quiet[s / P] && ev_frees[s];
         end
     end
 `endif
