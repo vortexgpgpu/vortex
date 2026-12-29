@@ -80,3 +80,30 @@ tests:
             sim/simx/decode.cpp, sim/simx/scheduler, sim/simx/constants.h, sw/runtime/common/,
             VX_config.toml, profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
             ci/testcases/sim_variants.yaml, tests/regression/sgemm/, tests/regression/sgemm_tcu_wg/]
+# Register windows without C, the default build: the fetch word is 8 bytes, so
+# a window write fuses with the instruction after it in its word or is taken
+# alone at the word's upper half, and the trap PC of a fused pair is the
+# instruction's. The image builds C, where every window write is taken alone.
+# Both run 256 registers in the packed 512-row file of the r256 cases: rwin's
+# hand-written probes (fused and alone window writes, traps under windows,
+# the scoreboard table full at 21 writes in flight) and rp_softmax's compiled
+# window code.
+- id: rvc-off-rwin
+  app: rwin
+  configs+: -DVX_CFG_EXT_C_DISABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512
+  touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv,
+            hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/core/VX_scoreboard.sv, hw/rtl/core/VX_scoreboard_table.sv,
+            hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, hw/rtl/VX_gpu_pkg.sv,
+            sim/simx/decode.cpp, sim/simx/instr.h, sim/simx/core.cpp, sim/simx/scheduler,
+            sim/simx/scoreboard, VX_config.toml, profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py,
+            ci/sim_baseline.py, ci/testcases/sim_variants.yaml, tests/regression/rwin/, tests/regression/rp_softmax/]
+- id: rvc-off-softmax
+  app: rp_softmax
+  args: -r32 -n256
+  configs+: -DVX_CFG_EXT_C_DISABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512
+  touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv,
+            hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/core/VX_scoreboard.sv, hw/rtl/core/VX_scoreboard_table.sv,
+            hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, hw/rtl/VX_gpu_pkg.sv,
+            sim/simx/decode.cpp, sim/simx/instr.h, sim/simx/core.cpp, sim/simx/scheduler,
+            sim/simx/scoreboard, VX_config.toml, profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py,
+            ci/sim_baseline.py, ci/testcases/sim_variants.yaml, tests/regression/rwin/, tests/regression/rp_softmax/]

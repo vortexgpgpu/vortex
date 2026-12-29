@@ -1213,6 +1213,12 @@ _VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
 _VARIANT_KNOBS |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 
 
+# The front end without C, the default build: an 8-byte fetch word, where a
+# window write fuses with the instruction after it. The image builds C, whose
+# 4-byte word takes every window write alone.
+_VARIANT_KNOBS |= {"VX_CFG_EXT_C_DISABLE"}
+
+
 def lint_sim_gate(cases):
     """sim_gate cases live in the suite files, and each suite runs one image:
     every case of the pull-request suites the same one, built once; a variant

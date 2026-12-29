@@ -31,8 +31,10 @@ tests:
 # The scoreboard table full: with a slow memory and room for every load in
 # the LSU, the probe's 21 writes to 21 register sectors in flight fill the 12
 # entries the table has at 256 registers, and a write waits for one (a debug
-# SimX reports table_full_stalls). The two drivers' cycles show whether they
-# agree on that stall.
+# SimX reports table_full_stalls). This case checks results. The cycle
+# agreement on that stall is the sim_gate's: sim_variants rvc-off-rwin runs
+# the probe at 256 registers on the suites' image, where the table fills too
+# (a debug SimX: table_peak 12, 138 table-full stalls).
 - id: rwin-sb-full
   via: blackbox
   drivers: [simx, rtlsim]
@@ -63,7 +65,8 @@ tests:
 # ---------------------------------------------------------------------------
 # Compiled window code on both drivers. These cases check results. SimX/rtlsim
 # instruction and cycle agreement is the sim_gate's: the suites' image runs
-# window code at 64 registers, and the sim_variants r256 cases at 256.
+# window code at 64 registers with C, the sim_variants r256 cases at 256, and
+# the sim_variants rvc-off cases the fused front end without C at 256.
 # ---------------------------------------------------------------------------
 - id: rwin-softmax
   drivers: [simx, rtlsim]
