@@ -2549,10 +2549,12 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
                     rq              = 1'b1;
                     rq_fz           = pop_fz;
                     rq_fzp          = ~pop_fz;
-                end else if (word_a.in_blas && (sp_q == word_x.blas_floor)) begin
-                    // word_a: the CS_INST_NEXT pass that leaves the last
-                    // instance has just cleared in_blas, and its pop takes the
-                    // TLAS row in this same pass
+                end else if (word_x.in_blas && (word_x.cstate != CS_INST_NEXT)
+                          && (sp_q == word_x.blas_floor)) begin
+                    // not on the CS_INST_NEXT pass that leaves the last
+                    // instance: it has cleared in_blas, and its pop takes the
+                    // TLAS row in this same pass (tested on the incoming word,
+                    // off the registered state rather than the case's output)
                     word_a.follow = 1'b0;
                     word_a.cstate = CS_INST_NEXT;
                     wake_a        = 1'b1;
