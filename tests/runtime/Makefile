@@ -88,20 +88,20 @@ run-import-%: $(IMPORT_TESTS)
 	  VORTEX_DRIVER=$* LD_LIBRARY_PATH=$(RT_DIR) VX_TEST_VXBIN=$(VXBIN) ./$$t || exit 1; \
 	done
 
-# vx_dev_close prints the performance report with VORTEX_PROFILING set, once
-# also when the host printed it first, and never without VORTEX_PROFILING.
-# Each check: expected reports, VORTEX_PROFILING (none: unset), test_basic args.
+# vx_dev_close prints the performance report with VORTEX_PROFILING set, and
+# not again when the host printed it after its last launch completed. Each
+# check: expected reports, VORTEX_PROFILING (none: unset), test_basic args.
 run-legacy-perf-%: test_basic
 	@echo "[RUN] test_basic legacy perf report ($*)"
-	@for c in "0 none" "1 none --dump-perf" "1 1" "1 1 --dump-perf" "1 all"; do \
+	@for c in "0 none" "1 none --dump-perf" "1 1" "1 all" "1 1 --dump-perf" \
+	          "2 1 --dump-perf --launch" "1 1 --launch --dump-perf" "2 1 --start --dump-perf"; do \
 	  set -- $$c; want=$$1; prof=$$2; shift 2; \
-	  if [ "$$prof" = none ]; then \
-	    out=$$(env -u VORTEX_PROFILING VORTEX_DRIVER=$* LD_LIBRARY_PATH=$(RT_DIR) ./test_basic "$$@") || exit 1; \
-	  else \
-	    out=$$(env VORTEX_PROFILING=$$prof VORTEX_DRIVER=$* LD_LIBRARY_PATH=$(RT_DIR) ./test_basic "$$@") || exit 1; \
-	  fi; \
+	  out=$$(unset VORTEX_PROFILING; if [ "$$prof" != none ]; then VORTEX_PROFILING=$$prof; export VORTEX_PROFILING; fi; \
+	         VORTEX_DRIVER=$* LD_LIBRARY_PATH=$(RT_DIR) VX_TEST_VXBIN=$(VXBIN) ./test_basic "$$@" 2>&1) \
+	    || { printf '%s\n' "$$out"; echo "FAILED: VORTEX_PROFILING=$$prof test_basic $$*"; exit 1; }; \
 	  n=$$(printf '%s\n' "$$out" | grep -c '^PERF: instrs='); \
 	  if [ "$$n" != "$$want" ]; then \
+	    printf '%s\n' "$$out"; \
 	    echo "FAILED: VORTEX_PROFILING=$$prof test_basic $$*: $$n reports, expected $$want"; exit 1; \
 	  fi; \
 	done; echo PASSED
