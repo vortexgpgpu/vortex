@@ -204,13 +204,14 @@ jobs:
           # CI passed, not from the previous push: a failed or cancelled run
           # verified nothing, so its changes must stay in the diff. An
           # indeterminate diff (no such commit, no base) escalates to full coverage.
-          # rtl-lint (below): all of it on every full run and push to the
-          # default branch, and for a change that reaches the RTL or this planner
-          # (or an indeterminate one); only the builds new since the base for a
-          # change to the test cases alone (testcase.py lint-scope); else none.
+          # rtl-lint (below): all of it on every full run, and for a change that
+          # reaches the RTL or this planner (or an indeterminate one); only the
+          # builds new since the base for a change to the test cases alone
+          # (testcase.py lint-scope); else none. A push to the default branch
+          # diffs from its last green commit like any other push, so a change
+          # the lint already passed is not linted again.
           RTL_LINT=false; RTL_LINT_FROM=""
-          if [ "$EVENT" = "schedule" ] || [ -z "$TIER" ] || \
-             { [ "$EVENT" = "push" ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; }; then
+          if [ "$EVENT" = "schedule" ] || [ -z "$TIER" ]; then
             RTL_LINT=true
           fi
           if { [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; } && [ -n "$DRIVERS" ]; then
