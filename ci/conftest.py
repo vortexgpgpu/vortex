@@ -239,6 +239,33 @@ def pytest_generate_tests(metafunc):
     metafunc.parametrize("case", params)
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Record a gate case's outcome in the checkout's gate ledger
+    (ci/gate_ledger.py), which ci/precheck.sh reads: its run, or the setup
+    that failed before it. A skip is not a result, and does not replace one.
+    Under --update-baselines a pass is a re-record."""
+    rep = (yield).get_result()
+    case = getattr(getattr(item, "callspec", None), "params", {}).get("case")
+    if rep.when != "call" and (rep.when != "setup" or not rep.failed):
+        return
+    if rep.skipped and not hasattr(rep, "wasxfail"):
+        return
+    import gate_ledger
+    if case is None or case.category not in gate_ledger.GATE_CATEGORIES:
+        return
+    root = _build_vars()[0]
+    if not root:
+        return
+    if hasattr(rep, "wasxfail"):
+        outcome = "xfailed" if rep.skipped else "passed"
+    else:
+        outcome = rep.outcome
+    if outcome == "passed" and item.config.getoption("--update-baselines"):
+        outcome = "recorded"
+    gate_ledger.record(root, case, ambient_xlen(), outcome)
+
+
 @pytest.fixture(autouse=True)
 def _driver_build_time(request):
     """The seconds a case spent on sim builds, as its junit property

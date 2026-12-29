@@ -71,6 +71,16 @@ Check: review of the PR's evidence table; the `rtl-review` skill.
 Why: every app and case is built and run by CI for the life of the repository, so a near-duplicate costs on every change after it; an existing kernel moved onto the new operation also tests it on code that already matters.
 Check: review of the PR's test list; the `code-review` skill.
 
+### X-EV-10 · MUST · The gates a change selects pass before its PR opens
+- Before a PR is opened, and before review is asked for, every gate cell the diff selects passes on HEAD:
+  - each `sim_gate` suite (`sim_simt`, `sim_tensor`, `sim_graphics`, `sim_variants`) whose `touches` the diff hits passes parity (instructions exact, the cycle gap within the case tolerance) and perf, or carries the re-record made by its update command and attributed per X-EV-1;
+  - for RTL that can move depth or area (the `logic_gate` cases' `touches`), `logic_gate` on both platforms passes against the merge base (`BEACON_AGAINST_REV`): no unit deeper, or a deeper unit justified and accepted per X-EV-5.
+- The selection is the pull-request plan's (an indeterminate diff selects every gate). Only a change for which it selects no gate is exempt.
+- The PR states each gate as PASS with the command that ran it. A rebase that changes a gate's inputs needs the gate again.
+
+Why: a gate first run by CI after the PR opens turns review into a wait on a red cell, and a PR whose evidence says only "run" hides whether it passed (X-EV-6).
+Check: `ci/precheck.sh`, which lists the gate commands the diff selects and ends NOT RUN until the gate ledger (`ci/gate_ledger.py`, written by the gate cases) holds a pass for HEAD's inputs to every selected case; review against the PR template.
+
 ## What to run
 
 ### X-EV-7 · SHOULD · Run the evidence the change needs, and nothing whose outcome is already known
@@ -79,7 +89,7 @@ Before running anything, read the diff and decide what it can break. The table g
 | Change | Minimum evidence | Not needed (known by construction) |
 |---|---|---|
 | RTL that can move depth or area | Beacon on every DUT the change reaches; with the knob off, identical (X-CFG-4) | synthesis, except once to confirm a depth move |
-| RTL or SimX that moves cycles | the `sim_gate` suites the diff selects | unaffected suites |
+| RTL or SimX that moves cycles | the `sim_gate` suites the diff selects, passing (X-EV-10) | unaffected suites |
 | SimX framework or speed only | host Ir or wall time on the reference kernels (C-EFF-3); parity and perf cycle-identical (C-EFF-4) | Beacon, rtlsim |
 | `hw/rtl/libs/` | an equivalence argument for every existing user, or a new parameter defaulting to the old behaviour (V-LIB-3); Beacon on the DUTs that instantiate it | — |
 | Bug fix | the case that failed before and passes after, shown failing on the parent (B-2) | sibling cases that cannot reach the change |

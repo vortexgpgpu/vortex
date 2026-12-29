@@ -154,6 +154,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_cache_store.py"
     touches: [ci/cache_store.py, ci/test_cache_store.py]
+  # ci/gate_ledger.py: the gate cells a diff selects, and when a recorded gate
+  # result is a pass for HEAD (X-EV-10).
+  - id: ci-gate-ledger
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gate_ledger.py"
+    touches: [ci/gate_ledger.py, ci/test_gate_ledger.py, ci/testcase.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and
