@@ -622,13 +622,17 @@ jobs:
       # newest the stores job saved. fsim checks every entry against the tools
       # that read it, and ccache every object against its compiler and inputs,
       # so a restore decides only how much is reused, never what is built.
+      # Without a store on these tools, one keyed on this toolchain release
+      # serves.
       - name: Restore the fsim class store
         if: env.VX_SIM_TOOL == 'fsim'
         uses: actions/cache/restore@v4
         with:
           path: .fsim_classes
           key: fsim-store-${{ runner.os }}-${{ needs.setup.outputs.fsim_tools }}-x86-64-v3-${{ matrix.xlen }}-
-          restore-keys: fsim-store-${{ runner.os }}-${{ needs.setup.outputs.fsim_tools }}-x86-64-v3-${{ matrix.xlen }}-
+          restore-keys: |
+            fsim-store-${{ runner.os }}-${{ needs.setup.outputs.fsim_tools }}-x86-64-v3-${{ matrix.xlen }}-
+            fsim-store-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ matrix.xlen }}-
       - name: Restore the SimX ccache
         uses: actions/cache/restore@v4
         with:
@@ -809,15 +813,21 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       # The cache key of this store without its run suffix, as the cells
-      # restore it, and the key of its family on the current tools.
+      # restore it (PREFIX, else RELEASE), and the key of its family on the
+      # current tools. The store saved under PREFIX holds the one restored,
+      # so a RELEASE entry goes only after it.
       - name: Key the store
+        env:
+          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
         run: |
           if [ "${{ matrix.store }}" = fsim ]; then
             echo "CURRENT=fsim-store-$RUNNER_OS-$TOOLS-" >> "$GITHUB_ENV"
             echo "PREFIX=fsim-store-$RUNNER_OS-$TOOLS-x86-64-v3-${{ matrix.xlen }}-" >> "$GITHUB_ENV"
+            echo "RELEASE=fsim-store-$RUNNER_OS-$TOOLCHAIN-x86-64-v3-${{ matrix.xlen }}-" >> "$GITHUB_ENV"
           else
             echo "CURRENT=ccache-$RUNNER_OS-" >> "$GITHUB_ENV"
             echo "PREFIX=ccache-$RUNNER_OS-" >> "$GITHUB_ENV"
+            echo "RELEASE=ccache-$RUNNER_OS-" >> "$GITHUB_ENV"
           fi
       # fsim trims its store; nothing else of the toolchain is used.
       - name: Restore the toolchain
@@ -836,7 +846,9 @@ jobs:
         with:
           path: ${{ matrix.path }}
           key: ${{ env.PREFIX }}
-          restore-keys: ${{ env.PREFIX }}
+          restore-keys: |
+            ${{ env.PREFIX }}
+            ${{ env.RELEASE }}
       # No cell may have compiled anything.
       - uses: actions/download-artifact@v4
         continue-on-error: true
