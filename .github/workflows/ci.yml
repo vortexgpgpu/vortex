@@ -31,11 +31,12 @@ on:
         description: "RTL engine of the rtlsim, xrtsim and opaesim cases: fsim or verilator (blank = the repository variable VX_SIM_TOOL, else fsim)"
         default: ""
 
-# ccache stays on: a hosted runner starts every job with an empty cache, so it
-# cannot serve an object built against other headers (the stale-object class
-# seen on persistent machines), and within a job it turns a cell's repeated sim
-# builds and its config-invariant objects (Verilator runtime, host driver) into
-# cache hits.
+# ccache stays on, with one store the cells share across runs (the stores job
+# below): it keys an object on its compiler, its flags and the contents of
+# every header it read, so a hit is an object of the same inputs. Within a job
+# it turns a cell's repeated sim builds and its config-invariant objects
+# (Verilator runtime, host driver) into cache hits; across runs, the SimX
+# builds of every CONFIGS an earlier run compiled.
 
 # The RTL engine. Cases on rtlsim, xrtsim and opaesim run on fsim, Foldsim's
 # cycle-based engine (VX_SIM_TOOL, ci/testcase.py), which gives the same
@@ -203,13 +204,14 @@ jobs:
           # CI passed, not from the previous push: a failed or cancelled run
           # verified nothing, so its changes must stay in the diff. An
           # indeterminate diff (no such commit, no base) escalates to full coverage.
-          # rtl-lint (below): all of it on every full run and push to the
-          # default branch, and for a change that reaches the RTL or this planner
-          # (or an indeterminate one); only the builds new since the base for a
-          # change to the test cases alone (testcase.py lint-scope); else none.
+          # rtl-lint (below): all of it on every full run, and for a change that
+          # reaches the RTL or this planner (or an indeterminate one); only the
+          # builds new since the base for a change to the test cases alone
+          # (testcase.py lint-scope); else none. A push to the default branch
+          # diffs from its last green commit like any other push, so a change
+          # the lint already passed is not linted again.
           RTL_LINT=false; RTL_LINT_FROM=""
-          if [ "$EVENT" = "schedule" ] || [ -z "$TIER" ] || \
-             { [ "$EVENT" = "push" ] && [ "$REF_NAME" = "$DEFAULT_BRANCH" ]; }; then
+          if [ "$EVENT" = "schedule" ] || [ -z "$TIER" ]; then
             RTL_LINT=true
           fi
           if { [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; } && [ -n "$DRIVERS" ]; then
@@ -484,12 +486,16 @@ jobs:
       # fsim's simulation threads: a hosted runner's 4 vCPUs are 2 cores, and
       # rtlsim's host thread takes one of them.
       FSIM_THREADS: 2
-      # fsim's class cache (restored and saved below): every class compiled for
-      # x86-64-v3, which every hosted runner runs, so runners of different CPUs
-      # share its entries.
+      # fsim's class store (restored below, merged by the stores job): every
+      # class compiled for x86-64-v3, which every hosted runner runs, so runners
+      # of different CPUs share its entries. The cap is over the stores job's
+      # 2.5 GB limit, so a cell never trims what it restored.
       FOLDSIM_CPU_CACHE: ${{ github.workspace }}/.fsim_classes
-      FOLDSIM_CPU_CACHE_MAX: 2G
+      FOLDSIM_CPU_CACHE_MAX: 3G
       FOLDSIM_CPU_MARCH: x86-64-v3
+      # The SimX (and harness) objects, through ccache: restored below, merged
+      # by the stores job.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
       # A hung case fails alone instead of running into the job's limit: each
       # case is killed after 4x the wall time CI recorded for it (ci/runtimes.json,
       # else its est_s; a case with neither runs to the job's interrupt), never
@@ -598,29 +604,32 @@ jobs:
       - name: List the restored reference builds
         if: steps.mb.outputs.base
         run: python3 -c "import sys; sys.path.insert(0, 'ci'); import synth_gate; print('\n'.join(synth_gate.reference_cache_done('.beacon_ref')))" > "$RUNNER_TEMP/beacon_ref_done"
-      # The newest store this cell saved on this toolchain, else the newest of
-      # its category, driver and XLEN, else any on this toolchain. The store
-      # checks every entry against the tools that read it, so a restore key
-      # decides only how much is reused, never what is built.
-      - name: Restore the fsim class cache
+      # One fsim store per toolchain and XLEN and one SimX ccache, the newest
+      # the stores job saved. fsim checks every entry against the tools that
+      # read it, so a restore decides only how much is reused, never what is
+      # built.
+      - name: Restore the fsim class store
         if: env.VX_SIM_TOOL == 'fsim'
         uses: actions/cache/restore@v4
         with:
           path: .fsim_classes
-          key: fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-
-          restore-keys: |
-            fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-
-            fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}
-            fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-
-      # What the cell restored: the entries the save below compares against.
-      # (Nothing per run goes into an FSIM_* or FOLDSIM_* variable: fsim keys
-      # its models on those as build settings.)
-      - name: List the restored fsim classes
-        if: env.VX_SIM_TOOL == 'fsim'
+          key: fsim-store-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ matrix.xlen }}-
+          restore-keys: fsim-store-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ matrix.xlen }}-
+      - name: Restore the SimX ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-
+          restore-keys: ccache-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-
+      # What the cell writes into the stores after this stamp is what it packs
+      # for the stores job. (Nothing per run goes into an FSIM_* or FOLDSIM_*
+      # variable: fsim keys its models on those as build settings.)
+      - name: Stamp the restored stores
         run: |
-          mkdir -p .fsim_classes
-          (cd .fsim_classes && find o a -mindepth 2 -maxdepth 2 2>/dev/null | sort) > "$RUNNER_TEMP/fsim_classes_before"
-          echo "fsim class cache: $(wc -l < "$RUNNER_TEMP/fsim_classes_before") entries and aliases restored"
+          mkdir -p .fsim_classes .ccache
+          touch "$RUNNER_TEMP/stores_restored"
+          sleep 1
+          echo "fsim class store: $(du -sh .fsim_classes | cut -f1) restored; ccache: $(du -sh .ccache | cut -f1)"
       - name: Run cell
         run: |
           cd build${{ matrix.xlen }}
@@ -721,64 +730,123 @@ jobs:
           path: .beacon_ref
           key: beacon-ref-${{ steps.mb.outputs.base }}-${{ steps.mb.outputs.flow }}-${{ steps.refsave.outputs.id }}
 
-      # Saved when the cell compiled a class or model the restored store
-      # lacked, trimmed to FOLDSIM_CPU_CACHE_MAX, least recently used first.
-      # Only by size: a model taken whole from the store does not touch the
-      # classes it was built from, and a trim by last use would drop them, so
-      # the next RTL change would compile those classes again. Entries are
-      # immutable, so every save is a new key; a restore takes the newest, and
-      # the fsim-cache job below deletes the entries it supersedes. Only the
-      # default branch saves: a pull request's entries serve that pull request
-      # alone, about 200 MB per cell per push, and would push the default
-      # branch's entries out of the repository's 10 GB cache budget. A pull
-      # request restores the default branch's stores instead.
-      - name: Trim the fsim class cache
-        id: fsimsave
-        if: always() && env.VX_SIM_TOOL == 'fsim' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+      # What the cell compiled into the stores, and the entries it used, for
+      # the stores job to merge: a 1-day artifact, which counts against no
+      # cache budget. A cell saves no cache entry. Only the default branch
+      # packs: a pull request restores the default branch's stores, and what
+      # it compiled serves that pull request alone.
+      - name: Pack the cell's store changes
+        if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
         run: |
-          FSIM=$GITHUB_WORKSPACE/tools/foldsim/bin/fsim
-          [ -x "$FSIM" ] && [ -d .fsim_classes/o ] || exit 0
-          "$FSIM" cache stats .fsim_classes
-          "$FSIM" cache prune .fsim_classes --max "$FOLDSIM_CPU_CACHE_MAX"
-          (cd .fsim_classes && find o a -mindepth 2 -maxdepth 2 2>/dev/null | sort) > "$RUNNER_TEMP/fsim_classes_after"
-          if comm -13 "$RUNNER_TEMP/fsim_classes_before" "$RUNNER_TEMP/fsim_classes_after" | grep -q .; then
-            echo "save=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "no class compiled that the restored store lacked; nothing to save"
+          mkdir -p "$RUNNER_TEMP/stores"
+          if [ "$VX_SIM_TOOL" = fsim ]; then
+            python3 ci/cache_store.py pack --kind fsim --store .fsim_classes --since "$RUNNER_TEMP/stores_restored" \
+              --toolchain "$TOOLCHAIN" --xlen ${{ matrix.xlen }} --out "$RUNNER_TEMP/stores/fsim.tar"
           fi
-      - name: Save the fsim class cache
-        if: always() && steps.fsimsave.outputs.save
-        uses: actions/cache/save@v4
+          python3 ci/cache_store.py pack --kind ccache --store .ccache --since "$RUNNER_TEMP/stores_restored" \
+            --toolchain "$TOOLCHAIN" --out "$RUNNER_TEMP/stores/ccache.tar"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
         with:
-          path: .fsim_classes
-          key: fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ env.CELL }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: fsim-new-${{ matrix.xlen }}-${{ env.CELL }}
+          path: ${{ runner.temp }}/stores/fsim.tar
+          retention-days: 1
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          name: ccache-new-${{ env.CELL }}
+          path: ${{ runner.temp }}/stores/ccache.tar
+          retention-days: 1
+          if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
-  # fsim-cache — after a default-branch run's cells, keep the fsim class cache
-  # to the newest entry of each cell on this toolchain, within FSIM_CACHE_BUDGET,
-  # and delete every other entry (ci/fsim_cache_prune.py), so the toolchain,
-  # third_party and runtimes entries keep their share of the repository's
-  # 10 GB cache budget. Advisory: an entry left over stays until the next run.
+  # stores — after a default-branch run's cells, merge what they packed into
+  # the fsim class store of each XLEN and the SimX ccache, trim each to its
+  # limit, save it as one cache entry, and delete the entries it superseded
+  # (ci/cache_store.py). Three entries in all (about 6 GB), so the toolchain,
+  # third_party and runtimes keep their share of the repository's 10 GB cache
+  # budget. Advisory: a failed merge leaves the previous stores in place.
   # ---------------------------------------------------------------------------
-  fsim-cache:
+  stores:
     needs: [plan, tests]
     if: ${{ !cancelled() && needs.plan.outputs.run == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-22.04
     permissions:
       actions: write
       contents: read
-    timeout-minutes: 10
+    timeout-minutes: 30
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {store: fsim, xlen: 32, path: .fsim_classes, max: 2560M}
+          - {store: fsim, xlen: 64, path: .fsim_classes, max: 2560M}
+          - {store: ccache, xlen: '', path: .ccache, max: 1G}
+    name: stores (${{ matrix.store }}${{ matrix.xlen && format(', {0}', matrix.xlen) || '' }})
     env:
-      FSIM_CACHE_BUDGET: 4G
+      TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
     steps:
       - uses: actions/checkout@v4
-      - name: Prune the fsim class cache
+      # The cache key of this store without its run suffix, as the cells
+      # restore it.
+      - name: Key the store
+        run: |
+          if [ "${{ matrix.store }}" = fsim ]; then
+            echo "PREFIX=fsim-store-$RUNNER_OS-$TOOLCHAIN-x86-64-v3-${{ matrix.xlen }}-" >> "$GITHUB_ENV"
+          else
+            echo "PREFIX=ccache-$RUNNER_OS-$TOOLCHAIN-" >> "$GITHUB_ENV"
+          fi
+      # fsim trims its store; nothing else of the toolchain is used.
+      - name: Restore the toolchain
+        if: matrix.store == 'fsim'
+        uses: actions/cache/restore@v4
+        with:
+          path: tools
+          key: ${{ runner.os }}-toolchain-${{ needs.plan.outputs.toolchain }}-lite
+          restore-keys: ${{ runner.os }}-toolchain-${{ needs.plan.outputs.toolchain }}-
+          fail-on-cache-miss: true
+      - name: Install ccache
+        if: matrix.store == 'ccache'
+        run: sudo apt-get install -y -qq ccache
+      - name: Restore the store
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ matrix.path }}
+          key: ${{ env.PREFIX }}
+          restore-keys: ${{ env.PREFIX }}
+      # No cell may have compiled anything.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          pattern: ${{ matrix.store == 'fsim' && format('fsim-new-{0}-*', matrix.xlen) || 'ccache-new-*' }}
+          path: ${{ runner.temp }}/new
+      - name: Merge and trim
+        id: merge
+        run: |
+          shopt -s nullglob
+          TOOLDIR=$GITHUB_WORKSPACE/tools python3 ci/cache_store.py merge --kind ${{ matrix.store }} \
+            --store ${{ matrix.path }} --toolchain "$TOOLCHAIN" --xlen "${{ matrix.xlen }}" --max ${{ matrix.max }} \
+            "$RUNNER_TEMP"/new/*/*.tar
+      - name: Save the store
+        if: steps.merge.outputs.save
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ matrix.path }}
+          key: ${{ env.PREFIX }}${{ github.run_id }}-${{ github.run_attempt }}
+      # The per-cell fsim entries the stores replaced go with the first leg.
+      - name: Delete the superseded entries
+        if: steps.merge.outputs.save
         env:
           GH_TOKEN: ${{ github.token }}
-          PREFIX: fsim-classes-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-
+          FAMILY: ${{ matrix.store == 'fsim' && 'fsim-store-' || 'ccache-' }}${{ runner.os }}-
           REF: ${{ github.ref }}
-        run: python3 ci/fsim_cache_prune.py --prefix "$PREFIX" --ref "$REF" --budget "$FSIM_CACHE_BUDGET"
+        run: |
+          python3 ci/cache_store.py entries --ref "$REF" --family "$FAMILY" \
+            --current "$FAMILY$TOOLCHAIN-" --keep "$PREFIX" --drop fsim-classes-
 
   # ---------------------------------------------------------------------------
   # runtimes — a default-branch push records the case times its cells measured,

@@ -1748,6 +1748,16 @@ def _known_issues(text):
     return len(re.findall(r"^\s*(?:-\s+)?known_issue:\s*(?!\"\"|''|$)\S", _strip_hash(text), flags=re.M))
 
 
+def _relaxed_parity(text):
+    """Cases whose SimX/RTL parity no longer fails CI: a parity_known_issue, or
+    a cycle gap that is reported instead of gated."""
+    if not text:
+        return 0
+    text = _strip_hash(text)
+    return (len(re.findall(r"^\s*(?:-\s+)?parity_known_issue:\s*(?!\"\"|''|$)\S", text, flags=re.M))
+            + len(re.findall(r"^\s*(?:-\s+)?parity_cycles:\s*[\"']?report\b", text, flags=re.M)))
+
+
 @evidence_check("testcase_silencing")
 def check_testcase_silencing(diff, rule):
     keys = rule.get("tolerance_keys", ["tolerance"])
@@ -1767,6 +1777,11 @@ def check_testcase_silencing(diff, rule):
             items.append({"severity": "warn", "paths": [c.path],
                           "detail": "known_issue added ({} -> {}): the case still runs but can no "
                                     "longer fail CI".format(_known_issues(old), _known_issues(new))})
+        if _relaxed_parity(new) > _relaxed_parity(old):
+            items.append({"severity": "warn", "paths": [c.path],
+                          "detail": "parity relaxed ({} -> {} cases with parity_known_issue or "
+                                    "parity_cycles: report): a SimX/RTL gap can no longer fail "
+                                    "CI".format(_relaxed_parity(old), _relaxed_parity(new))})
         if c.status == "D" or old is None:
             continue
         for removed, added in _hunks(diff.repo.patch(diff.base, diff.head, c.path)):

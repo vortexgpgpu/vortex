@@ -232,6 +232,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **CI lints the RTL on a default-branch push only when `lint-scope` asks; `setup-vortex` installs the baseline apt group.**
+  *Why:* A push diffs from its last green commit, so the lint it passed ran again; Vulkan packages delayed every job's setup.
+- **Round-robin arbiters of up to 8 requests find the next request with OR trees** (`VX_rr_arbiter` `OR_TREE`, now the default
+  there); same grants. *Why:* two carry chains put ~8 levels before the grant: issue scoreboard 16 → 10, CP crossbar arbiters
+  17 → 12 levels (Beacon `core`, `cp`); the CP completion's shove address is now a register, off the AXI write address.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.
@@ -420,6 +425,17 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **CI build stores: one fsim class store per XLEN and a shared SimX ccache.** Cells pack what they compiled as
+  artifacts; a master-only `stores` job merges, trims (2.5 GB, 1 GB) and saves them. *Why:* ~77 per-cell stores of 480 MB a
+  run overflowed the 10 GB cache, so 21 cold fsim builds cost 11.3 runner-h and SimX rebuilt 856 times from empty.
+- **CI shards are planned on cold sim builds.** Each case reports its sim build time (junit `build_s`), and
+  `record_runtimes.py` records it apart at the most any run took. *Why:* a warm class cache made a run's builds 3x
+  faster, so the next plan merged `tensor_wg` rtlsim-64 from 3 shards into 1; it then ran cold and hit the job timeout.
+- **Aggregate test targets under `make -j`.** An app with its own `CONFIGS` builds its runtime and kernel library in a
+  directory of that configuration, under a lock. *Why:* siblings relinked the shared libraries while one loaded them,
+  and could load another configuration's simulator (`regression:isa-1:simx`, `sw:hip-1:simx`, ...).
+- **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
+  (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
   *Why:* An app that made any `vx_*` legacy call (e.g. `vx_dcr_write` from `dxa.h`) never destroyed its device or SimX model.
 - **A SimX MMU lane's client buffer and input stage are two registered 2-entry stages, as in the RTL.** *Why:* one

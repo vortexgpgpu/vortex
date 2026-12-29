@@ -27,6 +27,12 @@ You can execute the default regression suite by running the following commands a
     $ make -C tests/regression run-simx
     $ make -C tests/regression run-rtlsim
 
+These aggregate targets also run under `make -j`. An app whose `CONFIGS` differ
+from the caller's builds its runtime under `sw/runtime/cfg/<digest>` (and its
+kernel library under `sw/kernel/cfg/<digest>` when the caller exports `CONFIGS`),
+so apps of different configurations never share a simulator, and apps of one
+configuration build it once, under a lock (`tests/config_dir.mk`).
+
 You can also run regression applications in parallel from a configured build tree.
 The script accepts `simx`, `rtlsim`, or `rtl` (alias for `rtlsim`) and writes
 per-test logs plus a summary under `tests/regression/logs/`.

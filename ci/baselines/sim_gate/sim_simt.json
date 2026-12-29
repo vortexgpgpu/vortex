@@ -45,12 +45,12 @@
   },
   "sim_simt:mixfu-div:rtlsim": {
     "64": {
-      "config_hash": "d11a9e867adeb257",
-      "cycles": 96509,
-      "instrs": 123680
+      "config_hash": "af4a5eaa4c739336",
+      "cycles": 73693,
+      "instrs": 95808
     },
     "app": "mixfu",
-    "args": "-n40 -i32",
+    "args": "-n32 -i64",
     "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DMIXFU_DIV",
     "driver": "rtlsim"
   },

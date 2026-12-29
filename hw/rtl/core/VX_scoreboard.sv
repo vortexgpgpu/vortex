@@ -218,10 +218,15 @@ module VX_scoreboard import VX_gpu_pkg::*; #(
     wire                    arb_ready;
 
     // Matrix arbiter scales better past 8 requesters; RR is cheaper below that.
+    // The grant enables the staging registers, and through them selects each
+    // warp's next readiness (VX_scoreboard_table), so the RR arbiter finds the
+    // next request with OR trees: a few levels where its carry chains take
+    // about eight. Same grants.
     VX_generic_arbiter #(
         .NUM_REQS (PER_ISSUE_WARPS),
         .TYPE     ((PER_ISSUE_WARPS > 8) ? "M" : "R"),
-        .STICKY   (1) // Greedy
+        .STICKY   (1), // Greedy
+        .OR_TREE  (1)
     ) out_arb (
         .clk          (clk),
         .reset        (reset),

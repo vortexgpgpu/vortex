@@ -12,7 +12,8 @@ VX_SRCS := $(SRC_DIR)/kernel.cpp
 HDRS := $(SRC_DIR)/testcases.h $(SRC_DIR)/common.h
 VX_HDRS := $(SRC_DIR)/common.h
 
-OPTS ?= -n64 -xbar -xgbar
+# gbar needs a multi-core device; run it with -tgbar and --cores=2 or more
+OPTS ?= -n64 -xgbar
 
 KERNEL_LIB := vortex2
 
