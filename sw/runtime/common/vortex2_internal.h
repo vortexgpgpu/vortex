@@ -789,7 +789,7 @@ private:
 
     // Run the module's constructors (__vx_module_init at init_pc) to
     // completion, as one thread.
-    vx_result_t run_init(uint64_t init_pc);
+    vx_result_t run_init(uint64_t init_pc, uint32_t num_regs);
 
     // Parse `bytes` (the full .vxbin content). Fills the symbol table.
     // If the footer magic is absent, populates a single "main" entry at

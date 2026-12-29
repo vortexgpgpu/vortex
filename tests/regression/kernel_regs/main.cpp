@@ -74,7 +74,7 @@ std::vector<size_t> symtab_regs_fields(const std::vector<uint8_t> &b) {
   if (b.size() < 28 || std::memcmp(b.data(), "VXBIN\0", 6) != 0)
     return out;
   size_t end = b.size();
-  if (b[6] == 2)
+  if (b[6] == 3)
     end -= 20; // the VXREGS trailer
   if (end < 12 || std::memcmp(b.data() + end - 8, "VXSYMTAB", 8) != 0)
     return out;
@@ -91,7 +91,7 @@ std::vector<size_t> symtab_regs_fields(const std::vector<uint8_t> &b) {
 std::vector<uint8_t> without_symtab(const std::vector<uint8_t> &b) {
   if (b.size() < 28 || std::memcmp(b.data(), "VXBIN\0", 6) != 0)
     return {};
-  const size_t trailer = (b[6] == 2) ? 20 : 0; // the VXREGS trailer
+  const size_t trailer = (b[6] == 3) ? 20 : 0; // the VXREGS trailer
   size_t end = b.size() - trailer;
   if (end < 12 || std::memcmp(b.data() + end - 8, "VXSYMTAB", 8) != 0)
     return {};
@@ -111,12 +111,12 @@ std::vector<uint8_t> without_symtab(const std::vector<uint8_t> &b) {
   return out;
 }
 
-// The registers the image's record names: a version-2 header and a VXREGS
+// The registers the image's record names: a version-3 header and a VXREGS
 // trailer (sw/common/vxbin.h), 0 if it has none.
 uint32_t image_regs_named(const char *path) {
   std::ifstream ifs(path, std::ios::binary);
   std::vector<char> b((std::istreambuf_iterator<char>(ifs)), std::istreambuf_iterator<char>());
-  if (b.size() < 28 || std::memcmp(b.data(), "VXBIN\0\2\0", 8) != 0 ||
+  if (b.size() < 28 || std::memcmp(b.data(), "VXBIN\0\3\0", 8) != 0 ||
       std::memcmp(b.data() + b.size() - 8, "VXREGS\0\0", 8) != 0)
     return 0;
   uint32_t named = 0;

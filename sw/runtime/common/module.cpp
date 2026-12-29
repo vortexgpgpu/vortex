@@ -291,7 +291,9 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
     }
 
     if (img.has_module_init) {
-      r = m->run_init(base + img.module_init_off);
+      // the constructors are the image's code: they run with the registers
+      // the image names, as its kernels do
+      r = m->run_init(base + img.module_init_off, img.regs_named);
       if (r != VX_SUCCESS) {
         m->release();
         return r;
@@ -302,13 +304,13 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
     return VX_SUCCESS;
 }
 
-vx_result_t Module::run_init(uint64_t init_pc) {
+vx_result_t Module::run_init(uint64_t init_pc, uint32_t num_regs) {
   Queue *q = device_->legacy_default_queue();
   if (!q) {
     return VX_ERR_OUT_OF_HOST_MEMORY;
   }
   Kernel *k = nullptr;
-  auto r = Kernel::create(this, init_pc, &k);
+  auto r = Kernel::create(this, init_pc, num_regs, &k);
   if (r != VX_SUCCESS) {
     return r;
   }
