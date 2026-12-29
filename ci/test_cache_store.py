@@ -285,3 +285,55 @@ def test_no_install_has_no_tools_id(tmp_path, capsys):
 def test_an_fsim_store_needs_its_tools(tmp_path):
     with pytest.raises(SystemExit):
         run_merge(tmp_path, tmp_path / "s", [], tools="")
+
+
+TOOLCHAIN_NOW = "Linux-toolchain-v3.0.15-a640-"
+
+
+def cached(i, key, ref=MASTER):
+    return {"id": i, "key": key, "ref": ref, "size_in_bytes": 1 << 20,
+            "created_at": "2026-12-29T%02d:00:00Z" % i}
+
+
+# The repository's cache after a toolchain release, as GitHub listed it.
+RELEASED = [
+    cached(1, "Linux-toolchain-v3.0.13-71ef-lite"),
+    cached(2, TOOLCHAIN_NOW + "lite"),
+    cached(3, TOOLCHAIN_NOW + "full"),
+    cached(4, TOOLCHAIN_NOW + "lite", ref="refs/heads/feature/256-registers"),
+    cached(5, "Linux-toolchain-v3.0.16-b777-lite", ref="refs/pull/12/merge"),
+    cached(6, "Linux-toolchain-v3.0.16-b777-lite", ref="refs/pull/11/merge"),
+    cached(7, "beacon-ref-8fe3-36ca-58dd", ref="refs/pull/11/merge"),
+    cached(8, "beacon-ref-c39c-944c-a38a", ref="refs/pull/12/merge"),
+    cached(9, "Linux-thirdparty-71c1"),
+    cached(10, "runtimes-6ba1-52306392048"),
+    cached(11, "fsim-store-Linux-bd43-x86-64-v3-64-52564600707-1"),
+]
+
+
+def test_prune_drops_what_no_run_restores_and_keeps_the_rest():
+    got = {e["id"]: why for e, why in cs.stale(RELEASED, MASTER, TOOLCHAIN_NOW, open_pulls={12})}
+    assert got == {1: "another toolchain", 4: "held by " + MASTER,
+                   6: "pull request closed", 7: "pull request closed"}
+
+
+def test_the_store_cleanup_alone_leaves_the_released_toolchain():
+    # must-fail check on the cleanup before prune: the per-store `entries`
+    # pass of each stores leg never deletes a toolchain or Beacon entry
+    for fam, cur, keep in [("fsim-store-Linux-", "fsim-store-Linux-bd43-", "fsim-store-Linux-bd43-x86-64-v3-64-"),
+                           ("ccache-Linux-", "ccache-Linux-", "ccache-Linux-")]:
+        gone = {e["id"] for e, _ in cs.select(RELEASED, MASTER, fam, cur, keep, ["fsim-classes-"])}
+        assert not gone & {1, 4, 6, 7}
+    assert {1, 4, 6, 7} <= {e["id"] for e, _ in cs.stale(RELEASED, MASTER, TOOLCHAIN_NOW, open_pulls={12})}
+
+
+def test_prune_never_drops_the_current_toolchain_or_an_open_pull_request():
+    got = {e["id"] for e, _ in cs.stale(RELEASED, MASTER, TOOLCHAIN_NOW, open_pulls={11, 12})}
+    assert not got & {2, 3, 5, 6, 7, 8}
+
+
+def test_prune_keeps_every_toolchain_until_the_current_one_is_saved():
+    unsaved = [e for e in RELEASED if e["id"] not in (2, 3)]
+    assert 1 not in {e["id"] for e, _ in cs.stale(unsaved, MASTER, TOOLCHAIN_NOW, open_pulls={12})}
+    blank = {e["id"] for e, _ in cs.stale(RELEASED, MASTER, "Linux-toolchain--", open_pulls={11, 12})}
+    assert not blank & {1, 2, 3}
