@@ -615,6 +615,34 @@ tests:
   - xrt
   app: dogfood
   args: -n1 -tbar
+# The launch prologue's per-lane CSRs (mhartid, VX_CSR_STACK_PTR,
+# VX_CSR_TLS_PTR) against their definitions: fewer SFU lanes than threads, so
+# a CSR read runs as several lane packets, and a non-power-of-two warp and core
+# count, so a hart id carries across the per-core and per-warp shares.
+- id: dogfood-lane-csrs-simd
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dogfood
+  args: -n16 -tlane-csrs
+  configs: -DVX_CFG_SIMD_WIDTH=2
+  shape:
+    cores: 2
+  xlen:
+  - 32
+- id: dogfood-lane-csrs-nw
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dogfood
+  args: -n16 -tlane-csrs
+  configs: -DVX_CFG_NUM_WARPS=3
+  shape:
+    cores: 3
+  xlen:
+  - 32
 # The FPnew FPU backend. Its div/sqrt latency depends on the operands, so
 # fdiv-special makes the lanes of a warp finish out of step.
 - id: dogfood-fpnew

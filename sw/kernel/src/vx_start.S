@@ -15,16 +15,6 @@
 #include <newlib.h>
 #include "common.h"
 
-#if __riscv_xlen == 64
-  #define SREG sd
-  #define LREG ld
-  #define REGBYTES 8
-#else
-  #define SREG sw
-  #define LREG lw
-  #define REGBYTES 4
-#endif
-
 .section .init, "ax"
 .global _start
 .type   _start, @function
@@ -43,9 +33,9 @@ _start:
 // - the kernel entry and its arguments from VX_CSR_CTA_ENTRY and
 //   VX_CSR_MSCRATCH, which the KMU supplies per CTA; then the call.
 // The host programs satp. A launch's instruction count is therefore a fixed
-// number per warp, whatever the timing. Module-scope initialization, the harts'
-// TLS blocks and the constructors, is not on this path: the runtime launches
-// __vx_module_init once when it loads the module.
+// number per warp, whatever the timing. Module-scope initialization is not on
+// this path: when the runtime loads the module it fills the harts' TLS blocks
+// and launches __vx_module_init once for the constructors.
 // ===========================================================================
 
   .global __vx_cta_entry
@@ -70,44 +60,14 @@ __vx_cta_entry:
   .insn r RISCV_CUSTOM0, 0, 0, x0, x0, x0  # tmc x0
   .size __vx_cta_entry, .-__vx_cta_entry
 
-#if defined(NEED_TLS) || defined(NEED_INITFINI)
-  # Module initialization: the runtime launches it once per loaded module, as a
-  # single thread whose arguments are {tls_base: u64, tls_log2: u32,
-  # num_harts: u32}. It copies the TLS image into every hart's block at
-  # tls_base + (hart << tls_log2), then runs the constructors.
+#ifdef NEED_INITFINI
+  # The module's constructors: the runtime launches this once per loaded
+  # module, as one thread, through the prologue above, after it has filled
+  # every hart's TLS block.
   .global __vx_module_init
   .type   __vx_module_init, @function
 __vx_module_init:
-  addi  sp, sp, -4*REGBYTES
-  SREG  ra, 0(sp)
-  SREG  s0, 1*REGBYTES(sp)
-  SREG  s1, 2*REGBYTES(sp)
-  SREG  s2, 3*REGBYTES(sp)
-#ifdef NEED_TLS
-  LREG  s0, 0(a0)
-  lw    s1, 8(a0)
-  lw    s2, 12(a0)
-  beqz  s2, 2f
-1:
-  mv    tp, s0
-  call  __init_tls
-  li    t0, 1
-  sll   t0, t0, s1
-  add   s0, s0, t0
-  addi  s2, s2, -1
-  bnez  s2, 1b
-2:
-  csrr  tp, VX_CSR_TLS_PTR
-#endif
-#ifdef NEED_INITFINI
-  call  __libc_init_array
-#endif
-  LREG  ra, 0(sp)
-  LREG  s0, 1*REGBYTES(sp)
-  LREG  s1, 2*REGBYTES(sp)
-  LREG  s2, 3*REGBYTES(sp)
-  addi  sp, sp, 4*REGBYTES
-  ret
+  tail  __libc_init_array
   .size __vx_module_init, .-__vx_module_init
 #endif
 
@@ -188,7 +148,13 @@ init_regs:
 #endif
   csrr  sp, VX_CSR_STACK_PTR
 #ifdef NEED_TLS
-  csrr  tp, VX_CSR_TLS_PTR
+  # the hart's TLS block after the image: _end + mhartid * __tls_block_size
+  csrr  t0, VX_CSR_MHARTID
+  lui   t1, %hi(__tls_block_size)
+  addi  t1, t1, %lo(__tls_block_size)
+  mul   t0, t0, t1
+  la    tp, _end
+  add   tp, tp, t0
 #endif
   ret
 

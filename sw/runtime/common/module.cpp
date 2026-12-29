@@ -93,11 +93,16 @@ vx_result_t Module::place_image(Device *dev, const vortex::VxImage &img,
       return r;
     }
     harts = cores * warps * threads;
-    // the blocks and the most their alignment can skip
-    if (!vortex::vx_tls_layout(img.tls_block_size, 0, harts, uint32_t(threads), &tls)) {
-      return VX_ERR_INVALID_VALUE;
+    if (img.host_tls) {
+      // the blocks and the most their alignment can skip
+      if (!vortex::vx_tls_layout(img.tls_block_size, 0, harts, uint32_t(threads), &tls)) {
+        return VX_ERR_INVALID_VALUE;
+      }
+      tls_bytes = tls.span + (threads << tls.log2);
+    } else {
+      // a legacy image's startup sets tp = _end + mhartid * __tls_block_size
+      tls_bytes = harts * img.tls_block_size;
     }
-    tls_bytes = tls.span + (threads << tls.log2);
   }
   const uint64_t footprint = img.mem_size + tls_bytes;
 
@@ -131,8 +136,8 @@ vx_result_t Module::place_image(Device *dev, const vortex::VxImage &img,
   // Routed via dev_write (the CP's DMA on a CP-only-DMA backend); still
   // synchronous, so Module stays a pure synchronous primitive — the
   // caller doesn't need a queue handy to load a module.
+  std::vector<uint8_t> bin(img.bin, img.bin + img.bin_size);
   if (r == VX_SUCCESS) {
-    std::vector<uint8_t> bin(img.bin, img.bin + img.bin_size);
     vortex::relocate_vx_image(img, base, bin.data());
     r = dev->dev_write(base, bin.data(), bin.size());
   }
@@ -140,16 +145,26 @@ vx_result_t Module::place_image(Device *dev, const vortex::VxImage &img,
     std::vector<uint8_t> zeros(img.mem_size - img.bin_size, 0);
     r = dev->dev_write(base + img.bin_size, zeros.data(), zeros.size());
   }
+  if (r == VX_SUCCESS && img.host_tls) {
+    // Every hart's block starts as the template: the initialized thread-locals
+    // (.tdata, rebased with the image), then zeros (.tbss).
+    vortex::vx_tls_layout(img.tls_block_size, base + img.mem_size, harts, uint32_t(threads), &tls);
+    const uint64_t stride = uint64_t(1) << tls.log2;
+    std::vector<uint8_t> blocks(harts * stride, 0);
+    for (uint64_t h = 0; h < harts; ++h) {
+      std::memcpy(blocks.data() + h * stride, bin.data() + img.tdata_off, img.tdata_size);
+    }
+    r = dev->dev_write(tls.base, blocks.data(), blocks.size());
+  }
   if (r != VX_SUCCESS) {
     image->release();
     return r;
   }
-  if (img.tls_block_size != 0) {
-    vortex::vx_tls_layout(img.tls_block_size, base + img.mem_size, harts, uint32_t(threads), &tls);
-  }
   *out_image = image;
   *out_base = base;
-  *out_tls = tls;
+  if (out_tls) {
+    *out_tls = tls;
+  }
   return VX_SUCCESS;
 }
 
@@ -202,33 +217,10 @@ vx_result_t Module::load_bytes(Device* dev, const void* bytes, size_t size,
 }
 
 vx_result_t Module::run_init(uint64_t init_pc) {
-  // One thread fills every hart's TLS block, then runs the constructors.
   Queue *q = device_->legacy_default_queue();
   if (!q) {
     return VX_ERR_OUT_OF_HOST_MEMORY;
   }
-  uint64_t harts = 0;
-  if (has_tls()) {
-    uint64_t cores = 0, warps = 0, threads = 0;
-    auto r = device_->query_caps(VX_CAPS_NUM_CORES, &cores);
-    if (r == VX_SUCCESS) {
-      r = device_->query_caps(VX_CAPS_NUM_WARPS, &warps);
-    }
-    if (r == VX_SUCCESS) {
-      r = device_->query_caps(VX_CAPS_NUM_THREADS, &threads);
-    }
-    if (r != VX_SUCCESS) {
-      return r;
-    }
-    harts = cores * warps * threads;
-  }
-  // __vx_module_init's arguments; the base is read as XLEN bits
-  struct {
-    uint64_t tls_base;
-    uint32_t tls_log2;
-    uint32_t num_harts;
-  } args = {tls_.base, tls_.log2, uint32_t(harts)};
-
   Kernel *k = nullptr;
   auto r = Kernel::create(this, init_pc, &k);
   if (r != VX_SUCCESS) {
@@ -237,8 +229,6 @@ vx_result_t Module::run_init(uint64_t init_pc) {
   vx_launch_info_t li = {};
   li.struct_size = sizeof(li);
   li.kernel = to_handle(k);
-  li.args_host = &args;
-  li.args_size = sizeof(args);
   li.ndim = 1;
   li.grid_dim[0] = 1;
   li.block_dim[0] = 1;

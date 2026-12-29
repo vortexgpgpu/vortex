@@ -146,26 +146,29 @@ __kernel void kernel_main_msaa(kernel_arg_t* __UNIFORM__ arg) {
 
 #ifdef GFX_RASTER_REDRAW
 
-// Each hart's own block: the module's initialization zeroes it once, and it keeps
-// the last draw id its hart ran. Draw ids rise, so a hart can only find 0 or an
-// id up to the current one: a later id is another hart's block, a wrong tp.
-thread_local uint32_t t_draw = 0;
+// Each hart's own block: the loader fills it once from the template, so it
+// starts as kTlsInit, and from the first draw on it holds its hart's tag. Any
+// other value is another hart's block (a wrong tp) or a block the loader did
+// not fill.
+constexpr uint32_t kTlsInit = 0xA5A5A5A5u;
+thread_local uint32_t t_owner = kTlsInit;
 
 // noinline so the accesses are real tp-relative loads and stores.
-__attribute__((noinline)) static uint32_t tls_swap(uint32_t id) {
-    uint32_t prev = t_draw;
-    t_draw = id;
+__attribute__((noinline)) static uint32_t tls_swap(uint32_t tag) {
+    uint32_t prev = t_owner;
+    t_owner = tag;
     return prev;
 }
 
-// The same shader for back-to-back draws (-n): a lane whose thread-local state
-// holds a later draw's id reads another hart's block, and paints its pixel
-// STALE_COLOR. Built only with GFX_RASTER_REDRAW: thread-local state adds the
-// module's initialization launch and the tp read to every warp, which the raster
-// perf baseline must not measure.
+// The same shader for back-to-back draws (-n): a lane whose thread-local block
+// holds neither the initial value nor its own hart's tag paints its pixel
+// STALE_COLOR. Built only with GFX_RASTER_REDRAW: thread-local state adds the tp
+// read to every warp and the TLS fill to the module load, which the raster perf
+// baseline must not measure.
 __kernel void redraw_main(kernel_arg_t* __UNIFORM__ arg) {
-    uint32_t prev = tls_swap(arg->draw_id);
-    bool stale = (prev > arg->draw_id);
+    const uint32_t tag = uint32_t(vx_hart_id()) + 1;
+    const uint32_t prev = tls_swap(tag);
+    bool stale = (prev != kTlsInit) && (prev != tag);
 
     frag_payload_t p;
     vx_frag_load(p);

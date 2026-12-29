@@ -19,6 +19,7 @@
 //   [bin : initialized bytes, loaded at min_vma; bss runs on to max_vma]
 //   [VXLAYOUT trailer]                                         optional
 //     [relocs : N x u32 image offset][init_off : u32, with flags bit 2]
+//     [tdata_off : u32][tdata_size : u32, with a tls_size]
 //     [N : u32][tls_size : u32][align : u32][flags : u32]['VXLAYOUT']
 //   [VXSYMTAB trailer]                                         optional
 //     [names][N x {name_off : u32, name_len : u16, pad : u16, pc : u64}]
@@ -50,10 +51,16 @@ struct VxImage {
   bool     relocatable = false;
   uint32_t align = 64;
   uint32_t reloc_word = 4;
-  // Each hart's TLS block: the loader places one per hart after the image.
+  // Each hart's TLS block, placed after the image. A KMU image's blocks
+  // (host_tls) take the stride VX_CSR_TLS_PTR reads, and the loader fills each
+  // from the template, the image's initialized thread-locals at tdata_off,
+  // then zeros; a legacy image's are contiguous and its startup fills them.
   uint32_t tls_block_size = 0;
-  // The module's initialization (__vx_module_init), which the loader launches
-  // once: present when the image has thread-locals or constructors.
+  bool host_tls = false;
+  uint32_t tdata_off = 0;
+  uint32_t tdata_size = 0;
+  // The module's constructors (__vx_module_init), which the loader launches
+  // once.
   bool has_module_init = false;
   uint32_t module_init_off = 0;
   // Image offsets of the reloc_word-sized words that hold link-time addresses.
@@ -75,10 +82,11 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
   static const char kImageMagic[6]  = {'V','X','B','I','N','\0'};
   static const char kSymtabMagic[8] = {'V','X','S','Y','M','T','A','B'};
   static const char kLayoutMagic[8] = {'V','X','L','A','Y','O','U','T'};
-  constexpr uint16_t kVersion         = 1;
+  constexpr uint16_t kVersion = 2;
   constexpr uint32_t kFlagRelocatable = 1u << 0;
   constexpr uint32_t kFlagReloc64     = 1u << 1;
   constexpr uint32_t kFlagModuleInit = 1u << 2;
+  constexpr uint32_t kFlagHostTls = 1u << 3;
 
   size_t header_size = 16;
   if (size >= 8 && std::memcmp(bytes, kImageMagic, 6) == 0) {
@@ -138,19 +146,25 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
     const uint32_t tls_size = load<uint32_t>(bytes + end - 20);
     const uint32_t n_relocs = load<uint32_t>(bytes + end - 24);
     const bool has_init = (flags & kFlagModuleInit) != 0;
-    const size_t trailer_sz = 24 + (has_init ? 4 : 0) + size_t(n_relocs) * 4;
+    const size_t tls_sz = (tls_size != 0) ? 8 : 0;
+    const size_t trailer_sz = 24 + tls_sz + (has_init ? 4 : 0) + size_t(n_relocs) * 4;
     if (trailer_sz > end - header_size || align == 0 || (align & (align - 1)) != 0) {
       return false;
     }
+    if (tls_size != 0) {
+      img->tdata_off = load<uint32_t>(bytes + end - 32);
+      img->tdata_size = load<uint32_t>(bytes + end - 28);
+    }
     if (has_init) {
       img->has_module_init = true;
-      img->module_init_off = load<uint32_t>(bytes + end - 28);
+      img->module_init_off = load<uint32_t>(bytes + end - 28 - tls_sz);
     }
     end -= trailer_sz;
     img->relocatable    = (flags & kFlagRelocatable) != 0;
     img->reloc_word     = (flags & kFlagReloc64) ? 8 : 4;
     img->align          = align;
     img->tls_block_size = tls_size;
+    img->host_tls = (flags & kFlagHostTls) != 0;
     img->relocs.resize(n_relocs);
     if (n_relocs != 0) {
       std::memcpy(img->relocs.data(), bytes + end, size_t(n_relocs) * 4);
@@ -163,6 +177,9 @@ inline bool parse_vx_image(const uint8_t* bytes, size_t size, VxImage* img) {
     return false;
   }
   if (img->has_module_init && img->module_init_off >= img->bin_size) {
+    return false;
+  }
+  if (img->tdata_size > img->tls_block_size || uint64_t(img->tdata_off) + img->tdata_size > img->bin_size) {
     return false;
   }
   for (auto off : img->relocs) {

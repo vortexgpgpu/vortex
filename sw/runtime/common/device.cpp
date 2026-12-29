@@ -1141,14 +1141,14 @@ vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch, uint32_t fl
 }
 
 vx_result_t Device::ensure_mmu_satp() {
-    // Device MMU SATP (shared walker complex) — same value the kernel's
-    // own csrw satp derives at CTA entry. It cannot be written at open
-    // (the ring is not live yet), so it is queue-ordered ahead of the
-    // first launch that could translate, on every launch path.
-    if (!vm_enabled_ || mmu_satp_programmed_.load(std::memory_order_acquire)) {
-        return VX_SUCCESS;
-    }
-    return commit_mmu_satp();
+  // Device MMU SATP (shared walker complex), which the kernel's satp CSR
+  // reads back. It cannot be written at open (the ring is not live yet), so
+  // it is queue-ordered ahead of the first launch that could translate, on
+  // every launch path.
+  if (!vm_enabled_ || mmu_satp_programmed_.load(std::memory_order_acquire)) {
+    return VX_SUCCESS;
+  }
+  return commit_mmu_satp();
 }
 
 vx_result_t Device::commit_mmu_satp() {
@@ -2129,17 +2129,6 @@ void Device::legacy_remember_last_event(Event* ev) {
     std::lock_guard<std::mutex> g(mu_);
     if (legacy_last_) legacy_last_->release();
     legacy_last_ = ev;   // takes ownership
-}
-
-void Device::legacy_set_image_tls(uint64_t image_addr, uint64_t tls_dcr) {
-  std::lock_guard<std::mutex> g(mu_);
-  legacy_image_tls_[image_addr] = tls_dcr;
-}
-
-uint64_t Device::legacy_image_tls(uint64_t image_addr) {
-  std::lock_guard<std::mutex> g(mu_);
-  auto it = legacy_image_tls_.find(image_addr);
-  return (it != legacy_image_tls_.end()) ? it->second : 0;
 }
 
 } // namespace vx
