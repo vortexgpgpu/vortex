@@ -573,7 +573,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX staged response network in every cache.** Caches without read merging and with more than two ports on a side use it,
   as `VX_cache.sv` builds it, with two-entry stream buffers on its links where the cache has no uncached path (`CORE_OUT_BUF` 3).
   *Why:* only caches with an uncached path did. `sgemm -n32`, 4-port I-cache without read merging, SimX against the RTL:
-  one core -1.46% to -0.53% (RV32), -1.55% to -0.69% (RV64); two cores on one I-cache -3.94% to -0.02%, -2.52% to -0.02%.
+  one core -1.11% to -0.20% (RV32), -1.21% to -0.01% (RV64); two cores on one I-cache -1.00% to -0.02%, -5.85% to -0.03%.
 - **Platform beat rule.** `PLATFORM_MEMORY_DATA_SIZE` must hold a memory block too, so SimX and the RTL refuse the same builds.
 - **Mixed interleave on per-port DRAM models.** xrtsim, opaesim and the rtlsim AXI bank model refuse it. *Why:* they ignored it.
 - **`--merge-configs` turns an off boolean (`-DX=0`) off for `ifdef`:** `X_DISABLE` for an `X_ENABLE` knob, no flag for one
