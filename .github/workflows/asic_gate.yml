@@ -46,6 +46,11 @@ on:
         description: "true for the nightly dispatch (ci/schedules.py): disarms like a schedule run; blank for a hand run"
         default: ""
 
+# The nightly dispatch is named, so a late schedule run of the same night finds
+# it (ci/schedules.py asic_nightly_dispatched); any other run keeps GitHub's
+# name (a blank run-name).
+run-name: ${{ github.event.inputs.nightly == 'true' && 'ASIC Gate nightly' || '' }}
+
 # One sweep at a time. Never cancel a run in flight -- hours of synthesis are
 # already spent.
 concurrency:
@@ -85,27 +90,41 @@ jobs:
       sha: ${{ steps.q.outputs.sha }}
       toolchain: ${{ steps.setup.outputs.toolchain }}
     steps:
-      # First, so a push that lands while this run synthesizes re-arms the next
-      # night instead of being cleared when this one ends. A failure here only
-      # costs an extra night, so it warns rather than blocking the gate.
-      - name: Disarm until the next push
-        if: github.event_name == 'schedule' || github.event.inputs.nightly == 'true'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/asic_gate.yml/disable" \
-            || echo "::warning::could not disable asic_gate.yml; it will run again tomorrow"
-
       - uses: actions/checkout@v4
         with:
           ref: master               # hard-pinned: the gate always tracks master
           submodules: recursive
       - run: pip install --quiet pyyaml
 
+      # GitHub decides a schedule run at 04:00, while the workflow is still
+      # armed, and creates it hours late. When the 04:00 dispatch gated that
+      # night, the schedule run stops here, before it disarms a workflow a
+      # later push re-armed.
+      - name: Skip a night the nightly dispatch gated
+        id: dup
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if python3 ci/schedules.py --asic-nightly-done; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
+
+      # Before the synthesis, so a push that lands while this run synthesizes
+      # re-arms the next night instead of being cleared when this one ends. A
+      # failure here only costs an extra night, so it warns rather than
+      # blocking the gate.
+      - name: Disarm until the next push
+        if: (github.event_name == 'schedule' && steps.dup.outputs.skip != 'true') || github.event.inputs.nightly == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/asic_gate.yml/disable" \
+            || echo "::warning::could not disable asic_gate.yml; it will run again tomorrow"
+
       # Each build's measured time, from the last run that wrote a report,
       # packs the shards. Without one the packing falls back to the per-DUT
       # estimates in synth_gate.py, which only makes the shards less even.
       - name: Fetch the last report
+        if: steps.dup.outputs.skip != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 ci/last_report.py asic_gate.yml asic_gate_report.json last_report.json || true
@@ -114,8 +133,10 @@ jobs:
         id: q
         env:
           IN_BUILDS: ${{ github.event.inputs.builds }}
+          SKIP: ${{ steps.dup.outputs.skip }}
         run: |
           set -euo pipefail
+          if [ "$SKIP" = true ]; then echo "run=false" >> "$GITHUB_OUTPUT"; exit 0; fi
           SHA=$(git rev-parse HEAD)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
           echo "gating $SHA"

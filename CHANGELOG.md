@@ -588,6 +588,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The ASIC gate's late schedule run stops on a night the 04:00 dispatch gated** (`asic_gate.yml`). *Why:* GitHub
+  decides the schedule run while the workflow is still armed and creates it 6-8 h later. Every armed night it
+  synthesized the same master again on 6 hosted slots, and could disarm a workflow that a later push had re-armed.
 - **The fsim stores legs delete their superseded entries again** (`ci.yml` stores, `--tag=`). *Why:* the leg's tag
   `-x86-64-v3-<xlen>-` begins with a dash, so passed as its own word argparse took it for an option. The step failed
   after the save, the stores job went red, and nothing was deleted.
