@@ -35,6 +35,7 @@
 #include <iostream>
 #include <signal.h>
 #include <string>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <vector>
@@ -71,7 +72,8 @@ std::vector<uint8_t> make_image(VxFpRegs model) {
 }
 
 // Loads the image in a child: true when it loads (and its first word reads
-// back), false when the loader stops the child.
+// back), false when the loader stops the child with abort(). Any other end of
+// the child fails the test.
 bool loads(const std::string &path) {
   std::cout << std::flush;
   const pid_t pid = fork();
@@ -80,6 +82,8 @@ bool loads(const std::string &path) {
     std::exit(2);
   }
   if (pid == 0) {
+    const struct rlimit no_core = {0, 0};
+    setrlimit(RLIMIT_CORE, &no_core);
     RAM ram(1ull << 33, 4096);
     ram.loadVxImage(path.c_str());
     uint32_t w = 0;
@@ -91,11 +95,18 @@ bool loads(const std::string &path) {
     std::perror("waitpid");
     std::exit(2);
   }
+  if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+    return true;
+  }
+  if (WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT) {
+    return false;
+  }
   if (WIFEXITED(status) && WEXITSTATUS(status) == 3) {
     std::cerr << "the image loaded but its word did not read back" << std::endl;
-    std::exit(1);
+  } else {
+    std::cerr << "the loader ended the child with status " << status << std::endl;
   }
-  return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+  std::exit(1);
 }
 
 } // namespace
