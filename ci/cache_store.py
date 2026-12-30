@@ -36,7 +36,7 @@ no tools identity (blank).
       --xlen 64 --max 2.5G new/*/*.tar
   ci/cache_store.py entries --ref refs/heads/master --family fsim-store-Linux- \\
       --current fsim-store-Linux-T- --keep fsim-store-Linux-T-x86-64-v3-64- \\
-      --drop fsim-classes-
+      --tag -x86-64-v3-64- --drop fsim-classes-
 """
 
 import argparse
@@ -283,9 +283,11 @@ def merge(a):
     return 0
 
 
-def select(entries, ref, family, current, keep, drop):
+def select(entries, ref, family, current, keep, drop, tag=""):
     """The cache entries to delete, each with its reason, from GitHub's list
-    (id, key, ref, created_at)."""
+    (id, key, ref, created_at). An entry of other tools goes only if its key
+    holds `tag`, the store's own part of the family (an fsim store's XLEN):
+    another store's leg may still have to restore it as its base."""
     doomed, newest = [], None
     for e in entries:
         k = e["key"]
@@ -296,7 +298,8 @@ def select(entries, ref, family, current, keep, drop):
         elif e["ref"] != ref:
             doomed.append((e, "not on " + ref))
         elif not k.startswith(current):
-            doomed.append((e, "other tools"))
+            if tag in k:
+                doomed.append((e, "other tools"))
         elif k.startswith(keep):
             if newest is None or (e["created_at"], e["id"]) > (newest["created_at"], newest["id"]):
                 if newest is not None:
@@ -372,7 +375,7 @@ def delete(a, doomed):
 
 def entries(a):
     got = listed(a)
-    return delete(a, select(got, a.ref, a.family, a.current, a.keep, a.drop)) if got is not None else 0
+    return delete(a, select(got, a.ref, a.family, a.current, a.keep, a.drop, a.tag)) if got is not None else 0
 
 
 def prune(a):
@@ -410,6 +413,9 @@ def main(argv=None):
     p.add_argument("--current", required=True, help="the family on these tools")
     p.add_argument("--keep", required=True, help="the store's key prefix: its newest entry stays")
     p.add_argument("--drop", action="append", default=[], help="a legacy key prefix to delete")
+    p.add_argument("--tag", default="",
+                   help="the store's own part of its keys (fsim: -x86-64-v3-<xlen>-): an entry of other "
+                        "tools without it is another store's, left for that store's leg")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "vortexgpgpu/vortex"))
     p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("prune")
