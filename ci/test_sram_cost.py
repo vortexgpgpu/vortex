@@ -18,7 +18,11 @@ import types
 import unittest
 import unittest.mock
 
-ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+import change_impact  # noqa: E402
+
+# the sources: a build tree has a copy of ci/ only
+ROOT = pathlib.Path(change_impact.ROOT)
 RAMS = ("VX_dp_ram_asic", "VX_sp_ram_asic")
 
 spec = importlib.util.spec_from_file_location("sram_cost", ROOT / "hw/syn/yosys/sram_cost.py")
@@ -90,14 +94,14 @@ class SramCost(unittest.TestCase):
             self.assertAlmostEqual(cost.total_area(rams), (2 * 1.9 + 1) * ONE_PORT)
 
     def test_logic_gate_reads_the_price_of_a_run(self):
-        sys.path.insert(0, str(ROOT / "ci"))
         import synth_gate
         with tempfile.TemporaryDirectory() as tmp:
             run = pathlib.Path(tmp) / "beacon"
             run.mkdir()
             (run / "netlist.mlir").write_text(MLIR)
             beacon = types.SimpleNamespace(netlist_top=lambda run_dir: "top")
-            with unittest.mock.patch.object(synth_gate, "beacon_module", lambda: beacon):
+            with unittest.mock.patch.multiple(synth_gate, beacon_module=lambda: beacon,
+                                               source_root=lambda: str(ROOT)):
                 got = synth_gate.sram_area(tmp)
         self.assertAlmostEqual(got["sram_area_um2"], (2 * 1.9 + 1) * ONE_PORT)
 
