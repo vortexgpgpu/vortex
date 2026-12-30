@@ -300,8 +300,9 @@ is `{lane, req_fields}`). Its four operations:
    read with registered addresses and add no latency, and an entry fed a
    steady join stream cannot starve the others. A pop waits for the token's
    lane (`drain_ready`): its output stage for a replay, its kill-response
-   buffer for a kill; until then the pointer holds and no other token
-   drains. The selected entry frees
+   buffer for a kill; until then the pointer holds, so the held entry
+   stays selected unless a fill lands on an entry nearer the pointer, and
+   one token drains a cycle. The selected entry frees
    when its queue empties with no push that cycle; an entry freeing this
    cycle can still be selected for one dead cycle.
 
@@ -819,8 +820,8 @@ units bound through ports:
   drain waits for its lane, as the RTL's `drain_ready`: a replay pops only
   when the lane's output stage takes it, a kill that owes a response only
   while the lane's kill buffer held fewer than two as the cycle started.
-  Until then the entry stays live, the pointer holds and no other token
-  drains. With
+  Until then the entry stays live and the pointer holds: the held entry
+  stays selected unless a fill lands on an entry nearer the pointer. With
   writing data-side clients a flush token holds while its port has requests
   in the miss station. Each port is its client's two-entry output buffer,
   ahead of the lane's two-entry input stage; both readies are registers, so a

@@ -327,8 +327,9 @@ void Mmu::on_tick() {
   // a translation replays, a fault or an unbound page kills. The selection
   // and the payload reads are registered, so an entry drains from the cycle
   // after its fill, and a selected entry with an empty queue is a dead cycle.
-  // The drain waits until the request's lane takes it, holding the entry,
-  // the pointer and every other entry's drain meanwhile.
+  // The drain waits until the request's lane takes it, holding the entry
+  // and the pointer meanwhile; the selection is recomputed every cycle, so a
+  // fill on an entry nearer the pointer takes it next, as in the RTL.
   int drained = -1;
   uint32_t drained_port = num_ports_;
   uint32_t replayed_port = num_ports_;

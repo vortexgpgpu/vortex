@@ -34,8 +34,8 @@
 // a cycle late, as the RTL's does: an entry that is selected again before
 // the pointer moves drains twice in a row. The drain waits until the
 // request's lane takes it, its output stage for a replay or its two-entry
-// kill-response buffer for a kill, and holds the whole miss station meanwhile:
-// another lane's filled entry does not drain past it.
+// kill-response buffer for a kill, and holds the pointer meanwhile: another
+// lane's entry filled behind it does not drain past it.
 //
 // A shared-TLB superpage fill lands in the megapage array: a later lookup of
 // another page inside it hits without a walk.
