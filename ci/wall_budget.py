@@ -7,7 +7,8 @@
 For each plan an event can make, the run's wall time is estimated from the
 planner's own jobs and the recorded runtimes (ci/runtimes.json): the plan,
 setup and build jobs ahead of the cells (HEAD_S), then the cells and rtl-lint
-jobs started in the order GitHub queues them onto SLOTS slots, each job paying
+jobs started in the order GitHub queues them onto SLOTS slots, at most
+CELL_SLOTS cells at once outside a pull request, each job paying
 JOB_OVERHEAD_S around its cases. A plan is checked at its largest: a push or
 pull request whose diff is indeterminate plans every driver, so that plan is
 the one checked. The scheduled legs (ci/schedules.py) are checked as planned.
@@ -38,6 +39,9 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WALL_BUDGET_S = 180 * 60
 CASE_RESERVE_S = 20 * 60
 SLOTS = 20
+# the cells a run outside a pull request starts at once (ci.yml
+# tests.strategy.max-parallel), so a pull request finds slots free
+CELL_SLOTS = 16
 # plan, setup (toolchain restored) and the slower of the two builds: 1, 2 and
 # 17 minutes in the master runs of 2026-12-25 to 12-29
 HEAD_S = 20 * 60
@@ -87,28 +91,37 @@ def lint_costs(lint):
     return []
 
 
-def wall(jobs):
+def wall(jobs, cell_slots=SLOTS):
     """Estimated wall seconds of a run whose jobs (after the head) start in
-    the given order on SLOTS slots."""
+    the given order on SLOTS slots, at most `cell_slots` of them test cells
+    (ci.yml tests.strategy.max-parallel)."""
     free = [0.0] * SLOTS
-    for _, secs in jobs:
+    cells = [0.0] * min(cell_slots, SLOTS)
+    for name, secs in jobs:
         i = min(range(SLOTS), key=lambda s: free[s])
-        free[i] += secs + JOB_OVERHEAD_S
+        start = free[i]
+        if not name.startswith("rtl-lint/"):
+            k = min(range(len(cells)), key=lambda s: cells[s])
+            start = max(start, cells[k])
+            cells[k] = start + secs + JOB_OVERHEAD_S
+        free[i] = start + secs + JOB_OVERHEAD_S
     return HEAD_S + max(free)
 
 
 def plans():
-    """[(name, drivers, tier, xlen, lint, weekly)]: the largest plan of each
-    event, and each scheduled leg; a weekly leg has no run budget."""
+    """[(name, drivers, tier, xlen, lint, weekly, cell slots)]: the largest
+    plan of each event, and each scheduled leg; a weekly leg has no run
+    budget."""
     policy = event_policy()
     out = []
     for event in ("push", "pull_request"):
         drivers, tier = policy[event]
         # an indeterminate diff plans every driver at the event's tiers
-        out.append((event + " (every driver)", "", tier, "", "full", False))
+        out.append((event + " (every driver)", "", tier, "", "full", False,
+                    SLOTS if event == "pull_request" else CELL_SLOTS))
     for leg in schedules.LEGS:
         out.append(("schedule " + leg["name"], leg["drivers"], leg["tier"], leg["xlen"],
-                    "full" if not leg["tier"] else None, schedules.weekly(leg) == "true"))
+                    "full" if not leg["tier"] else None, schedules.weekly(leg) == "true", CELL_SLOTS))
     return out
 
 
@@ -133,6 +146,14 @@ def forced_every_tier(path=os.path.join(ROOT, ".github/workflows/ci.yml")):
             if re.search(r'\bTIER=""', l) and not _CASE.match(l)]
 
 
+def workflow_cell_slots(path=os.path.join(ROOT, ".github/workflows/ci.yml")):
+    """The cells ci.yml's tests job starts at once outside a pull request:
+    the last term of its max-parallel expression, or None."""
+    wf = yaml.safe_load(open(path))
+    m = re.search(r"\|\|\s*(\d+)\s*}}\s*$", str(wf["jobs"]["tests"]["strategy"]["max-parallel"]))
+    return int(m[1]) if m else None
+
+
 def schedule_mismatch(path=os.path.join(ROOT, ".github/workflows/ci_schedule.yml")):
     """The crons ci_schedule.yml and schedules.LEGS do not both name."""
     wf = yaml.safe_load(open(path))
@@ -146,12 +167,15 @@ def main(argv=None):
     p.add_argument("--verbose", action="store_true")
     args = p.parse_args(argv)
     errors = ["ci.yml plans every tier: " + l for l in forced_every_tier()]
+    if workflow_cell_slots() != CELL_SLOTS:
+        errors.append("ci.yml tests max-parallel outside a pull request is {}, not CELL_SLOTS ({})".format(
+            workflow_cell_slots(), CELL_SLOTS))
     errors += ["cron in only one of ci_schedule.yml and ci/schedules.py: " + c for c in schedule_mismatch()]
-    for name, drivers, tier, xlen, lint, weekly in plans():
+    for name, drivers, tier, xlen, lint, weekly, cell_slots in plans():
         cells = _matrix(drivers, tier, xlen)
         # ci.yml lists rtl-lint before the tests; both wait on the build
         jobs = lint_costs(lint) + job_costs(cells, tier)
-        w = wall(jobs)
+        w = wall(jobs, cell_slots)
         top = max(jobs, key=lambda j: j[1]) if jobs else ("-", 0)
         print("{:34s} {:3d} jobs {:5.1f} runner-h  longest {:3.0f} min ({})  wall {:3.0f} min{}".format(
             name, len(jobs), sum(s for _, s in jobs) / 3600, top[1] / 60, top[0], w / 60,
