@@ -277,9 +277,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A scheduled leg GitHub delivers over 60 min late is not dispatched** (`ci/schedules.py` `LEG_DEADLINE_S`). *Why:* the
   02:07 leg arrived at 09:20 and shared the 20 slots with a master run, which waited for them; the next night's leg runs
   the same cases.
-- **Graphics drops 42 more SimX runs whose coverage other SimX runs hold** (7 entries removed, 32 narrowed to rtlsim or
-  one XLEN). With size and count values taken as data, SimX lines and branch arms stay covered (measured at 8c3112268).
-  The same protections as before apply. *Why:* a night saves 0.06 runner-h, and 42 fewer runs to maintain.
+- **Graphics drops 40 SimX runs whose SimX coverage other runs hold, and `gfx_raster-7`, a copy of `gfx_raster-2`** (no
+  code reads its tile-size knob): 8 entries go, 30 narrow; protections as in the coverage entry below (measured at
+  8c3112268). *Why:* a night saves 0.22 runner-h of runs and builds.
 - **CI runs other than a pull request's start at most 16 test cells at a time** (`ci.yml`, `ci/wall_budget.py`). *Why:* a
   master run or nightly leg held all 20 hosted slots, and pull requests queued behind it. The measured runs keep their wall
   time, because cells start longest first.
