@@ -102,8 +102,8 @@ def test_version_2_counts_are_exact(tmp_path):
 
 def test_unknown_version_and_short_counts_are_errors(tmp_path):
     import pytest
-    # regs_note(28, 32) is version 1, which master accepted: it fails on a tree
-    # without the count check whatever the version handling.
+    # a version-1 note below 32 is refused by the count check alone, whatever
+    # the version handling
     for bad in (regs_note(64, 64, version=3), regs_note(28, 32, version=2),
                 regs_note(32, 0, version=2), regs_note(28, 32)):
         with pytest.raises(SystemExit):
@@ -124,8 +124,7 @@ def test_trailer_layout():
     t = vxbin.build_regs_trailer(224, 256)
     assert len(t) == 20 and t.endswith(b'VXREGS\0\0')
     assert struct.unpack('<III', t[:12]) == (224, 256, 1)
-    # a regression pin on the trailer's own version (build_regs_trailer takes
-    # none, so the decoupling holds by construction)
+    # the trailer's own version: build_regs_trailer takes no note version
     assert struct.unpack('<III', vxbin.build_regs_trailer(40, 44)[:12]) == (40, 44, 1)
 
 

@@ -40,14 +40,11 @@ VXBIN_VERSION_REGS = 3
 # The registers a kernel needs, from the compiler's ELF note: owner "Vortex",
 # type NT_VORTEX_REGS, desc [version : u32][named : u32][built_for : u32].
 # built_for is the -riscv-vortex-max-regs the code was compiled for. named is
-# at least the registers per thread the code names, never fewer: version 1
-# counts whole windows, 32 x (highest register window the code names + 1);
-# version 2 counts the highest register the compiler emits + 1 exactly (any
-# count from 32 up), and whole windows only for the window writes it cannot
-# account for (inline asm, .insn, data). The layout is the same. ld.lld writes
-# one note, counted from the linked code after relocations and gc-sections; a
-# link that keeps one note per object gives several, and the maxima over them
-# are taken. No note means 32.
+# at least the registers per thread the code names, never fewer: in version 1
+# a whole number of windows, 32 x (highest register window the code names + 1);
+# in version 2 an exact count, any count from 32 up. The layout is the same.
+# ld.lld writes one note for the linked image; a link that keeps one note per
+# object gives several, and the maxima over them are taken. No note means 32.
 VORTEX_NOTE_OWNER = b'Vortex'
 NT_VORTEX_REGS = 1
 VORTEX_NOTE_VERSIONS = (1, 2)

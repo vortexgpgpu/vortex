@@ -49,8 +49,8 @@ the warps whose register sets fit at the running kernel's count.
 | register count, R | the x registers per thread a launch's kernel uses: the `named` count of its image's register note: 32 × (highest window + 1) from a version-1 note, the exact count from a version-2 one ([register_windows.md §2.6](register_windows.md)); 0 or no note means the whole set, `NUM_RV_REGS` |
 | collector | an operand collector; the core has NC = `ISSUE_WIDTH × NUM_OPCS`, each with `GPR_ROWS` warp-register rows in 4 banks |
 | set slot | warp `w` uses collector `w mod NC` and its set slot `w / NC`: rows `[slot·R, slot·R + R)`, R rounded up to `GPR_ALIGN` |
-| fit | warp `w` fits when `(w / NC + 1) · R ≤ GPR_ROWS` |
-| resident warps | the fitting slots, a prefix: `min(NUM_WARPS, (GPR_ROWS / R) · NC)` |
+| fit | warp `w` fits when `(w / NC + 1) · R ≤ GPR_ROWS`, R rounded up to `GPR_ALIGN` |
+| resident warps | the fitting slots, a prefix: `min(NUM_WARPS, (GPR_ROWS / R) · NC)`, R rounded up to `GPR_ALIGN` |
 | full file | `GPR_ROWS ≥ NUM_RV_REGS × warps per collector` (the default): every warp fits at every count |
 
 ## 2. How do you use it?
