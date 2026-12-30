@@ -22,6 +22,10 @@ default-branch run.
            of other tools or another branch, and the legacy per-cell entries
   prune    the merge job, once per run: delete the toolchain and Beacon
            reference entries nothing can restore any more (see stale())
+  plan-builds
+           the setup job: "warm" when every fsim store the cells will restore
+           was saved at a commit whose RTL inputs are HEAD's, else "cold"
+           (testcase.PLAN_BUILDS): a changed module compiles its classes anew
 
 Every tar carries its store's identity (kind, tools, xlen); merge skips a tar
 of another identity. fsim checks every entry against the tools that read it in
@@ -37,6 +41,7 @@ no tools identity (blank).
   ci/cache_store.py entries --ref refs/heads/master --family fsim-store-Linux- \\
       --current fsim-store-Linux-T- --keep fsim-store-Linux-T-x86-64-v3-64- \\
       --tag=-x86-64-v3-64- --drop fsim-classes-
+  ci/cache_store.py plan-builds --head SHA --key K32 --key K64
 """
 
 import argparse
@@ -390,6 +395,60 @@ def prune(a):
     return delete(a, stale(got, a.ref, a.toolchain, {int(n) for n in out.split()}))
 
 
+# What fsim compiles a sim's classes from: the RTL, the configuration that
+# generates its headers, and the profiles that set a build's defines.
+RTL_INPUTS = ("hw/", "VX_config.toml", "VX_types.toml", "profiles/")
+# GitHub's compare lists at most this many files.
+COMPARE_FILES_MAX = 300
+
+
+def store_commit(repo, key):
+    """The commit of the run that saved the store entry `key` (its key ends
+    in -<run id>-<attempt>), or None."""
+    m = re.search(r"-(\d+)-\d+$", key)
+    if not m:
+        return None
+    try:
+        return json.loads(gh("api", "repos/%s/actions/runs/%s" % (repo, m.group(1))))["head_sha"]
+    except (subprocess.CalledProcessError, ValueError, KeyError):
+        return None
+
+
+def rtl_changed(repo, base, head):
+    """Whether an RTL input differs between `base` and `head`; True when the
+    comparison cannot tell: `head` not ahead of `base`, a file list GitHub
+    cut short, or no answer."""
+    if base == head:
+        return False
+    try:
+        cmp = json.loads(gh("api", "repos/%s/compare/%s...%s" % (repo, base, head)))
+    except (subprocess.CalledProcessError, ValueError):
+        return True
+    files = [f.get("filename", "") for f in cmp.get("files", [])]
+    if cmp.get("status") not in ("ahead", "identical") or len(files) >= COMPARE_FILES_MAX:
+        return True
+    return any(f.startswith(RTL_INPUTS) for f in files)
+
+
+def plan_builds(a):
+    """Print warm or cold: cold when a store is missing, the commit that
+    saved it cannot be resolved, or an RTL input changed since."""
+    why = None
+    for key in a.key:
+        base = store_commit(a.repo, key) if key else None
+        if not key:
+            why = "no fsim store on these tools"
+        elif not base:
+            why = "the commit that saved %s is unknown" % key
+        elif rtl_changed(a.repo, base, a.head):
+            why = "RTL changed since %s (%s)" % (key, base[:9])
+        if why:
+            break
+    print("cold" if why else "warm")
+    print("sim builds: %s" % ("cold: " + why if why else "warm: " + ", ".join(a.key)), file=sys.stderr)
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -425,10 +484,16 @@ def main(argv=None):
     p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("tools-id")
     p.add_argument("dir", help="the install, e.g. tools/foldsim")
+    p = sub.add_parser("plan-builds")
+    p.add_argument("--head", required=True, help="the commit the run tests")
+    p.add_argument("--key", action="append", default=[],
+                   help="the fsim store entry a cell will restore, one per XLEN; blank for none")
+    p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "vortexgpgpu/vortex"))
     a = ap.parse_args(argv)
     if a.cmd in ("pack", "merge") and a.kind == "fsim" and not a.tools:
         ap.error("an fsim store needs --tools")
-    return {"pack": pack, "merge": merge, "entries": entries, "prune": prune, "tools-id": tools_id}[a.cmd](a)
+    return {"pack": pack, "merge": merge, "entries": entries, "prune": prune, "tools-id": tools_id,
+            "plan-builds": plan_builds}[a.cmd](a)
 
 
 if __name__ == "__main__":

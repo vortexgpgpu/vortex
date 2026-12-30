@@ -369,6 +369,9 @@ jobs:
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
     outputs:
       fsim_tools: ${{ steps.fsim.outputs.tools }}
       builds: ${{ steps.builds.outputs.builds }}
@@ -393,9 +396,10 @@ jobs:
           echo "fsim tools: $tools"
           echo "tools=$tools" >> "$GITHUB_OUTPUT"
       # Whether the cells will restore a class store saved on these tools, as
-      # the tests job's restore matches it: without one every sim build
-      # compiles each class, and the tests job runs the plan weighed on cold
-      # builds (testcase.py matrix --builds=cold).
+      # the tests job's restore matches it, at a commit with HEAD's RTL:
+      # without one, or past an RTL change, sim builds compile their classes
+      # anew, and the tests job runs the plan weighed on cold builds
+      # (testcase.py matrix --builds=cold; ci/cache_store.py plan-builds).
       - name: Look up the fsim class store (x32)
         id: store32
         uses: actions/cache/restore@v4
@@ -415,13 +419,15 @@ jobs:
       - name: Weigh the sim builds
         id: builds
         env:
+          GH_TOKEN: ${{ github.token }}
           SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
           STORE32: ${{ steps.store32.outputs.cache-matched-key }}
           STORE64: ${{ steps.store64.outputs.cache-matched-key }}
         run: |
           builds=warm
-          if [ "$SIM_TOOL" = fsim ] && { [ -z "$STORE32" ] || [ -z "$STORE64" ]; }; then builds=cold; fi
-          echo "fsim class store x32: ${STORE32:-none}, x64: ${STORE64:-none} -> $builds sim builds"
+          if [ "$SIM_TOOL" = fsim ]; then
+            builds=$(python3 ci/cache_store.py plan-builds --head "$GITHUB_SHA" --key "$STORE32" --key "$STORE64" || echo cold)
+          fi
           echo "builds=$builds" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------

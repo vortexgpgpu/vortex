@@ -388,3 +388,58 @@ def test_prune_keeps_every_toolchain_until_the_current_one_is_saved():
     assert 1 not in {e["id"] for e, _ in cs.stale(unsaved, MASTER, TOOLCHAIN_NOW, open_pulls={12})}
     blank = {e["id"] for e, _ in cs.stale(RELEASED, MASTER, "Linux-toolchain--", open_pulls={11, 12})}
     assert not blank & {1, 2, 3}
+
+
+def _github(monkeypatch, runs, compare):
+    """cs.gh answering the runs API from {run id: head sha} and the compare
+    API from {(base, head): reply}; any other call fails."""
+    def gh(*args):
+        path = args[1]
+        if path.startswith("repos/o/r/actions/runs/") and path.rsplit("/", 1)[1] in runs:
+            return json.dumps({"head_sha": runs[path.rsplit("/", 1)[1]]})
+        if path.startswith("repos/o/r/compare/"):
+            base, head = path.rsplit("/", 1)[1].split("...")
+            if (base, head) in compare:
+                return json.dumps(compare[(base, head)])
+        raise cs.subprocess.CalledProcessError(1, args, stderr="not found")
+    monkeypatch.setattr(cs, "gh", gh)
+
+
+def _plan(capsys, *keys, head="h"):
+    argv = ["plan-builds", "--repo", "o/r", "--head", head]
+    for k in keys:
+        argv += ["--key", k]
+    assert cs.main(argv) == 0
+    return capsys.readouterr().out.strip()
+
+
+K32, K64 = "fsim-store-Linux-T-x86-64-v3-32-11-1", "fsim-store-Linux-T-x86-64-v3-64-12-1"
+
+
+def test_stores_saved_at_heads_rtl_plan_warm(monkeypatch, capsys):
+    ahead = {"status": "ahead", "files": [{"filename": "ci/testcase.py"}]}
+    _github(monkeypatch, {"11": "a", "12": "b"}, {("a", "h"): ahead, ("b", "h"): ahead})
+    assert _plan(capsys, K32, K64) == "warm"
+
+
+def test_an_rtl_change_since_a_store_plans_cold(monkeypatch, capsys):
+    # must-fail of a warm plan for a push that changed RTL (master run
+    # 52713590527: a warm store, image builds 25x their recorded time)
+    _github(monkeypatch, {"11": "a", "12": "b"}, {
+        ("a", "h"): {"status": "ahead", "files": [{"filename": "ci/testcase.py"}]},
+        ("b", "h"): {"status": "ahead", "files": [{"filename": "hw/rtl/mem/VX_lmem_unit.sv"}]}})
+    assert _plan(capsys, K32, K64) == "cold"
+
+
+@pytest.mark.parametrize("why", ["no store", "unknown run", "diverged", "cut short", "no compare"])
+def test_what_cannot_be_told_warm_plans_cold(monkeypatch, capsys, why):
+    files = [{"filename": "docs/x.md"}]
+    reply = {"status": "ahead", "files": files}
+    if why == "diverged":
+        reply = {"status": "diverged", "files": files}
+    if why == "cut short":
+        reply = {"status": "ahead", "files": files * cs.COMPARE_FILES_MAX}
+    runs = {"11": "a", "12": "b"} if why != "unknown run" else {"11": "a"}
+    compare = {} if why == "no compare" else {("a", "h"): reply, ("b", "h"): reply}
+    _github(monkeypatch, runs, compare)
+    assert _plan(capsys, "" if why == "no store" else K32, K64) == "cold"
