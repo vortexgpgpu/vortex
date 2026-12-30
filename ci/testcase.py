@@ -1860,7 +1860,8 @@ def sim_gate_image(case):
 # a memory mechanism the image leaves off, or an opt-in mode it leaves off (the
 # scoped barrier drain) (_VARIANT_CHOICES), and what a choice requires
 # (_VARIANT_NEEDS). A needed knob is set only beside a choice that needs it, so
-# no variant changes it alone: UMMA has no WGMMA swizzling; row engines need
+# no variant changes it alone: the UMMA variants stage linear operands, so they
+# turn the image's swizzle off; row engines need
 # VX_CFG_LMEM_STORE_MERGE_UNIT=1 when store merging is on; two DXA ports need
 # two socket memory ports (D-cache banks); SM groups exclude the cluster's
 # graphics caches; slice binding needs one L2 slice per memory channel.

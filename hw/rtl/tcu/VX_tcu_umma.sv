@@ -151,7 +151,8 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     endfunction
 
     `IGNORE_UNUSED_BEGIN
-    // WGMMA shared-memory descriptor: byte offset below, row stride in words above.
+    // WGMMA shared-memory descriptor: byte offset below (its bit 0 the swizzle
+    // flag, which a whole-word block offset leaves alone), row stride in words above.
     function automatic logic [31:0] smem_desc(input logic [17:0] off, input logic [15:0] stride_bytes);
         smem_desc = {(32 - TCU_SMEM_DESC_OFF_BITS)'(stride_bytes[15:2]), TCU_SMEM_DESC_OFF_BITS'(off)};
     endfunction
@@ -906,7 +907,11 @@ module VX_tcu_umma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     assign cp_lmem_if.req_valid        = cp_issue;
     assign cp_lmem_if.req_data.rw      = 1'b0;
     assign cp_lmem_if.req_data.addr    = CP_ADDRW'((cp_src + 18'(cp_req_r) * 18'(CP_ROW_WORDS * 4)) >> `CLOG2(CP_ROW_WORDS * 4));
-    assign cp_lmem_if.req_data.data    = '0;
+    // With the swizzle every LMEM row read takes its row address per bank.
+    for (genvar i = 0; i < CP_ROW_WORDS / (`VX_CFG_XLEN / 32); ++i) begin : g_cp_bank_row
+        assign cp_lmem_if.req_data.data[i * `VX_CFG_XLEN +: `VX_CFG_XLEN] =
+            `VX_CFG_TCU_SWIZZLE_ENABLED ? `VX_CFG_XLEN'(cp_lmem_if.req_data.addr) : '0;
+    end
     assign cp_lmem_if.req_data.byteen  = '0;
     assign cp_lmem_if.req_data.attr    = '0;
     assign cp_lmem_if.req_data.tag.uuid  = rj.uuid;

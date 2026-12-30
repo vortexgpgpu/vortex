@@ -103,8 +103,9 @@ static constexpr uint32_t kBSubBlocks =
     (VX_CFG_NUM_THREADS > kBBlockWords) ? (VX_CFG_NUM_THREADS / kBBlockWords) : 1;
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
 // B blocks a gather read of a swizzled operand brings in: all the buffer holds,
-// when their rows fit in one read.
-static constexpr uint32_t kSwizzleBlocks = (kSwizzleCols >= kBSubBlocks * cfg::tcN) ? kBSubBlocks : 1;
+// when their rows fit in one read; UMMA's ahead fetcher takes a block a read.
+static constexpr uint32_t kSwizzleBlocks =
+    (VX_CFG_TCU_UMMA_B_AHEAD == 0 && kSwizzleCols >= kBSubBlocks * cfg::tcN) ? kBSubBlocks : 1;
 #endif
 // Two logical B rows need two reads only when a bank row holds just one.
 static constexpr bool kBSparseTwoFetch =
@@ -1241,18 +1242,19 @@ public:
 
   // The tile buffers cannot fetch a descriptor that breaks the alignment rule,
   // so SimX must not read it from its exact address either.
-  static void check_desc(uint32_t desc, bool is_b, bool is_sparse) {
+  static void check_desc(uint32_t desc, bool is_b, bool is_sparse,
+                         const char *op = "WGMMA", uint32_t k_steps = wg_cfg::k_steps) {
     uint32_t slice_words = vt::wgmma_slice_words(is_b, is_sparse, cfg::tcK, kFedpWords);
 #ifdef VX_CFG_TCU_SWIZZLE_ENABLE
     uint32_t swizzle_columns = is_sparse ? 0 : kSwizzleCols;
 #else
     uint32_t swizzle_columns = 0;
 #endif
-    auto fault = vt::smem_desc_check(desc, slice_words, kBankRowWords * 4, swizzle_columns, wg_cfg::k_steps);
+    auto fault = vt::smem_desc_check(desc, slice_words, kBankRowWords * 4, swizzle_columns, k_steps);
     if (fault == vt::smem_desc_fault::none) {
       return;
     }
-    std::cerr << "*** WGMMA " << (is_b ? "B" : "A") << " descriptor 0x" << std::hex << desc << std::dec
+    std::cerr << "*** " << op << " " << (is_b ? "B" : "A") << " descriptor 0x" << std::hex << desc << std::dec
               << " (offset " << vt::smem_desc_offset(desc) << " B, stride " << vt::smem_desc_stride(desc) << " B): ";
     switch (fault) {
     case vt::smem_desc_fault::block_base:
@@ -1267,7 +1269,7 @@ public:
       } else {
         std::cerr << "a swizzled operand is row-major, its stride a power-of-two number of " << (slice_words * 4)
                   << "-byte K-slices up to a bank row (" << (kBankRowWords * 4) << " B), and below a bank row "
-                  << "the " << wg_cfg::k_steps << " slices read from its first row lie below the stride, in a group of "
+                  << "the " << k_steps << " slices read from its first row lie below the stride, in a group of "
                   << swizzle_columns << " rows";
       }
       break;
@@ -1860,6 +1862,8 @@ public:
     uint32_t b_base = 0;
     uint32_t lda = 0; // leading bytes
     uint32_t ldb = 0;
+    bool a_swizzled = false;
+    bool b_swizzled = false;
     // tc.cp: cols columns of every lane from a_base
     uint32_t cols = 0;
     // tc.commit, or the commits that follow the op: they arrive once its
@@ -1946,6 +1950,8 @@ public:
     job.lda = d.a_tmem ? 0 : vt::smem_desc_stride(a);
     job.b_base = vt::smem_desc_offset(b);
     job.ldb = vt::smem_desc_stride(b);
+    job.a_swizzled = !d.a_tmem && vt::smem_desc_swizzled(a);
+    job.b_swizzled = vt::smem_desc_swizzled(b);
 
     uint32_t d_end = job.taddr + job.n_frag * wg_cfg::tcN;
     auto bad_columns = [&](uint32_t base, uint32_t cols) {
@@ -1971,6 +1977,16 @@ public:
     }
     if (err) {
       tc_error("tc.mma", job.cta, err);
+    }
+    // A K step is one slice of each row. Each block gathers its own rows of A,
+    // so each block's first row must start a group of them.
+    if (job.a_swizzled) {
+      for (uint32_t i = 0; i < VX_CFG_NUM_TCU_BLOCKS; ++i) {
+        check_desc(a + i * wg_cfg::xtileM * job.lda, false, job.sparse, "tc.mma", 1);
+      }
+    }
+    if (job.b_swizzled) {
+      check_desc(b, true, job.sparse, "tc.mma", 1);
     }
     DT(3, simobject_->name() << " tc-mma: cta=" << job.cta << ", n_frag=" << job.n_frag
                              << ", taddr=" << job.taddr << ", acc_init=" << job.acc_init
@@ -2107,14 +2123,32 @@ public:
     uint64_t b_addr = uint64_t(VX_MEM_LMEM_BASE_ADDR) + job.b_base;
     for (uint32_t b = 0; b < VX_CFG_NUM_TCU_BLOCKS; ++b) {
       auto &d = lmem_desc_[kJobKeyBase + b];
-      d[0] = {a_addr + uint64_t(b) * wg_cfg::xtileM * job.lda, job.lda * 8 / e_bits, false};
-      d[1] = {b_addr, job.ldb * 8 / e_bits, false};
+      d[0] = {a_addr + uint64_t(b) * wg_cfg::xtileM * job.lda, job.lda * 8 / e_bits, false, job.a_swizzled};
+      d[1] = {b_addr, job.ldb * 8 / e_bits, false, job.b_swizzled};
     }
   }
 
-  // A dense K-major block's row reads stay in flight together.
+  // A dense K-major block's row reads stay in flight together. A gather read
+  // takes a response from every port.
   static uint32_t job_b_inflight(const tj_t &job) {
-    return (!job.sparse && job.ldb != 0) ? cfg::tcN : 1;
+    uint32_t reads = (!job.sparse && job.ldb != 0) ? cfg::tcN : 1;
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    if (job.b_swizzled && kSwizzleCols > 1) {
+      reads *= LocalMem::DMA_PORTS;
+    }
+#endif
+    return reads;
+  }
+
+  // The first N block of the read that brings in block n.
+  static uint32_t job_b_block(const tj_t &job, uint32_t n) {
+#ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    if (job.b_swizzled) {
+      return n - (n % kSwizzleBlocks);
+    }
+#endif
+    __unused(job);
+    return n;
   }
 
   tbuf_req_t job_req(const tj_t &job, uint32_t b, uint32_t n = 0) const {
@@ -2569,7 +2603,8 @@ public:
 
     constexpr uint32_t kBAhead = VX_CFG_TCU_UMMA_B_AHEAD;
     bool b_deep = (kBAhead > 0) && !job.sparse && job.ldb != 0;
-    bool b_was_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == job.n);
+    uint32_t b_block = job_b_block(job, job.n);
+    bool b_was_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == b_block);
     perf_stats_.tbuf_cache_hits += b_was_ready ? 1 : 0;
     if (b_deep) {
       // Blocks up to kBAhead past the one in use are requested as the walk
@@ -2587,7 +2622,7 @@ public:
           auto reads = this->b_refill(this->job_req(job, 0, job.b_req));
           uint64_t lines = job.b_cum.empty() ? 0 : job.b_cum.back();
           for (auto &r : reads) {
-            lines += r.addrs.size();
+            lines += r.slice_bytes ? LocalMem::DMA_PORTS : r.addrs.size();
           }
           job.b_cum.push_back(lines);
           if (job.b_req == 0) {
@@ -2607,12 +2642,12 @@ public:
       tbuf->fill_b(this->b_refill(this->job_req(job, 0, job.b_n)), this->job_b_inflight(job));
       job.b_alloc = false;
       job.b_fetching = true;
-    } else if (!job.b_valid || job.b_n != job.n) {
+    } else if (!job.b_valid || job.b_n != b_block) {
       job.b_alloc = true;
       job.b_valid = false;
-      job.b_n = job.n;
+      job.b_n = b_block;
     }
-    bool b_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == job.n);
+    bool b_ready = b_deep ? (job.b_avail > job.n) : (job.b_valid && job.b_n == b_block);
 
     if (!job.a_valid || !b_ready) {
       if (!a_was_ready) {

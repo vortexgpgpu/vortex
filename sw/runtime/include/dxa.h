@@ -86,7 +86,7 @@ enum class Layout : uint32_t {
 // ── Destination swizzle ───────────────────────────────────────────
 //
 // WGMMA (VX_CFG_TCU_SWIZZLE_ENABLE, ROW_MAJOR only): the tile lands in the
-//   swizzled layout a WGMMA descriptor marks (vx_make_smem_desc(..., true)):
+//   swizzled layout a WGMMA or UMMA descriptor marks (vx_make_smem_desc(..., true)):
 //   each byte goes to tensor_cfg.h smem_swizzle() of its row-major address,
 //   K-slices XOR-permuted across the LMEM banks by bank row. Like TMA's
 //   CU_TENSOR_MAP_SWIZZLE_128B with the slice and the period taken from the

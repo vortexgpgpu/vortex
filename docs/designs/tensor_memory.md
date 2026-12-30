@@ -93,6 +93,16 @@ floating-point inputs or INT32 for integer inputs. Accumulate by issuing
 one instruction per K step, setting `acc_init` only on the first step.
 For shared memory, use `tensor::smem_matrix_desc` with a nonzero byte stride.
 A is row-major and B is K-major. To read A from TMEM pass `tmem::tmem_col`.
+With `VX_CFG_TCU_SWIZZLE_ENABLE`, `smem_desc(offset, stride, true)` marks a
+dense operand stored in the [swizzled layout](tensor_core_wgmma_engine.md#24-shared-memory-descriptors),
+whose rows the tile buffers gather `P` at a time. A `tc.mma` is one K step, so
+below a bank row its slice may start anywhere under the stride. Each TCU block
+reads its own `xtileM` rows of A, so there each block's first row must start a
+group of `P` rows. Where `P` is larger than `xtileM`, no stride below a bank row
+does that for more than one block, and A needs whole bank rows: with 8 threads,
+16 banks, XLEN 64 and no FEDP2K, `P` is 16 and a block has 8 rows. SimX models
+such a shape; the RTL builds none, with or without the swizzle, because its A
+blocks must fill whole rows of banks. Sparse operands stay linear.
 
 | Bits | Meaning |
 |---|---|
@@ -205,23 +215,38 @@ one LMEM bank row with a single access, instead of one access per row. It
 pays only where a bank row holds several A rows, as the 128-byte rows of
 16 banks at XLEN 64 (`h200s`) do, and A reads limit the step rate; on the
 DXA-bound `sgemm_tcu_umma` 64×64×256 with 32 threads, 8 warps and 16 banks
-at XLEN 64 it saved 1.7%. With narrower rows it still saves cycles (3.8%
+at XLEN 64 it saved 1.5%. With narrower rows it still saves cycles (4.3%
 on the 8-thread row below), but its row selection costs 10.4% of the
 core's LUTs and becomes the core's deepest path: it does not pay for its
 area there.
 
-Measured on the same input in rtlsim and SimX (XLEN 64, issue width 4,
-FEDP2K), and with Beacon on the core DUT at the same shape with the TFR dot
-product (LUTs and logic levels on the FPGA platform, stages on ASIC):
+`VX_CFG_TCU_SWIZZLE_ENABLE` reads `P` rows of a swizzled A or B with one
+gather (the [figure](../assets/img/tcu_swizzle_gather.svg) in the WGMMA
+document). Where a stage row is one K-slice, a bank row already holds `P`
+matrix rows and `A_BANKROW` saves the same A reads; the gather saves more
+once a stage row is longer, up to a bank row. A longer stage row cannot be
+swizzled, and a small GEMM can be faster with one: `sgemm_tcu_umma` 64×64×256
+with 8 threads and 8 banks at XLEN 32 takes 13,385 cycles with one plain stage
+of 64-byte rows and 14,765 at its best swizzled setting (rtlsim, 2026-12-31).
+Software picks per operand. The two settings exclude each other, so
+in a swizzle build an unmarked A is read one row per access, without
+`A_BANKROW`'s merging.
+
+Measured on one commit (2026-12-31) on the same input in rtlsim and SimX
+(XLEN 64 unless noted, issue width 4, FEDP2K), and with Beacon on the core DUT
+at the same shape with the TFR dot product (LUTs and logic levels on the FPGA
+platform, cells and stages on ASIC):
 
 | Change | Configuration and kernel | Cycles, rtlsim / SimX | Beacon |
 |---|---|---|---|
-| B_AHEAD 0 → 2 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 40,337 → 24,209 / 40,337 → 24,209 | +0.6% LUT, 19 levels; ASIC 36 stages |
-| A_BANKROW 0 → 1 | 32 threads, 16 banks, `umma_ops -n128 -i64` | 27,149 → 24,077 / 27,136 → 24,064 | not built at this shape |
-| A_BANKROW 0 → 1 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 40,337 → 38,801 / 40,337 → 38,801 | +10.4% LUT, 19 → 25 levels; ASIC 36 → 38 stages |
+| B_AHEAD 0 → 2 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 35,465 → 19,337 / 35,470 → 19,342 | +0.6% LUT, 16 → 15 levels; ASIC +0.3% cells, 36 → 34 stages |
+| A_BANKROW 0 → 1 | 32 threads, 16 banks, `umma_ops -n128 -i64` | 25,483 → 22,411 / 25,479 → 22,407 | not built at this shape |
+| A_BANKROW 0 → 1 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 35,465 → 33,929 / 35,470 → 33,934 | +10.4% LUT, 16 → 25 levels; ASIC +6.3% cells, 36 → 38 stages |
+| SWIZZLE off → on | XLEN 32, 8 threads, 8 warps, 16 banks, B_AHEAD 2, `sgemm_tcu_umma` 512³ with 64-byte stage rows (`-DKB=4 -DPIPE_N=3 -DTMEM_NCHUNK=4`) | 1,091,002 → 864,522 / 1,090,274 → 864,687 | +1.1% LUT, 15 levels; ASIC +0.8% cells, 36 stages |
 
-On one `h200s` core, B_AHEAD=2 adds 0.3% to the core's LUTs (26 levels; ASIC 44 → 45
-stages) and A_BANKROW 3.6% (26 levels; ASIC 44 stages).
+On one `h200s` core, B_AHEAD=2 adds 0.3% to the core's LUTs and 0.1% to its
+ASIC cells, A_BANKROW 3.6% and 1.8%, and the swizzle 0.1% and 0.07%. None
+changes the core's depth (26 levels; ASIC 44 stages).
 
 The TCU class in [VX_types.toml](../../VX_types.toml) defines these
 `VX_CSR_MPM_TCU_*` counters per core.
@@ -302,9 +327,8 @@ for the shared tile buffers and `VX_CFG_TCU_UMMA_ENABLE` for the engine.
 Each issue slice needs one TCU block and one fetch lane. The PE ratio must
 be one. A bank row must hold whole fragment rows and a column group must
 hold whole bank rows.
-UMMA drives the tile buffers, so warp-issued WGMMA and shared-memory
-swizzle are unavailable. WMMA remains available by default. The
-[configuration reference](../configuration_reference.md) lists the
+UMMA drives the tile buffers, so warp-issued WGMMA is unavailable. WMMA
+remains available by default. The [configuration reference](../configuration_reference.md) lists the
 settings generated from [VX_config.toml](../../VX_config.toml).
 
 | Setting | Default | Purpose |
@@ -312,6 +336,7 @@ settings generated from [VX_config.toml](../../VX_config.toml).
 | `VX_CFG_TCU_TMEM_COLS` | 128 | Columns per lane. Storage bytes per core = blocks × xtileM × columns × 4. |
 | `VX_CFG_TCU_UMMA_B_AHEAD` | 0 | Dense B blocks to prefetch beyond the current step, 0 to 3. |
 | `VX_CFG_TCU_UMMA_A_BANKROW` | 0 | Combine A reads in one bank row; for 128-byte bank rows. |
+| `VX_CFG_TCU_SWIZZLE_ENABLE` | false | Gather reads of dense operands marked as swizzled. |
 | `VX_CFG_TCU_WMMA_ENABLE` | true | Set false only with UMMA to omit the warp WMMA path. |
 
 The [tensor test cases](../../ci/testcases/tensor_wg.yaml) check numerical

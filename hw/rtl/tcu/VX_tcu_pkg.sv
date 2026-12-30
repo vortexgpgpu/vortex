@@ -191,6 +191,9 @@ package VX_tcu_pkg;
     localparam TCU_LG_K    = MTX_LG_K;
     localparam TCU_LG_B_SB = MTX_LG_B_SB;
 
+    // K steps one instruction walks: a tensor op is a single step.
+    localparam TCU_SWZ_K_STEPS = `VX_CFG_TCU_UMMA_ENABLED ? 1 : TCU_WG_K_STEPS;
+
     // A swizzled operand: the row stride is a power-of-two number of K-slices
     // up to a bank-row, and the first row starts a group of TCU_SWZ_COLS rows
     // early enough that the K steps' slices of each row stay below the stride
@@ -202,7 +205,7 @@ package VX_tcu_pkg;
             && (stride >= TCU_WG_FEDP_K) && (stride <= TCU_SWZ_COLS * TCU_WG_FEDP_K)
             && (base % TCU_WG_FEDP_K == 0)
             && ((stride == TCU_SWZ_COLS * TCU_WG_FEDP_K)
-             || (base % (TCU_SWZ_COLS * stride) + TCU_WG_K_STEPS * TCU_WG_FEDP_K <= stride));
+             || (base % (TCU_SWZ_COLS * stride) + TCU_SWZ_K_STEPS * TCU_WG_FEDP_K <= stride));
     endfunction
 
     function automatic int unsigned mx_fedp_sf_count(

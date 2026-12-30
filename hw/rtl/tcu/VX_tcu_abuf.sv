@@ -510,10 +510,11 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 slot_swizzled ? swz_bank_row[i] : tcu_lmem_if.req_data.addr);
         end
 
-        // One read is outstanding: its columns hold until the next one issues,
-        // which is its response's cycle at the earliest.
+        // One read is outstanding: its columns hold until the next one may
+        // issue, which is its response's cycle at the earliest. Loaded while a
+        // request waits, so the enable does not see the port's grant.
         always_ff @(posedge clk) begin
-            if (tcu_lmem_if.req_valid && tcu_lmem_if.req_ready) begin
+            if (can_issue) begin
                 swz_row_col_r <= swz_row_col;
             end
         end
@@ -524,7 +525,7 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         end
 
         `RUNTIME_ASSERT (~(req_valid && req_a_is_smem && is_first_compute_uop && desc_a_swizzled)
-                       || (~req_is_sparse && tcu_swizzle_legal(req_desc_a[31:0])),
+                       || (~req_is_sparse_in && tcu_swizzle_legal(req_desc_a[31:0])),
             ("%t: *** %s: A descriptor 0x%0h cannot be swizzled", $time, INSTANCE_ID, req_desc_a[31:0]))
         always_ff @(posedge clk) begin
             if (reset) begin

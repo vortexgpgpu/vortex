@@ -243,7 +243,7 @@ XLEN/8` bytes holds `P = R / C` K-slices of `C = fedpK × 4` bytes, so `P`
 follows from the bank count, XLEN and FEDP2K: 4 on `h100` (16 banks × 8 B,
 32-byte slices), 2 in the default configuration (4 banks × 4 B, 8-byte slices).
 
-![WGMMA shared-memory swizzle and gather reads](../assets/img/tcu_swizzle_gather.svg)
+![Shared-memory swizzle and gather reads](../assets/img/tcu_swizzle_gather.svg)
 
 The slice in column `c` of bank row `q` is stored in column `c ^ (q mod P)`
 (`smem_swizzle`, ①). In the plain layout the slice one micro-op needs from
@@ -271,7 +271,8 @@ With the extension each CTA slot starts a period of the permutation:
 `dxa::Swizzle::Wgmma` writes the layout.
 `smem_desc_check` in [`tensor_cfg.h`](../../sw/common/tensor_cfg.h) states the
 rule; SimX aborts on a descriptor that breaks it and `mma_async` asserts it
-in debug kernel builds.
+in debug kernel builds. A UMMA `tc.mma` reads the same layouts under the
+same rules, one K step at a time ([tensor_memory.md §2](tensor_memory.md)).
 
 ### 2.5 Kernel API
 
