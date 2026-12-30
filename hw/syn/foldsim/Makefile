@@ -398,11 +398,13 @@ $(PLACE_CFG): FORCE
 
 # v++ times the kernel at FOLDSIM_FREQ and lowers the clock if the routed
 # design misses it: the xclbin carries the clock met (xclbinutil --info).
+# VPP_FLAGS reaches the link, as in the native XRT flow: an interrupted link
+# resumes with VPP_FLAGS="--from_step vpl.impl.<step>".
 $(XCLBIN): $(XO) $(LINK_CFG) $(PLACE_CFG)
 	mkdir -p $(BIN_DIR) $(BUILD_DIR)/link
 	cd $(BUILD_DIR)/link && $(FLOORPLAN_ENV) $(VPP) -l -t hw --platform $(XSA) --kernel_frequency $(FOLDSIM_FREQ) \
 		--config $(LINK_CFG) --config $(PLACE_CFG) --vivado.synth.jobs $(VPP_JOBS) --vivado.impl.jobs $(VPP_JOBS) \
-		--save-temps --report_level 2 -o $@ $(XO)
+		--save-temps --report_level 2 $(VPP_FLAGS) -o $@ $(XO)
 	$(XILINX_XRT)/bin/xclbinutil --info -i $@ > $(BIN_DIR)/foldsim.xclbin.info
 	@grep -iE 'frequency|clock' $(BIN_DIR)/foldsim.xclbin.info | head -4
 	@echo "image: $@"
