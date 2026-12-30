@@ -182,6 +182,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gen_config.py"
     touches: [ci/gen_config.py, ci/test_gen_config.py, VX_config.toml]
+  # hw/scripts/gen_platform.py's make fragment: the card's memory shape is the
+  # default, and CONFIGS that set their own (a profile) keep it.
+  - id: ci-gen-platform
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gen_platform.py"
+    touches: [hw/scripts/gen_platform.py, hw/syn/xilinx/platforms, ci/test_gen_platform.py]
   # ci/record_runtimes.py: what a run's junit reports record into the table the
   # planner splits cells with; a failed case never lowers its time.
   - id: ci-record-runtimes
