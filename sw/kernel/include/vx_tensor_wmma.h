@@ -572,8 +572,12 @@ private:
     // So the K loop keeps one base live and derives the other row groups with
     // adds the compiler cannot turn into induction variables. The base itself
     // goes into the group uncopied, and unrolled K tiles, which differ only in
-    // the immediate, share the adds.
-    if constexpr (geom::J == 4 || (geom::J > 1 && (!geom::is_a || is_sparse || input_is_mx))) {
+    // the immediate, share the adds. A packed context (XLEN 64) uses plain
+    // adds: the asm keeps its operands in x0..x31, and with the RV64 group
+    // builtins every other register of the group may sit in any window, so
+    // the low-window pins only cost spills (2x2 warp tiles: 7 spills against
+    // 3, and 94 loop instructions against 86, on a100).
+    if constexpr (!packed && (geom::J == 4 || (geom::J > 1 && (!geom::is_a || is_sparse || input_is_mx)))) {
       g[0] = base;
       __asm__("add %0, %1, %2" : "=r"(g[1]) : "r"(g[0]), "r"(row_bytes));
       if constexpr (geom::J == 4) {
