@@ -276,6 +276,11 @@ images' lint, run on schedule only once the repository variable
 `lint_self_hosted` cases (`--lint-self-hosted-only`), whose builds lint nowhere
 else, one build per job, each under a 98 GB `RLIMIT_DATA` (15 % over the
 largest's data), so one that outgrows its measured peak fails alone. The
+jobs run one at a time on the one runner, so a night takes what fits 3 h in
+series (`testcase.py parts-plan`): one case of the rotation and one XLEN's
+lint of every image, or, without the cases, two of the `lint_self_hosted`
+lints; every case runs once a week and every lint within two nights
+(`ci/test_workflow_budget.py`). A dispatch of one case fits too. The
 runner keeps fsim's class store in its tool cache across
 nights, trimmed by size as a cell's is below, so only a night whose RTL,
 configuration or tools changed recompiles classes. The suite builds without
@@ -408,10 +413,17 @@ take 2.6–10.2 h each on SimX. `ci/testcases/h200.yaml` runs a GEMM fed by
 DXA copies and a UMMA GEMM on RTL on one `h200s` core, with no SimX
 comparison, and the DXA GEMM across both `h200g2` groups on SimX.
 The profile smoke tests separately run vecadd and sgemm.
-`.github/workflows/long_tier.yml` runs one job per case on the self-hosted
-runner with the case's profile set before configure and its own timeout. Its weekly schedule runs only once the
-repository variable `LONG_TIER_RUNNER` is `true`, i.e. once a runner with the
-FPGA gate's labels is registered; a dispatch always runs.
+`.github/workflows/long_tier.yml` runs one job per case, with the case's
+profile set before configure and its own timeout, every case each Saturday
+(14:07 UTC) in one run. A weekly run has no wall budget, only its jobs' 3 h
+each: a workflow whose one automatic trigger is a weekly cron sets
+`VX_CI_WEEKLY=true`, and `ci/run_deadline.py` then stops no job for the run's
+age (`ci/test_workflow_budget.py` skips its chain of `needs`). The tier's hosted
+jobs take at most 14 of the 20 slots (`testcase.py` `LONG_HOSTED_SLOTS`). A
+case whose build's lint was measured over a hosted runner's 16 GB
+(`lint_self_hosted`) runs on the self-hosted runner with the FPGA gate's
+labels, in a scheduled run only once the repository variable
+`LONG_TIER_RUNNER` is `true`; the others run hosted. A dispatch names cases.
 
 #### One implementation, two adapters
 

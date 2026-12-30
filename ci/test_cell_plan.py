@@ -239,3 +239,10 @@ def test_the_check_fails_when_the_toolchain_rev_is_ignored(monkeypatch):
     monkeypatch.setattr(tc, "_toolchain_rev", lambda ref: "v3.0.15")
     with pytest.raises(AssertionError):
         toolchain_check(monkeypatch)
+
+
+def test_long_plan_narrows_to_dispatched_ids_and_routes_by_memory():
+    cases = tc.load_all()
+    jobs = tc.long_plan(cases, ids={"isa-4-s7", "h200s-sgemm2-dxa"})
+    assert sorted(j["xlen"] for j in jobs["hosted"]) == [32, 64]
+    assert [j["id"] for j in jobs["self-hosted"]] == ["h200s-sgemm2-dxa"]
