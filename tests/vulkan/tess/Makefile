@@ -8,7 +8,7 @@
 # as a list.
 #
 #   make            -- build the host binary + SPIR-V
-#   make run-simx   -- run every case but levels_max (OPTS="-c <case>" for one)
+#   make run-simx   -- run every case but levels_max (OPTS="-c <case>,..." for some)
 #
 # levels_max, 956 patches at level 64 with the widest evaluation records, is
 # run on its own, on the CTS device shape -- four cores, functional SimX:
