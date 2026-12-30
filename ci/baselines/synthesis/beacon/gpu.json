@@ -1175,7 +1175,7 @@
     "resolved_configs": "-DVX_PROFILE=rtx5080 -DVX_CFG_CP_LLC_CLIENT=1 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_OM_SRGB_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FCVT_PE_RATIO=8 -DVX_CFG_FDIV_PE_RATIO=8 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_FMA64_PE_RATIO=64 -DVX_CFG_FSQRT_PE_RATIO=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_LINE_SIZE=128 -DVX_CFG_L2_LINK_LATENCY=135 -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=64 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SECTOR_SIZE=64 -DVX_CFG_L2_SIZE=67108864 -DVX_CFG_L2_TLB_MEGA_IN_SET=1 -DVX_CFG_L2_TLB_NUM_PORTS=4 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_NUM_ALU_LANES=32 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_FPU_LANES=32 -DVX_CFG_NUM_LSU_LANES=4 -DVX_CFG_NUM_RASTER_CORES=1 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TEX_CORES=1 -DVX_CFG_NUM_TFU_LANES=4 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_RASTER_EARLYZ_ENABLE -DVX_CFG_RTCACHE_MSHR_SIZE=64 -DVX_CFG_RTCACHE_NUM_WAYS=4 -DVX_CFG_RTCACHE_SIZE=131072 -DVX_CFG_RTU_COLL_SIZE=64 -DVX_CFG_RTU_CTX_POOL_ENABLE -DVX_CFG_RTU_NUM_CTX=128 -DVX_CFG_RTU_NUM_SLOTS=5 -DVX_CFG_RTU_PASS_DIET_ENABLE -DVX_CFG_TCACHE_MSHR_SIZE=64 -DVX_CFG_TCACHE_NUM_WAYS=4 -DVX_CFG_TCACHE_SIZE=131072 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_PE_RATIO=2 -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_UTLB_SIZE=16 -DVX_CFG_VM_ENABLE -DVX_CFG_NUM_CORES=4 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE",
     "result": {
       "bram": 22740.0,
-      "build_time_s": 2831,
+      "build_time_s": 1665,
       "deep_endpoints": 376450,
       "deepest_paths": [
         "26  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_csr_cta_0.csr_cta/cta_warp_ram/g_no_asic.g_sync.g_auto.g_read_first.g_no_wren.ram[1058] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/g_cores_0.core/scheduler/mtvec_r.d[2]",
@@ -1190,14 +1190,14 @@
         "26  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_3.socket/g_cores_0.core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_csr_cta_0.csr_cta/cta_warp_ram/g_no_asic.g_sync.g_auto.g_read_first.g_no_wren.ram[1058] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_3.socket/g_cores_0.core/scheduler/mtvec_r.d[2]"
       ],
       "dsp": 40697,
-      "endpoints": 12988481,
+      "endpoints": 12989361,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 14829782,
+      "ff": 14830654,
       "fix_levels": 12,
       "interfaces": {
         "g_multi_port_vortex.busy": 1,
@@ -1262,7 +1262,7 @@
         "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core.rtu_bus_if_win_ready": 1,
         "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/g_cores_*_core.tex_bus_if_rsp_ready": 1
       },
-      "lut": 19152769,
+      "lut": 19157503,
       "lutram": 2251997,
       "max_levels": 26,
       "pred_fmax_mhz": 216.3,
