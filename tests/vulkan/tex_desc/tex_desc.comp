@@ -46,6 +46,14 @@ void main() {
        * reference q.w / 1024 + 2^-13 (never equal to a texel) at LOD 0 */
       float dref = float(q.w) / 1024.0 + 1.0 / 8192.0;
       r = vec4(textureLod(texs[nonuniformEXT(q.x & 3u)], vec3(uv, dref), 0.0), 0.0, 0.0, 0.0);
+   } else if (mode == 5u) {
+      /* a dynamically uniform index (no nonuniformEXT) that changes on every
+       * trip of a loop whose trip count is uniform but not a constant, each
+       * trip also sampling a loop-invariant index: the descriptor work of the
+       * invariant sample may leave the loop, that of the changing one may not */
+      uint trips = base % 4u;
+      for (uint k = 0u; k < trips; k++)
+         r += textureLod(tex[(base + 9u * k) & 31u], uv, lod) + 0.25 * textureLod(tex[base], uv, lod);
    } else {
       /* a dynamically uniform index (no nonuniformEXT) */
       r = textureLod(tex[base], uv, lod);

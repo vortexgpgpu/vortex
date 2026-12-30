@@ -5,7 +5,7 @@
 # serves (VX_ISA_EXT_TEX_DESC): five formats (8-bit, sRGB, half floats, BC1),
 # NPOT shapes, 2D-array views, depth compare (sampler2DShadow, four compare
 # ops), 1/2/4/32 handles per warp, nested divergence, a
-# dynamically uniform index and descriptors rewritten between submissions
+# dynamically uniform index (fixed, and changing per loop trip) and descriptors rewritten between submissions
 # (update-after-bind), against exact references within the TEX unit's
 # precision classes. Runs on any device: without the extension the software
 # sampler serves the same samples.
@@ -16,7 +16,7 @@
 #   NO_TEX_DESC=1                          -- the driver's software fallback
 #   OPTS="<case>"                          -- one case (h1 h2 h4 h32 nest array
 #                                             uni rewrite rewrite4 alias lvl
-#                                             shadow)
+#                                             shadow uniloop)
 #   OPTS="-k"                              -- known-bad control: the reference
 #                                             reads the next texture
 #   TEX_DESC_SLOTS=<n>                     -- an <n>-slot descriptor cache

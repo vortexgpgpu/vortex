@@ -29,6 +29,10 @@
  *          loop of per-lane trip count
  *   array  2D-array views, per-lane texture and layer
  *   uni    a dynamically uniform index (no nonuniformEXT)
+ *   uniloop a dynamically uniform index that changes on every trip of a loop
+ *          (uniform, non-constant trip count), each trip also sampling a
+ *          loop-invariant index: a compiler that moves the changing index's
+ *          descriptor work out of the loop samples one texture every trip
  *   rewrite update-after-bind: the descriptors are rewritten between
  *          submissions of the same command buffer (three permutations of the
  *          32 bindings), so each submission's resident descriptors land where
@@ -501,13 +505,13 @@ int main(int argc, char **argv) {
         .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = dii + NTEX + NARR } };
    vkUpdateDescriptorSets(dev, 4, wd, 0, NULL);
 
-   static const char *names[] = { "h1", "h2", "h4", "h32", "nest", "array", "uni", "rewrite", "rewrite4", "alias", "lvl", "shadow" };
+   static const char *names[] = { "h1", "h2", "h4", "h32", "nest", "array", "uni", "rewrite", "rewrite4", "alias", "lvl", "shadow", "uniloop" };
    const uint32_t ncase = sizeof names / sizeof names[0];
    uint32_t failed = 0, ran = 0;
    for (uint32_t cs = 0; cs < ncase; cs++) {
       if (only && strcmp(only, names[cs])) continue;
       ran++;
-      const uint32_t mode = cs == 11 ? 4u : cs <= 3 || cs >= 7 ? 0u : cs == 4 ? 1u : cs == 5 ? 2u : 3u;
+      const uint32_t mode = cs == 12 ? 5u : cs == 11 ? 4u : cs <= 3 || cs >= 7 ? 0u : cs == 4 ? 1u : cs == 5 ? 2u : 3u;
       const uint32_t base = 7u;
       rs = 0xabcdu + cs * 7919u;
       for (uint32_t i = 0; i < N; i++) {
@@ -549,6 +553,10 @@ int main(int argc, char **argv) {
             VkWriteDescriptorSet w0 = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = NTEX,
                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = dii };
             vkUpdateDescriptorSets(dev, 1, &w0, 0, NULL);
+         } else if (mode == 5) {
+            /* binding 0 back to the plain textures, which lvl replaced */
+            for (uint32_t k = 0; k < NTEX; k++) perm[k] = k;
+            WRITE_TEX();
          }
          if (s == 0 || !uab) {
             CHECK(vkResetCommandBuffer(cb, 0));
@@ -586,6 +594,11 @@ int main(int argc, char **argv) {
                   /* one channel; 8-bit weights, as the narrow class */
                   ref[0] = shadow_ref((idx + sh) % NSH, u, v, (float)pp[i * 4 + 3] / 1024.0f + 1.0f / 8192.0f);
                   t4[0] = 2.0 / 255.0; t4[1] = t4[2] = t4[3] = 1e-30;   /* exact 0 */
+               } else if (mode == 5) {
+                  for (uint32_t k = 0; k < base % 4u; k++) {
+                     sample_ref(&tx[perm[(base + 9u * k + sh) % NTEX]], 0, u, v, lod, 1, ref, t4);
+                     sample_ref(&tx[perm[(base + sh) % NTEX]], 0, u, v, lod, 0.25, ref, t4);
+                  }
                } else {
                   sample_ref(&tx[perm[(base + sh) % NTEX]], 0, u, v, lod, 1, ref, t4);
                }
