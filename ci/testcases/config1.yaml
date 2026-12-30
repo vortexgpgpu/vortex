@@ -253,20 +253,25 @@ tests:
   app: dogfood
   configs: -DVX_CFG_SIMD_WIDTH=2
   args: -ttrig
+# A 32-thread warp; its SIMD width defaults to the thread count.
 - id: sgemm-1
   via: blackbox
   drivers:
   - rtlsim
+  xlen: [32]
   app: sgemm
   shape:
     warps: 2
     threads: 32
-- id: sgemm-2
+# RTL at XLEN 64 runs weekly (tier long): its cost is the 32-thread XLEN-64
+# fsim build, and a 32-thread warp is not an XLEN-specific fault.
+- id: sgemm-1-rv64
+  tier: long
   via: blackbox
   drivers:
   - rtlsim
+  xlen: [64]
   app: sgemm
-  configs: -DVX_CFG_SIMD_WIDTH=32
   shape:
     warps: 2
     threads: 32
