@@ -339,8 +339,9 @@ inline constexpr bool ldm_folds = (off % 8 == 0) && (off % int32_t(span) == 0) &
 } // namespace detail
 
 // The ldst_matrix flag of a context for this device: fragments move with
-// vx_ldm/vx_stm where the device has them.
-#ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+// vx_ldm/vx_stm where the device has them and the kernel can name their
+// groups (see __VX_NO_PINNED_GROUPS in vx_intrinsics.h).
+#if defined(VX_CFG_EXT_LDST_MATRIX_ENABLE) && !defined(__VX_NO_PINNED_GROUPS)
 constexpr bool ldst_matrix_enabled = true;
 #else
 constexpr bool ldst_matrix_enabled = false;

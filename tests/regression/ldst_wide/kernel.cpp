@@ -400,6 +400,61 @@ static inline uint32_t check_stores(uintptr_t slot, uint32_t tid, uint32_t lid) 
   return errors;
 }
 
+// The kernel library's wide intrinsics (vx_intrinsics.h) rather than the
+// encodings: vx_flw_q/d of the read-only words, then vx_fsw_q/d of the words
+// check_stores left in the slot (the same values, so the slot ends unchanged
+// and the host checks what they stored) and vx_flw_q/d of them. A kernel built
+// for fewer than 64 registers at XLEN 64 moves these words with plain loads
+// and stores.
+static inline uint32_t check_intrinsics(uintptr_t ro, uintptr_t slot, uint32_t salt, uint32_t tid, uint32_t lid) {
+  uint32_t errors = 0;
+#ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
+  const uint32_t gs = 256 + (lid % 128) * 4;
+  uint32_t w[4];
+  const vx_float4 lq = vx_flw_q(reinterpret_cast<const void*>(ro + gs * 4));
+  for (uint32_t k = 0; k < 4; ++k) {
+    w[k] = __builtin_bit_cast(uint32_t, lq[k]);
+  }
+  errors += ro_misses(w, 4, gs, salt);
+  const vx_float2 ld = vx_flw_d<30, 8>(reinterpret_cast<const void*>(ro + gs * 4));
+  for (uint32_t k = 0; k < 2; ++k) {
+    w[k] = __builtin_bit_cast(uint32_t, ld[k]);
+  }
+  errors += ro_misses(w, 2, gs + 2, salt);
+
+  vx_float4 sq, sq2;
+  vx_float2 sd;
+  for (uint32_t k = 0; k < 4; ++k) {
+    sq[k] = __builtin_bit_cast(float, slot_word(tid, lid, k));
+    sq2[k] = __builtin_bit_cast(float, slot_word(tid, lid, 12 + k));
+  }
+  for (uint32_t k = 0; k < 2; ++k) {
+    sd[k] = __builtin_bit_cast(float, slot_word(tid, lid, 8 + k));
+  }
+  vx_fsw_q(reinterpret_cast<void*>(slot), sq);
+  vx_fsw_d<30, 32>(reinterpret_cast<void*>(slot), sd);
+  vx_fsw_q<24, 16>(reinterpret_cast<void*>(slot + 32), sq2);
+
+  const vx_float4 rq = vx_flw_q(reinterpret_cast<const void*>(slot));
+  const vx_float2 rd = vx_flw_d<30, 32>(reinterpret_cast<const void*>(slot));
+  const vx_float4 rq2 = vx_flw_q<24, 16>(reinterpret_cast<const void*>(slot + 32));
+  for (uint32_t k = 0; k < 4; ++k) {
+    errors += (__builtin_bit_cast(uint32_t, rq[k]) != slot_word(tid, lid, k));
+    errors += (__builtin_bit_cast(uint32_t, rq2[k]) != slot_word(tid, lid, 12 + k));
+  }
+  for (uint32_t k = 0; k < 2; ++k) {
+    errors += (__builtin_bit_cast(uint32_t, rd[k]) != slot_word(tid, lid, 8 + k));
+  }
+#else
+  (void)ro;
+  (void)slot;
+  (void)salt;
+  (void)tid;
+  (void)lid;
+#endif
+  return errors;
+}
+
 // A register group at x0 names x0 for each of its registers, as a register
 // pair at x0 does: a wide load into it writes nothing, so x1-x3 keep their
 // values (the asm puts them back should the load write them), and a wide
@@ -505,6 +560,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   errors += check_x0_group(glob_slot, lmem_ro);
   errors += check_stores(lmem_slot, tid, lid);
   errors += check_stores(glob_slot, tid, lid);
+  errors += check_intrinsics(lmem_ro, lmem_slot, 0, tid, lid);
+  errors += check_intrinsics(static_cast<uintptr_t>(arg->src_addr), glob_slot, GLOBAL_SALT, tid, lid);
   errors += check_stack(tid, lid);
   err[tid] = errors;
 
