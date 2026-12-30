@@ -596,6 +596,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX emulates ADD(W), SUB(W), SLL and MUL(W) without signed overflow, word shifts by their low 5 bits, graphics
+  fixed-point shifts without shifting negative values, and unit ports without a downcast to an unbuilt class**. New nightly
+  case `isa:riscv-1-ubsan` runs riscv-1 on an `-O1` UBSan SimX. *Why:* undefined behaviour makes results optimizer-dependent.
 - **The ASIC area estimates charge a RAM for its second port** (`sram_cost.py`, `sram_area.tcl`): 1.9× the single-port RAM, in
   Yosys, Synopsys and Beacon, whose ASIC run now reports `sram_area_um2`; Yosys prices `SIZE` words, not the next power of
   two. *Why:* both kinds had one price, so the `lmem` DUT's tensor read port read as free; it adds 90% to its macros.

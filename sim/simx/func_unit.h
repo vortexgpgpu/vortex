@@ -46,22 +46,21 @@ public:
 	SimPortOutArray<instr_trace_t*> Outputs;
 
 	// reader: the Core, which owns the result ports.
-	FuncUnit(const SimContext& ctx, const char* name, Core* core, SimObjectBase* reader,
-	         uint32_t in_capacity, uint32_t out_capacity)
-		: SimObject<U>(ctx, name)
-		, Inputs(make_inputs(static_cast<U*>(this), in_capacity))
-		, Outputs(this, NUM_BLOCKS)
-		, core_(core)
-	{
-		for (uint32_t b = 0; b < NUM_BLOCKS; ++b) {
-			results_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(reader, out_capacity));
+  FuncUnit(const SimContext &ctx, const char *name, Core *core, SimObjectBase *reader,
+           uint32_t in_capacity, uint32_t out_capacity)
+      : SimObject<U>(ctx, name)
+      , Inputs(make_inputs(this, in_capacity))
+      , Outputs(this, NUM_BLOCKS)
+      , core_(core) {
+    for (uint32_t b = 0; b < NUM_BLOCKS; ++b) {
+      results_.emplace_back(std::make_unique<SimPortIn<instr_trace_t*>>(reader, out_capacity));
 			Outputs[b].bind(results_.back().get());
-		}
-	}
+    }
+  }
 
-	virtual ~FuncUnit() {}
+  virtual ~FuncUnit() {}
 
-	// FuncUnitBase polymorphic accessors for the type-erased Core wiring.
+  // FuncUnitBase polymorphic accessors for the type-erased Core wiring.
 	SimPortIn<instr_trace_t*>& input(uint32_t b) override { return Inputs[b]; }
 	SimPortIn<instr_trace_t*>& output(uint32_t b) override { return *results_[b]; }
 	uint32_t num_blocks() const override { return NUM_BLOCKS; }
@@ -70,15 +69,15 @@ protected:
 	Core* core_;
 
 private:
-	static SimPortInArray<instr_trace_t*> make_inputs(U* self, uint32_t capacity) {
-		if constexpr (U::kTicks) {
-			return {self, NUM_BLOCKS, capacity};
-		} else {
-			return {self, NUM_BLOCKS, capacity, &U::issue};
-		}
-	}
+  static SimPortInArray<instr_trace_t *> make_inputs(SimObjectBase *self, uint32_t capacity) {
+    if constexpr (U::kTicks) {
+      return {self, NUM_BLOCKS, capacity};
+    } else {
+      return {self, NUM_BLOCKS, capacity, &U::issue, UntypedOwner{}};
+    }
+  }
 
-	std::vector<std::unique_ptr<SimPortIn<instr_trace_t*>>> results_;
+  std::vector<std::unique_ptr<SimPortIn<instr_trace_t *>>> results_;
 };
 
 }
