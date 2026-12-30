@@ -138,6 +138,13 @@ jobs:
         run: |
           rev=$(bash ci/toolchain_rev.sh)
           echo "toolchain=$rev" >> "$GITHUB_OUTPUT"
+      # The catalog's checks, on the committed runtimes: the smoke budget
+      # (X-EV-9) holds what a change chose, so the times a run measured (a cold
+      # class store's builds) never fail every plan after it.
+      - name: Lint the catalog
+        run: |
+          python3 ci/testcase.py lint
+          python3 ci/smoke_budget.py
       # The per-case times the shards are balanced on, as the newest master
       # run recorded them (the runtimes job below); the committed table until
       # one has. The entries are keyed on the committed table, so committing a
@@ -244,8 +251,6 @@ jobs:
           [ "$cells" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
           # full toolchain (SST build + gem5) only when a cell needs sst or gem5
           if echo "$cells" | grep -qE '"needs": \[[^]]*"(sst|gem5)"'; then echo "profile=full" >> "$GITHUB_OUTPUT"; else echo "profile=lite" >> "$GITHUB_OUTPUT"; fi
-          python3 ci/testcase.py lint
-          python3 ci/smoke_budget.py
 
   # ---------------------------------------------------------------------------
   # boundaries — the source-layering guards, on every event. They are static
