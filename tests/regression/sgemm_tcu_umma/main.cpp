@@ -639,6 +639,10 @@ int main(int argc, char *argv[]) {
     /*stride0_bytes=*/uint32_t(sizeA_dev / M) * sizeof(itype_t),
     /*tile0=*/stage_ka, /*tile1=*/cta_M,
     /*elem_bytes=*/sizeof(itype_t)));
+#if SWIZZLE & 1
+  RT_CHECK(vortex::dxa::set_layout(device, kDescA,
+    vortex::dxa::Layout::RowMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t), vortex::dxa::Swizzle::Wgmma));
+#endif
 
   // Descriptor B: B^T[N][K] in memory; a plain row-major copy of a
   // [tileN][tileK] tile (dim0 = K, dim1 = N).
@@ -648,7 +652,8 @@ int main(int argc, char *argv[]) {
     /*tile0=*/stage_k, /*tile1=*/tile_n,
     /*elem_bytes=*/sizeof(itype_t)));
   RT_CHECK(vortex::dxa::set_layout(device, kDescB,
-    vortex::dxa::Layout::RowMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t)));
+    vortex::dxa::Layout::RowMajor, /*rank=*/2, /*elem_bytes=*/sizeof(itype_t),
+    (SWIZZLE & 2) ? vortex::dxa::Swizzle::Wgmma : vortex::dxa::Swizzle::None));
 
 #ifdef UMMA_SPARSE
   // Descriptor Meta: a CTA's metadata, all K steps at once: for tc.cp its band's

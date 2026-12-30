@@ -124,13 +124,14 @@ int main(int argc, char* argv[]) {
   RT_CHECK(vx_enqueue_write(queue, buffers[1], 0, h_KT.data(), h_KT.size() * 2, 0, nullptr, nullptr));
   RT_CHECK(vx_enqueue_write(queue, buffers[2], 0, h_VT.data(), h_VT.size() * 2, 0, nullptr, nullptr));
 
-  auto program = [&](uint32_t slot, uint64_t addr, uint32_t k, uint32_t rows, uint32_t tile_rows) {
+  auto program = [&](uint32_t slot, uint64_t addr, uint32_t k, uint32_t rows, uint32_t tile_rows, bool swizzle) {
     RT_CHECK(vortex::dxa::program_2d(device, slot, addr, k, rows, k * 2, stage_k, tile_rows, 2));
-    RT_CHECK(vortex::dxa::set_layout(device, slot, vortex::dxa::Layout::RowMajor, 2, 2));
+    RT_CHECK(vortex::dxa::set_layout(device, slot, vortex::dxa::Layout::RowMajor, 2, 2,
+                                     swizzle ? vortex::dxa::Swizzle::Wgmma : vortex::dxa::Swizzle::None));
   };
-  program(0, q_addr, D, MT, tile_m);
-  program(1, kt_addr, D, LT, L);
-  program(2, vt_addr, LT, N, N);
+  program(0, q_addr, D, MT, tile_m, (SWIZZLE & 1) != 0);
+  program(1, kt_addr, D, LT, L, (SWIZZLE & 2) != 0);
+  program(2, vt_addr, LT, N, N, (SWIZZLE & 2) != 0);
 
   RT_CHECK(vx_module_load_file(device, "kernel.vxbin", &module_));
   RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));

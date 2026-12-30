@@ -134,7 +134,7 @@ int main(int argc, char *argv[]) {
   if (N == 0) {
     N = cfg::xtileN;
   }
-  if ((mode != MODE_A_SMEM && mode != MODE_A_TMEM && mode != MODE_CONTEND) || (N % cfg::xtileN) != 0 || N / cfg::tcN > 128
+  if ((mode != MODE_A_SMEM && mode != MODE_A_TMEM && mode != MODE_CONTEND) || (SWIZZLE != 0 && mode != MODE_A_SMEM) || (N % cfg::xtileN) != 0 || N / cfg::tcN > 128
    || !is_pow2(slabs) || iters == 0 || (iters % slabs) != 0
    || !is_pow2(cp_batch) || cp_batch > slabs) {
     std::cout << "Error: invalid arguments (N a multiple of " << cfg::xtileN << " up to " << 128 * cfg::tcN

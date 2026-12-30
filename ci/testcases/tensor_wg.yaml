@@ -1063,6 +1063,48 @@ tests:
   args: -n128 -i64
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=3 -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+# Swizzled operands under UMMA (VX_CFG_TCU_SWIZZLE_ENABLE) without the ahead
+# fetcher, which sim_variants:umma-swizzle runs. The resident B buffer gathers
+# one B block per read, for tc.mma ops whose A is swizzled in shared memory or
+# linear in TMEM. The default stage row (KB=4) is two bank rows on RV32, so
+# KB=2: a whole bank row there, half of one on RV64.
+- id: flashattention4-swizzle
+  via: blackbox
+  drivers: [simx, rtlsim]
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/dxa/, sim/simx/tcu, sim/simx/dxa/, sim/simx/mem/local_mem.cpp,
+    sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/common/dxa_meta.h, sw/runtime/include/dxa.h, sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h, tests/regression/flashattention4/]
+  app: flashattention4
+  args: -l64 -n32 -d64 -b2 -c1
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DVX_CFG_TCU_TMEM_COLS=512 -DVX_CFG_EXT_TFU_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DKB=2 -DSWIZZLE=3
+# Without FEDP2K a gather brings the resident buffer both B blocks it holds.
+# The warps store the operands at their swizzled places, without the DXA.
+- id: umma_ops-swizzle
+  via: blackbox
+  drivers: [simx, rtlsim]
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+    sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h, tests/regression/umma_ops/]
+  app: umma_ops
+  args: -n64 -i64
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DSWIZZLE=1
+# A swizzled stage row of two bank rows (64 B on RV32): both models refuse the
+# tc.mma's stride.
+- id: umma-swizzle-stride
+  via: blackbox
+  drivers: [simx, rtlsim]
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+    sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h, tests/regression/sgemm_tcu_umma/]
+  app: sgemm_tcu_umma
+  xlen: [32]
+  args: -m64 -n64 -k256
+  configs: -DUMMA -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
+    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
+    -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DKB=4 -DSWIZZLE=3
+  expect_fail: true
+  fail_match: descriptor 0x.*swizzled
 # RV64 only, like the TMEM cases further down (tmem-solo-budget-overflow,
 # tmem-allocation-wait): 32 threads on 16 LMEM banks. At RV32 a bank row holds
 # 16 words, less than a fragment row, and configure rejects the UMMA build.
