@@ -593,7 +593,7 @@ int main(int argc, char **argv) {
                   t4[0] = 2.0 / 255.0; t4[1] = t4[2] = t4[3] = 1e-30;   /* exact 0 */
                } else if (mode == 5) {
                   for (uint32_t k = 0; k < base % 4u; k++) {
-                     sample_ref(&tx[perm[(base + 11u * (k + 1u) + sh) % NTEX]], 0, u, v, lod, 1, ref, t4);
+                     sample_ref(&tx[perm[(base + 13u * (k + 1u) + sh) % NTEX]], 0, u, v, lod, 1, ref, t4);
                      sample_ref(&tx[perm[(base + sh) % NTEX]], 0, u, v, lod + 0.25f * (float)k, 0.25, ref, t4);
                   }
                } else {
