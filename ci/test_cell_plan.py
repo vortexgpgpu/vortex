@@ -295,6 +295,32 @@ def test_the_check_fails_without_path_scaling():
         path_check(lambda case, changed: True)
 
 
+def _own_sources_check(selected):
+    """A change to a case's own app (or make dir, or run script) alone keeps
+    it, whatever its touches: nothing else builds that app."""
+    cases = {c.id: c for c in tc.load_all()}
+    copy, gate = cases["dxa:dxa_copy-1:simx"], cases["logic_gate:gate:None"]
+    assert not any(t.startswith("tests/regression/dxa_copy") for t in copy.touches)
+    assert selected(copy, ["tests/regression/dxa_copy/main.cpp"])
+    assert not selected(copy, ["tests/regression/dxa_copy_mcast/main.cpp"])
+    assert selected(gate, ["ci/logic_gate.py"])
+
+
+def test_a_change_to_a_cases_own_sources_keeps_it():
+    copy = next(c for c in tc.load_all() if c.id == "dxa:dxa_copy-1:simx")
+    assert "tests/regression/dxa_copy/" in tc.own_paths(copy)
+    _own_sources_check(tc.path_selected)
+
+
+def test_must_fail_touches_alone_skip_a_cases_own_app():
+    """Must-fail: on touches and the catalog file alone, a change to the app
+    only skips every case that builds it."""
+    def touches_only(case, changed):
+        return tc._touched(case, changed) or case.source in changed
+    with pytest.raises(AssertionError):
+        _own_sources_check(touches_only)
+
+
 def _scaled_cell(cases):
     """A smoke simx cell, its touched case and an untouched annotated one."""
     for key in sorted({(tc.cell_name(c), "simx", x) for c in cases

@@ -766,17 +766,38 @@ HARNESS_PATHS = ("ci/testcase.py", "ci/conftest.py", "ci/test_runner.py", "ci/bl
                  "ci/sim_baseline.py", "ci/gate_report.py")
 
 
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_RUN_SCRIPT = re.compile(r"[\w./-]+\.(?:py|sh)\b")
+
+
+def own_paths(case):
+    """The repository paths a case is built or run from, whatever its
+    touches: its catalog file, the directory whose Makefile builds it (an
+    app's, a make-run case's; ending in /) and the scripts its run names."""
+    own = [getattr(case, "source", None)]
+    if getattr(case, "via", "script") != "script":
+        d = _app_dir(case, _ROOT)
+        rel = os.path.relpath(d, _ROOT) if d else "."
+        if rel != ".":
+            own.append(rel + "/")
+    own += [t for t in _RUN_SCRIPT.findall(getattr(case, "run", "") or "")
+            if os.path.isfile(os.path.join(_ROOT, t))]
+    return [p for p in own if p]
+
+
 def path_selected(case, changed):
     """Path-scaling: whether the diff `changed` (None: indeterminate) keeps
     `case`. Only a case that declares `touches` is subject to it; one with
     none has no path opinion and always runs, as does every case when the diff
-    is indeterminate or reaches the harness. A case whose own catalog file
-    changed counts as touched."""
+    is indeterminate or reaches the harness. A change to the case's own
+    sources (own_paths) counts as touched."""
     if changed is None or not case.touches:
         return True
     if any(f in HARNESS_PATHS for f in changed):
         return True
-    return _touched(case, changed) or getattr(case, "source", None) in changed
+    own = own_paths(case)
+    return _touched(case, changed) or any(f == p or (p.endswith("/") and f.startswith(p))
+                                          for p in own for f in changed)
 
 
 def _driver_ok(case, drivers):
@@ -1158,8 +1179,9 @@ def shard_plan(case_ids, xlen, shards=None):
             piece = [i for i in ids if where[i] == k]
             if piece:
                 pieces[piece[0]], cost[piece[0]], runs[piece[0]] = piece, b + load[k], load[k]
-    n = shards or max(1, math.ceil(sum(cost.values()) / budget),
-                      math.ceil(sum(runs.values()) / run_budget))
+    # A piece does not split further, so no more shards than pieces.
+    n = shards or min(len(cost), max(1, math.ceil(sum(cost.values()) / budget),
+                                     math.ceil(sum(runs.values()) / run_budget)))
     while True:
         where, load = _lpt(cost, n)
         run_load = [sum(runs[k] for k in where if where[k] == s) for s in range(n)]

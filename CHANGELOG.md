@@ -271,6 +271,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **CI runs other than a pull request's start at most 16 test cells at a time** (`ci.yml`, `ci/wall_budget.py`). *Why:* a
+  master run or nightly leg held all 20 hosted slots, and pull requests queued behind it. The measured runs keep their wall
+  time, because cells start longest first.
 - **[RTU geometry-PE FMA depth](docs/designs/ray_tracing_architecture.md) follows the FP32 datapath (`FMA_F32_LATENCY`, at least
   6 + `LATENCY_IMUL` = 9), not `FMA_LATENCY`.** The PEs hold no FP64, so the D extension no longer deepens them (12 → 9 in
   simulation and ASIC, 26 → 16 on Vivado). Without the D extension the depth goes 8 → 9: at 8 the multiply would get fewer
@@ -564,6 +567,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A change to a test's own app runs its cases under path-scaling** (`ci/testcase.py own_paths`). *Why:* 408 cases
+  declared `touches` without their app or make directory: an edit to `tests/regression/dxa_copy/` alone, say, planned
+  none of the 24 cases that build it.
+- **The CI planner splits a cell into no more shards than it has pieces** (`ci/testcase.py shard_plan`). *Why:* the
+  one vulkan/xrtsim/64 case, over the shard budget, was planned as 2 shards; the second ran nothing.
 - **A push plans each cell from its last pass again** (`ci/last_green.py`). It reads the commit's `JOB_NAMES` with
   `git show`. *Why:* `git grep` has no `-x`; it rejected the check, so no run counted and every push ran in full.
 - **A CI fsim stores leg deletes only its own XLEN's entries of other tools** (`cache_store.py entries --tag`). *Why:*

@@ -83,6 +83,30 @@ def test_the_wall_waits_for_the_longest_job():
     assert wb.wall(many) == wb.HEAD_S + 2 * (60 * 60 + wb.JOB_OVERHEAD_S)
 
 
+def test_cells_past_the_cap_wait_but_lint_jobs_do_not():
+    hour = 60 * 60 + wb.JOB_OVERHEAD_S
+    cells = [("c{}".format(i), 60 * 60) for i in range(wb.CELL_SLOTS + 1)]
+    assert wb.wall(cells) == wb.HEAD_S + hour
+    assert wb.wall(cells, wb.CELL_SLOTS) == wb.HEAD_S + 2 * hour
+    lint = [("rtl-lint/32/{}of4".format(i), 60 * 60) for i in range(wb.SLOTS - wb.CELL_SLOTS)]
+    assert wb.wall(lint + cells[:-1], wb.CELL_SLOTS) == wb.HEAD_S + hour
+
+
+def test_the_workflow_caps_the_cells_at_cell_slots():
+    assert wb.workflow_cell_slots() == wb.CELL_SLOTS
+
+
+def test_must_fail_a_workflow_cap_the_budget_does_not_model(tmp_path):
+    ci = tmp_path / "ci.yml"
+    ci.write_text(textwrap.dedent('''\
+        jobs:
+          tests:
+            strategy:
+              max-parallel: ${{ github.event_name == 'pull_request' && 8 || 256 }}
+        '''))
+    assert wb.workflow_cell_slots(str(ci)) == 256 != wb.CELL_SLOTS
+
+
 def test_a_group_with_a_long_case_does_not_split_into_singletons(monkeypatch):
     """One sim group (a sim_gate image: 47 min cold build) with a 50 min case
     and five of 12: no split holds the long case and its build within 90
@@ -95,6 +119,16 @@ def test_a_group_with_a_long_case_does_not_split_into_singletons(monkeypatch):
     monkeypatch.setattr(tc, "shard_budget", lambda i: tc.SHARD_BUDGET_S)
     n, _ = tc.shard_plan(ids, 64)
     assert n == 3
+
+
+def test_a_single_case_over_the_budget_plans_one_shard(monkeypatch):
+    """A cell of one case whose build and run exceed the budget: the case does
+    not split, so a second shard would run nothing."""
+    run, group = {"v/one": 50 * 60}, {"v/one": "img"}
+    monkeypatch.setattr(tc, "case_costs", lambda i, x: (run, group, {"img": 80 * 60}, {"img": 80 * 60}))
+    monkeypatch.setattr(tc, "shard_budget", lambda i: tc.SHARD_BUDGET_S)
+    n, where = tc.shard_plan(["v/one"], 64)
+    assert (n, where) == (1, {"v/one": 0})
 
 
 @pytest.mark.parametrize("budget", [tc.SHARD_RUN_BUDGET_S])
@@ -123,9 +157,9 @@ def test_a_weekly_leg_is_one_on_one_day_of_the_week(capsys):
 def test_a_weekly_leg_over_the_budget_passes_a_nightly_one_fails(monkeypatch):
     """A weekly run has no run budget; a nightly one keeps it (must-fail)."""
     plan = ("schedule everything", "", "", "", "full")
-    monkeypatch.setattr(wb, "plans", lambda: [plan + (True,)])
+    monkeypatch.setattr(wb, "plans", lambda: [plan + (True, wb.CELL_SLOTS)])
     assert wb.main([]) == 0
-    monkeypatch.setattr(wb, "plans", lambda: [plan + (False,)])
+    monkeypatch.setattr(wb, "plans", lambda: [plan + (False, wb.CELL_SLOTS)])
     assert wb.main([]) == 1
 
 
