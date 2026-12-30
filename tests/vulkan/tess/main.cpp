@@ -1979,12 +1979,13 @@ main(int argc, char **argv)
       }
    }
 
-   /* Cases whose levels the host knows: the run's vortexpipe-tess line must
-    * attribute as many draws to that path (TESS_STATIC in the Makefile). */
    if (only && !cases_known(only, cases)) {
       teardown();
       return 1;
    }
+
+   /* Cases whose levels the host knows: the run's vortexpipe-tess line must
+    * attribute as many draws to that path (TESS_STATIC in the Makefile). */
    unsigned failed = 0, ran = 0, host_levels = 0;
    for (const tess_case &c : cases) {
       if (only && !case_named(only, c.name)) {
