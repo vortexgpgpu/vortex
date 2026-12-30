@@ -78,11 +78,55 @@ def test_must_fail_legs_closer_than_the_deadline():
     assert wb.shortest_leg_gap_s(legs) == 30 * 60 < schedules.LEG_DEADLINE_S
 
 
+def _read(*path):
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", *path)) as fh:
+        return fh.read()
+
+
 def test_ci_schedule_dispatches_only_a_due_leg():
-    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows",
-                           "ci_schedule.yml")) as fh:
-        run = fh.read()
-    assert run.index('schedules.py --cron "$CRON" --due') < run.index("gh workflow run ci.yml")
+    run = _read(".github", "workflows", "ci_schedule.yml")
+    assert run.index('schedules.py --cron "$CRON" --due') < run.index('schedules.py --dispatch --cron "$CRON"')
+    assert "gh workflow run" not in run
+
+
+def _run(title, created, event="workflow_dispatch"):
+    return {"display_title": title, "created_at": created, "event": event}
+
+
+def test_a_slot_either_path_dispatched_is_not_dispatched_again():
+    """The crontab dispatcher at 20:15 dispatches the 20:07 leg; GitHub's
+    cron, or the next quarter hour, then finds it. A hand dispatch, a push
+    and the previous night's leg do not count."""
+    now = _utc(30, 20, 15)
+    assert [l["name"] for l in schedules.due_legs(now, [])] == ["nightly-rtlsim-64"]
+    done = [_run("CI leg nightly-rtlsim-64", "2026-12-30T20:15:04Z")]
+    assert schedules.due_legs(now, done) == []
+    assert schedules.due_legs(_utc(30, 20, 30), done, ["7 20 * * *"]) == []
+    for other in (_run("CI", "2026-12-30T20:10:00Z"), _run("CI leg nightly-rtlsim-64", "2026-12-30T20:10:00Z", "push"),
+                  _run("CI leg nightly-rtlsim-64", "2026-12-29T20:15:00Z")):
+        assert len(schedules.due_legs(now, [other])) == 1
+
+
+def test_must_fail_a_dispatcher_without_the_dedup_dispatches_twice(monkeypatch):
+    done = [_run("CI leg nightly-rtlsim-64", "2026-12-30T20:15:04Z")]
+    monkeypatch.setattr(schedules, "dispatched", lambda name, since, runs: False)
+    assert schedules.due_legs(_utc(30, 20, 30), done) != []
+
+
+def test_the_asic_gate_nightly_is_dispatched_only_armed_and_once():
+    now = _utc(30, 4, 5)
+    assert schedules.asic_gate_due(now, "active", [])
+    assert not schedules.asic_gate_due(now, "disabled_manually", [])
+    assert not schedules.asic_gate_due(now, "active", [_run("ASIC Gate", "2026-12-30T04:00:30Z", "schedule")])
+    assert not schedules.asic_gate_due(_utc(30, 5, 30), "active", [])
+
+
+def test_the_workflows_name_and_disarm_a_dispatched_nightly():
+    assert schedules.run_name("x") == "CI leg x"
+    assert "format('CI leg {0}', github.event.inputs.leg)" in _read(".github", "workflows", "ci.yml")
+    assert ("github.event_name == 'schedule' || github.event.inputs.nightly == 'true'"
+            in _read(".github", "workflows", "asic_gate.yml"))
+    assert "schedules.py\" --dispatch" in _read("ci", "schedule_dispatch.sh")
 
 
 def test_must_fail_everything_in_one_run():
@@ -231,5 +275,5 @@ def test_ci_yml_lifts_the_run_budget_only_for_a_weekly_dispatch():
         wf = yaml.safe_load(f)
     assert wf["env"]["VX_CI_WEEKLY"] == (
         "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}")
-    with open(os.path.join(wb.ROOT, ".github", "workflows", "ci_schedule.yml")) as f:
-        assert '-f weekly="$weekly"' in f.read()
+    with open(os.path.join(wb.ROOT, "ci", "schedules.py")) as f:
+        assert '"-f", "weekly=" + weekly(l)' in f.read()

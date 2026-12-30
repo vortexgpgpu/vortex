@@ -19,7 +19,10 @@
 #     after a push changed what it synthesizes. GitHub cannot condition a
 #     schedule on the repository, so the workflow stays DISABLED between those
 #     pushes: ci.yml's plan job enables it on a push to master that touches the
-#     synthesis inputs, and the scheduled run disables it again as it starts.
+#     synthesis inputs, and the nightly run disables it again as it starts.
+#     GitHub delivers this repository's schedule hours late, so the nightly is
+#     dispatched with nightly=true at 04:00 by ci/schedule_dispatch.sh on
+#     orcas1's crontab; the schedule below stays as the fallback.
 #     A quiet night therefore creates no run at all. A manual run needs the
 #     workflow enabled first (`gh workflow enable asic_gate.yml`).
 #
@@ -38,6 +41,9 @@ on:
     inputs:
       builds:
         description: "build ids/groups, space separated (blank = all)"
+        default: ""
+      nightly:
+        description: "true for the nightly dispatch (ci/schedules.py): disarms like a schedule run; blank for a hand run"
         default: ""
 
 # One sweep at a time. Never cancel a run in flight -- hours of synthesis are
@@ -83,7 +89,7 @@ jobs:
       # night instead of being cleared when this one ends. A failure here only
       # costs an extra night, so it warns rather than blocking the gate.
       - name: Disarm until the next push
-        if: github.event_name == 'schedule'
+        if: github.event_name == 'schedule' || github.event.inputs.nightly == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |

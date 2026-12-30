@@ -37,6 +37,14 @@ on:
       weekly:
         description: "true for a weekly leg (ci/schedules.py): no 3 h run budget, each job keeps its own"
         default: "false"
+      leg:
+        description: "the scheduled leg dispatching this run (ci/schedules.py), which names the run; blank for a hand dispatch"
+        default: ""
+
+# A scheduled leg's run is named after it, so a dispatcher finds the slot
+# already dispatched (ci/schedules.py dispatched); any other run keeps
+# GitHub's name (a blank run-name).
+run-name: ${{ github.event.inputs.leg && format('CI leg {0}', github.event.inputs.leg) || '' }}
 
 # A weekly leg has no run budget, only its jobs' 3 h each: the deadline steps
 # stop no job for the run's age (ci/run_deadline.py). Every other run keeps it.

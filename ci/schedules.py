@@ -3,14 +3,25 @@
 #
 # Licensed under the Apache License, Version 2.0 (the "License").
 """The scheduled CI legs: what each cron of .github/workflows/ci_schedule.yml
-dispatches ci.yml with.
+dispatches ci.yml with, and the dispatcher that runs them on time.
 
   python3 ci/schedules.py --cron "<cron>" --field drivers|tier|xlen|weekly
   python3 ci/schedules.py --cron "<cron>" --due   # exit 1 past the deadline
+  python3 ci/schedules.py --dispatch [--cron "<cron>"] [--dry-run]
+
+GitHub delivers this repository's crons hours late, so ci/schedule_dispatch.sh
+runs --dispatch from a crontab on orcas1 every 15 minutes: each leg whose slot
+is due and not yet dispatched is dispatched, and the ASIC gate's nightly when
+it is armed. ci_schedule.yml's crons stay as the fallback, each dispatching
+its own leg the same way, so whichever path comes first dispatches a slot and
+the other finds it done.
 """
 
 import argparse
 import datetime
+import json
+import os
+import subprocess
 import sys
 
 # Each nightly leg fits ci/wall_budget.py's budget on the hosted slots; a
@@ -57,6 +68,77 @@ def due(cron, now):
     return (now - scheduled_at(cron, now)).total_seconds() <= LEG_DEADLINE_S
 
 
+# The ASIC gate's nightly slot: dispatched only while the workflow is armed
+# (enabled; ci.yml's plan arms it, the nightly disarms it as it starts).
+ASIC_GATE = {"name": "asic-gate", "cron": "0 4 * * *", "workflow": "asic_gate.yml"}
+REPO = os.environ.get("GITHUB_REPOSITORY", "vortexgpgpu/vortex")
+
+
+def run_name(name):
+    """The name ci.yml gives a leg's run (its run-name)."""
+    return "CI leg " + name
+
+
+def _created(run):
+    return datetime.datetime.fromisoformat(run["created_at"].replace("Z", "+00:00"))
+
+
+def dispatched(name, since, runs):
+    """Whether ci.yml's `runs` hold the leg `name` dispatched at or after
+    `since`, by either path."""
+    return any(r["event"] == "workflow_dispatch" and r["display_title"] == run_name(name)
+               and _created(r) >= since for r in runs)
+
+
+def due_legs(now, runs, crons=None):
+    """The legs (of `crons`, default every leg) whose slot is due at `now`
+    and that ci.yml's `runs` do not already hold."""
+    return [l for l in LEGS if (crons is None or l["cron"] in crons) and due(l["cron"], now)
+            and not dispatched(l["name"], scheduled_at(l["cron"], now), runs)]
+
+
+def asic_gate_due(now, state, runs):
+    """Whether the ASIC gate's nightly is due: its slot within the deadline,
+    the workflow armed (`state` "active") and none of its `runs` since."""
+    since = scheduled_at(ASIC_GATE["cron"], now)
+    return (due(ASIC_GATE["cron"], now) and state == "active"
+            and not any(_created(r) >= since for r in runs))
+
+
+def _gh(*args):
+    return subprocess.run(["gh"] + list(args), capture_output=True, text=True, check=True).stdout
+
+
+def _runs_since(workflow, since):
+    out = _gh("api", "repos/{}/actions/workflows/{}/runs?branch=master&per_page=100&created=%3E%3D{}".format(
+        REPO, workflow, since.strftime("%Y-%m-%dT%H:%M:%SZ")), "--jq", ".workflow_runs")
+    return json.loads(out)
+
+
+def dispatch(now, crons=None, dry_run=False):
+    """Dispatch what is due at `now`: the legs of `crons` (every leg when
+    None), and with every leg the ASIC gate's nightly."""
+    candidates = [l for l in LEGS if (crons is None or l["cron"] in crons) and due(l["cron"], now)]
+    if candidates:
+        since = min(scheduled_at(l["cron"], now) for l in candidates)
+        for l in due_legs(now, _runs_since("ci.yml", since), crons):
+            print("dispatch {} (slot {})".format(l["name"], scheduled_at(l["cron"], now).strftime("%FT%RZ")))
+            if not dry_run:
+                _gh("workflow", "run", "ci.yml", "-R", REPO, "--ref", "master",
+                    "-f", "drivers=" + l["drivers"], "-f", "tier=" + l["tier"], "-f", "xlen=" + l["xlen"],
+                    "-f", "weekly=" + weekly(l), "-f", "leg=" + l["name"])
+    if crons is None and due(ASIC_GATE["cron"], now):
+        state = _gh("api", "repos/{}/actions/workflows/{}".format(REPO, ASIC_GATE["workflow"]),
+                    "--jq", ".state").strip()
+        if asic_gate_due(now, state, _runs_since(ASIC_GATE["workflow"],
+                                                 scheduled_at(ASIC_GATE["cron"], now))):
+            print("dispatch the ASIC gate's nightly")
+            if not dry_run:
+                _gh("workflow", "run", ASIC_GATE["workflow"], "-R", REPO, "--ref", "master",
+                    "-f", "nightly=true")
+    return 0
+
+
 def leg(cron):
     got = next((l for l in LEGS if l["cron"] == cron), None)
     return dict(got, weekly=weekly(got)) if got else None
@@ -69,17 +151,24 @@ def weekly(leg):
 
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    p.add_argument("--cron", required=True)
+    p.add_argument("--cron", help="one leg's cron; with --dispatch, that leg alone")
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--field", choices=("drivers", "tier", "xlen", "weekly"))
     g.add_argument("--due", action="store_true", help="exit 1 when delivered past LEG_DEADLINE_S")
+    g.add_argument("--dispatch", action="store_true",
+                   help="dispatch each due leg not yet dispatched, and the armed ASIC gate's nightly")
+    p.add_argument("--dry-run", action="store_true", help="with --dispatch: print, dispatch nothing")
     args = p.parse_args(argv)
+    now = datetime.datetime.now(datetime.timezone.utc)
+    if args.dispatch:
+        return dispatch(now, [args.cron] if args.cron else None, args.dry_run)
+    if not args.cron:
+        p.error("--field and --due need --cron")
     got = leg(args.cron)
     if got is None:
         sys.stderr.write("no scheduled leg for cron '{}'\n".format(args.cron))
         return 1
     if args.due:
-        now = datetime.datetime.now(datetime.timezone.utc)
         late = (now - scheduled_at(args.cron, now)).total_seconds()
         print("{}: delivered {:.0f} min after its cron (deadline {} min)".format(
             got["name"], late / 60, LEG_DEADLINE_S // 60))
