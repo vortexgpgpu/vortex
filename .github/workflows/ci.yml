@@ -903,15 +903,18 @@ jobs:
           path: ${{ matrix.path }}
           key: ${{ env.PREFIX }}${{ github.run_id }}-${{ github.run_attempt }}
       # The per-cell fsim entries the stores replaced go with the first leg.
+      # An fsim leg deletes only its own XLEN's entries of other tools: the
+      # other leg, which may start later, restores its own as its base.
       - name: Delete the superseded entries
         if: steps.merge.outputs.save
         env:
           GH_TOKEN: ${{ github.token }}
           FAMILY: ${{ matrix.store == 'fsim' && 'fsim-store-' || 'ccache-' }}${{ runner.os }}-
+          TAG: ${{ matrix.store == 'fsim' && format('-x86-64-v3-{0}-', matrix.xlen) || '' }}
           REF: ${{ github.ref }}
         run: |
           python3 ci/cache_store.py entries --ref "$REF" --family "$FAMILY" \
-            --current "$CURRENT" --keep "$PREFIX" --drop fsim-classes-
+            --current "$CURRENT" --keep "$PREFIX" --tag "$TAG" --drop fsim-classes-
       # Once per run, in the ccache leg: the toolchain entries of another
       # release, the copies other branches hold of this branch's entries, and
       # the toolchain and Beacon reference entries of closed pull requests,
