@@ -153,7 +153,7 @@ it is undefined (the hardware does not check).
 | `vx_wmma` | C/D in `rd`, A in `rs1`, B in `rs2`, each inside one window ([tensor core §2.3](tensor_core_wgmma_engine.md)) | compiler-allocated groups (`__builtin_riscv_vx_wmma_*`, `vx_tensor_wmma.h`) |
 | `vx_wgmma` | C/D in `rd` (8, 16 or 32 registers); RS-mode A fixed at `x56`–`x59` | compiler-allocated groups (`__builtin_riscv_vx_wgmma_*`, `vx_tensor_wgmma.h`) |
 | TMEM transfers | `fd` names the first register | compiler-allocated groups (`__builtin_riscv_vx_tmem_*`, `vx_umma.h`) |
-| wide loads and stores | `fd` (`fs2` for stores) names the first register | compiler-allocated groups (`__builtin_riscv_vx_flw*`/`fsw*`, `vx_intrinsics.h`) at XLEN 32; `x32 + fd` under `vx_rpfx 1, 0, 0, 0` (load) or `vx_rpfx 0, 0, 1, 0` (store) at XLEN 64 |
+| wide loads and stores | `fd` (`fs2` for stores) names the first register | compiler-allocated groups (`__builtin_riscv_vx_flw*`/`fsw*`, `vx_intrinsics.h`) at XLEN 32; `x32 + fd` under `vx_rpfx 1, 0, 0, 0` (load) or `vx_rpfx 0, 0, 1, 0` (store) at XLEN 64, or plain loads and stores in a kernel built for 32 registers (§2.8) |
 | matrix loads and stores | `fd` (`fs2`) names the first register | the same (`__builtin_riscv_vx_ldm*`/`stm*`) |
 | RTU trace | the ray in `a0`–`a7` (`x10`–`x17`, `RTU_RAY_REG`) | register-pinned asm operands; no windows needed |
 
@@ -267,7 +267,15 @@ compiles kernels for it.
 | Vulkan (vortexpipe) | `VX_CAPS_NUM_RV_REGS`, read when the screen opens | the shader: the count is in the shader cache key |
 
 The test makefiles of OpenCL, HIP and Vulkan pass no count: the device
-is the authority. Switching the count needs no `clean`.
+is the authority. Switching the count needs no `clean`. A regression kernel
+may be compiled for fewer registers than the device has (`KERNEL_MAX_REGS`
+in `tests/regression/common.mk`, which the kernel sees as
+`VX_KERNEL_MAX_REGS`): it names no more, so more of its warps stay
+resident. Below 64 at XLEN 64, where no register above `x31` exists for the
+kernel, `vx_intrinsics.h`'s wide loads and stores move their words with plain
+loads and stores, its matrix loads and stores are refused at compile time,
+and `vx_tensor.h`'s contexts load fragments without them (CI case
+`ldst-wide-regs32`).
 
 ## 3. How does it work?
 

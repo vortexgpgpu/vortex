@@ -65,7 +65,7 @@ You can execute the default opncl suite by running the following commands at the
     $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256" ./ci/blackbox.sh --driver=simx --app=opencl/sgemm
     $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256" ./ci/blackbox.sh --driver=simx --app=vulkan/draw3d
 
-The regression, kernel, graphics and MPI makefiles compile kernels with `-mllvm -riscv-vortex-max-regs=<count>`, and their config stamps rebuild a kernel when the count changes. OpenCL and HIP (pocl) and Vulkan (vortexpipe) read the count from the device (`VX_CAPS_NUM_RV_REGS`) and compile for it; the count is part of their program and shader cache keys. The libraries kernels link are built once and serve every count. A kernel built for more registers than the device has, and that uses them, is refused when it loads (`VX_ERR_KERNEL_REGS`, `kernel needs N registers per thread, device has M`).
+The regression, kernel, graphics and MPI makefiles compile kernels with `-mllvm -riscv-vortex-max-regs=<count>`, and their config stamps rebuild a kernel when the count changes. OpenCL and HIP (pocl) and Vulkan (vortexpipe) read the count from the device (`VX_CAPS_NUM_RV_REGS`) and compile for it; the count is part of their program and shader cache keys. The libraries kernels link are built once and serve every count. A kernel built for more registers than the device has, and that uses them, is refused when it loads (`VX_ERR_KERNEL_REGS`, `kernel needs N registers per thread, device has M`). A regression kernel can be built for fewer, so that more of its warps stay resident: `KERNEL_MAX_REGS=32 ./ci/blackbox.sh --driver=simx --profile=h100 --app=sgemm`.
 
 ### Register-file occupancy
 

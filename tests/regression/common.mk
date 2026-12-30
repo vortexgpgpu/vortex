@@ -93,7 +93,11 @@ endif
 # the kernel. The libraries a kernel links (libc, libcrt, the kernel library)
 # stay in x0-x31 and window 0 and serve every count.
 NUM_RV_REGS := $(patsubst -DVX_CFG_NUM_RV_REGS=%,%,$(filter -DVX_CFG_NUM_RV_REGS=%,$(XCONFIGS)))
-LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(NUM_RV_REGS)
+# A kernel may be compiled for fewer (KERNEL_MAX_REGS, 32 up): it names no
+# more, so more of its warps stay resident. Its sources see the count as
+# VX_KERNEL_MAX_REGS (vx_intrinsics.h picks its register-pinned forms by it).
+KERNEL_MAX_REGS ?= $(NUM_RV_REGS)
+LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(KERNEL_MAX_REGS) -DVX_KERNEL_MAX_REGS=$(KERNEL_MAX_REGS)
 
 LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)

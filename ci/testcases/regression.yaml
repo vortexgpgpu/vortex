@@ -256,6 +256,18 @@ tests:
   - 32
   shape:
     threads: 16
+# A kernel compiled for 32 registers (KERNEL_MAX_REGS) on a 64-register device
+# with the wide loads: at XLEN 64 vx_intrinsics.h has no register above x31 to
+# pin a group to, so sgemm's vx_flw_q moves its words with plain loads.
+- id: ldst-wide-regs32
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm
+  configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE
+  env: {KERNEL_MAX_REGS: 32}
+  xlen:
+  - 64
 # Two LSU blocks.
 - id: ldst-wide-2
   via: blackbox

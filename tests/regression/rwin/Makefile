@@ -27,6 +27,10 @@ OPTS ?= -n2
 
 KERNEL_LIB := vortex2
 
+# The kernel keeps values in x200 and x225 across asm statements, out of the
+# compiler's sight; compiled code stays in window 0 so it cannot overwrite them.
+KERNEL_MAX_REGS := 32
+
 ifeq ($(RWIN_SKIP),1)
 .PHONY: all clean run-simx run-rtlsim run-opae run-xrt run-firesim run-foldsim run-aved run-kria
 all run-simx run-rtlsim run-opae run-xrt run-firesim run-foldsim run-aved run-kria:
@@ -36,7 +40,3 @@ clean:
 else
 include ../common.mk
 endif
-
-# The kernel keeps values in x200 and x225 across asm statements, out of the
-# compiler's sight; compiled code stays in window 0 so it cannot overwrite them.
-LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=32
