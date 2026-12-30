@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **TEX features query (`VX_CAPS_TEX_FEATURES`, 0x1B; `VX_TEX_FEATURE_*` bits).** The TEX unit's optional decoders get a caps
+  query of their own; every device answers 0 until one ships. *Why:* the Zfinx vortexpipe (mesa #13) reads this id to route
+  RGB10A2/RGBA16 unorm, so master reserves it before a prebuilt depends on it.
 - **[RTU pass diet](docs/designs/ray_tracing_architecture.md#pass-diet-vx_cfg_rtu_pass_diet_enable-off)
   (`VX_CFG_RTU_PASS_DIET_ENABLE`, off).** With the pool, a leaf's last pass also pops and fetches; one pass issues the
   reciprocal. *Why:* SimX at 16 SMs (rtx5080): 1.11–1.30× fewer cycles per ray at 64/1K triangles, −189 LUT, same Fmax.

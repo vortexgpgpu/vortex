@@ -20,6 +20,7 @@
 //   - Queue create/release works (vortex2.h only).
 //   - Event create/release/signal works (vortex2.h only).
 //   - vx_device_query and vx_dev_caps return identical values.
+//   - VX_CAPS_TEX_FEATURES answers, with no optional TEX feature.
 //   - The fragment-export aperture and the stack region cannot be allocated.
 //   - On RV64, buffers past 8 GB can be allocated and reach memory.
 //   - Before vx_dev_close, the arguments run in order: `--dump-perf` prints
@@ -92,6 +93,15 @@ int main(int argc, char** argv) {
         return 1;
     }
     printf("device caps VX_CFG_NUM_CORES = %lu\n", legacy_num_cores);
+
+    // The TEX features query answers on every device; none reports a feature yet.
+    uint64_t tex_features = ~0ull;
+    CHECK_VX(vx_device_query(dev, VX_CAPS_TEX_FEATURES, &tex_features));
+    if (tex_features != 0) {
+        fprintf(stderr, "FAILED: VX_CAPS_TEX_FEATURES = 0x%llx, expected 0\n",
+                (unsigned long long)tex_features);
+        return 1;
+    }
 
     // Allocate a buffer via vortex.h; free via vortex2.h.
     vx_buffer_h buf = nullptr;
