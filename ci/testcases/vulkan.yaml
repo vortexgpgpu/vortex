@@ -765,6 +765,8 @@ tests:
    vars: {TEX_FMT: 1, TEX_DESC_BAD: 1, OPTS: alias}, touches: [sim/simx/tex/, tests/vulkan/tex_desc], expect_fail: true}
 - {id: ctl_tex_desc_ref_shift_lvl, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
    vars: {TEX_FMT: 1, OPTS: "lvl -k"}, touches: [tests/vulkan/tex_desc], expect_fail: true}
+- {id: ctl_tex_desc_ref_shift_uniloop, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
+   vars: {TEX_FMT: 1, OPTS: "uniloop -k"}, touches: [tests/vulkan/tex_desc], expect_fail: true}
 - {id: tex_desc-w48, via: make-run, drivers: [simx], dir: tests/vulkan/tex_desc, target: "run-{driver}", xlen: [32],
    configs: "-DVX_CFG_NUM_WARPS=48", vars: {TEX_FMT: 1}, touches: [sim/simx/tex/, tests/vulkan/tex_desc]}
 # The driver's fallback on the same device: VORTEXPIPE_NO_TEX_DESC (NO_TEX_DESC=1)
