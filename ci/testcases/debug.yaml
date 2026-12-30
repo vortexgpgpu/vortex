@@ -4,9 +4,10 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 - id: demo-1
+  tier: smoke
   via: blackbox
   drivers:
   - opae
@@ -14,6 +15,7 @@ tests:
   configs: -O0
   args: -n1
 - id: demo-2
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
@@ -74,6 +76,7 @@ tests:
 # shape keeps the data cache under pressure, with two channels whose same-word
 # reads merge, so a debug-only tag width reaching the merge shows in cycles.
 - id: sgemm_tcu-2
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -103,6 +106,7 @@ tests:
   configs: -DSIMX_FUNCTIONAL
   args: -n128
 - id: simx_functional-2
+  tier: smoke
   via: blackbox
   drivers:
   - simx

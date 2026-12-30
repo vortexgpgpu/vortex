@@ -262,6 +262,26 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **CI's weekly legs have no run budget** (`ci.yml` input `weekly`, `ci/schedules.py`). Their jobs keep 3 h each, and
+  `ci/wall_budget.py` reports them without failing. *Why:* the 3 h rule now covers PR, master and daily runs only.
+- **A weekly run has no wall budget; the long tier runs hosted; sim_parts takes a night's share** (`VX_CI_WEEKLY`,
+  `long-plan`, `parts-plan`). *Why:* the long tier ran on one self-hosted runner, and sim_parts' night ran up to 15 h
+  of jobs in series; jobs stay ≤ 3 h, and daily runs ≤ 3 h too.
+- **A CI pull request, and each push cell, run only the cases their diff reaches** (`path_selected`, pytest `--cases`).
+  Cases without `touches`, red cells and `sim_gate` suites run whole. *Why:* `touches` went unused; over the last 15
+  merges a PR planned 144 runner-h instead of 176, and a push 47 instead of 59.
+- **Only a new toolchain forces every CI driver** (`testcase.py`, `ci.yml`). A `TOOLCHAIN_REV` that differs from the
+  base's is an indeterminate diff; a cache miss alone rebuilds the cache and plans as usual. *Why:* GitHub evicts the
+  cache after 7 idle days, and each eviction escalated a push to every driver though the same release was rebuilt.
+- **A push plans each CI cell from that cell's last pass** (`ci/last_green.py`, `matrix --cell-bases`, `lint-plan`).
+  A red cell or rtl-lint shard re-runs alone. *Why:* one red cell kept the whole run red, so every push diffed from
+  1db350d55 (254 merges back) and planned every driver; a SimX-only push now plans 36 jobs, not 67.
+- **Nightly CI legs; the weekly run splits into legs; a PR runs smoke** (`ci_schedule.yml`, `ci/schedules.py`). Each fits
+  3 h by `ci/wall_budget.py`; shards hold ≤ 1 h of cases, longest first. *Why:* `nightly` ran weekly, the weekly run took
+  13-28 h, and sim_tensor's 1.77 h job bounded every run; now push and PR ≤ 121 min, every leg ≤ 118 min (estimated).
+- **R2/R3 PRs are self-reviewed with the `code-review` skill before opening; new CI cases start `nightly`** (X-EV-9).
+  `ci/smoke_budget.py` holds the smoke tier to a runner-hour budget per driver; precheck lists cases added to smoke.
+  *Why:* review found what the author could have; smoke grew with every case.
 - **The gates a change selects pass before its PR opens ([X-EV-10](docs/guidelines/shared/evidence.md)).** `ci/precheck.sh` lists
   them with their commands, and ends NOT RUN until the gate ledger the gate cases write holds a pass for HEAD.
   *Why:* No rule asked for a passing `sim_gate` or `logic_gate` before review; a PR said only "run".
@@ -276,6 +296,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Regression moves to the nightly tier, with a smoke suite of 54 entries.** It runs each mechanism once per driver (150 of
   430 cases); 2 rtlsim cases that repeated another case's run exactly are removed. *Why:* 428 of the 432 cases were smoke and a
   PR ran all 432; a push saves 2.8 runner-h (SimX) to 6.8 (all drivers), a PR 6.8.
+- **No workflow runs more than 3 h.** Job timeouts ≤ 180 min, also summed along `needs`; a late job stops at its
+  deadline step (`ci/run_deadline.py`); case timeouts fit their job (`ci/test_workflow_budget.py`). *Why:* the ASIC gate ran
+  6-35 h, the FPGA gate hit its 12 h limit daily, the weekly CI 13-28 h.
 - **DXA moves to the nightly tier, with a smoke suite of 33 entries.** It runs each DXA path once per driver (108 of 261
   cases); no case is removed. *Why:* all 261 were smoke and a PR ran them all; a push saves 1.6 runner-h (SimX) to 4.1 (all
   drivers), a PR 4.1.
@@ -285,6 +308,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Graphics and ray tracing drop the case runs whose coverage other runs hold.** 300 of 992 SimX and RTL runs go (39 entries
   removed, 120 narrowed); SimX lines and branch arms, RTL line points, every mode value and value pair stay covered (measured
   at dd4859935). Controls and their twins, smoke, bug-fix and device-software cases stay. *Why:* weekly runs save 1.0 runner-h.
+- **The smoke tier holds a representative per unit, driver and XLEN; every other case is nightly.** It replaces the smoke suites
+  above: sim_gate, unit tests, short whole-suite runs and a cover of each category, suite, knob and source directory (237 of
+  864 entries). *Why:* smoke cost 51.6 runner-h and is now 19.6, held by `ci/smoke_budget.py`.
+- **Vulkan drops the runs other runs repeat.** 4 entries go: two ran a suite test's exact command, and two FF/SW mixes
+  route as kept ones do (a software rasterizer merges in software). *Why:* 6 case runs a week fewer.
 - **[Fixed kernel prologue](docs/designs/kernel_entry_and_dispatch.md#36--prologue) (`VX_CSR_STACK_PTR`, `VX_CSR_TLS_PTR`).**
   One launch prologue (`sp`, `tp` from per-lane CSRs, `satp` from the host); TLS, constructors once per module. Rebuild cached
   kernels: vxbin v2. *Why:* a first-use prologue's count followed warp concurrency; SimX and the RTL now agree on instructions.
@@ -306,6 +334,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Toolchain v3.0.15](docs/building_toolchain.md#toolchain-v3015) (`TOOLCHAIN_REV`).** LLVM with register windows,
   register groups, the register note and an issue-slot scheduling model; frontends for Zfinx. *Why:* SimX geomean cycles vs
   master at 64 registers: -4.6 % (x32) and -3.1 % (x64) on the regression suite, -8.7 % and -5.5 % on OpenCL.
+- **MX formats need the DPI or TFR FEDP in the RTL.** `VX_tcu_pe` refuses MX with the DSP or FPNEW FEDP at elaboration.
+  *Why:* those FEDPs take no scale factors; Verilator stopped on the unused registers. SimX still builds the pair (its
+  `umma_contract` unit test uses the DSP FEDP for its latency).
+- **`WG_COMMIT` counts arrivals up to the local barrier's limit (1 to 2^`BAR_SIZE_W`), on both models.** *Why:* a warp may
+  arrive, or commit a group again, in one generation; the count was held to the core's warps.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
   rules reject what `Vortex.sv`, SimX and the DRAM models reject only at elaboration or start.
   *Why:* A profile or `CONFIGS` they reject stops before a build.
@@ -514,6 +547,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A CI plan checks the smoke budget on the committed runtimes** (`ci.yml`, step "Lint the catalog"). *Why:* the
+  times a cold-store master run recorded failed `smoke_budget.py` in every plan after it, so no push could run.
+- **An L1 line under 8 bytes builds with register windows.** The fetch word is one line at most: with a 4-byte line it
+  stays 4 bytes and every window write is consumed alone, as with C. *Why:* the 8-byte fused word gave the L1 icache a
+  word wider than its line, and 4-byte-line configs (`mstress-2`, `io_addr-1/2`, `sgemm-5`) failed to build at XLEN 32.
+- **The legacy `vx_dev_close` prints the performance report again when `VORTEX_PROFILING` is set**, after the pending
+  launch drains, unless the host printed it with `vx_dump_perf` after its last launch completed. *Why:* a host that left
+  the report to close, as the 2.x runtime did, printed no `PERF:` line; `runtime-1` checks the report count.
 - **A case env's make flags no longer split an RTL build's lint.** `rtl-lint` keys a build without `MAKEFLAGS`, `MFLAGS` and
   `MAKELEVEL`. *Why:* cases with `MAKEFLAGS: -k` linted three `sim/rtlsim` and `sim/xrtsim` builds twice at each XLEN.
 - **SimX's L1 MMUs drain the miss station on the RTL's registered schedule.** Drain pick, pointer, entry free and lane
@@ -586,6 +627,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **CI cache poisoning.** `setup-vortex` only restores the toolchain and third_party caches; the prepare job saves each tree
   after it builds. *Why:* a job that missed the third_party cache and built nothing (an asic_gate synth job) saved its unbuilt
   tree under master's key, so every later CI cell restored a third_party without Ramulator's spdlog and failed to build SimX.
+- **SimX staged response network in every cache.** Caches without read merging and with more than two ports on a side use it,
+  as `VX_cache.sv` builds it, with two-entry stream buffers on its links where the cache has no uncached path (`CORE_OUT_BUF` 3).
+  *Why:* only caches with an uncached path did. `sgemm -n32`, 4-port I-cache without read merging, SimX against the RTL:
+  one core -1.11% to -0.20% (RV32), -1.21% to -0.01% (RV64); two cores on one I-cache -1.00% to -0.02%, -5.85% to -0.03%.
+- **Platform beat rule.** `PLATFORM_MEMORY_DATA_SIZE` must hold a memory block too, so SimX and the RTL refuse the same builds.
+- **Mixed interleave on per-port DRAM models.** xrtsim, opaesim and the rtlsim AXI bank model refuse it. *Why:* they ignored it.
+- **[An atomic to the I/O window faults](docs/designs/atomic_memory_operations.md).** In both models it traps with a store/AMO
+  access fault (`mcause` 7) and performs nothing. *Why:* SimX hung and the RTL dropped it silently (case: `isa:amo-io`).
 - **`--merge-configs` turns an off boolean (`-DX=0`) off for `ifdef`:** `X_DISABLE` for an `X_ENABLE` knob, no flag for one
   off by default, a refusal for one on by default or in the profile with no `_DISABLE` form (`VX_CFG_TCU_FEDP2K` under
   `fullgpu64`, `h100`, `h200*`, where a later merge would restore it). *Why:* `logic_gate.py --configs
@@ -594,6 +643,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`PACKAGE_ASSERT` stops the build on a false condition** under Verilator (even with `-Wno-fatal`) and circt-verilog
   (fsim). *Why:* its packed `[-1:0]` range is a legal two-bit type, so the package checks in `VX_gpu_pkg` checked
   nothing under fsim, and Verilator caught one only through a warning.
+- **SimX UMMA scalar port.** As in the RTL, the port's response register is shared by the blocks: while one block's core
+  has not taken its response, the port serves no block and that block starts no TMEM transfer. *Why:* SimX passed the port
+  to another block and let the block's transfers start.
+- **SimX stall watchdog.** The barrier unit drives its activity of the cycle on a latency-0 port, as the RTL's `bar_active`.
+  *Why:* the scheduler read the unit's last-active cycle across units and counted the cycle before as active too.
 - **RTU restore starvation.** While a spilled trace is asked back, its core launches no fresh trace (RTL and SimX).
   *Why:* fresh traces took every freed slot first, so a held CONTINUE stalled its SFU block past the issue watchdog
   (`rt_evict_race -c -t2`, fullgpu64, two slots; new case `rt_evict_race_two_slots_fullgpu64`).
@@ -660,6 +714,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* Ramulator retains queued commands across a simulator reset.
 - **LMEM store ordering.** Wait for the warp's outstanding row writes before releasing a barrier.
   *Why:* Another warp could otherwise read a stale value after the barrier.
+- **[Barrier and fence ordering in shared local memory](docs/designs/lsu_pipeline_design.md#52-local-path).** With TCU tile reads
+  or DXA writes, a barrier or release fence waits for the last bank pass of its LSU block's earlier stores. With more than
+  one LSU block, a release fence also waits until its block's local-memory request buffer is empty. *Why:* A WGMMA after a
+  barrier read stale operands while a bank-conflicting store was still writing (`sgemm_tcu_wg -s1`), a DXA reload after a
+  release fence could be overwritten by such a store's last passes, and another block's read could reach the shared engine
+  ahead of a store still in the buffer.
 - **Grouped DXA timing.** Charge the socket crossing once in SimX.
   *Why:* A duplicate delay overstated the latency of copies through grouped links.
 

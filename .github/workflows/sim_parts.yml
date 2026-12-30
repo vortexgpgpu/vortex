@@ -6,8 +6,10 @@
 # the catalog's opt-in tier `parts`): one RTL image per part profile at four
 # SMs, which needs more memory and time than a hosted runner has, so ci.yml never
 # plans it (ci/testcase.py OPT_IN_TIERS). Nightly on the self-hosted machine,
-# one job per case; each case runs SimX and the RTL (fsim) once and takes both
-# verdicts, as the pull-request suites do.
+# one job at a time; each case runs SimX and the RTL (fsim) once and takes both
+# verdicts, as the pull-request suites do. A night takes the share of the jobs
+# that fits 3 h in series (testcase.py parts-plan): one case of a weekly
+# rotation and one XLEN's lint of every image, or the lints that fit.
 #
 # The `lint` job then runs Verilator's lint of every sim_gate image, the
 # pull-request suites' and the parts' (`testcase.py rtl-lint --runner
@@ -15,10 +17,10 @@
 # and a lint of these images takes 25-81 GB, more than ci.yml's hosted rtl-lint
 # has, so they lint here, one at a time.
 #
-# The nightly schedule is a no-op until the repository variable
-# SIM_PARTS_RUNNER is set to "true", which says a runner with these labels is
-# registered: without one a scheduled job would only sit queued.
-# workflow_dispatch always runs.
+# A night runs the cases, and lints the images, only once the repository
+# variable SIM_PARTS_RUNNER is "true", which says the parts are ready to gate.
+# Until then a night lints only the cases that say lint_self_hosted, whose
+# builds lint nowhere else. workflow_dispatch runs both.
 #
 # See docs/designs/continuous_integration.md.
 
@@ -28,7 +30,7 @@ on:
   workflow_dispatch:
     inputs:
       cases:
-        description: "case ids of tier parts, space separated (blank = all)"
+        description: "case ids of tier parts, space separated (blank = tonight's; one case fits 3 h)"
         default: ""
       lint:
         description: "lint the sim_gate images after the cases"
@@ -43,12 +45,12 @@ concurrency:
 
 jobs:
   plan:
-    if: github.event_name != 'schedule' || vars.SIM_PARTS_RUNNER == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
       cases: ${{ steps.plan.outputs.cases }}
-      lint_xlens: ${{ steps.plan.outputs.lint_xlens }}
+      lint_cells: ${{ steps.plan.outputs.lint_cells }}
+      lint_scope: ${{ steps.plan.outputs.lint_scope }}
     steps:
       - uses: actions/checkout@v4
       # The case list comes from the catalog; a dispatch's ids only narrow it,
@@ -57,28 +59,20 @@ jobs:
         id: plan
         env:
           IN_CASES: ${{ github.event.inputs.cases }}
+          RUN_CASES: ${{ github.event_name != 'schedule' || vars.SIM_PARTS_RUNNER == 'true' }}
+        # The jobs run one at a time, so a night takes the rotation's share
+        # that fits 3 h in series (testcase.py parts-plan): one case and one
+        # XLEN's lint of every image, or, without the cases, as many of the
+        # lint_self_hosted builds, one per job, as fit. Each runs within the
+        # week.
         run: |
           set -euo pipefail
           pip install --quiet pyyaml
-          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
-          import json, os, sys
-          sys.path.insert(0, "ci")
-          import testcase as tc
-          everything = tc.load_all()
-          catalog = [c for c in everything if c.tier == "parts"]
-          cases = sorted({(c.id.split(":")[1], c.id, x) for c in catalog for x in c.xlens})
-          want = set(os.environ.get("IN_CASES", "").split())
-          unknown = want - {i for i, _, _ in cases}
-          if unknown:
-              sys.exit("unknown parts case(s): " + " ".join(sorted(unknown)))
-          sel = [{"id": i, "node": n, "xlen": x} for i, n, x in cases if not want or i in want]
-          print("cases=" + json.dumps(sel))
-          lint = {x for c in everything if tc.lint_runner(c) == "self-hosted" for x in c.xlens}
-          print("lint_xlens=" + json.dumps(sorted(lint)))
-          EOF
+          python3 ci/testcase.py parts-plan --run-cases="$RUN_CASES" --cases="${IN_CASES:-}" | tee -a "$GITHUB_OUTPUT"
 
   case:
     needs: plan
+    if: needs.plan.outputs.cases != '[]'
     name: ${{ matrix.id }} (x${{ matrix.xlen }})
     strategy:
       fail-fast: false
@@ -86,8 +80,9 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cases) }}
     runs-on: [self-hosted, linux, vivado]
-    # A case's timeout (14,400 s) plus the toolchain and both builds.
-    timeout-minutes: 360
+    # No workflow runs more than 3 h: a case's timeout (at most 5,400 s) plus
+    # the toolchain and both builds, and the lint job after it.
+    timeout-minutes: 110
     env:
       VX_SIM_TOOL: fsim
       FOLDSIM_CPU_CACHE_MAX: 4G
@@ -103,6 +98,13 @@ jobs:
         with:
           submodules: recursive
 
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 65 --need 30) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Setup Vortex
         uses: ./.github/actions/setup-vortex
         with:
@@ -124,7 +126,12 @@ jobs:
         run: |
           cd build$XLEN
           chmod -R +x .
-          VX_XLEN=$XLEN python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
+          # The cases run one after another, so the limit is what the run's
+          # 3 h budget leaves less the lint's reserve (the deadline step), at
+          # most 100 min of the job's 110.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 105 ? LEFT - 5 : 100 ))
+          VX_XLEN=$XLEN timeout -s INT -k 2m ${LIMIT}m python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
             -m parts --strict-markers -v --junitxml="$GITHUB_WORKSPACE/junit-parts-${CASE_ID}-$XLEN.xml"
 
       # By size, not by last use: a model taken whole from the store does not
@@ -153,19 +160,23 @@ jobs:
           if-no-files-found: ignore
 
   # After the cases, so the machine holds one large job at a time; whatever
-  # their verdicts. --jobs 1: a lint here takes up to 81 GB (h200s), so the
-  # images lint one at a time, each with all of the runner's memory.
+  # their verdicts. --jobs 1, one job at a time: a job peaks at its largest
+  # lint, not a sum. With the cases every image lints, each with all of the
+  # runner's memory (the h200s part's takes up to 81 GB). A night without them
+  # lints the lint_self_hosted cases only, one build per job (--shard), each
+  # under a CAP_GB RLIMIT_DATA, so one that outgrows its measured peak fails
+  # alone and loudly instead of taking the machine's memory.
   lint:
     needs: [plan, case]
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.lint_xlens != '[]' && github.event.inputs.lint != 'false' }}
-    name: rtl-lint (x${{ matrix.xlen }}, sim_gate images)
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.lint_cells != '[]' && github.event.inputs.lint != 'false' }}
+    name: rtl-lint (x${{ matrix.xlen }}, ${{ matrix.shard }}/${{ matrix.shards }})
     strategy:
       fail-fast: false
       max-parallel: 1
       matrix:
-        xlen: ${{ fromJSON(needs.plan.outputs.lint_xlens) }}
+        include: ${{ fromJSON(needs.plan.outputs.lint_cells) }}
     runs-on: [self-hosted, linux, vivado]
-    timeout-minutes: 600
+    timeout-minutes: 65
     env:
       VX_SIM_TOOL: fsim
     steps:
@@ -173,6 +184,13 @@ jobs:
         with:
           submodules: recursive
 
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 0 --need 20) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Setup Vortex
         uses: ./.github/actions/setup-vortex
         with:
@@ -189,14 +207,30 @@ jobs:
       - name: Lint the sim_gate images
         env:
           XLEN: ${{ matrix.xlen }}
+          SHARD: ${{ matrix.shard }}/${{ matrix.shards }}
+          SCOPE: ${{ needs.plan.outputs.lint_scope }}
+          # 15 % over a lower bound, not a measured peak: the largest
+          # lint_self_hosted lint (regression ldst-wide-order-fullgpu64) held
+          # 84.6 GB of data, still growing, when a 64 GB memory cap stopped it
+          # (2026-12-29)
+          CAP_GB: 98
         run: |
           cd build$XLEN
-          VX_XLEN=$XLEN python3 ci/testcase.py rtl-lint --runner self-hosted --jobs 1 \
-            --report "$GITHUB_WORKSPACE/rtl-lint-images-$XLEN.tsv"
+          if [ "$SCOPE" = lint_self_hosted ]; then
+            ulimit -d $((CAP_GB << 20))
+            set -- --lint-self-hosted-only
+          fi
+          # The shards run one after another, so the limit is what the run's
+          # 3 h budget leaves (the deadline step), at most 60 min of the
+          # job's 65.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 70 ? LEFT - 5 : 60 ))
+          VX_XLEN=$XLEN timeout -s INT -k 2m ${LIMIT}m python3 ci/testcase.py rtl-lint --runner self-hosted --jobs 1 "$@" \
+            --shard "$SHARD" --report "$GITHUB_WORKSPACE/rtl-lint-images-$XLEN-${SHARD%/*}.tsv"
 
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: rtl-lint-images-${{ matrix.xlen }}
+          name: rtl-lint-images-${{ matrix.xlen }}-${{ matrix.shard }}
           path: rtl-lint-images-*.tsv
           if-no-files-found: ignore

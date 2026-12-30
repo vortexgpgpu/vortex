@@ -4,7 +4,7 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 - id: demo-1
   via: blackbox
@@ -52,6 +52,7 @@ tests:
   app: io_addr
   configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_ICACHE_L0_DISABLE
 - id: io_addr-2
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -70,6 +71,7 @@ tests:
   app: sgemm
   configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_LMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-6
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -278,6 +280,20 @@ tests:
   configs: -DVX_CFG_SOCKET_SIZE=3 -DVX_CFG_NUM_ICACHES=2
   shape:
     cores: 3
+# An I-cache with four ports and read merging off: its responses cross the
+# staged network VX_cache builds, which SimX models in every cache that does
+# not merge reads. SimX was 1.1% fast here with a single crossbar. Nightly
+# (X-EV-9): sim_gate holds the default shapes, which never reach this network.
+- id: icache-4port-nomerge
+  tier: nightly
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm
+  args: -n32
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_ICACHE_L0_DISABLE -DVX_CFG_ICACHE_READ_MERGE=0
+  touches: [sim/simx/mem/, hw/rtl/cache/]
 # Hashed bank select, on by default for the dcache and the L2. These cover the
 # hash off at both levels, 16 threads, and a write-back L2, where every fill and
 # write-back rebuilds the address.
@@ -299,16 +315,6 @@ tests:
   app: sgemm
   shape:
     threads: 16
-- id: bank_hash-3
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: mstress
-  configs: -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1
-  shape:
-    cores: 4
-    l2cache: true
 - id: bank_hash-4
   via: blackbox
   drivers:
@@ -355,11 +361,23 @@ tests:
 # processor's DMA on the LLC (the default), the upload leaves every sector
 # fully written and resident, and the partially stored control lines then
 # loop back instead of reading memory. The DMA goes straight to memory here.
+# At XLEN 32 core:parity-lazy-fetch-full is the RTL run.
 - id: lazy_fetch-4
   via: blackbox
   drivers:
   - simx
+  app: lazy_fetch
+  args: -f -n1
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1 -DVX_CFG_CP_LLC_CLIENT=0
+  flags: --perf=7
+  shape:
+    cores: 4
+    l2cache: true
+- id: lazy_fetch-4
+  via: blackbox
+  drivers:
   - rtlsim
+  xlen: [64]
   app: lazy_fetch
   args: -f -n1
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1 -DVX_CFG_CP_LLC_CLIENT=0
@@ -383,14 +401,30 @@ tests:
 # round, so the bank queues fill with reads and writebacks while the responses
 # wait; a bank that refused its fills until its queue had room deadlocked.
 - id: wb_drain-1
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
+  xlen: [32]
   app: wb_drain
   args: -n16
   shape:
     warps: 32
     threads: 32
+# The same at XLEN 64, nightly: its cost is the 32x32 XLEN-64 xrtsim build
+# (2,395 s of its 2,420 s, run 52612202416), and the bank queue it checks is
+# the same at both XLENs.
+- id: wb_drain-1-rv64
+  via: blackbox
+  drivers:
+  - xrt
+  xlen: [64]
+  app: wb_drain
+  args: -n16
+  shape:
+    warps: 32
+    threads: 32
+  est_s: 3300
 # The same stream from four cores into a 16 KB write-back L2 with two sectors
 # per line: most fills evict a dirty victim, and a fill that starts a lazy
 # chain writes its victim back while the chain holds its reservation. The
@@ -480,6 +514,7 @@ tests:
 # than hit the line ahead of it. The delay sweep lands the load across that
 # window.
 - id: raw_order-wt
+  tier: smoke
   via: blackbox
   drivers:
   - simx

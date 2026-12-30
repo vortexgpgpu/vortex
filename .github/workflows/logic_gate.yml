@@ -59,6 +59,13 @@ jobs:
           submodules: recursive
           fetch-depth: ${{ inputs.against && '0' || '1' }}
 
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 0 --need 10) && echo "left=$left" >> "$GITHUB_OUTPUT"
       # Restores the prebuilt toolchain (CIRCT among it) and exports TOOLDIR;
       # prepare=true installs it on a cache miss.
       - name: Setup Vortex
@@ -91,8 +98,12 @@ jobs:
           ARGS=()
           for b in ${IN_BUILDS:-}; do ARGS+=(-b "$b"); done
           [ -n "${IN_AGAINST:-}" ] && ARGS+=(--against-rev "$IN_AGAINST")
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # at most 80 min of the job's 90.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 85 ? LEFT - 5 : 80 ))
           rc=0
-          $CMD "${ARGS[@]}" --timeout 3600 || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --timeout 3600 || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 
@@ -136,7 +147,7 @@ jobs:
   gpu:
     if: ${{ inputs.group }}
     runs-on: [self-hosted, linux, vivado]
-    timeout-minutes: 480
+    timeout-minutes: 180
     env:
       CASE: ${{ inputs.group == 'gpu' && inputs.asic && 'gpu_asic' || inputs.group }}
     steps:
@@ -144,6 +155,13 @@ jobs:
         with:
           submodules: recursive
 
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 0 --need 30) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Setup Vortex
         uses: ./.github/actions/setup-vortex
         with:
@@ -177,8 +195,11 @@ jobs:
           # -b selections add up, so the dispatched builds replace the
           # catalog's `-b <group>` instead of joining it.
           [ ${#ARGS[@]} -gt 0 ] && CMD=$(echo "$CMD" | sed -E 's/(^| )-b (gpu|split)( |$)/ /')
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # less the steps after this one.
+          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
           rc=0
-          $CMD "${ARGS[@]}" --report logic_gate_gpu.json || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report logic_gate_gpu.json || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 

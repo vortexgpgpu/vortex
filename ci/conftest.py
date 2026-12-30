@@ -39,6 +39,9 @@ def pytest_addoption(parser):
     parser.addoption("--update-baselines", action="store_true", default=False,
                      help="sim_gate: record measured cycles into "
                           "ci/baselines/sim_gate/ instead of comparing")
+    parser.addoption("--cases", default=None, metavar="IDS",
+                     help="run only these case ids (space separated) of the selection: "
+                          "a path-scaled CI cell's (testcase.py matrix)")
     parser.addoption("--shard", default=None, metavar="K/N",
                      help="run only shard K of N of the selected cases, split "
                           "on their recorded runtimes (ci/runtimes.json)")
@@ -46,9 +49,10 @@ def pytest_addoption(parser):
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    """Keep this --shard's slice of the selection, then run cases that compile
-    the same sim back to back. trylast: both act on what -m selected, which is
-    the set the planner sized the cell from."""
+    """Keep the --cases of the selection and this --shard's slice of them,
+    then run cases that compile the same sim back to back. trylast: all act
+    on what -m selected, which is the set the planner sized the cell from."""
+    _select_cases(config, items)
     _select_shard(config, items)
     _group_by_sim(items)
 
@@ -70,6 +74,20 @@ def _group_by_sim(items):
         keys.append((first[key], pos))
     order = sorted(range(len(items)), key=lambda i: keys[i])
     items[:] = [items[i] for i in order]
+
+
+def _select_cases(config, items):
+    spec = config.getoption("--cases")
+    if spec is None:
+        return
+    want = set(spec.split())
+    keep, drop = [], []
+    for item in items:
+        cid = item.callspec.id if hasattr(item, "callspec") else None
+        (keep if cid in want else drop).append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
 
 
 def _select_shard(config, items):
@@ -272,7 +290,9 @@ def _driver_build_time(request):
     `build_s`: the rows blackbox.sh and sim_build appended to VX_BUILD_TIMES
     while the case ran (cases run serially in a cell). ci/record_runtimes.py
     holds them apart from the case's own time. A case that builds no sim
-    itself records none."""
+    itself records none. Beside it, `store_warm` (VX_STORE_WARM, ci.yml) says
+    whether the cell restored a class store of these tools: only a warm
+    build is recorded as the build's cost."""
     path = os.environ.get("VX_BUILD_TIMES")
     case = getattr(getattr(request.node, "callspec", None), "params", {}).get("case")
     if not path or case is None or not case.needs_sim:
@@ -291,6 +311,9 @@ def _driver_build_time(request):
     # user_properties, as record_property fills it, without its warning
     # under junit_family xunit2: junitxml writes them either way.
     request.node.user_properties.append(("build_s", round(secs)))
+    warm = os.environ.get("VX_STORE_WARM")
+    if warm in ("0", "1"):
+        request.node.user_properties.append(("store_warm", warm))
 
 
 def _log_build(case, env, secs, rc):

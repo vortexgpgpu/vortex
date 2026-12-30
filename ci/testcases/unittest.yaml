@@ -204,6 +204,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gate_ledger.py"
     touches: [ci/gate_ledger.py, ci/test_gate_ledger.py, ci/testcase.py]
+  # ci/smoke_budget.py: the smoke tier fits its runner-hour budget per driver,
+  # and growth past it fails (X-EV-9).
+  - id: ci-smoke-budget
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_smoke_budget.py"
+    touches: [ci/smoke_budget.py, ci/test_smoke_budget.py, ci/testcase.py, ci/testcases/]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and

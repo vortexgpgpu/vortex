@@ -379,6 +379,8 @@ public:
     sfu->bar_req_out.bind(&scheduler_->barrier_unit().req_in);
     simobject_->pending_alm_empty_out.bind(&sfu->pending_alm_empty_in);
     scheduler_->barrier_unit().unlock_out.bind(&simobject_->bar_unlock_in);
+    // The barrier unit ticks before the core: it is created with the scheduler.
+    scheduler_->barrier_unit().active_out.bind(&simobject_->bar_active_in, 0);
     sfu->sched_unlock_out.bind(&simobject_->sched_unlock_in);
     sfu->sched_csr_wr_out.bind(&simobject_->sched_csr_wr_in);
     // The drained level is combinational from the LSU's queue state; the SFU,
@@ -670,6 +672,11 @@ public:
     perf_stats_.active_warps += scheduler_->active_warps().count();
     perf_stats_.stalled_warps += scheduler_->stalled_warps().count();
     ++perf_stats_.sched_idle;
+    // The watchdog does not run while the core is quiescent.
+    auto &bar_active = simobject_->bar_active_in;
+    while (!bar_active.empty()) {
+      bar_active.pop();
+    }
     // The credits do not change while the core is quiescent, so after one
     // update the flags hold still.
     if (!queue_flags_idle_) {
@@ -772,6 +779,11 @@ public:
       ibuf_queue_full_r_.at(w) = (ibuf_queued_.at(w) >= VX_CFG_IBUF_SIZE);
     }
 
+    auto &bar_active = simobject_->bar_active_in;
+    scheduler_->set_bar_active(!bar_active.empty());
+    while (!bar_active.empty()) {
+      bar_active.pop();
+    }
     scheduler_->schedule_end();
   }
 
@@ -981,10 +993,10 @@ public:
 #ifndef VX_CFG_EXT_C_ENABLE
       // An 8-byte fetch word: the instruction at PC, and with it the word after
       // it when PC is the word's lower half, so that decode takes a window write
-      // and the instruction it names together. With C, or without register
-      // windows, the fetch word is 4 bytes (RWIN_FUSED_FETCH in the RTL), so a
-      // window write never fuses.
-      trace->code2_valid = RWIN_EN && ((offset & 4) == 0);
+      // and the instruction it names together. With C, without register
+      // windows, or with an L1 line under 8 bytes, the fetch word is 4 bytes
+      // (RWIN_FUSED_FETCH in the RTL), so a window write never fuses.
+      trace->code2_valid = RWIN_EN && (VX_CFG_L1_LINE_SIZE >= 8) && ((offset & 4) == 0);
       trace->code2 = 0;
       if (trace->code2_valid) {
         std::memcpy(&trace->code2, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
@@ -1763,8 +1775,9 @@ public:
   // the data cache: the switch and the coalescer or lane adapter have handed every
   // one over (the share past the core is the SFU's dcache_path_idle_in), and
   // the local memory has taken every one off its block inputs. A shared engine
-  // keeps them in order. For independent engines the LSU also counts writes
-  // until their last pass, when another block can no longer overtake them.
+  // keeps them in order against the LSU blocks. With the DMA ports or row
+  // engines (LocalMem::WRITE_DRAIN) the LSU also counts writes until their
+  // last pass, when nothing can overtake them.
   bool mem_req_drained(uint32_t blocks) const {
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
       if (!(blocks & (1u << b))) {
@@ -2093,6 +2106,7 @@ Core::Core(const SimContext &ctx,
     , branch_ctl_in(this, VX_CFG_NUM_WARPS)
     , warp_ctl_in(this, VX_CFG_NUM_WARPS)
     , bar_unlock_in(this, VX_CFG_NUM_WARPS)
+    , bar_active_in(this, 4)
     , sched_unlock_in(this, VX_CFG_NUM_WARPS)
     , sched_csr_wr_in(this, 2 * VX_CFG_NUM_SFU_BLOCKS)
     , pending_alm_empty_out(this)

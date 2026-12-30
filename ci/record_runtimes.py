@@ -11,12 +11,18 @@ CI runners measured, never a local estimate -- and updates the per-xlen table
 the planner splits long cells with (testcase.shard_plan). Cases the run did not
 report keep their recorded time, so a run with a cancelled cell does not erase
 that cell's history. A failed case only raises its recorded time: one that
-failed in seconds says nothing about how long it runs when it passes.
+failed in seconds says nothing about how long it runs when it passes. A case
+the catalog no longer runs at an XLEN loses its entries there.
 
 A shard compiles each sim once, in the first case it runs of the cases that
 share it (testcase.sim_group), so that case's time holds the build. The build
 is recorded apart, under "build", and the case keeps its own time: the planner
 weighs a build once per shard a group runs in, wherever the group's cases land.
+A build is recorded at what a warm cell (one that restored a class store of
+its fsim tools, `store_warm`) measured: a cold cell compiles every class anew,
+so its build only seeds a case with none recorded. A plan sized on warm builds
+that meets a cold store is stopped by its job's deadline bound, and the junit
+it still writes splits the cell next time.
 
   ci/record_runtimes.py --run 37241939097 [--repo vortexgpgpu/vortex]
 
@@ -62,17 +68,19 @@ def artifacts(repo, run):
 
 
 def xml_times(xml):
-    """{case id: (seconds, passed, build seconds or None)} from one junit
+    """{case id: (seconds, passed, build seconds or None, warm)} from one junit
     report. The build is the case's `build_s` property (conftest), absent from
-    a report written without VX_BUILD_TIMES."""
+    a report written without VX_BUILD_TIMES; warm is its `store_warm` property,
+    None when the report has none."""
     times = {}
     for case in ET.fromstring(xml).iter("testcase"):
         m = CASE_RE.match(case.get("name", ""))
         if m and case.find("skipped") is None:
             passed = case.find("failure") is None and case.find("error") is None
-            build = next((round(float(p.get("value", 0))) for p in case.iter("property")
-                          if p.get("name") == "build_s"), None)
-            times[m.group(1)] = (round(float(case.get("time", 0))), passed, build)
+            props = {p.get("name"): p.get("value") for p in case.iter("property")}
+            build = round(float(props["build_s"])) if "build_s" in props else None
+            warm = {"1": True, "0": False}.get(props.get("store_warm"))
+            times[m.group(1)] = (round(float(case.get("time", 0))), passed, build, warm)
     return times
 
 
@@ -112,11 +120,11 @@ def dir_times(directory):
 
 def split_builds(xlen, reports):
     """({case id: seconds}, {case id: build seconds}, {case id: seconds},
-    {case id: build seconds}) of one xlen's reports: the passed cases' times
-    and inferred builds, the failed cases' times, then the builds the passed
-    cases measured.
+    {case id: (build seconds, warm)}) of one xlen's reports: the passed cases'
+    times and inferred builds, the failed cases' times, then the builds the
+    passed cases measured.
 
-    `reports` holds one {case id: (seconds, passed, build)} per shard, in the
+    `reports` holds one {case id: (seconds, passed, build, warm)} per shard, in the
     order it ran its cases. A case that measured its build (`build` not None)
     has it taken out of its time. For the others, the first case of each sim
     group in a shard paid the group's build: over the run, the build is the
@@ -128,7 +136,7 @@ def split_builds(xlen, reports):
     first, rest, paid = {}, {}, set()
     for times in reports:
         seen = set()
-        for i, (t, passed, measured) in times.items():
+        for i, (t, passed, measured, _) in times.items():
             if measured is not None:
                 continue
             g = tc.sim_group(i, xlen)
@@ -144,17 +152,22 @@ def split_builds(xlen, reports):
              for g in first if g in rest}
     runs, builds, failed, measured = {}, {}, {}, {}
     for times in reports:
-        for i, (t, passed, b) in times.items():
+        for i, (t, passed, b, warm) in times.items():
             g = tc.sim_group(i, xlen)
             if not passed:
                 failed[i] = t
             elif b is not None:
-                runs[i], measured[i] = max(0, t - b), b
+                runs[i], measured[i] = max(0, t - b), (b, warm)
             elif i in paid and g in build:
                 runs[i], builds[i] = round(max(0, t - build[g])), round(build[g])
             else:
                 runs[i] = t
     return runs, builds, failed, measured
+
+
+def catalog_ids(xlen):
+    """The ids of the catalog's cases that run at `xlen`."""
+    return {c.id for c in tc.load_all() if c.applies_to_xlen(int(xlen))}
 
 
 def main():
@@ -182,15 +195,18 @@ def main():
         runs, builds, failed, measured = split_builds(int(xlen), [t for x, t in found if x == xlen])
         times = table.setdefault(xlen, {})
         recorded = table.setdefault("build", {}).setdefault(xlen, {})
-        # A measured build is recorded at its cold cost, the most any run took
-        # since the committed table: a run whose class cache was warm builds in
-        # seconds, and a plan sized on that fails when the cache is gone. A
-        # case recorded with no build held it in its time, which seeds it.
-        for i, b in measured.items():
-            seed = times[i] - runs[i] if i in times and i not in recorded else 0
-            cold = max(recorded.get(i, 0), b, seed)
-            if cold:
-                recorded[i] = cold
+        # A warm cell's measured build is the build's cost. A cold cell's (or
+        # one of a report without store_warm) only seeds a case with none: a
+        # cold class store makes a build compile every class. A case recorded
+        # with no build held it in its time, which seeds it too.
+        for i, (b, warm) in measured.items():
+            if warm:
+                if b:
+                    recorded[i] = b
+            elif i not in recorded:
+                seed = times[i] - runs[i] if i in times else 0
+                if max(b, seed):
+                    recorded[i] = max(b, seed)
         times.update(runs)
         for i in runs:
             if i in measured:
@@ -210,11 +226,22 @@ def main():
                 times[i] = t - held
                 updated += 1
 
+    # A case the catalog no longer runs at an XLEN (removed, renamed or
+    # narrowed) plans nothing there: its time and build go.
+    dropped = 0
+    for xlen in [k for k in table if k.isdigit()]:
+        keep = catalog_ids(xlen)
+        for t in (table[xlen], table.get("build", {}).get(xlen, {})):
+            for i in [i for i in t if i not in keep]:
+                del t[i]
+                dropped += 1
+
     table["source"] = {"run": int(args.run), "sha": sha}
     with open(tc.RUNTIMES_FILE, "w") as fh:
         json.dump(table, fh, indent=1, sort_keys=True)
         fh.write("\n")
-    print("recorded {} case times from run {} ({})".format(updated, args.run, sha[:9]))
+    print("recorded {} case times from run {} ({}); dropped {} entries of cases the catalog "
+          "no longer runs".format(updated, args.run, sha[:9], dropped))
     return 0
 
 

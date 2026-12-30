@@ -212,15 +212,10 @@ tests:
   args: -n64
   configs: -DVX_CFG_ICACHE_L0_DISABLE
 # 8-byte fetch words (a window write and the instruction after it decode
-# together): one slice of two warps; two slices with four lines, so a missed
-# beat answers a word; and one warp with two buffer entries, so a word ends on
-# the room in the buffer.
-- id: parity-l0-w8-sgemm-2w
-  driver: rtlsim
-  via: blackbox
-  app: sgemm
-  args: -n64
-  configs: -DVX_CFG_NUM_WARPS=2
+# together), which every build fetches (one slice of two warps is
+# parity-l0-sgemm-2w's run): two slices with four lines, so a missed beat
+# answers a word; and one warp with two buffer entries, so a word ends on the
+# room in the buffer.
 - id: parity-l0-w8-softmax-fw2
   driver: rtlsim
   via: blackbox
@@ -359,13 +354,9 @@ tests:
   args: -n128
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_ICACHE_L0_DISABLE
 # Device printf: per-character IO ring stores, each published behind a fence
-# that drains, flushes and invalidates the data cache.
-- id: parity-printf
-  driver: rtlsim
-  via: blackbox
-  app: printf
-# The same fences on data caches with more banks than memory ports: every
-# port's flush token must be answered on that port.
+# that drains, flushes and invalidates the data cache; the default build's
+# run is regression:isa-2's. The same fences on data caches with more banks
+# than memory ports: every port's flush token must be answered on that port.
 - id: parity-printf-iw2
   driver: rtlsim
   via: blackbox
@@ -419,12 +410,8 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=16
 # Warp-wide local memory: broadcast reads, bank-conflict replays, sub-word and
 # same-word stores, with one LSU block and with two, whose requests the one
-# engine on the single-ported banks takes in turn.
-- id: parity-lmem-access
-  driver: rtlsim
-  via: blackbox
-  app: lmem_access
-  configs: -DVX_CFG_NUM_THREADS=16
+# engine on the single-ported banks takes in turn (one block is
+# regression:lmem-access-1's run).
 - id: parity-lmem-access-iw2
   driver: rtlsim
   via: blackbox
@@ -474,12 +461,8 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DLMEM_ROW_ORDER
     -DVX_CFG_EXT_A_ENABLE -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1 -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
 # Wide loads and stores: SimX and RTL serve a wide load's slots in the same
-# passes and phases, expand a wide store alike, and time both alike.
-- id: parity-ldst-wide
-  driver: rtlsim
-  via: blackbox
-  app: ldst_wide
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE
+# passes and phases, expand a wide store alike, and time both alike: at
+# XLEN 32 regression:ldst-wide-1 is the RTL run.
 # On a 64-bit core a wide load's slots are 8 bytes: a .q takes two passes of
 # the packet, and each phase writes its threads' 4 registers NaN-boxed.
 - id: parity-ldst-wide-x64
@@ -634,14 +617,10 @@ tests:
   app: sgemm2
   args: -n32 -t4
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_WIDE_ENABLE
-# Command-processor indirect launch: a kernel writes the grid record, the next
+# Command-processor indirect launch (a kernel writes the grid record, the next
 # launch takes its grid from it, a predicated-off launch skips itself and the
-# launch behind it, and a dependent kernel consumes the result.
-- id: parity-indirect
-  driver: rtlsim
-  via: blackbox
-  app: indirect
-  args: -n16384
+# launch behind it, and a dependent kernel consumes the result) runs on RTL in
+# regression:isa-2.
 # Software raycaster: divergent control flow + mixed ALU/FPU.
 # Same raycaster at full warp width: spills and call frames exercise the
 # interleaved stack window with 16 threads per access.
@@ -675,7 +654,7 @@ tests:
   touches: [sim/simx/, hw/rtl/, tests/regression/mstress/]
 # Sixteen RV32 lanes provide one full 64-byte payload per block.
 - id: dcache-ch2-mstress-rv32
-  driver: rtlsim
+  drivers: [simx, rtlsim]
   via: blackbox
   app: mstress
   args: -n64 -d

@@ -66,8 +66,10 @@ $(PROJECT).vxbin: $(PROJECT).elf
 
 # FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
 # config stamp); a bare rule would link the first build's library forever.
+# Only the library linked here: its sibling and the disassemblies are not
+# rebuilt on every CONFIGS change.
 $(VORTEX_KN_PATH)/libvortex.a: FORCE
-	$(VX_KN_LOCK) $(MAKE) -C $(VORTEX_KN_PATH) $(VX_KN_ARGS)
+	$(VX_KN_LOCK) $(MAKE) -C $(VORTEX_KN_PATH) $(VX_KN_ARGS) $(notdir $@)
 
 # The kernel is compiled with CONFIGS: a stamp of the flags makes a change
 # (a register count among them) rebuild it.

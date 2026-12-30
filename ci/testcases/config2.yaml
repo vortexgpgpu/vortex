@@ -4,9 +4,10 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 - id: printf-1
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
@@ -28,17 +29,20 @@ tests:
   - xrt
   app: diverge
 - id: dogfood-2
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
   app: dogfood
   configs: -DVX_CFG_FPU_TYPE_STD
 - id: dogfood-3
+  tier: smoke
   via: blackbox
   drivers:
   - simx
   app: dogfood
 - id: dogfood-4
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -62,6 +66,7 @@ tests:
     l2cache: true
   args: -tfmadd -tfdiv -tfsqrt -tftoi -tfclamp -q
 - id: clock-gating-2
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -76,6 +81,7 @@ tests:
 # The multiply and divide DPI models are opt-in (VX_config.toml): dogfood's
 # integer cases with both models in, on the simulator and on the RTL.
 - id: dogfood-muldiv-dpi
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -83,6 +89,7 @@ tests:
   app: dogfood
   configs: -DVX_CFG_IMUL_DPI_ENABLE -DVX_CFG_IDIV_DPI_ENABLE
 - id: isa-32i-1
+  tier: smoke
   via: make-run
   drivers:
   - rtlsim
@@ -90,6 +97,7 @@ tests:
   target: run-{driver}-32i
   configs: "-DVX_CFG_EXT_M_DISABLE -DVX_CFG_EXT_F_DISABLE"   # dropped compound build-config
 - id: demo-1
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -102,6 +110,7 @@ tests:
   app: mstress
   configs: -DVX_CFG_MEM_BLOCK_SIZE=16
 - id: mstress-2
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
@@ -165,10 +174,13 @@ tests:
   - xrt
   app: mstress
   configs: -DVX_CFG_PLATFORM_MEMORY_INTERLEAVE=0
+# At XLEN 64 mstress-3 is this run (8-byte blocks; two memory banks is the
+# default).
 - id: mstress-11
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: mstress
   configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_ICACHE_L0_DISABLE
 - id: mstress-12

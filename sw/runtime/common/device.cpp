@@ -2129,6 +2129,17 @@ void Device::legacy_remember_last_event(Event* ev) {
     std::lock_guard<std::mutex> g(mu_);
     if (legacy_last_) legacy_last_->release();
     legacy_last_ = ev;   // takes ownership
+    legacy_perf_dumped_ = false;
+}
+
+void Device::legacy_note_perf_dumped() {
+  std::lock_guard<std::mutex> g(mu_);
+  legacy_perf_dumped_ = (legacy_last_ == nullptr);
+}
+
+bool Device::legacy_perf_dumped() {
+  std::lock_guard<std::mutex> g(mu_);
+  return legacy_perf_dumped_;
 }
 
 } // namespace vx

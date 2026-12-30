@@ -750,7 +750,7 @@ the Beacon all-features configuration.
 | STD on FPGA | `dogfood-2` ([`config2.yaml`](../../ci/testcases/config2.yaml)) | xrt with `FPU_TYPE_STD` |
 | TFU PE | `hw-tfu` (`hw/unittest/tfu_unit`) | bit-exact against `tfu.cpp`: specials, all FP32 inputs at stride 65521, 200 000 random |
 | `VX_fp_rcp` | `hw-fp-rcp` (`hw/unittest/fp_rcp`) | bit-exact against `tfu.cpp` rcp: specials, every mantissa at biased exponents 127, 253, 254 (both signs), every exponent at mantissa stride 4099, 200 000 random |
-| TFU system | `tfu-1`, `tfu-nt16`, `tfu-full-lanes` (`NUM_TFU_LANES = 4`), `tfu-xrt`; `parity-tfu`, `-nt8`, `-nt16` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | results vs libm bounds and composites; SimX/rtlsim parity |
+| TFU system | `isa-1`, `isa-2` (the suite at the default build, [`regression.yaml`](../../ci/testcases/regression.yaml)), `tfu-nt16`, `tfu-full-lanes` (`NUM_TFU_LANES = 4`), `tfu-xrt`; `parity-tfu`, `-nt8`, `-nt16` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | results vs libm bounds and composites; SimX/rtlsim parity |
 | TFU compiler lowering | `tfu-fastmath` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | each operation's own TFU instruction under fast math with `-mrecip`; `fdiv.s`/`fsqrt.s` without `-mrecip`; `fsqrt.s` for `sqrtf` in both; no TFU instruction without fast math; results vs the §7.8 bounds, subnormal and special inputs included |
 | area, timing | `fpga_gate`/`asic_gate` `core`, `tfu` | |
 

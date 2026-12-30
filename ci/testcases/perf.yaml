@@ -9,7 +9,7 @@ category: perf
 defaults:
   xlen:
   - 32
-  tier: smoke
+  tier: nightly
   touches:
   - sim/simx/
   - hw/rtl/
@@ -24,6 +24,7 @@ tests:
   configs: -DVX_CFG_ISSUE_WIDTH=2
   shape: {warps: 16, threads: 4}
 - id: sgemm-iw4
+  tier: smoke
   via: blackbox
   drivers:
   - simx

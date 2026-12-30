@@ -8,18 +8,14 @@
 # mret that carries a vx_rpfx), at both XLENs, and times its fusion probe: the
 # same vx_rpfx + add pairs fused and alone, where alone must cost cycles
 # unless C makes the fetch word 4 bytes; rp_softmax is compiled with
-# windows on, so the window pass's code runs on both drivers.
+# windows on, so the window pass's code runs on both drivers. The app's own
+# run is the regression suite's (regression:isa-1 on SimX, isa-2 on rtlsim).
 category: isa
 defaults:
   xlen: [32]
-  tier: smoke
+  tier: nightly
   touches: [hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, sim/simx/decode.cpp, sim/simx/instr.h, sim/simx/core.cpp]
 tests:
-- id: rwin
-  via: blackbox
-  drivers: [simx, rtlsim]
-  app: rwin
-  xlen: [32, 64]
 # Compiled code with C and windows. With C the fetch word is 4 bytes, so
 # every window write is taken alone. The compiler must not compress an
 # instruction that names a register above x31: a compressed form can move a
@@ -36,6 +32,7 @@ tests:
 # the probe at 256 registers on the suites' image, where the table fills too
 # (a debug SimX: table_peak 12, 138 table-full stalls).
 - id: rwin-sb-full
+  tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
   app: rwin

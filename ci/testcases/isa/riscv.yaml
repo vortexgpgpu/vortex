@@ -9,11 +9,12 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 # The suite cases run make with -k: a failing test does not stop the tests and
 # the benchmarks after it, and the case still fails.
 - id: riscv-1
+  tier: smoke
   via: make-run
   drivers:
   - simx
@@ -21,6 +22,7 @@ tests:
   target: run-{driver}
   env: {MAKEFLAGS: -k}
 - id: riscv-2
+  tier: smoke
   via: make-run
   drivers:
   - rtlsim
@@ -193,6 +195,7 @@ tests:
 # The same probes with the RTU, the tensor core and the wide and matrix loads
 # and stores built in: the encodings each of them reserves trap in its decode.
 - id: trap-illegal-ext
+  tier: smoke
   via: blackbox
   drivers:
   - simx

@@ -51,8 +51,9 @@ concurrency:
 jobs:
   fpga_gate:
     runs-on: [self-hosted, linux, vivado]
-    # The image's build alone takes most of a day.
-    timeout-minutes: ${{ github.event.inputs.mode == 'image' && 2160 || 720 }}
+    # No workflow runs more than 3 h (ci/run_deadline.py); an image build
+    # that needs longer fails here.
+    timeout-minutes: 180
     steps:
       - uses: actions/checkout@v4
         with:
@@ -60,6 +61,13 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 0 --need 30) && echo "left=$left" >> "$GITHUB_OUTPUT"
       # The state file is the dispatcher's record of the last gated commit.
       - name: Resolve the gated commit
         id: gate
@@ -98,8 +106,11 @@ jobs:
           ARGS=()
           for b in ${IN_BUILDS:-}; do ARGS+=(-b "$b"); done
           [ -n "${IN_JOBS:-}" ] && ARGS+=(-j "$IN_JOBS")
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # less the steps after this one.
+          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
           rc=0
-          $CMD "${ARGS[@]}" --report fpga_gate_report.json || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_gate_report.json || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 
@@ -116,8 +127,11 @@ jobs:
           CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'image'))")
           ARGS=()
           [ -n "${IN_RESUME:-}" ] && ARGS+=(--resume-from "$IN_RESUME")
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # less the steps after this one.
+          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
           rc=0
-          $CMD "${ARGS[@]}" --report fpga_image_report.json || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_image_report.json || rc=$?
           [ -f fpga_image_report.json ] && python3 ci/fpga_image_gate.py --render fpga_image_report.json >> "$GITHUB_STEP_SUMMARY"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
