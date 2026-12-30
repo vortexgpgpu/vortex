@@ -590,9 +590,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **SimX's cycle counter runs until the RTL's busy falls, four cycles after the core drains.** *Why:* the RTL's busy
   sees the last commit through four registers, so every launch counted 4 cycles more on rtlsim than on SimX.
-- **rtlsim starts the host only after the caches' post-reset initialization.** *Why:* the first launch waited on the
-  caches' tag sweep, which no host sees: rtlsim ran 6 cycles over SimX on the default configuration (demo 4,567 against
-  4,561 settled); the `fullgpu64` sim_gate image starts after the sweep and does not move.
+- **rtlsim starts the host only after the caches' post-reset initialization.** *Why:* the first launch waited 6 cycles
+  on the caches' tag sweep, which no host sees (default configuration: demo 4,567 → 4,561 on rtlsim); the `fullgpu64`
+  sim_gate image starts after the sweep and does not move.
 - **SimX's cluster TLB drains a fill one requester a cycle, as `VX_tlb_l2`'s miss station.** The entry stays joinable
   while it drains; each port's response arbiter takes a hit or a drained response into a 2-entry buffer. *Why:* SimX
   answered every requester at the fill and freed the entry: sgemm −0.79 % → +0.22 % from rtlsim, vecadd −2.31 % → −0.97 %.

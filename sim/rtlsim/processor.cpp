@@ -519,13 +519,13 @@ private:
       this->eval();
     }
 
-  #ifdef AXI_BUS
+#ifdef AXI_BUS
     this->axi_drive();
-  #else
+#else
     for (int b = 0; b < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++b) {
       device_->mem_req_ready[b] = 1;
     }
-  #endif
+#endif
   }
 
 #ifdef AXI_BUS
