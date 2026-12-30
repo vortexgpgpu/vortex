@@ -28,8 +28,8 @@ import traceback
 # pass are reported, not failed.
 PASSING = ("PASS", "RECORDED", "KNOWN-ISSUE", "XPASS", "ACCEPTED",
            "NO-REFERENCE")
-# A build its job never started: the run's budget expired while the job
-# queued, or its shard ran out of time. Neither a pass nor a regression.
+# A build its job never started because the run's budget expired while the
+# job queued. Neither a pass nor a regression.
 NOT_RUN = "NOT-RUN"
 
 # Every metric any tool records, shown in this order when a build reports it.

@@ -170,11 +170,13 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          if left=$(python3 ci/run_deadline.py --reserve 10 --need 20); then
-            echo "left=$left" >> "$GITHUB_OUTPUT"
-          else
-            echo "expired=true" >> "$GITHUB_OUTPUT"
-          fi
+          rc=0
+          left=$(python3 ci/run_deadline.py --reserve 10 --need 20 --expired-exit 3) || rc=$?
+          case $rc in
+            0) echo "left=$left" >> "$GITHUB_OUTPUT" ;;
+            3) echo "expired=true" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$rc" ;;
+          esac
       - name: Record the shard as not run
         if: steps.deadline.outputs.expired == 'true'
         env:
@@ -236,10 +238,12 @@ jobs:
             for t in "${T[@]:$(( i + 1 ))}"; do LATER=$(( LATER + t )); done
             BOUND=$(( REMAIN - LATER > 10 ? REMAIN - LATER : 10 ))
             if [ "$REMAIN" -lt 10 ]; then
-              # A report of its own, so the joined report lists it as not run
-              # and the nightly re-arms.
-              echo "::warning::asic_gate $b not run: the shard's time ran out"
-              printf '{"builds": [{"id": "%s", "verdict": "NOT-RUN", "not_started": true, "error": "not run: its shard ran out of time"}]}\n' "$b" > "asic_gate_$b.json"
+              # The shard's own builds overran their estimates: a build error,
+              # with a report of its own so the joined report counts it and the
+              # nightly re-arms.
+              echo "::error::asic_gate $b not started: the shard's time ran out"
+              printf '{"builds": [{"id": "%s", "verdict": "BUILD-FAIL", "not_started": true, "error": "not started: its shard ran out of time"}]}\n' "$b" > "asic_gate_$b.json"
+              rc=2
               continue
             fi
             r=0
@@ -339,3 +343,17 @@ jobs:
           archive: false
           overwrite: true
           if-no-files-found: warn
+
+      # Every build not run is no gate at all, however busy the pool was.
+      - name: Fail when no build ran
+        run: |
+          python3 - <<'PY'
+          import json, sys
+          try:
+              builds = json.load(open("asic_gate_report.json"))["builds"]
+          except (OSError, ValueError, KeyError):
+              builds = []
+          if builds and all(b.get("verdict") == "NOT-RUN" for b in builds):
+              print("::error::no build ran: every shard started after the run's 3 h budget")
+              sys.exit(1)
+          PY

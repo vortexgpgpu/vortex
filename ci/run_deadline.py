@@ -58,14 +58,18 @@ def main(argv=None):
     ap.add_argument("--need", type=int, default=1, help="fewest minutes this job can use")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
     ap.add_argument("--run-id", default=os.environ.get("GITHUB_RUN_ID", ""))
+    ap.add_argument("--expired-exit", type=int, default=1, metavar="N",
+                    help="exit N when the budget is spent, with a warning rather than an "
+                         "error, for a caller that reports its work as not run")
     a = ap.parse_args(argv)
     weekly = os.environ.get(WEEKLY_ENV, "") == "true"
     start = started_at(a.repo, a.run_id) if a.repo and a.run_id and not weekly else None
     left = remaining(start, datetime.datetime.now(datetime.timezone.utc), a.budget, a.reserve)
     if left < a.need:
-        print("::error::this run has used its {} min wall budget ({} min left, this job needs {}); "
-              "no workflow runs more than 3 h".format(a.budget, left, a.need), file=sys.stderr)
-        return 1
+        print("::{}::this run has used its {} min wall budget ({} min left, this job needs {}); "
+              "no workflow runs more than 3 h".format("error" if a.expired_exit == 1 else "warning",
+                                                      a.budget, left, a.need), file=sys.stderr)
+        return a.expired_exit
     print(left)
     return 0
 
