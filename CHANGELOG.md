@@ -555,6 +555,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The TFU returns subnormal results instead of zero.** rcp of |x| > 2^126 and ex2 of x in [−150, −126) were flushed to zero;
   they now round at 2^−149 (subnormal inputs still read as zero). Case: `isa:tfu-nt16` (simx, rtlsim).
 
+- **[asic_gate packs its builds into six shards](docs/designs/continuous_integration.md#45-asic_gateyml) by the last report's
+  build times.** *Why:* 18 one-build jobs queued behind `max-parallel: 6`; now ≤6 start together, short builds in ~65 min shards.
+
+- **The ASIC gate reports a build that never started as `NOT-RUN`** and re-arms the nightly. *Why:* a run whose 3 h
+  budget expired in the hosted queue lost those builds silently or read red; a busy CI day is not an RTL failure.
+
 ### Removed
 
 - **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise

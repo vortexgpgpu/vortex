@@ -131,13 +131,20 @@ PARITY_DRIVERS = VALID_DRIVERS | {"foldsim"}
 # Per-case wall times (seconds, per xlen) measured by a CI run, recorded by
 # ci/record_runtimes.py from the run's junit reports. A cell whose recorded total
 # is split into shards balanced on them, under two budgets. SHARD_BUDGET_S
-# holds a shard's cases with each sim build at its cold cost, so no shard runs
-# into the 170-minute interrupt of its pytest (ci.yml): the same cases run up to
-# 1.8x slower on one runner than on another, so a shard is planned 1.8x under
-# it. SHARD_RUN_BUDGET_S holds the cases' own time, the job's length once the
-# class store is warm, as it is on every run after the first: the longest job
-# bounds a run's wall time.
+# holds a shard's cases with each sim build at what the run will pay for it
+# (PLAN_BUILDS), so no shard runs into the 170-minute interrupt of its pytest
+# (ci.yml): the same cases run up to 1.8x slower on one runner than on another,
+# so a shard is planned 1.8x under it. SHARD_RUN_BUDGET_S holds the cases' own
+# time, the job's length once the class store is warm, as it is on every run
+# after the first: the longest job bounds a run's wall time.
 RUNTIMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtimes.json")
+# The sim builds a plan weighs: "warm", a run whose cells restore a class store
+# saved on its fsim tools (the table's `build`), or "cold", one whose cells find
+# none and compile every class (`build_cold`, else `build`). ci.yml plans both
+# and runs the one its stores call for; a shard reads it from VX_PLAN_BUILDS,
+# so it splits its cell as the plan did.
+PLAN_BUILDS = os.environ.get("VX_PLAN_BUILDS") or "warm"
+PLAN_BUILD_KINDS = ("warm", "cold")
 SHARD_BUDGET_S = 90 * 60
 SHARD_RUN_BUDGET_S = 60 * 60
 # Weight of a case with no recorded time (new, or not yet run on that xlen).
@@ -1050,7 +1057,7 @@ def _case_index():
 
 
 def shard_budget(case_ids):
-    """The per-shard budget, cold builds included, of the cell `case_ids` make up."""
+    """The per-shard budget, sim builds included, of the cell `case_ids` make up."""
     return SHARD_BUDGET_S
 
 
@@ -1066,12 +1073,17 @@ def sim_group(case_id, xlen):
 
 def load_builds(xlen):
     """{case id: seconds}: the sim build a case paid in its recorded run, which
-    ci/record_runtimes.py holds apart from the case's own time."""
+    ci/record_runtimes.py holds apart from the case's own time; on a cold plan
+    (PLAN_BUILDS) the one it paid in its last cold run, where there was one."""
     try:
         with open(RUNTIMES_FILE) as fh:
-            return json.load(fh).get("build", {}).get(str(xlen), {})
+            table = json.load(fh)
     except OSError:
         return {}
+    builds = dict(table.get("build", {}).get(str(xlen), {}))
+    if PLAN_BUILDS == "cold":
+        builds.update(table.get("build_cold", {}).get(str(xlen), {}))
+    return builds
 
 
 _RECORDED = {}
@@ -1086,7 +1098,7 @@ def _recorded_costs(xlen):
     in its run: a group of such cases weighs right as one piece. A piece cut
     from it is charged the group's top-decile time over its median, since the
     cases that paid the build, one per shard the group ran in, are its longest."""
-    key = (RUNTIMES_FILE, int(xlen))
+    key = (RUNTIMES_FILE, int(xlen), PLAN_BUILDS)
     if key not in _RECORDED:
         times, paid = load_runtimes(xlen), load_builds(xlen)
         groups = {}
@@ -1283,6 +1295,11 @@ def cmd_matrix(args):
     # its category, driver and xlen at the tiers the cell is planned for (its
     # `tier`, cell_expr). The small cells of one driver and xlen then share
     # jobs (_pack).
+    #
+    # --builds=cold weighs each sim build at its cold cost (PLAN_BUILDS), and
+    # each job carries `builds` so its shard splits the cell the same way.
+    global PLAN_BUILDS
+    PLAN_BUILDS = getattr(args, "builds", None) or PLAN_BUILDS
     xfilter = {int(x) for x in args.xlen.split(",")} if getattr(args, "xlen", None) else None
     tier = getattr(args, "tier", None) or ""
     tiers = _tiers(tier)
@@ -1338,6 +1355,9 @@ def cmd_matrix(args):
     # up, so a long job queued last would end the run alone.
     out.sort(key=lambda c: (c["category"], c["driver"], c["xlen"], c.get("shard", 0)))
     out.sort(key=lambda c: -job_cost(c, members))
+    if PLAN_BUILDS != "warm":
+        for cell in out:
+            cell["builds"] = PLAN_BUILDS
     print(json.dumps(out))
     return 0
 
@@ -2200,6 +2220,9 @@ def main(argv=None):
                         " with --drivers the drivers planned whatever the diff")
     m.add_argument("--cell-red", dest="cell_red",
                    help="JSON list of the red keys (last_green.py --red): those cells run whole")
+    m.add_argument("--builds", choices=PLAN_BUILD_KINDS,
+                   help="weigh each sim build warm (default) or cold: a run whose cells find no "
+                        "class store saved on their fsim tools")
     m.set_defaults(func=cmd_matrix)
 
     k = sub.add_parser("cell-keys", help="JSON list of every key a plan can read a base for")
