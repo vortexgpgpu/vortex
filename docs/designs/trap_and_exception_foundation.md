@@ -224,7 +224,7 @@ inside the `core` logic-gate and synthesis entries.
 | Test | Covers |
 |---|---|
 | `tests/riscv/isa`, `make run-{simx,rtlsim}-{32,64}mi` (`isa-mi` in `ci/testcases/isa/riscv.yaml`, C disabled) | `rv32mi-p`/`rv64mi-p`: `mcsr`, `scall`, `sbreak`, `illegal`, `shamt` (RV32), `csr`, `ma_fetch` |
-| `tests/regression/trap_illegal` (`trap-illegal`; `trap-illegal-tfu` with the TFU; `trap-illegal-ext` with the RTU, the TCU and the wide and matrix loads and stores) | FP instructions and `fflags` accesses with `mstatus.FS` cleared run (no `FS` gate); `FLW` and `FMV` trap; reserved branch, `SYSTEM` and custom-opcode encodings |
+| `tests/regression/trap_illegal` (`trap-illegal`; `trap-illegal-tfu` with the TFU; `trap-illegal-ext` with the RTU, the TCU and the wide and matrix loads and stores) | Zfinx: FP instructions and `fflags` accesses with `mstatus.FS` cleared run (no `FS` gate), and `FS` and `SD` read 0 before and after FP work; an f-register load (`FLW`) and move (`FMV.X.W`) trap; wide loads and stores with a misaligned register group or offset trap; reserved branch, `SYSTEM` and custom-opcode encodings |
 
 The skipped riscv-tests and the reason for each are in
 [`tests/riscv/isa/Makefile`](../../tests/riscv/isa/Makefile): misaligned

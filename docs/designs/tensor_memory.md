@@ -26,8 +26,9 @@ register-file design does not have:
 
 - one thread starts the whole tile operation, so the other warps keep
   their issue slots;
-- the accumulator tile is not limited by the 32 floating-point registers
-  of a thread;
+- the accumulator tile is not limited by a thread's registers (the
+  register windows of `VX_CFG_NUM_RV_REGS`, shared with the rest of the
+  kernel);
 - a warp other than the issuing one reads the result after a barrier.
 
 The price is a second step walk beside WGMMA's (a build has one or the
