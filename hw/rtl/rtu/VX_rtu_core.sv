@@ -623,7 +623,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // trace arming only makes a just-written record unsafe once it has its own
     // record, and launches are spaced by a whole fill).
     reg [NUM_STG-1:0]   grantable_r;
-    reg [NUM_STG-1:0]   slot_fit_r;   // ... with a slot for it (grantable_r less the pool test)
+    wire [NUM_STG-1:0]  slot_fit_r;   // ... with a slot for it (grantable_r less the pool test)
     reg [NUM_SLOTS-1:0] single_r;
 
     wire [NUM_STG-1:0] ctx_fit;   // the context pool holds the entry's lanes (g_ctx_resv)
@@ -676,8 +676,17 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         wire grantable = (n_free != '0) && slot_ok && ctx_fit[i];
         always @(posedge clk) begin
             grantable_r[i] <= grantable;
-            slot_fit_r[i]  <= (n_free != '0) && slot_ok;
             grant_go_r[i]  <= grantable && (~rst_pend_r[SRC] || (stg_spl[i] && stg_rst[i]));
+        end
+        if (CTX_POOL != 0) begin : g_slot_fit
+            reg slot_fit_q;
+            always @(posedge clk) begin
+                slot_fit_q <= (n_free != '0) && slot_ok;
+            end
+            assign slot_fit_r[i] = slot_fit_q;
+        end else begin : g_slot_fit
+            // without the pool the two tests are one
+            assign slot_fit_r[i] = grantable_r[i];
         end
     end
 
