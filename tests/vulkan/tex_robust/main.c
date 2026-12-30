@@ -8,13 +8,16 @@
  * Probes (trobust.comp): texelFetch inside and outside an R32_UINT 2D array
  * (4x4, 2 layers, 3 levels), an R32_UINT 3D image (4x4x4, 3 levels), an R32_UINT
  * texel buffer of 8 elements, an R32_UINT 1D array (4 wide, 2 layers), an R32_UINT
- * 4-sample image cleared to 77, and a BC1 RGBA image; a fetch through a null
- * texel buffer; textureSize of a null sampled image and a null texel buffer.
+ * 4-sample image cleared to 77, a BC1 RGBA image, and a float RGBA8 2D image
+ * (4x4, 3 levels) through a view of every level and a view of level 1 alone (the
+ * TEX unit's descriptor-mode texelFetch); a fetch through a null texel buffer;
+ * textureSize of a null sampled image and a null texel buffer. Probes run four
+ * to a workgroup, so a warp mixes probes inside and outside a view.
  * Every probe inside reads its texel; outside -- past a row or column, the last
  * layer, a level's last 3D slice, the last level, the last sample, the buffer's
  * end, or at a negative coordinate -- it reads (0, 0, 0, 1), or (0, 0, 0, 0) for
- * the BC1 RGBA format, which has alpha. A null descriptor reads (0, 0, 0, 0) and
- * has size 0.
+ * the BC1 RGBA and RGBA8 formats, which have alpha. A null descriptor reads
+ * (0, 0, 0, 0) and has size 0.
  *
  * A texel buffer slot nulled through a template (tbnull.comp): the shader's only
  * texture is element 1 of a 2-element uniform texel buffer binding, written live
@@ -57,7 +60,8 @@
    }                                                               \
 } while (0)
 
-enum { K_ARR, K_VOL, K_TB, K_NULL, K_ARR1D, K_MS, K_BC, K_NULLIMG_SIZE, K_NULLTB_SIZE };
+enum { K_ARR, K_VOL, K_TB, K_NULL, K_ARR1D, K_MS, K_BC, K_NULLIMG_SIZE, K_NULLTB_SIZE, K_F2D,
+       K_F2D1 };
 
 struct probe { int32_t kind, x, y, z, lod; };
 
@@ -85,8 +89,18 @@ static const struct probe probes[] = {
    { K_BC, 3, 3, 0, 0 }, { K_BC, 4, 0, 0, 0 },
    /* sizes of the null sampled image and the null texel buffer */
    { K_NULLIMG_SIZE, 0, 0, 0, 0 }, { K_NULLTB_SIZE, 0, 0, 0, 0 },
+   /* the float RGBA8 2D image, inside and outside in turn: column, row,
+    * negative, past the last level, the smaller level's column and row */
+   { K_F2D, 3, 3, 0, 0 }, { K_F2D, 4, 0, 0, 0 }, { K_F2D, 1, 1, 0, 1 }, { K_F2D, 0, 4, 0, 0 },
+   { K_F2D, 0, 0, 0, 2 }, { K_F2D, -1, 0, 0, 0 }, { K_F2D, 3, 0, 0, 0 }, { K_F2D, 0, 0, 0, 3 },
+   { K_F2D, 0, 1, 0, 1 }, { K_F2D, 2, 0, 0, 1 }, { K_F2D, 1, 0, 0, 1 }, { K_F2D, 0, 2, 0, 1 },
+   /* the view of level 1 alone: inside, then past its row and column, and at its
+    * level 1, which the image has but the view does not */
+   { K_F2D1, 1, 1, 0, 0 }, { K_F2D1, 2, 0, 0, 0 }, { K_F2D1, 0, 0, 0, 0 }, { K_F2D1, 0, 2, 0, 0 },
+   { K_F2D1, 1, 0, 0, 0 }, { K_F2D1, 0, 0, 0, 1 },
 };
 #define NPROBES (sizeof(probes) / sizeof(probes[0]))
+#define PROBE_LANES 4u   /* trobust.comp's local_size_x */
 
 static uint32_t arr_val(uint32_t x, uint32_t y, uint32_t L, uint32_t l)
 {
@@ -101,6 +115,12 @@ static uint32_t vol_val(uint32_t x, uint32_t y, uint32_t z, uint32_t l)
 static uint32_t tb_val(uint32_t i) { return 7000u + i; }
 
 static uint32_t arr1d_val(uint32_t x, uint32_t L) { return 9001u + x + 10u * L; }
+
+/* The RGBA8 texel (x, y) of level l, one byte a channel, R first. */
+static uint32_t f2d_val(uint32_t x, uint32_t y, uint32_t l)
+{
+   return (20u + 40u * x) | (20u + 40u * y) << 8 | (30u + 100u * l) << 16 | 255u << 24;
+}
 
 static uint32_t lvl(uint32_t n, int32_t l) { return (n >> l) ? (n >> l) : 1u; }
 
@@ -136,6 +156,23 @@ static void expected(const struct probe *p, uint32_t out[4])
       if (in_range(p->x, MS_W) && in_range(p->y, MS_W) && in_range(p->z, MS_SAMPLES))
          out[0] = MS_VAL;
       break;
+   case K_F2D:
+   case K_F2D1: {
+      /* Unorm bytes as float bits; outside, transparent black. The level-1 view
+       * has one level, which is the image's level 1. */
+      const int32_t base = p->kind == K_F2D1 ? 1 : 0;
+      const bool in_view = p->kind == K_F2D1 ? p->lod == 0 : lod_in;
+      const int32_t l = base + p->lod;
+      out[3] = 0;
+      if (in_view && in_range(p->x, lvl(AW, l)) && in_range(p->y, lvl(AH, l))) {
+         const uint32_t v = f2d_val(p->x, p->y, l);
+         for (int ch = 0; ch < 4; ch++) {
+            const float f = (float)((v >> (8 * ch)) & 0xffu) / 255.0f;
+            memcpy(&out[ch], &f, sizeof f);
+         }
+      }
+      break;
+   }
    case K_BC:
       /* The block is white and opaque; outside, transparent black. */
       if (in_range(p->x, 4) && in_range(p->y, 4)) {
@@ -235,16 +272,23 @@ make_image(const struct ctx *c, VkImageType type, VkFormat fmt, VkExtent3D ext,
 }
 
 static int
-make_view(const struct ctx *c, VkImage img, VkImageViewType type, VkFormat fmt,
-          uint32_t levels, uint32_t layers, VkImageView *view)
+make_view_at(const struct ctx *c, VkImage img, VkImageViewType type, VkFormat fmt,
+             uint32_t base_level, uint32_t levels, uint32_t layers, VkImageView *view)
 {
    VkImageViewCreateInfo ivci = {
       .sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO, .image = img,
       .viewType = type, .format = fmt,
-      .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, levels, 0, layers },
+      .subresourceRange = { VK_IMAGE_ASPECT_COLOR_BIT, base_level, levels, 0, layers },
    };
    CHECK(vkCreateImageView(c->dev, &ivci, NULL, view));
    return 0;
+}
+
+static int
+make_view(const struct ctx *c, VkImage img, VkImageViewType type, VkFormat fmt,
+          uint32_t levels, uint32_t layers, VkImageView *view)
+{
+   return make_view_at(c, img, type, fmt, 0, levels, layers, view);
 }
 
 static int
@@ -354,8 +398,8 @@ to_layout(VkCommandBuffer cb, VkImage img, uint32_t levels, uint32_t layers,
 static int
 run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_size)
 {
-   VkImage arr, vol, a1d, ms, bc;
-   VkDeviceMemory arr_mem, vol_mem, a1d_mem, ms_mem, bc_mem;
+   VkImage arr, vol, a1d, ms, bc, f2d;
+   VkDeviceMemory arr_mem, vol_mem, a1d_mem, ms_mem, bc_mem, f2d_mem;
    if (make_image(c, VK_IMAGE_TYPE_2D, VK_FORMAT_R32_UINT, (VkExtent3D){ AW, AH, 1 }, LEVELS,
                   AL, VK_SAMPLE_COUNT_1_BIT, &arr, &arr_mem) ||
        make_image(c, VK_IMAGE_TYPE_3D, VK_FORMAT_R32_UINT, (VkExtent3D){ VW, VH, VD }, LEVELS,
@@ -365,12 +409,15 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
        make_image(c, VK_IMAGE_TYPE_2D, VK_FORMAT_R32_UINT, (VkExtent3D){ MS_W, MS_W, 1 }, 1, 1,
                   VK_SAMPLE_COUNT_4_BIT, &ms, &ms_mem) ||
        make_image(c, VK_IMAGE_TYPE_2D, VK_FORMAT_BC1_RGBA_UNORM_BLOCK, (VkExtent3D){ 4, 4, 1 },
-                  1, 1, VK_SAMPLE_COUNT_1_BIT, &bc, &bc_mem))
+                  1, 1, VK_SAMPLE_COUNT_1_BIT, &bc, &bc_mem) ||
+       make_image(c, VK_IMAGE_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, (VkExtent3D){ AW, AH, 1 },
+                  LEVELS, 1, VK_SAMPLE_COUNT_1_BIT, &f2d, &f2d_mem))
       return 1;
 
-   /* The seed: every level of every layer and slice, packed, then the 1D array
-    * and the BC1 block (white color0, black color1, all indices 0). */
-   VkBufferImageCopy arr_bic[LEVELS], vol_bic[LEVELS];
+   /* The seed: every level of every layer and slice, packed, then the 1D array,
+    * the BC1 block (white color0, black color1, all indices 0) and the levels
+    * of the RGBA8 image. */
+   VkBufferImageCopy arr_bic[LEVELS], vol_bic[LEVELS], f2d_bic[LEVELS];
    uint32_t words = 0;
    for (uint32_t l = 0; l < LEVELS; l++) {
       arr_bic[l] = (VkBufferImageCopy){
@@ -400,6 +447,14 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
       .imageExtent = { 4, 4, 1 },
    };
    words += 2;
+   for (uint32_t l = 0; l < LEVELS; l++) {
+      f2d_bic[l] = (VkBufferImageCopy){
+         .bufferOffset = words * 4u,
+         .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, l, 0, 1 },
+         .imageExtent = { lvl(AW, l), lvl(AH, l), 1 },
+      };
+      words += lvl(AW, l) * lvl(AH, l);
+   }
    VkBuffer seed;
    VkDeviceMemory seed_mem;
    if (alloc_bind_buffer(c, words * 4u, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, &seed, &seed_mem))
@@ -425,6 +480,12 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
    w = sp + bc_bic.bufferOffset / 4u;
    w[0] = 0x0000ffffu;   /* color0 white, color1 black: four-color mode */
    w[1] = 0u;            /* every texel color0 */
+   for (uint32_t l = 0; l < LEVELS; l++) {
+      w = sp + f2d_bic[l].bufferOffset / 4u;
+      for (uint32_t y = 0; y < lvl(AH, l); y++)
+         for (uint32_t x = 0; x < lvl(AW, l); x++)
+            *w++ = f2d_val(x, y, l);
+   }
    vkUnmapMemory(c->dev, seed_mem);
 
    VkBuffer tb, pb, ob;
@@ -454,13 +515,15 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
    memset(op, 0xab, obytes);
    vkUnmapMemory(c->dev, ob_mem);
 
-   VkImageView arr_view, vol_view, a1d_view, ms_view, bc_view;
+   VkImageView arr_view, vol_view, a1d_view, ms_view, bc_view, f2d_view, f2d1_view;
    if (make_view(c, arr, VK_IMAGE_VIEW_TYPE_2D_ARRAY, VK_FORMAT_R32_UINT, LEVELS, AL,
                  &arr_view) ||
        make_view(c, vol, VK_IMAGE_VIEW_TYPE_3D, VK_FORMAT_R32_UINT, LEVELS, 1, &vol_view) ||
        make_view(c, a1d, VK_IMAGE_VIEW_TYPE_1D_ARRAY, VK_FORMAT_R32_UINT, 1, L1, &a1d_view) ||
        make_view(c, ms, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R32_UINT, 1, 1, &ms_view) ||
-       make_view(c, bc, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_BC1_RGBA_UNORM_BLOCK, 1, 1, &bc_view))
+       make_view(c, bc, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_BC1_RGBA_UNORM_BLOCK, 1, 1, &bc_view) ||
+       make_view(c, f2d, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, LEVELS, 1, &f2d_view) ||
+       make_view_at(c, f2d, VK_IMAGE_VIEW_TYPE_2D, VK_FORMAT_R8G8B8A8_UNORM, 1, 1, 1, &f2d1_view))
       return 1;
    VkBufferViewCreateInfo bvci = {
       .sType = VK_STRUCTURE_TYPE_BUFFER_VIEW_CREATE_INFO, .buffer = tb,
@@ -470,7 +533,7 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
    CHECK(vkCreateBufferView(c->dev, &bvci, NULL, &tb_view));
 
    const VkShaderStageFlags CS = VK_SHADER_STAGE_COMPUTE_BIT;
-   VkDescriptorSetLayoutBinding b[10] = {
+   VkDescriptorSetLayoutBinding b[12] = {
       { 0, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, CS, NULL },
       { 1, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, CS, NULL },
       { 2, VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 1, CS, NULL },
@@ -481,14 +544,16 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
       { 7, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, CS, NULL },
       { 8, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, CS, NULL },
       { 9, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, CS, NULL },
+      { 10, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, CS, NULL },
+      { 11, VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 1, CS, NULL },
    };
    VkDescriptorSetLayout dsl;
    VkPipelineLayout pl;
    VkPipeline pipe;
-   if (make_pipeline(c, b, 10, spv, spv_size, &dsl, &pl, &pipe))
+   if (make_pipeline(c, b, 12, spv, spv_size, &dsl, &pl, &pipe))
       return 1;
    VkDescriptorPoolSize dps[3] = {
-      { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 6 },
+      { VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, 8 },
       { VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER, 2 },
       { VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 },
    };
@@ -497,15 +562,16 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
    if (alloc_set(c, dsl, dps, 3, &dp, &ds))
       return 1;
    const VkImageLayout RO = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
-   VkDescriptorImageInfo dii[6] = {
+   VkDescriptorImageInfo dii[8] = {
       { smp, arr_view, RO }, { smp, vol_view, RO }, { smp, a1d_view, RO },
       { smp, ms_view, RO }, { smp, bc_view, RO }, { smp, VK_NULL_HANDLE, RO },
+      { smp, f2d_view, RO }, { smp, f2d1_view, RO },
    };
    const VkBufferView null_view = VK_NULL_HANDLE;
    VkDescriptorBufferInfo dbi[2] = { { pb, 0, VK_WHOLE_SIZE }, { ob, 0, VK_WHOLE_SIZE } };
-   const uint32_t img_binding[6] = { 0, 1, 4, 5, 6, 7 };
-   VkWriteDescriptorSet wds[10];
-   for (uint32_t i = 0; i < 6; i++) {
+   const uint32_t img_binding[8] = { 0, 1, 4, 5, 6, 7, 10, 11 };
+   VkWriteDescriptorSet wds[12];
+   for (uint32_t i = 0; i < 8; i++) {
       wds[i] = (VkWriteDescriptorSet){
          .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds,
          .dstBinding = img_binding[i], .descriptorCount = 1,
@@ -513,18 +579,18 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
       };
    }
    for (uint32_t i = 0; i < 2; i++) {
-      wds[6 + i] = (VkWriteDescriptorSet){
+      wds[8 + i] = (VkWriteDescriptorSet){
          .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 2 + i,
          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_TEXEL_BUFFER,
          .pTexelBufferView = i ? &null_view : &tb_view,
       };
-      wds[8 + i] = (VkWriteDescriptorSet){
+      wds[10 + i] = (VkWriteDescriptorSet){
          .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 8 + i,
          .descriptorCount = 1, .descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
          .pBufferInfo = &dbi[i],
       };
    }
-   vkUpdateDescriptorSets(c->dev, 10, wds, 0, NULL);
+   vkUpdateDescriptorSets(c->dev, 12, wds, 0, NULL);
 
    VkCommandBuffer cb;
    if (begin(c, &cb))
@@ -535,10 +601,12 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
    to_layout(cb, a1d, 1, L1, UND, DST);
    to_layout(cb, ms, 1, 1, UND, DST);
    to_layout(cb, bc, 1, 1, UND, DST);
+   to_layout(cb, f2d, LEVELS, 1, UND, DST);
    vkCmdCopyBufferToImage(cb, seed, arr, DST, LEVELS, arr_bic);
    vkCmdCopyBufferToImage(cb, seed, vol, DST, LEVELS, vol_bic);
    vkCmdCopyBufferToImage(cb, seed, a1d, DST, 1, &a1d_bic);
    vkCmdCopyBufferToImage(cb, seed, bc, DST, 1, &bc_bic);
+   vkCmdCopyBufferToImage(cb, seed, f2d, DST, LEVELS, f2d_bic);
    const VkClearColorValue msv = { .uint32 = { MS_VAL, MS_VAL, MS_VAL, MS_VAL } };
    const VkImageSubresourceRange msr = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
    vkCmdClearColorImage(cb, ms, DST, &msv, 1, &msr);
@@ -547,22 +615,35 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
    to_layout(cb, a1d, 1, L1, DST, RO);
    to_layout(cb, ms, 1, 1, DST, RO);
    to_layout(cb, bc, 1, 1, DST, RO);
+   to_layout(cb, f2d, LEVELS, 1, DST, RO);
    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pipe);
    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_COMPUTE, pl, 0, 1, &ds, 0, NULL);
-   vkCmdDispatch(cb, NPROBES, 1, 1);
+   vkCmdDispatch(cb, (NPROBES + PROBE_LANES - 1) / PROBE_LANES, 1, 1);
    if (submit(c, cb))
       return 1;
 
    static const char *kname[] = { "array", "3d", "texel buffer", "null texel buffer",
                                   "1d array", "multisample", "bc1 rgba",
-                                  "null image size", "null texel buffer size" };
+                                  "null image size", "null texel buffer size", "rgba8 2d",
+                                  "rgba8 2d level 1" };
    CHECK(vkMapMemory(c->dev, ob_mem, 0, obytes, 0, (void **)&op));
    unsigned bad = 0;
    for (uint32_t i = 0; i < NPROBES; i++) {
       uint32_t want[4];
       expected(&probes[i], want);
       const uint32_t *got = op + 4u * i;
-      if (memcmp(got, want, sizeof want)) {
+      bool ok = !memcmp(got, want, sizeof want);
+      if (!ok && (probes[i].kind == K_F2D || probes[i].kind == K_F2D1)) {
+         /* A unorm byte's float may round either way: a quarter step either side. */
+         ok = true;
+         for (int ch = 0; ch < 4; ch++) {
+            float g, e;
+            memcpy(&g, &got[ch], sizeof g);
+            memcpy(&e, &want[ch], sizeof e);
+            ok = ok && g >= e - 0.25f / 255.0f && g <= e + 0.25f / 255.0f;
+         }
+      }
+      if (!ok) {
          if (bad++ < 10)
             printf("  %s (%d,%d,%d) level %d: got (%#x %#x %#x %#x), want (%#x %#x %#x %#x)\n",
                    kname[probes[i].kind], probes[i].x, probes[i].y, probes[i].z, probes[i].lod,
@@ -581,10 +662,11 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
    vkDestroyPipelineLayout(c->dev, pl, NULL);
    vkDestroyDescriptorSetLayout(c->dev, dsl, NULL);
    vkDestroyBufferView(c->dev, tb_view, NULL);
-   VkImageView views[5] = { arr_view, vol_view, a1d_view, ms_view, bc_view };
-   VkImage imgs[5] = { arr, vol, a1d, ms, bc };
-   VkDeviceMemory imems[5] = { arr_mem, vol_mem, a1d_mem, ms_mem, bc_mem };
-   for (int i = 0; i < 5; i++) {
+   vkDestroyImageView(c->dev, f2d1_view, NULL);
+   VkImageView views[6] = { arr_view, vol_view, a1d_view, ms_view, bc_view, f2d_view };
+   VkImage imgs[6] = { arr, vol, a1d, ms, bc, f2d };
+   VkDeviceMemory imems[6] = { arr_mem, vol_mem, a1d_mem, ms_mem, bc_mem, f2d_mem };
+   for (int i = 0; i < 6; i++) {
       vkDestroyImageView(c->dev, views[i], NULL);
       vkDestroyImage(c->dev, imgs[i], NULL);
       vkFreeMemory(c->dev, imems[i], NULL);
