@@ -579,6 +579,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The fsim stores legs delete their superseded entries again** (`ci.yml` stores, `--tag=`). *Why:* the leg's tag
+  `-x86-64-v3-<xlen>-` begins with a dash, so passed as its own word argparse took it for an option. The step failed
+  after the save, the stores job went red, and nothing was deleted.
 - **A change to a test's own app runs its cases under path-scaling** (`ci/testcase.py own_paths`). *Why:* 408 cases
   declared `touches` without their app or make directory: an edit to `tests/regression/dxa_copy/` alone, say, planned
   none of the 24 cases that build it.
