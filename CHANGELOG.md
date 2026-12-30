@@ -591,6 +591,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`tests/regression/wsync` no longer fails on code layout** (#1087). *Why:* a cold instruction-cache line between the loads
   and the first CSRR let the loads finish first, so pass 0 saw no drain; an untimed warm-up pass, a per-pass baseline and
   load values hidden until after the WSYNC keep the check on WSYNC alone, whatever the compiler's order or layout.
+- **`lmem_access`, `ldst_wide` and `lazy_fetch` run on register files too small for a whole-core block** (#1088). *Why:*
+  they stopped with `VX_ERR_OUT_OF_RESOURCES`; they now size the block with `vx_kernel_get_max_block_size` only then and
+  print it, and the default runs are unchanged. One `*-regfit` catalog cell each (16 warps, 512 rows).
 - **The ASIC gate's late schedule run stops on a night the 04:00 dispatch gated** (`asic_gate.yml`). *Why:* GitHub
   decides the schedule run while the workflow is still armed and creates it 6-8 h later. Every armed night it
   synthesized the same master again on 6 hosted slots, and could disarm a workflow that a later push had re-armed.

@@ -57,14 +57,16 @@ int main(int argc, char** argv) {
   CHECK(vx_device_query(dev, VX_CAPS_ISA_FLAGS,      &isa));
   // without the wide forms the kernel moves the same words with generic accesses
   const bool wide = (isa & VX_ISA_EXT_LDST_WIDE) != 0;
-  // a block holds all of a core's warps, or as many as fit its slots in local memory
+  // a block holds all of a core's warps, or as many as fit its slots in local
+  // memory, or (below) as many as the register file holds at the kernel's
+  // register count
   uint32_t block = static_cast<uint32_t>(nt * nw);
   while (block > nt && (RO_WORDS + block * SLOT_WORDS) * sizeof(uint32_t) > lmem_size) {
     block /= 2;
   }
   const uint32_t grid = static_cast<uint32_t>(nc * 2);
-  const uint32_t num_threads = block * grid;
-  const uint32_t words = RO_WORDS + block * SLOT_WORDS;
+  uint32_t num_threads = block * grid;
+  uint32_t words = RO_WORDS + block * SLOT_WORDS;
   std::cout << "ldst_wide: block=" << block << " grid=" << grid << " words=" << words
             << " wide=" << wide << std::endl;
   if (words * sizeof(uint32_t) > lmem_size) {
@@ -91,6 +93,17 @@ int main(int argc, char** argv) {
   vx_kernel_h kern = nullptr;
   CHECK(vx_module_load_file(dev, kernel_file, &mod));
   CHECK(vx_module_get_kernel(mod, "main", &kern));
+
+  // The buffers are sized for the block above; a smaller one needs no more.
+  uint32_t max_bx = 0, max_by = 0, max_bz = 0;
+  CHECK(vx_kernel_get_max_block_size(kern, &max_bx, &max_by, &max_bz));
+  if (block > max_bx * max_by * max_bz) {
+    block = max_bx * max_by * max_bz;
+    num_threads = block * grid;
+    words = RO_WORDS + block * SLOT_WORDS;
+    std::cout << "ldst_wide: the register file holds " << block / nt << " of " << nw
+              << " warps, block=" << block << " words=" << words << std::endl;
+  }
 
   kernel_arg_t kernel_arg{};
   kernel_arg.lmem_words  = words;

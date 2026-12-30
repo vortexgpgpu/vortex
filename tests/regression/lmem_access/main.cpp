@@ -55,7 +55,8 @@ int main(int argc, char** argv) {
   vx_device_h dev = nullptr;
   CHECK(vx_device_open(0, &dev));
 
-  // One block per core holding all its warps, two waves of blocks.
+  // One block per core holding all its warps (as many as the register file
+  // holds at the kernel's register count), two waves of blocks.
   uint64_t nt = 0;
   uint64_t nw = 0;
   uint64_t nc = 0;
@@ -65,26 +66,57 @@ int main(int argc, char** argv) {
   CHECK(vx_device_query(dev, VX_CAPS_NUM_CORES,      &nc));
   CHECK(vx_device_query(dev, VX_CAPS_LOCAL_MEM_SIZE, &lmem_size));
   const uint32_t W = static_cast<uint32_t>(nt);
-  const uint32_t block = static_cast<uint32_t>(nt * nw);
+  uint32_t block = static_cast<uint32_t>(nt * nw);
   const uint32_t grid = static_cast<uint32_t>(nc * 2);
-  const uint32_t num_threads = block * grid;
+  const uint32_t buf_threads = block * grid;
   // shrink the iteration count until a block's per-iteration words fit
   const uint32_t cf_words = W * W;
   const uint32_t slot_words = 4 + SUB_WORDS(W);
   uint32_t slots, resv_base, mix_base, mix_plane, words;
-  for (;; num_iters /= 2) {
-    slots = static_cast<uint32_t>(nw) * num_iters;
-    resv_base = (RO_WORDS + slot_words * slots + cf_words + num_iters + 2 + 1) & ~1u;
-    mix_base = resv_base + RESV_WORDS;
-    // a bank row is at most 2 * W words, so the planes' words share banks
-    mix_plane = (2 * slots + 2 * W - 1) / (2 * W) * (2 * W);
-    words = mix_base + 2 * mix_plane;
-    if (num_iters == 1 || words * sizeof(uint32_t) <= lmem_size) {
-      break;
+  auto layout = [&](uint32_t block_warps) {
+    for (;; num_iters /= 2) {
+      slots = block_warps * num_iters;
+      resv_base = (RO_WORDS + slot_words * slots + cf_words + num_iters + 2 + 1) & ~1u;
+      mix_base = resv_base + RESV_WORDS;
+      // a bank row is at most 2 * W words, so the planes' words share banks
+      mix_plane = (2 * slots + 2 * W - 1) / (2 * W) * (2 * W);
+      words = mix_base + 2 * mix_plane;
+      if (num_iters == 1 || words * sizeof(uint32_t) <= lmem_size) {
+        break;
+      }
     }
+  };
+  // The buffers are sized for the whole-core block; a smaller block (below)
+  // needs no more.
+  layout(static_cast<uint32_t>(nw));
+
+  vx_queue_info_t qi = { sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0 };
+  vx_queue_h q = nullptr;
+  CHECK(vx_queue_create(dev, &qi, &q));
+
+  vx_buffer_h err_buf = nullptr;
+  vx_buffer_h dump_buf = nullptr;
+  CHECK(vx_buffer_create(dev, buf_threads * sizeof(uint32_t), VX_MEM_WRITE, &err_buf));
+  CHECK(vx_buffer_create(dev, grid * words * sizeof(uint32_t), VX_MEM_WRITE, &dump_buf));
+
+  vx_module_h mod = nullptr;
+  vx_kernel_h kern = nullptr;
+  CHECK(vx_module_load_file(dev, kernel_file, &mod));
+  CHECK(vx_module_get_kernel(mod, "main", &kern));
+
+  // A register file that cannot hold every warp of the core at the kernel's
+  // register count takes the largest block that fits.
+  uint32_t max_bx = 0, max_by = 0, max_bz = 0;
+  CHECK(vx_kernel_get_max_block_size(kern, &max_bx, &max_by, &max_bz));
+  if (block > max_bx * max_by * max_bz) {
+    block = max_bx * max_by * max_bz;
+    layout(block / W);
+    std::cout << "lmem_access: the register file holds " << block / W << " of " << nw
+              << " warps, block size " << block << std::endl;
   }
+  const uint32_t num_threads = block * grid;
 #ifdef LMEM_ROW_ORDER
-  if (nw < 2 || W < 2 || words < block) {
+  if (block / W < 2 || W < 2 || words < block) {
     std::cerr << "Row ordering requires two or more warps, at least two lanes and one word per thread.\n";
     return 1;
   }
@@ -95,20 +127,6 @@ int main(int argc, char** argv) {
     std::cout << "local memory too small\nFAILED!" << std::endl;
     return 1;
   }
-
-  vx_queue_info_t qi = { sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0 };
-  vx_queue_h q = nullptr;
-  CHECK(vx_queue_create(dev, &qi, &q));
-
-  vx_buffer_h err_buf = nullptr;
-  vx_buffer_h dump_buf = nullptr;
-  CHECK(vx_buffer_create(dev, num_threads * sizeof(uint32_t), VX_MEM_WRITE, &err_buf));
-  CHECK(vx_buffer_create(dev, grid * words * sizeof(uint32_t), VX_MEM_WRITE, &dump_buf));
-
-  vx_module_h mod = nullptr;
-  vx_kernel_h kern = nullptr;
-  CHECK(vx_module_load_file(dev, kernel_file, &mod));
-  CHECK(vx_module_get_kernel(mod, "main", &kern));
 
   kernel_arg_t kernel_arg{};
   kernel_arg.num_iters  = num_iters;

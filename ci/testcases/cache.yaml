@@ -395,6 +395,17 @@ tests:
   - rtlsim
   app: lazy_fetch
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_DCACHE_LAZY_FETCH=1 -DVX_CFG_DCACHE_LATENCY=3
+# lazy_fetch-1 on a register file holding 8 of the 16 warps: the block is
+# sized as in regression:lmem-access-regfit.
+- id: lazy_fetch-regfit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: lazy_fetch
+  configs: "-DVX_CFG_EXT_A_ENABLE -DVX_CFG_DCACHE_LAZY_FETCH=1 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=512"
+  shape:
+    warps: 16
 # A write-back cache takes every fill while memory holds back its requests:
 # the xrt memory takes a read only with a free tag, which a delivered response
 # frees. Every thread of a 32x32 core streams a read miss and a dirty store per
