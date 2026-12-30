@@ -288,14 +288,18 @@ timing: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 # register-to-register path and the cells, flip-flops and SRAM macros of the
 # design, with the same sources and SRAM black boxes as synthesis, in seconds
 # and without Yosys; report.txt converts the deepest path to a period with the
-# library's delays. https://github.com/orcaslab/beacon (docs/beacon.md).
+# library's delays, and sram_area.rpt prices the SRAM macros, which Beacon only
+# counts, as synthesis does. https://github.com/orcaslab/beacon (docs/beacon.md).
 beacon: $(BUILD_DIR)/sources.txt
 	mkdir -p $(BUILD_DIR)/beacon
 	$(SCRIPT_DIR)/circt_elaborate.sh -t$(TOP_LEVEL_ENTITY) -I$(BUILD_DIR)/src -b'$(BB_MODULES),VX_clockgate_asic' \
 		-o$(BUILD_DIR)/beacon/netlist.mlir
 	$(BEACON) run --no-paths $(BUILD_DIR)/beacon/netlist.mlir $(BUILD_DIR)/beacon top=$(TOP_LEVEL_ENTITY) target=$(PDK)
+	python3 $(SRC_DIR)/sram_cost.py $(BUILD_DIR)/beacon/netlist.mlir --top $(TOP_LEVEL_ENTITY) \
+		--modules $(BB_MODULES) > $(BUILD_DIR)/beacon/sram_area.rpt
 	@grep "^deepest path" $(BUILD_DIR)/beacon/report.txt
 	@head -1 $(BUILD_DIR)/beacon/area.txt
+	@grep "^TOTAL SRAM ESTIMATED" $(BUILD_DIR)/beacon/sram_area.rpt
 
 # Gate-level SAIF (hw/syn/gate_saif.mk) of the mapped netlist, with the ASAP7
 # functional cell models.

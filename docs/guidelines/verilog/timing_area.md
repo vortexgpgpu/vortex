@@ -2,11 +2,11 @@
 
 ### V-TA-1 · SHOULD · Moderate logic depth
 - Keep combinational depth moderate, balancing latency with synthesis portability.
-- The timing-closure baseline is the U55C prototyping board at 300 MHz; paths must stay short enough to meet it.
+- Fmax is estimated on the ASIC flow first (the `asic` platform of `ci/testcases/logic_gate.yaml`). The U55C test board at 300 MHz is the secondary bar: a path must still close there for the design to be tested.
 - When a cross-module path fails timing, the register goes in the module that owns the interface ([V-IF-2](interfaces.md)).
 
 Why: the deepest path anyone adds sets Fmax for every configuration.
-Check: Beacon ([X-EV-4](../shared/evidence.md)); `fpga_gate` nightly.
+Check: Beacon ([X-EV-4](../shared/evidence.md)); `asic_gate` and `fpga_gate` nightly.
 
 ### V-TA-2 · SHOULD · FPU IP latency moves as one
 - On `FPU_TYPE_DSP`, a Vivado floating-point IP's `C_Latency` (`hw/scripts/xilinx_ip_gen.tcl`), the matching `VX_CFG_*_LATENCY` and the SimX timing change together; the `STATIC_ASSERT`s in `hw/rtl/fpu/VX_f*_unit.sv` check the first two.
@@ -34,6 +34,7 @@ Why: the library carries consistent valid/ready semantics and FPGA/ASIC support 
 
 ### V-LIB-2 · MUST · Memories go through `VX_dp_ram` / `VX_sp_ram`
 - Never hand-write a RAM array.
+- Use `VX_sp_ram` where one access a cycle is enough. A second port is free in an FPGA block RAM, but nearly doubles the macro on an ASIC (`hw/syn/yosys/sram_cost.py`).
 - Choose the read form the design needs. A combinational read (`OUT_REG=0`) of a block-RAM-sized `VX_dp_ram` becomes block RAM through the synthesis flows' RAM fold, which computes its address one cycle early from the registers that feed it, wherever they are.
 - Keep that address computable:
   - drive it from registers on the RAM's clock, through assigns, ports, interfaces and functions;

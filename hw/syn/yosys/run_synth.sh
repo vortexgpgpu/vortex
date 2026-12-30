@@ -41,6 +41,7 @@
 #   [PDK=asap7]
 #   [SRAM_BIT_AREA=0.1]
 #   [SRAM_OVERHEAD=100.0]
+#   [SRAM_PORT_AREA=0.9]     (area each port past the first adds)
 #   [SRAM_W_PORTS="wdata,rdata"]
 #   [SRAM_A_PORTS="addr,waddr,raddr"]
 #   [YOSYS=<absolute path to yosys>]    # default: PATH lookup
@@ -94,6 +95,7 @@ CLOCK_GATING="${CLOCK_GATING:-0}"
 # Area Estimation Defaults
 SRAM_BIT_AREA="${SRAM_BIT_AREA:-0.1}"
 SRAM_OVERHEAD="${SRAM_OVERHEAD:-100.0}"
+SRAM_PORT_AREA="${SRAM_PORT_AREA:-0.9}"
 SRAM_W_PORTS="wdata,rdata"
 SRAM_A_PORTS="addr,waddr,raddr"
 
@@ -445,6 +447,7 @@ if [[ -n "$BB_MODULES" ]]; then
           --addr-ports $SRAM_A_PORTS \
           --bit-area "$SRAM_BIT_AREA" \
           --overhead "$SRAM_OVERHEAD" \
+          --port-area "$SRAM_PORT_AREA" \
           | tee "$RPT_DIR/sram_area.rpt"
   else
       log "Warning: Skipping SRAM estimation. (Missing JSON or script)"

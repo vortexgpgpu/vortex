@@ -371,6 +371,23 @@ def harness_ties(work):
                            for n, w, p in rows[:10]]}
 
 
+def sram_area(work):
+    """The SRAM macros of a Beacon run's netlist priced as the synthesis flow
+    prices its own (hw/syn/yosys/sram_cost.py): by words, width and ports."""
+    run = os.path.join(work, "beacon")
+    netlist = os.path.join(run, "netlist.mlir")
+    path = os.path.join(source_root(), "hw/syn/yosys/sram_cost.py")
+    spec = importlib.util.spec_from_file_location("sram_cost", path)
+    cost = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(cost)
+    rams = ("VX_dp_ram_asic", "VX_sp_ram_asic")
+    try:
+        found = cost.count_rams(beacon_module().netlist_top(run), cost.read_netlist(netlist, rams), rams)
+    except (OSError, KeyError, ValueError) as e:
+        raise BuildError("pricing the SRAM macros of %s: %s" % (netlist, e))
+    return {"sram_area_um2": round(cost.total_area(found), 3)}
+
+
 def ties_reasons(metrics, base):
     """A harness whose constant ties changed: the synthesis gates fold the
     logic behind a tied input and Beacon does not, so they now measure a
@@ -943,8 +960,9 @@ class BeaconAsic(Tool):
 
     Beacon's beacon-estimate-timing counts cell stages (Beacon's
     docs/beacon.md 4.3) and converts the deepest path to a period with the
-    library's delays; beacon-estimate-area counts cells, flip-flops and SRAM macros, a memory
-    without a macro as flip-flops. Flip-flops and cells are held to the
+    library's delays; beacon-estimate-area counts cells, flip-flops and SRAM
+    macros, a memory without a macro as flip-flops, and sram_area prices the
+    macros by size and ports. Flip-flops and cells are held to the
     baseline (5 %), so a memory that leaves its SRAM macro, or one Yosys must
     build from flip-flops, fails here before the nightly synthesis. The
     predicted Fmax is held to the build's clock_mhz with a wide band (the
@@ -967,7 +985,7 @@ class BeaconAsic(Tool):
     reads_interfaces = False
 
     metrics = ("fmax_mhz", "period_ps", "max_stages", "cells", "ff", "macros",
-               "endpoints", "stage_ps", "overhead_ps", "build_time_s")
+               "sram_area_um2", "endpoints", "stage_ps", "overhead_ps", "build_time_s")
     gated = ("ff", "cells")
     integral = ("period_ps", "max_stages", "cells", "ff", "macros",
                 "endpoints", "stage_ps", "overhead_ps", "build_time_s")
@@ -983,6 +1001,7 @@ class BeaconAsic(Tool):
                ("cells", "cells", "%d", 9),
                ("ff", "ff", "%d", 8),
                ("macros", "macros", "%d", 7),
+               ("sram_um2", "sram_area_um2", "%.0f", 10),
                ("tied", "tied_bits", "%d", 6))
     weights = {"top": 600, "llc": 1110, "core": 740, "raster": 410, "geom": 390,
                "rtu": 370, "tcu": 330, "fpu_unit": 330, "vm": 340, "tex": 160}
@@ -1056,7 +1075,7 @@ class BeaconAsic(Tool):
                    shlex.quote(os.path.join(work, self.summary)))], {}
 
     def extras(self, work):
-        return harness_ties(work)
+        return dict(harness_ties(work), **sram_area(work))
 
     def incomplete(self, metrics):
         return "tied_bits" not in metrics
