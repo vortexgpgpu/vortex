@@ -1139,15 +1139,26 @@ only when the runner is up and no gate run is queued or in progress.
 ### 4.5 `asic_gate.yml`
 
 Nightly, on hosted runners. It needs no license and no dedicated machine;
-what it needs is time — one to two hours per design — so its builds, the
-`yosys` builds of `logic_gate.yaml`, **fan out to one job each**.
+what it needs is time — from a minute to over an hour per design — so its
+builds, the `yosys` builds of `logic_gate.yaml`, **fan out over six shards,
+packed by measured time**.
 
 | job | does |
 |---|---|
-| `plan` | disarms the nightly, reads the spec and emits one matrix entry per build, longest first |
-| `toolchain` | warms the toolchain cache ahead of the matrix |
-| `synth` | one build per job, `fail-fast: false` — each design is an independent measurement |
-| `report` | joins the per-job reports into one summary; re-arms the nightly after a build error |
+| `plan` | disarms the nightly, packs the builds into shards (`synth_gate.py --matrix --shards`), warms the toolchain cache |
+| `synth` | one shard per job, its builds one after another, `fail-fast: false` — each design is an independent measurement |
+| `report` | joins the per-build reports into one summary; re-arms the nightly after a build error |
+
+The packing is longest first onto the least-loaded shard, by each build's
+`build_time_s` in the last run's joined report (`ci/last_report.py`), else
+by the per-DUT estimate. A long design runs alone and the short ones share
+the rest. Six shards, the matrix's `max-parallel`, all start at once, so no
+shard waits for a slot an earlier one frees. A shard's peak memory is its
+largest build's. Each build gets its own gate invocation, report and
+`--timeout`: the job's time still left, less the estimates of the builds
+after it, so a hung build cannot starve them. A build its shard has no time
+left to start is reported as a build error, and a build that errored weighs
+a whole shard the next night.
 
 It pins master. A hosted runner has no host to run a dispatcher from, so the
 nightly **arms and disarms itself**. The workflow stays disabled between
@@ -1162,10 +1173,11 @@ qualifying pushes, and a disabled workflow's schedule never fires:
 A quiet night creates no run. A manual run needs the workflow enabled first
 (`gh workflow enable asic_gate.yml`).
 
-The `toolchain` job exists because the cache key carries the commit the
-toolchain pin resolves to: refreshing the prebuilt toolchain misses it by
-construction, and without the warm job a toolchain bump would surface as
-every design failing at once.
+`plan` warms the toolchain cache because the cache key carries the commit
+the toolchain pin resolves to: refreshing the prebuilt toolchain misses it by
+construction, and without the warm step a toolchain bump would surface as
+every design failing at once. It does so in `plan` rather than a job of its
+own, to save a queue hop on the saturated hosted pool.
 
 **A hosted runner's 16 GB of memory bounds the build list, not its clock.**
 Yosys holds the whole elaborated netlist in memory and offers no cap, so a
