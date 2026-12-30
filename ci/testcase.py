@@ -565,6 +565,9 @@ def load_category(path):
                 drivers = entry.get("drivers") or ([entry["driver"]] if "driver" in entry else [None])
             for driver in drivers:
                 cases.append(Spec(category, entry, driver, defaults, suite))
+    source = os.path.relpath(path, os.path.dirname(os.path.dirname(TESTCASES_DIR)))
+    for c in cases:
+        c.source = source
     return cases
 
 
@@ -757,6 +760,25 @@ def _touched(case, changed):
     return any(f.startswith(prefix) for prefix in case.touches for f in changed)
 
 
+# What every case runs through: a change to it reaches every case, whatever
+# the case's touches.
+HARNESS_PATHS = ("ci/testcase.py", "ci/conftest.py", "ci/test_runner.py", "ci/blackbox.sh",
+                 "ci/sim_baseline.py", "ci/gate_report.py")
+
+
+def path_selected(case, changed):
+    """Path-scaling: whether the diff `changed` (None: indeterminate) keeps
+    `case`. Only a case that declares `touches` is subject to it; one with
+    none has no path opinion and always runs, as does every case when the diff
+    is indeterminate or reaches the harness. A case whose own catalog file
+    changed counts as touched."""
+    if changed is None or not case.touches:
+        return True
+    if any(f in HARNESS_PATHS for f in changed):
+        return True
+    return _touched(case, changed) or getattr(case, "source", None) in changed
+
+
 def _driver_ok(case, drivers):
     """Whether a run of `drivers` (None: every driver) plans `case`. A triggered
     case is planned with its trigger's driver, or by name; a driverless case
@@ -795,10 +817,7 @@ def _filter(cases, args):
     for c in cases:
         if not _driver_ok(c, drivers) or not _tier_ok(c, tiers):
             continue
-        # Path-scaling: only a case that DECLARES touches is subject to the diff
-        # filter. A case with no touches has no path opinion and always runs, so
-        # enabling --changed-from never silently drops an un-annotated category.
-        if changed is not None and c.touches and not _touched(c, changed):
+        if not path_selected(c, changed):
             continue
         if not _gate_ok(c, gate_changed):
             continue
@@ -846,18 +865,23 @@ class CellBases:
     key has none or the diff is indeterminate: the caller then plans the cell
     as for an indeterminate diff."""
 
-    def __init__(self, bases):
+    def __init__(self, bases, red=()):
         self.bases = {k: v for k, v in bases.items() if v and set(v) - set("0")}
+        self.red = set(red)
         self._diffs = {}
 
     @classmethod
-    def load(cls, path):
-        try:
-            with open(path) as fh:
-                data = json.load(fh)
-        except (OSError, ValueError):
-            data = {}
-        return cls(data if isinstance(data, dict) else {})
+    def load(cls, path, red_path=None):
+        """The bases at `path`, and the red keys at `red_path`
+        (last_green.py --red)."""
+        def read(p, kind):
+            try:
+                with open(p) as fh:
+                    data = json.load(fh)
+            except (OSError, ValueError, TypeError):
+                return kind()
+            return data if isinstance(data, kind) else kind()
+        return cls(read(path, dict), read(red_path, list) if red_path else ())
 
     def base(self, key):
         return self.bases.get(key)
@@ -871,15 +895,30 @@ class CellBases:
         return self._diffs[sha]
 
 
-def cell_planned(case, drivers, changed):
+def cell_planned(case, drivers, changed, red=False):
     """Whether a push plans `case` in a cell whose base diff is `changed`
     (None: indeterminate). `drivers` is the event's floor, planned whatever the
     diff; the diff adds the drivers it forces in (drivers_for_changes), and
-    selects the sim_gate suites it touches. An indeterminate diff plans every
-    driver and every suite."""
+    selects the sim_gate suites it touches, and the cases whose touches it
+    reaches (path_selected) but in a red cell, which runs whole until it
+    passes. An indeterminate diff plans every driver, every suite and every
+    case."""
     if changed is None:
         return True
-    return _driver_ok(case, set(drivers or ()) | drivers_for_changes(changed)) and _gate_ok(case, changed)
+    return (_driver_ok(case, set(drivers or ()) | drivers_for_changes(changed)) and _gate_ok(case, changed)
+            and (red or path_selected(case, changed)))
+
+
+def _cell_changes(args):
+    """key -> the diff path-scaling narrows a cell by (None: none): its own
+    base's with --cell-bases, but for a red cell, else --changed-from's."""
+    path = getattr(args, "cell_bases", None)
+    if path:
+        bases = CellBases.load(path, getattr(args, "cell_red", None))
+        return lambda key: None if cell_key(*key) in bases.red else bases.changes(cell_key(*key))
+    ref = getattr(args, "changed_from", None)
+    changed = _changed_files(ref) if ref and set(ref) - set("0") else None
+    return lambda key: changed
 
 
 def _cell_plan(cases, args):
@@ -889,7 +928,7 @@ def _cell_plan(cases, args):
     path = getattr(args, "cell_bases", None)
     if not path:
         return [(c, x) for c in _filter(cases, args) for x in c.xlens]
-    bases = CellBases.load(path)
+    bases = CellBases.load(path, getattr(args, "cell_red", None))
     drivers = set(args.drivers.split(",")) if getattr(args, "drivers", None) else set()
     tiers = _tiers(getattr(args, "tier", None) or "")
     out, why = [], {}
@@ -899,7 +938,7 @@ def _cell_plan(cases, args):
         for x in c.xlens:
             key = cell_key(cell_name(c), c.marker_driver or "host", x)
             changed = bases.changes(key)
-            if cell_planned(c, drivers, changed):
+            if cell_planned(c, drivers, changed, key in bases.red):
                 out.append((c, x))
                 if not _driver_ok(c, drivers) or c.category in SIM_GATE_SUITES + (SIM_GATE_VARIANTS,):
                     why[key] = ("no passing run" if changed is None
@@ -1236,19 +1275,28 @@ def cmd_matrix(args):
             "category": name, "driver": drv, "xlen": xlen, "tier": tier,
         })
     # A cell's needs are those of every case its -m expression runs, not only of
-    # the cases this event's filters planned it for.
-    members, needs = {}, {}
+    # the cases this event's filters planned it for. Path-scaling narrows a
+    # cell to the cases its diff reaches (path_selected); a sim_gate suite's
+    # cell runs whole, as the gate ledger selects it (gate_ledger.selected).
+    changes = _cell_changes(args)
+    members, needs, scaled = {}, {}, set()
     for c in cases:
         if not in_cell_tiers(c, tiers):
             continue
         for xlen in c.xlens:
             key = (cell_name(c), c.marker_driver or "host", xlen)
+            if (key in cells and c.category not in SIM_GATE_SUITES + (SIM_GATE_VARIANTS,)
+                    and not path_selected(c, changes(key))):
+                scaled.add(key)
+                continue
             members.setdefault(key, []).append(c.id)
             needs.setdefault(key, set()).update(c.needs)
     out, cost = [], {}
     for key, cell in cells.items():
         cell["needs"] = sorted(needs.get(key, ()))
         ids = members.get(key, [])
+        if not ids:
+            continue
         shards, _ = shard_plan(ids, key[2])
         if shards == 1:
             run, _, build, _ = case_costs(ids, key[2])
@@ -1258,6 +1306,12 @@ def cmd_matrix(args):
         for k in range(shards):
             out.append(dict(cell, shard=k + 1, shards=shards))
     out = _pack(out, cost)
+    # A job of a path-scaled cell names the cases it runs (pytest --cases);
+    # a packed job names every case of its cells.
+    for cell in out:
+        keys = [(cat, cell["driver"], cell["xlen"]) for cat in cell["category"].split("+")]
+        if any(k in scaled for k in keys):
+            cell["cases"] = " ".join(sorted(i for k in keys for i in members.get(k, [])))
     # Longest first: GitHub starts a matrix's jobs in its order as slots free
     # up, so a long job queued last would end the run alone.
     out.sort(key=lambda c: (c["category"], c["driver"], c["xlen"], c.get("shard", 0)))
@@ -2097,6 +2151,8 @@ def main(argv=None):
     m.add_argument("--cell-bases", dest="cell_bases",
                    help="JSON {cell key: base} (ci/last_green.py): plan each cell from its own base,"
                         " with --drivers the drivers planned whatever the diff")
+    m.add_argument("--cell-red", dest="cell_red",
+                   help="JSON list of the red keys (last_green.py --red): those cells run whole")
     m.set_defaults(func=cmd_matrix)
 
     k = sub.add_parser("cell-keys", help="JSON list of every key a plan can read a base for")

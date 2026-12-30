@@ -207,10 +207,12 @@ jobs:
           if [ "$EVENT" = "push" ] && [ -n "$DRIVERS" ]; then
             python3 ci/testcase.py cell-keys --tier="$TIER" > "$RUNNER_TEMP/cell_keys.json"
             python3 ci/last_green.py --repo "$GITHUB_REPOSITORY" --branch "$REF_NAME" \
-              --branch "$DEFAULT_BRANCH" --want "$RUNNER_TEMP/cell_keys.json" \
+              --branch "$DEFAULT_BRANCH" --want "$RUNNER_TEMP/cell_keys.json" --red "$RUNNER_TEMP/cell_red.json" \
               > "$RUNNER_TEMP/cell_bases.json" || echo '{}' > "$RUNNER_TEMP/cell_bases.json"
             echo "cells with a passing run: $(jq length "$RUNNER_TEMP/cell_bases.json") of $(jq length "$RUNNER_TEMP/cell_keys.json")"
-            F="--cell-bases=$RUNNER_TEMP/cell_bases.json"
+            # A cell runs the cases its own diff reaches (path_selected), but
+            # a red one, which runs whole until it passes.
+            F="--cell-bases=$RUNNER_TEMP/cell_bases.json --cell-red=$RUNNER_TEMP/cell_red.json"
             LINT="--cell-bases=$RUNNER_TEMP/cell_bases.json"
           elif [ "$EVENT" = "pull_request" ] && [ -n "$DRIVERS" ]; then
             ESC=$(python3 ci/testcase.py drivers --changed-from="$PR_BASE" || echo ALL)
@@ -220,7 +222,11 @@ jobs:
               DRIVERS=$(printf '%s\n' "$DRIVERS" "$ESC" | tr ',' '\n' | grep . | sort -u | paste -sd,)
               echo "RTL-affecting change -> drivers=$DRIVERS"
             fi
-            [ -n "$TIER" ] && F="--gate-changed-from=$PR_BASE"
+            # The cases whose touches the diff reaches, and those without
+            # touches (testcase.py path_selected); the sim_gate suites it
+            # touches, whole.
+            F="--changed-from=$PR_BASE"
+            [ -n "$TIER" ] && F="$F --gate-changed-from=$PR_BASE"
             LINT="--changed-from=$PR_BASE"
           fi
           if [ -z "$TIER" ]; then
@@ -656,13 +662,18 @@ jobs:
           sleep 1
           echo "fsim class store: $(du -sh .fsim_classes | cut -f1) restored; ccache: $(du -sh .ccache | cut -f1)"
       - name: Run cell
+        env:
+          CELL_CASES: ${{ matrix.cases }}
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .
           # The planner owns what a cell selects, so the cell runs exactly the
           # cases it was planned (and, if sharded, split) from: its categories
-          # (several, '+'-joined, for a packed cell), driver and tiers.
+          # (several, '+'-joined, for a packed cell), driver and tiers, and of
+          # a path-scaled cell the cases its diff reaches (`cases`).
           EXPR=$(python3 ci/testcase.py expr --cell="${{ matrix.category }}" --driver="${{ matrix.driver }}" --tier="${{ matrix.tier }}")
+          CASES=()
+          [ -n "$CELL_CASES" ] && CASES=(--cases="$CELL_CASES")
           SHARD=()
           [ -n "${{ matrix.shards }}" ] && SHARD=(--shard="${{ matrix.shard }}/${{ matrix.shards }}")
           # Interrupted before the job's timeout, pytest still writes the junit
@@ -673,7 +684,7 @@ jobs:
           LEFT=${{ steps.deadline.outputs.left }}
           LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
           VX_XLEN=${{ matrix.xlen }} timeout -s INT -k 2m ${LIMIT}m python3 -m pytest ci -m "$EXPR" --strict-markers \
-            "${SHARD[@]}" -v \
+            "${CASES[@]}" "${SHARD[@]}" -v \
             --junitxml="$GITHUB_WORKSPACE/junit-$CELL.xml"
       - uses: actions/upload-artifact@v4
         if: always()

@@ -87,7 +87,7 @@ def test_matrix_cells_run_only_their_tiers(capsys):
 
 def _args(**kw):
     base = dict(drivers="simx", tier="smoke", xlen=None, changed_from=None,
-                gate_changed_from=None, cell_bases=None)
+                gate_changed_from=None, cell_bases=None, cell_red=None)
     base.update(kw)
     return type("A", (), base)
 
@@ -127,7 +127,7 @@ def test_one_base_for_every_cell_plans_as_one_diff(name, diffs, tmp_path):
     cases = tc.load_all()
     bases = _bases_file(tmp_path, dict.fromkeys(tc.cell_keys(cases), "b"))
     drivers = ",".join(sorted({"simx"} | tc.drivers_for_changes(DIFFS[name])))
-    single = tc._cell_plan(cases, _args(drivers=drivers, gate_changed_from="b"))
+    single = tc._cell_plan(cases, _args(drivers=drivers, changed_from="b", gate_changed_from="b"))
     assert _keys(tc._cell_plan(cases, _args(cell_bases=bases))) == _keys(single)
 
 
@@ -150,7 +150,21 @@ def test_a_red_cell_reruns_alone(diffs, tmp_path):
     cases = tc.load_all()
     bases = dict.fromkeys(tc.cell_keys(cases), "head")
     bases["vulkan/rtlsim/32"] = "old"
-    red_cell_check(_keys(tc._cell_plan(cases, _args(cell_bases=_bases_file(tmp_path, bases)))))
+    red = tmp_path / "red.json"
+    red.write_text(json.dumps(["vulkan/rtlsim/32"]))
+    red_cell_check(_keys(tc._cell_plan(cases, _args(cell_bases=_bases_file(tmp_path, bases),
+                                                    cell_red=str(red)))))
+
+
+def test_a_red_cell_unmarked_red_is_path_scaled_away(diffs, tmp_path):
+    """Must-fail for the red list: without it, the red vulkan cell's cases
+    declare touches the RTL change does not reach, so nothing re-runs it."""
+    diffs.update(head=[], old=DIFFS["rtl"])
+    cases = tc.load_all()
+    bases = dict.fromkeys(tc.cell_keys(cases), "head")
+    bases["vulkan/rtlsim/32"] = "old"
+    with pytest.raises(AssertionError):
+        red_cell_check(_keys(tc._cell_plan(cases, _args(cell_bases=_bases_file(tmp_path, bases)))))
 
 
 def test_the_check_fails_on_the_whole_run_base(diffs, tmp_path):
@@ -246,3 +260,97 @@ def test_long_plan_narrows_to_dispatched_ids_and_routes_by_memory():
     jobs = tc.long_plan(cases, ids={"isa-4-s7", "h200s-sgemm2-dxa"})
     assert sorted(j["xlen"] for j in jobs["hosted"]) == [32, 64]
     assert [j["id"] for j in jobs["self-hosted"]] == ["h200s-sgemm2-dxa"]
+
+
+# --------------------------------------------------------------------------- #
+# Path-scaling: a diff runs the cases whose touches it reaches, and every case
+# that declares none.
+# --------------------------------------------------------------------------- #
+
+class _Case:
+    def __init__(self, touches=(), source="ci/testcases/x.yaml"):
+        self.touches, self.source = list(touches), source
+
+
+def path_check(selected):
+    """`selected(case, changed)` keeps exactly what path-scaling keeps."""
+    tcu = _Case(["hw/rtl/tcu", "sim/simx/tcu"])
+    plain = _Case()
+    assert selected(tcu, ["hw/rtl/tcu/VX_tcu_fedp.sv"])
+    assert not selected(tcu, ["sim/simx/cache.cpp"])
+    assert selected(plain, ["sim/simx/cache.cpp"])
+    assert selected(tcu, None)
+    assert selected(tcu, ["ci/conftest.py"])
+    assert selected(tcu, ["ci/testcases/x.yaml"])
+
+
+def test_path_scaling_keeps_what_the_diff_reaches():
+    path_check(tc.path_selected)
+
+
+def test_the_check_fails_without_path_scaling():
+    """Must-fail: before, a PR and a push ran every case of a planned cell,
+    whatever its touches."""
+    with pytest.raises(AssertionError):
+        path_check(lambda case, changed: True)
+
+
+def _scaled_cell(cases):
+    """A smoke simx cell, its touched case and an untouched annotated one."""
+    for key in sorted({(tc.cell_name(c), "simx", x) for c in cases
+                       if c.marker_driver == "simx" and c.tier == "smoke" for x in c.xlens}):
+        mine = [c for c in cases if (tc.cell_name(c), c.marker_driver, key[2]) == key[:2] + (key[2],)
+                and c.tier == "smoke" and key[2] in c.xlens]
+        annotated = [c for c in mine if c.touches]
+        for hit in annotated:
+            path = hit.touches[0]
+            missed = [c for c in annotated if not tc.path_selected(c, [path])]
+            if missed:
+                return key, path, hit, missed[0], [c for c in mine if not c.touches]
+    pytest.skip("no smoke simx cell with two disjoint touches")
+
+
+def test_a_pull_request_runs_only_the_cases_its_diff_reaches(diffs, capsys):
+    cases = tc.load_all()
+    key, path, hit, missed, plain = _scaled_cell(cases)
+    diffs["b"] = [path]
+    tc.cmd_matrix(_args(drivers="simx", changed_from="b", gate_changed_from="b"))
+    cells = [c for c in json.loads(capsys.readouterr().out)
+             if key[0] in c["category"].split("+") and c["xlen"] == key[2]]
+    ran = {i for c in cells for i in c["cases"].split()}
+    assert hit.id in ran and missed.id not in ran and all(c.id in ran for c in plain)
+
+
+def test_a_push_cell_runs_only_the_cases_its_own_diff_reaches(diffs, tmp_path, capsys):
+    cases = tc.load_all()
+    key, path, hit, missed, plain = _scaled_cell(cases)
+    diffs.update(b=[path], none=[])
+    bases = dict.fromkeys(tc.cell_keys(cases), "none")
+    bases[tc.cell_key(*key)] = "b"
+    tc.cmd_matrix(_args(cell_bases=_bases_file(tmp_path, bases)))
+    cells = [c for c in json.loads(capsys.readouterr().out)
+             if key[0] in c["category"].split("+") and c["xlen"] == key[2]]
+    ran = {i for c in cells for i in c["cases"].split()}
+    assert hit.id in ran and missed.id not in ran
+
+
+def test_conftest_keeps_only_the_named_cases():
+    import conftest
+
+    class Item:
+        def __init__(self, cid):
+            self.callspec = type("C", (), {"id": cid})
+
+    class Config:
+        dropped = []
+
+        def getoption(self, name):
+            return "a b"
+
+        class hook:
+            @staticmethod
+            def pytest_deselected(items):
+                Config.dropped += items
+    items = [Item("a"), Item("c"), Item("b")]
+    conftest._select_cases(Config(), items)
+    assert [i.callspec.id for i in items] == ["a", "b"] and [i.callspec.id for i in Config.dropped] == ["c"]

@@ -109,6 +109,15 @@ def test_the_check_fails_on_the_whole_run_policy():
         red_cell_check(_whole_run_bases(RUNS))
 
 
+def test_a_key_is_red_when_its_newest_run_failed_it():
+    runs = [_run("r1", "1", [_job("tests (a, simx, 32)", "failure"), _job("tests (b, simx, 32)")]),
+            _run("r2", "2", [_job("tests (a, simx, 32)"), _job("tests (b, simx, 32)", "cancelled")]),
+            _run("r3", "3", [_job("tests (c, simx, 32)", "failure")])]
+    red = set()
+    lg.cell_bases(runs, lambda r: r["jobs"], red=red)
+    assert red == {"b/simx/32", "c/simx/32"}
+
+
 def test_a_newer_failure_keeps_the_older_pass():
     runs = [_run("r1", "1", [_job("tests (a, simx, 32)")]),
             _run("r2", "2", [_job("tests (a, simx, 32)", "failure")]),
