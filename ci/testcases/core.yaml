@@ -464,7 +464,7 @@ tests:
 # passes and phases, expand a wide store alike, and time both alike: at
 # XLEN 32 regression:ldst-wide-1 is the RTL run.
 # On a 64-bit core a wide load's slots are 8 bytes: a .q takes two passes of
-# the packet, and each phase writes its threads' 4 registers NaN-boxed.
+# the packet, and each phase writes its threads' 4 registers sign-extended.
 - id: parity-ldst-wide-x64
   driver: rtlsim
   via: blackbox

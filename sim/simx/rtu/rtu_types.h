@@ -297,10 +297,13 @@ constexpr uint32_t kRtuConfiguredKind = kRtuSceneKindTlas;
 #endif
 
 // The context array: concurrent ray traversals. One context is one ray's live
-// BVH walk — its stack, its fetch buffer, its hit record. A slot owns one
-// context per thread, so the array is NUM_SLOTS ranges of NUM_THREADS.
+// BVH walk — its stack, its fetch buffer, its hit record. Without the pool a
+// slot owns one context per thread, so the array is NUM_SLOTS ranges of
+// NUM_THREADS.
+#ifndef VX_CFG_RTU_CTX_POOL_ENABLE
 static_assert(VX_CFG_RTU_NUM_CTX == VX_CFG_RTU_NUM_SLOTS * VX_CFG_NUM_THREADS,
               "a slot owns one context per thread of the warp it traces");
+#endif
 
 // The MSHR file that would merge duplicate in-flight node fetches onto one
 // entry. It is not implemented: a fetch is one request per context, with
@@ -330,6 +333,30 @@ static_assert(kRtuTraceDepth >= 1, "a warp must be able to hold a trace");
 constexpr uint32_t kRtuSlotsPerCore = VX_CFG_RTU_NUM_SLOTS / kRtuCoresPerRtu;
 constexpr uint32_t kRtuSlotKeep = (kRtuTraceDepth < kRtuSlotsPerCore) ? kRtuTraceDepth
                                                                       : kRtuSlotsPerCore;
+// The context pool (VX_CFG_RTU_CTX_POOL_ENABLE): the VX_CFG_RTU_NUM_CTX contexts are
+// shared by the slots, which then count trace descriptors only. A lane takes
+// the lowest free context when its ray is filled and gives it back when its
+// walk ends, unless the walk left a candidate (any-hit or procedural) for its
+// CONTINUE: the lane holds the context until the CONTINUE answers without a
+// re-walk, and a re-walk walks in it again. A launch is admitted only when
+// the pool holds all its lanes at once (warp-atomic admission); a spilled
+// trace coming back takes a context for every lane and keeps those of its
+// candidate lanes.
+#ifdef VX_CFG_RTU_CTX_POOL_ENABLE
+constexpr bool kRtuPooled = true;
+constexpr uint32_t kRtuCtxPool = VX_CFG_RTU_NUM_CTX;
+static_assert(kRtuCtxPool >= VX_CFG_NUM_THREADS && (kRtuCtxPool % VX_CFG_NUM_THREADS) == 0,
+              "the context pool must take a whole warp, in whole warps");
+#else
+  constexpr bool kRtuPooled = false;
+  constexpr uint32_t kRtuCtxPool = VX_CFG_RTU_NUM_CTX;
+#endif
+// Under the pool one reserve of kRtuSlotReserve slots serves the whole core in
+// place of the per-warp claim: a trace whose warp holds none of its core's
+// slots launches while more than kRtuSlotReserve are free, one whose warp holds
+// one into any free slot. The reserve is one slot (none when the core has one).
+constexpr bool kRtuSharedReserve = kRtuPooled;
+constexpr uint32_t kRtuSlotReserve = (1 < kRtuSlotsPerCore) ? 1 : (kRtuSlotsPerCore - 1);
 static_assert(kRtuSlotsPerCore >= 1 && kRtuSlotsPerCore * kRtuCoresPerRtu == VX_CFG_RTU_NUM_SLOTS,
               "RTU slots must be a whole number per core served");
 static_assert(kRtuHandles <= (1u << VX_RT_CB_HANDLE_BITS),
@@ -346,22 +373,67 @@ static_assert(kRtuHandles <= (1u << VX_RT_CB_HANDLE_BITS),
 // four or more interleave and the front end retires a state every cycle.
 constexpr uint32_t kRtuStateTurnCycles = 4;
 
+// Fused walk steps, under the pool with a BVH scene (VX_CFG_RTU_BVH_WIDTH > 0):
+// the walker folds the take of a fetched line into the pass that uses it,
+// the next request into the step's last pass, a node's box FEED into its
+// dispatch, and its pushes into the pass the collection wakes: two passes per
+// internal node instead of about nine. As in the scheduler, a triangle keeps
+// the pass that feeds its PE, the scene header's pass does not issue the root's
+// fetch, and the stack holds a row of siblings per node (VX_CFG_RTU_STACK_DEPTH
+// rows). A node's children reach the box PE through a feed lane: the lane takes
+// the node the cycle after its dispatch and feeds one child a cycle.
+constexpr bool kRtuFuse = kRtuPooled && (VX_CFG_RTU_BVH_WIDTH != 0);
+// VX_CFG_RTU_PASS_DIET_ENABLE (fused walks only), as in the scheduler: the pass
+// that ends a leaf or finds no child to descend into also pops the stack and
+// issues the popped node's fetch, so a pop takes no pass of its own.
+#ifdef VX_CFG_RTU_PASS_DIET_ENABLE
+constexpr bool kRtuDiet = kRtuFuse;
+#else
+  constexpr bool kRtuDiet = false;
+#endif
+// Cycles a fused dispatch's feed lane adds to the box park ahead of a child's
+// PE entry: the queue write, the lane's take, then one per earlier child.
+constexpr uint32_t kRtuFeedLatency = 2;
+// Jobs a feed lane's queue holds (VX_rtu_box_feed DEPTH): a dispatch that finds
+// it full runs again a turn later, as one that finds no collector entry free.
+constexpr uint32_t kRtuFeedQueueDepth = 4;
+// VX_CFG_RTU_FE_WIDTH front-end lanes, as in the scheduler: lane b selects
+// among the contexts whose index is b modulo the lane count, one a cycle, with
+// a round-robin per group of its own.
+constexpr uint32_t kRtuFeWidth = VX_CFG_RTU_FE_WIDTH;
+static_assert(kRtuFeWidth == 1 || kRtuFeWidth == 2, "VX_CFG_RTU_FE_WIDTH must be 1 or 2");
+static_assert(kRtuFeWidth == 1 || kRtuFuse,
+              "VX_CFG_RTU_FE_WIDTH 2 needs VX_CFG_RTU_CTX_POOL_ENABLE and a BVH scene");
+// Box PEs: one per front-end lane under fused steps, each fed by its own feed
+// lane at one box a cycle.
+constexpr uint32_t kRtuBoxPes = kRtuFuse ? kRtuFeWidth : 1;
+
 // Every FSM state a context runs is one pass through the front end, so a step
 // costs the front end exactly the states the scheduler's own state list takes
 // for it; the walker counts them (PerfStats::walk_passes) beside the pass that
 // takes each fetched line and the one that requests the next. A fresh CW-BVH
 // ray, or one reloaded from its spill record, opens on one reciprocal issue
-// per axis and the pass that takes the last result.
-constexpr uint32_t kRtuSetupPasses = 4;
+// per axis and the pass that takes the last result (DIET: one issue pass for
+// all three axes, then the take).
+constexpr uint32_t kRtuSetupPasses = kRtuDiet ? 2 : 4;
 
 // The PE pipes are sized from the same config knobs as the device's FMA and
-// reciprocal latencies: the FMA depth follows the ISA FPU's VX_CFG_FMA_LATENCY,
-// which is deeper with the D extension (12 on RV64 against 8 on RV32), so the
-// box, tri and transform pipes all deepen with it.
+// reciprocal latencies. The PEs are FP32 only, so their FMA depth is the FP32
+// datapath's, VX_CFG_FMA_F32_LATENCY, which the D extension does not deepen
+// (VX_CFG_FMA_LATENCY, 12 with D against 8, is the FP64-capable core's), and at
+// least 6 + LATENCY_IMUL, where the RTL's soft FMA keeps an inferred multiply
+// (VX_rtu_pkg RTU_LATENCY_FMA).
+constexpr uint32_t kRtuImulLatency = 3;            // LATENCY_IMUL, VX_platform.vh, every target
 constexpr uint32_t kRtuRcpLat = VX_FP_RCP_LATENCY; // table reciprocal pipe depth
 // the per-ray reciprocal, one axis per issue
 constexpr uint32_t kRtuSetupLatency = kRtuRcpLat;
-constexpr uint32_t kRtuLatencyFma = VX_CFG_FMA_LATENCY;
+// DIET: one pass issues axis 0 and the reciprocal's trail the other two on the
+// next two cycles, so the park on the last axis is two cycles longer and setup
+// takes the issue and the take: two passes.
+constexpr uint32_t kRtuRecipParkLatency = kRtuSetupLatency - 1 + (kRtuDiet ? 2 : 0);
+constexpr uint32_t kRtuLatencyFma = (VX_CFG_FMA_F32_LATENCY > 6 + kRtuImulLatency)
+                                        ? VX_CFG_FMA_F32_LATENCY
+                                        : (6 + kRtuImulLatency);
 // Per-instance transform latency: three dependent FMAs.
 constexpr uint32_t kRtuXformLatency = 3 * kRtuLatencyFma;
 
@@ -436,8 +508,9 @@ constexpr uint32_t kRtuResumeIgnoreCycles = kRtuContinueBeats + 1;
 // being staged among them; a pass that decides a fifth runs again later.
 constexpr uint32_t kRtuCommitQueueDepth = VX_RT_COMMIT_QUEUE_DEPTH;
 // The box collector holds this many nodes' box tests in flight, across every
-// context; a dispatch that finds none free runs again a turn later.
-constexpr uint32_t kRtuBoxCollectors = VX_RT_BOX_COLLECTORS;
+// context (VX_CFG_RTU_COLL_SIZE, as the scheduler's); a dispatch that finds
+// none free runs again a turn later.
+constexpr uint32_t kRtuBoxCollectors = VX_CFG_RTU_COLL_SIZE;
 constexpr uint32_t kRtuCommitHitRows = 7;
 constexpr uint32_t kRtuCommitCandRows = 7 + 2;
 constexpr uint32_t kRtuCommitObjRows = 6;
@@ -652,6 +725,10 @@ struct TraceEntry {
   bool reloaded = false;
   // Its warp started over: let go once parked, with no record written.
   bool orphan = false;
+  // the context pool: the context each lane walks in, and the lanes that hold
+  // theirs across a CONTINUE
+  std::array<int32_t, VX_CFG_NUM_THREADS> lane_ctx = {};
+  uint64_t held_lanes = 0;
 };
 
 // A point of a walk where a pass does more than advance its context: the
@@ -674,6 +751,7 @@ struct WalkEvent {
   uint64_t pass = 0;
   WalkEventKind kind = WalkEventKind::COMMIT;
   uint32_t rows = 0; // a commit's rows
+  uint32_t feed = 0; // a fused box park's feed-lane cycles
 };
 
 // The functional scene image a context walks through: the lines it has already
@@ -729,6 +807,7 @@ struct Context {
     bool coll_free = false;
     bool coll_take = false;
     uint32_t lat = 0;
+    uint32_t feed_boxes = 0; // fused: the boxes its last pass hands a feed lane
   };
   std::vector<StepRun> runs;
   uint32_t run = 0;      // the run the front end is on
@@ -742,6 +821,7 @@ struct Context {
   // The ray has not fetched yet: its first step is the ray setup and the
   // scene-header request, not a fetched line.
   bool launch = false;
+  bool hdr = false;   // ... and its next step takes the scene header
   bool setup = false; // ... and it opens on the reciprocals
 };
 

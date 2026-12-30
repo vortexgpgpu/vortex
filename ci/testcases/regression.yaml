@@ -256,6 +256,19 @@ tests:
   - 32
   shape:
     threads: 16
+# A kernel compiled for 32 registers (KERNEL_MAX_REGS) on a 64-register device
+# with the wide loads: at XLEN 64 vx_intrinsics.h has no register above x31 to
+# pin a group to, so ldst_wide's vx_flw_q/d and vx_fsw_q/d checks move their
+# words with plain loads and stores.
+- id: ldst-wide-regs32
+  via: blackbox
+  drivers:
+  - simx
+  app: ldst_wide
+  configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE
+  env: {KERNEL_MAX_REGS: 32}
+  xlen:
+  - 64
 # Two LSU blocks.
 - id: ldst-wide-2
   via: blackbox
@@ -720,8 +733,8 @@ tests:
   known_issue: "cvfpu div/sqrt: 0/0 raises DZ with NV (#631)"
   xlen:
   - 32
-# NaN-boxing of single-precision operands on the DSP backend's FMA and
-# div/sqrt inputs, with 64-bit FP registers.
+# The Zfinx register contract of singles at XLEN 64 on the DSP backend's FMA and
+# div/sqrt: inputs ignore the upper word, results come back sign-extended.
 - id: dogfood-nanbox-dsp
   tier: smoke
   via: blackbox

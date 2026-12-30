@@ -65,7 +65,7 @@
   <rect x="374" y="250" width="194" height="30" class="word"/><text x="384" y="270" class="mono">1 1 0 0   (2 of 4 back)</text>
 
   <rect x="40" y="286" width="44" height="30" class="hdr"/><text x="62" y="306" class="mono" text-anchor="middle">1</text>
-  <rect x="94" y="286" width="270" height="30" class="word"/><text x="104" y="306" class="mono">load B — rd = f2</text>
+  <rect x="94" y="286" width="270" height="30" class="word"/><text x="104" y="306" class="mono">load B — rd = x12</text>
   <rect x="374" y="286" width="194" height="30" class="word"/><text x="384" y="306" class="mono">1 1 1 1   (none back)</text>
 
   <rect x="40" y="322" width="44" height="30" class="hdr"/><text x="62" y="342" class="mono" text-anchor="middle">2</text>

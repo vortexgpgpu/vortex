@@ -122,12 +122,19 @@ def _git_ok(*args):
     return subprocess.run(["git"] + list(args), capture_output=True).returncode == 0
 
 
+def names_jobs_as_this(sha):
+    """Whether the commit's copy of this file reads JOB_NAMES as this one."""
+    out = subprocess.run(["git", "show", "{}:{}".format(sha, POLICY_FILE)],
+                         capture_output=True, text=True)
+    return out.returncode == 0 and JOB_NAMES_LINE in out.stdout.splitlines()
+
+
 def counted(run):
     """Whether a run's passes count for HEAD."""
     sha = run["head_sha"]
     return (run["event"] in COUNTED_EVENTS
             and _git_ok("merge-base", "--is-ancestor", sha, "HEAD")
-            and _git_ok("grep", "-qxF", JOB_NAMES_LINE, sha, "--", POLICY_FILE))
+            and names_jobs_as_this(sha))
 
 
 def cell_bases(runs, jobs_of, want=None, max_reads=None, red=None):

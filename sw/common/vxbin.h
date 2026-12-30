@@ -60,6 +60,27 @@ enum class VxFpRegs : uint8_t {
   X = 3,       // Zfinx/Zdinx: the x registers
 };
 
+inline const char *vx_fp_regs_name(VxFpRegs m) {
+  switch (m) {
+  case VxFpRegs::F:
+    return "F/D (f registers)";
+  case VxFpRegs::X:
+    return "Zfinx (x registers)";
+  case VxFpRegs::None:
+    return "no FP";
+  default:
+    return "unknown";
+  }
+}
+
+// Whether an image of FP model `image` runs on a device of model `device`
+// (Zfinx, else misa F, else no FP). An image that records F/D or Zfinx runs
+// only on a device of that model; one without FP code runs anywhere, as does
+// one written before the record. Every loader applies this rule.
+inline bool vx_fp_regs_compatible(VxFpRegs image, VxFpRegs device) {
+  return (image != VxFpRegs::F && image != VxFpRegs::X) || image == device;
+}
+
 struct VxImage {
   struct Symbol {
     std::string name;

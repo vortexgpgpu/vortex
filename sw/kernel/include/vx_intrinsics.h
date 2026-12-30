@@ -41,6 +41,16 @@
 #define __VX_GROUP_LDST 1
 #endif
 
+// Without those builtins, the wide and matrix forms pin their groups to x32
+// up. A kernel compiled for fewer than 64 registers per thread
+// (VX_KERNEL_MAX_REGS, the -riscv-vortex-max-regs of its build) has no such
+// register: there the wide forms move their words with plain loads and
+// stores, the matrix forms are refused, and vx_tensor.h's contexts load their
+// fragments without them (vortex::tensor::ldst_matrix_enabled).
+#if !defined(__VX_GROUP_LDST) && defined(VX_KERNEL_MAX_REGS) && (VX_KERNEL_MAX_REGS < 64)
+#define __VX_NO_PINNED_GROUPS 1
+#endif
+
 #if defined(__clang__)
 #define __UNIFORM__   __attribute__((annotate("vortex.uniform")))
 #else
@@ -769,6 +779,29 @@ typedef unsigned int __vx_u32x8 __attribute__((vector_size(32)));
 typedef float vx_float2 __attribute__((vector_size(8), aligned(4)));
 typedef float vx_float4 __attribute__((vector_size(16), aligned(4)));
 
+// Without pinned groups, the words move with plain loads and stores: the same
+// values (word k at addr + OFF + 4k, sign-extended at XLEN 64), each in a
+// register the compiler chooses, with the 4-byte alignment of lw/sw.
+#ifdef __VX_NO_PINNED_GROUPS
+typedef float __vx_word_t __attribute__((may_alias));
+template <typename V, int N>
+__attribute__((always_inline)) inline V __vx_words_load(const void *addr) {
+  const __vx_word_t *w = static_cast<const __vx_word_t *>(addr);
+  V v;
+  for (int k = 0; k < N; ++k) {
+    v[k] = w[k];
+  }
+  return v;
+}
+template <typename V, int N>
+__attribute__((always_inline)) inline void __vx_words_store(void *addr, V v) {
+  __vx_word_t *w = static_cast<__vx_word_t *>(addr);
+  for (int k = 0; k < N; ++k) {
+    w[k] = v[k];
+  }
+}
+#endif
+
 #define __VX_FLW(funct3, ...) __VX_FLW_(funct3, __VA_ARGS__)
 #define __VX_FLW_(funct3, lo, r0, r1, ...)                                                 \
   {                                                                                        \
@@ -850,6 +883,8 @@ __attribute__((always_inline)) inline vx_float2 vx_flw_d(const void* addr) {
   static_assert(OFF % 8 == 0 && OFF >= -2048 && OFF <= 2040, "a pair's offset is a multiple of 8");
 #ifdef __VX_GROUP_LDST
   return __builtin_bit_cast(vx_float2, __builtin_riscv_vx_flw_d(static_cast<const char *>(addr) + OFF));
+#elif defined(__VX_NO_PINNED_GROUPS)
+  return __vx_words_load<vx_float2, 2>(static_cast<const char *>(addr) + OFF);
 #else
   __VX_WIDE_D(__VX_EMIT_FLW_D, _)
 #endif
@@ -860,6 +895,8 @@ __attribute__((always_inline)) inline vx_float4 vx_flw_q(const void* addr) {
   static_assert(OFF % 16 == 0 && OFF >= -2048 && OFF <= 2032, "a quad's offset is a multiple of 16");
 #ifdef __VX_GROUP_LDST
   return __builtin_bit_cast(vx_float4, __builtin_riscv_vx_flw_q(static_cast<const char *>(addr) + OFF));
+#elif defined(__VX_NO_PINNED_GROUPS)
+  return __vx_words_load<vx_float4, 4>(static_cast<const char *>(addr) + OFF);
 #else
   __VX_WIDE_Q(__VX_EMIT_FLW_Q, _)
 #endif
@@ -870,6 +907,8 @@ __attribute__((always_inline)) inline void vx_fsw_d(void* addr, vx_float2 value)
   static_assert(OFF % 8 == 0 && OFF >= -2048 && OFF <= 2040, "a pair's offset is a multiple of 8");
 #ifdef __VX_GROUP_LDST
   __builtin_riscv_vx_fsw_d(__builtin_bit_cast(__vx_u32x2, value), static_cast<char *>(addr) + OFF);
+#elif defined(__VX_NO_PINNED_GROUPS)
+  __vx_words_store<vx_float2, 2>(static_cast<char *>(addr) + OFF, value);
 #else
   __VX_WIDE_D(__VX_EMIT_FSW_D, _)
 #endif
@@ -880,6 +919,8 @@ __attribute__((always_inline)) inline void vx_fsw_q(void* addr, vx_float4 value)
   static_assert(OFF % 16 == 0 && OFF >= -2048 && OFF <= 2032, "a quad's offset is a multiple of 16");
 #ifdef __VX_GROUP_LDST
   __builtin_riscv_vx_fsw_q(__builtin_bit_cast(__vx_u32x4, value), static_cast<char *>(addr) + OFF);
+#elif defined(__VX_NO_PINNED_GROUPS)
+  __vx_words_store<vx_float4, 4>(static_cast<char *>(addr) + OFF, value);
 #else
   __VX_WIDE_Q(__VX_EMIT_FSW_Q, _)
 #endif
@@ -1135,6 +1176,10 @@ template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
 __attribute__((always_inline)) inline void vx_ldm(float (&v)[NR], const uintptr_t (&g)[J]) {
 #ifdef __VX_GROUP_LDST
   __vx_ldm_group<NR, J, IMM>(v, g);
+#elif defined(__VX_NO_PINNED_GROUPS)
+  static_assert(FD != FD, "vx_ldm at XLEN 64 needs a kernel compiled for 64 registers or more");
+  (void)v;
+  (void)g;
 #else
   __VX_MTX_GROUP(__VX_LDM8, __VX_LDM4)
 #endif
@@ -1144,6 +1189,10 @@ template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
 __attribute__((always_inline)) inline void vx_stm(const float (&v)[NR], const uintptr_t (&g)[J]) {
 #ifdef __VX_GROUP_LDST
   __vx_stm_group<NR, J, IMM>(v, g);
+#elif defined(__VX_NO_PINNED_GROUPS)
+  static_assert(FD != FD, "vx_stm at XLEN 64 needs a kernel compiled for 64 registers or more");
+  (void)v;
+  (void)g;
 #else
   __VX_MTX_GROUP(__VX_STM8, __VX_STM4)
 #endif

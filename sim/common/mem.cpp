@@ -649,6 +649,18 @@ void RAM::loadVxImage(const char* filename) {
               << " registers per thread, the device has " << VX_CFG_NUM_RV_REGS << std::endl;
     std::abort();
   }
+  // The device's FPU computes on the x registers (Zfinx; there are no f
+  // registers), as the runtime's loader reads it from VX_ISA_EXT_ZFINX.
+#ifdef VX_CFG_EXT_F_ENABLE
+  const VxFpRegs dev_fp = VxFpRegs::X;
+#else
+  const VxFpRegs dev_fp = VxFpRegs::None;
+#endif
+  if (!vx_fp_regs_compatible(img.fp_regs, dev_fp)) {
+    std::cerr << "Error: " << filename << " was built for " << vx_fp_regs_name(img.fp_regs)
+              << " floating point, the device has " << vx_fp_regs_name(dev_fp) << std::endl;
+    std::abort();
+  }
 
   // A bare simulator runs the image at its link address, where a
   // relocatable image needs no rebasing either.

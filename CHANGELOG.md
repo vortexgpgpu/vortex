@@ -9,6 +9,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[RTU pass diet](docs/designs/ray_tracing_architecture.md#pass-diet-vx_cfg_rtu_pass_diet_enable-off)
+  (`VX_CFG_RTU_PASS_DIET_ENABLE`, off).** With the pool, a leaf's last pass also pops and fetches; one pass issues the
+  reciprocal. *Why:* SimX at 16 SMs (rtx5080): 1.11–1.30× fewer cycles per ray at 64/1K triangles, −189 LUT, same Fmax.
+- **[RTU context pool](docs/designs/ray_tracing_architecture.md#33--slot-pool-and-fill-engine) (`VX_CFG_RTU_CTX_POOL_ENABLE`,
+  off).** Slots share the contexts, a core keeps one slot reserve, and BVH scenes walk in fused steps (2 passes a node).
+  *Why:* RTL at 1 SM, 5 slots: 2.37–2.76× fewer cycles per ray than without the pool, for +5.8% LUT; same Fmax.
+- **[RTU front-end lanes](docs/designs/ray_tracing_architecture.md#411-front-end-lanes-vx_cfg_rtu_fe_width).** Width 2
+  (`VX_CFG_RTU_FE_WIDTH`, with the pool and a BVH scene) runs two banked walker pipelines, each with its own box PE. *Why:* one
+  walk step per cycle bounds fused walks; RTL at 1 SM runs 1.70–1.94× fewer cycles per ray for +24.5% LUT and +41 BRAM.
 - **sim_gate at 256 registers (`sim_variants`: `r256-sgemm`, `r256-wgmma-int8`).** fullgpu64 at 256 registers in its
   512-row file: packed sets, the resident-warp bound and the sectored scoreboard table. *Why:* no gate compared SimX
   with the RTL above 64 registers.
@@ -262,6 +271,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **[RTU geometry-PE FMA depth](docs/designs/ray_tracing_architecture.md) follows the FP32 datapath (`FMA_F32_LATENCY`, at least
+  6 + `LATENCY_IMUL` = 9), not `FMA_LATENCY`.** The PEs hold no FP64, so the D extension no longer deepens them (12 → 9 in
+  simulation and ASIC, 26 → 16 on Vivado). Without the D extension the depth goes 8 → 9: at 8 the multiply would get fewer
+  stages than `LATENCY_IMUL` and build a hand Wallace tree. *Why:* rtx5080 SimX at 16 SMs: −4.8% trace latency; −16.8K LUT,
+  −17% ASIC FF. Builds without D pay one cycle per PE operation: XLEN 32 SimX, rt_raycast +2.5%, rt_prune +3.4% cycles.
+- **The long tier's Vulkan scenarios run in pieces of at most 1.5 h, on the device without TEX, RASTER and OM only**
+  (`vulkan_long`; tess `-c` takes a list). *Why:* each 8.7-10.2 h case failed the tier's 9,600 s case cap, and the
+  draws of both tests (no texture; software raster merges in software) run the same on the device without RASTER alone.
 - **CI's weekly legs have no run budget** (`ci.yml` input `weekly`, `ci/schedules.py`). Their jobs keep 3 h each, and
   `ci/wall_budget.py` reports them without failing. *Why:* the 3 h rule now covers PR, master and daily runs only.
 - **A weekly run has no wall budget; the long tier runs hosted; sim_parts takes a night's share** (`VX_CI_WEEKLY`,
@@ -547,6 +564,16 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A push plans each cell from its last pass again** (`ci/last_green.py`). It reads the commit's `JOB_NAMES` with
+  `git show`. *Why:* `git grep` has no `-x`; it rejected the check, so no run counted and every push ran in full.
+- **A CI fsim stores leg deletes only its own XLEN's entries of other tools** (`cache_store.py entries --tag`). *Why:*
+  run 52655911876's x64 leg deleted the x32 base before the x32 leg restored it, which saved 355 MB of 2.7 GB.
+- **The simulators' own `.vxbin` loader checks the image's FP register model** (simx, rtlsim, gem5 and SST running an
+  image without the runtime). *Why:* only the runtime refused a Zfinx image on a no-FP device or an F/D image on a Zfinx
+  one; run directly, such an image decoded against the wrong registers.
+- **A 64-bit kernel compiled for 32 registers builds with the wide loads** (`KERNEL_MAX_REGS=32`, e.g. on `h100`).
+  `vx_intrinsics.h` moves the words with plain loads there; the matrix forms stop the build. *Why:* the pinned `x32`-up
+  groups do not exist at 32 registers, so sgemm failed to compile. Code at 64 registers and up is unchanged.
 - **A CI plan checks the smoke budget on the committed runtimes** (`ci.yml`, step "Lint the catalog"). *Why:* the
   times a cold-store master run recorded failed `smoke_budget.py` in every plan after it, so no push could run.
 - **An L1 line under 8 bytes builds with register windows.** The fetch word is one line at most: with a 4-byte line it

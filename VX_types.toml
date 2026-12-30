@@ -932,8 +932,8 @@ VX_RT_SPILL_ROWS            = 24
 # Walk-engine queue sizes the RTL scheduler and the SimX model share.
 # Walk-step results queued for the commit engine, the one being staged among them.
 VX_RT_COMMIT_QUEUE_DEPTH    = 4
-# Nodes whose box tests can be in flight, across every context.
-VX_RT_BOX_COLLECTORS        = 16
+# The box collector's size is the VX_CFG_RTU_COLL_SIZE config knob (VX_config.toml),
+# shared the same way: the context pool's profiles need 64 entries.
 
 [rtu_status]
 # Per-lane vx_rt_wait / vx_rt_continue return status. Terminal codes 0..1 end

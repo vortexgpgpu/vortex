@@ -411,9 +411,10 @@ nowhere.
 
 The opt-in tier `long` covers cases that exceed the hosted time or memory
 budget. The Vulkan software rasterizer scenarios in `ci/testcases/vulkan_long.yaml`
-take 2.6–10.2 h each on SimX. `ci/testcases/h200.yaml` runs a GEMM fed by
-DXA copies and a UMMA GEMM on RTL on one `h200s` core, with no SimX
-comparison, and the DXA GEMM across both `h200g2` groups on SimX.
+take 9.6 h of SimX in all (measured 2026-12-29), so each test's cases run in
+pieces of at most 1.5 h. `ci/testcases/h200.yaml` runs a GEMM fed by DXA
+copies and a UMMA GEMM on RTL on one `h200s` core, with no SimX comparison,
+and the DXA GEMM across both `h200g2` groups on SimX.
 The tier also takes the XLEN-64 RTL leg of a case whose cost there is a
 wide-lane fsim build and whose fault is not XLEN-specific, as the case's
 `-rv64` entry; its XLEN-32 RTL leg and its SimX legs stay nightly.
@@ -881,7 +882,7 @@ cache entry, written once per default-branch run:
 | pack | every default-branch cell | the files the cell wrote into each store after its restore (what it compiled, and the entries it used), as a tar in a 1-day artifact, which counts against no cache budget (`cache_store.py pack`) |
 | merge | `stores` | the tars into the restored store; a tar of other tools or another XLEN is skipped. A file is replaced by a newer one, but an fsim entry is taken whole from one build: its objects carry the unit index that build gave it, which its `meta.json` records. An entry the store lacks comes from the tar with its newest `meta.json`; one it holds keeps its files, and a newer `meta.json` (a hit) only refreshes its last use; a `meta.json` without its files is dropped (`cache_store.py merge`) |
 | trim | `stores` | fsim's store to 3 GB (xlen 32) or 4 GB (xlen 64), over one run's classes (2.5 GB, 3.7 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 3 GB, over one run's SimX objects (`ccache --cleanup`). A store left over its limit is not saved |
-| save | `stores` | the store under a new key; the entries it superseded, those of other tools or another branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`) |
+| save | `stores` | the store under a new key; the entries it superseded, those of other tools or another branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`). An fsim leg deletes only its own XLEN's entries of other tools: the other leg may start later and restores its own as its base |
 
 - one store per XLEN, not per cell: per-cell entries of about 480 MB, one per
   cell per run, would overflow the repository's 10 GB cache budget within a

@@ -257,6 +257,24 @@ def test_the_newest_store_stays_and_the_rest_goes():
                    6: "not on " + MASTER, 7: "legacy"}
 
 
+# Run 52655911876's stores legs: the x64 leg saved first and deleted the
+# release-keyed x32 store the x32 leg, started later, had to restore.
+BEFORE_SAVE = [entry(1, FAM + "v3.0.15-a640-x86-64-v3-64-52612202416-1"),
+               entry(2, FAM + "v3.0.15-a640-x86-64-v3-32-52612202416-1"),
+               entry(3, KEEP + "52655911876-1")]
+
+
+def test_a_leg_leaves_the_other_xlens_base():
+    got = {e["id"]: why for e, why in cs.select(BEFORE_SAVE, MASTER, FAM, CUR, KEEP, [], "-x86-64-v3-64-")}
+    assert got == {1: "other tools"}
+
+
+def test_a_leg_without_its_tag_deletes_the_other_xlens_base():
+    # must-fail: without the tag the x64 leg takes the x32 base as well
+    got = {e["id"] for e, _ in cs.select(BEFORE_SAVE, MASTER, FAM, CUR, KEEP, [])}
+    assert 2 in got
+
+
 def test_the_tools_id_follows_the_files_alone(tmp_path, capsys):
     def tid(d):
         assert cs.main(["tools-id", str(d)]) == 0
