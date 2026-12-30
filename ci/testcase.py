@@ -139,8 +139,9 @@ PARITY_DRIVERS = VALID_DRIVERS | {"foldsim"}
 # after the first: the longest job bounds a run's wall time.
 RUNTIMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtimes.json")
 # The sim builds a plan weighs: "warm", a run whose cells restore a class store
-# saved on its fsim tools (the table's `build`), or "cold", one whose cells find
-# none and compile every class (`build_cold`, else `build`). ci.yml plans both
+# saved on its fsim tools at its RTL (the table's `build`), or "cold", one whose
+# cells find none, or one saved before an RTL change, and compile their classes
+# anew (`build_cold`, else `build`). ci.yml plans both
 # and runs the one its stores call for; a shard reads it from VX_PLAN_BUILDS,
 # so it splits its cell as the plan did.
 PLAN_BUILDS = os.environ.get("VX_PLAN_BUILDS") or "warm"

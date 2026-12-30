@@ -971,8 +971,12 @@ run never raises the table. The recorder holds a cold cell's build apart, as
 the case's cold cost (`build_cold`), the last one a cold cell measured. The
 plan job plans twice, on warm and on cold builds (`testcase.py matrix
 --builds=cold`), and the setup job looks up a class store on the run's fsim
-tools for each XLEN: when either has none (a new fsim), the tests job runs the
-cold plan, whose jobs hand their shards `VX_PLAN_BUILDS` so each splits its
+tools for each XLEN: when either has none (a new fsim), or was saved at a
+commit whose RTL inputs (`hw/`, `VX_config.toml`, `VX_types.toml`,
+`profiles/`) differ from the run's, or that commit cannot be resolved
+(`ci/cache_store.py plan-builds`), the tests job runs the cold plan: a changed
+module compiles its classes anew. The cold plan's jobs hand their shards
+`VX_PLAN_BUILDS` so each splits its
 cell as planned. `ci/wall_budget.py` checks both plans of each event and leg,
 and no job of either over the cell's 130-minute interrupt. A case recorded with its build in its time seeds
 the build with the difference. A report without `build_s`

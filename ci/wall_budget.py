@@ -14,9 +14,9 @@ pull request whose diff is indeterminate plans every driver, so that plan is
 the one checked. The scheduled legs (ci/schedules.py) are checked as planned.
 
 Each plan is checked twice: on warm sim builds, and on the cold ones a run
-pays when its cells find no class store saved on their fsim tools, which
-ci.yml plans for instead (testcase.PLAN_BUILDS); and no job of either may
-outlast JOB_LIMIT_S.
+pays when its cells find no class store saved on their fsim tools, or one
+saved before an RTL change (a push that changes RTL), which ci.yml plans for
+instead (testcase.PLAN_BUILDS); and no job of either may outlast JOB_LIMIT_S.
 
 A cell's cases must end CASE_RESERVE_S before the budget: its deadline step
 holds back 15 minutes of what the run has left, and its pytest stops 5 minutes
