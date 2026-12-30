@@ -274,6 +274,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **Graphics drops 42 more SimX runs whose coverage other SimX runs hold** (7 entries removed, 32 narrowed to rtlsim or
+  one XLEN). With size and count values taken as data, SimX lines and branch arms stay covered (measured at 8c3112268).
+  The same protections as before apply. *Why:* a night saves 0.06 runner-h, and 42 fewer runs to maintain.
 - **CI runs other than a pull request's start at most 16 test cells at a time** (`ci.yml`, `ci/wall_budget.py`). *Why:* a
   master run or nightly leg held all 20 hosted slots, and pull requests queued behind it. The measured runs keep their wall
   time, because cells start longest first.
