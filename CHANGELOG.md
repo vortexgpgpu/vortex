@@ -531,6 +531,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A CI fsim stores leg deletes only its own XLEN's entries of other tools** (`cache_store.py entries --tag`). *Why:*
+  run 52655911876's x64 leg deleted the x32 base before the x32 leg restored it, which saved 355 MB of 2.7 GB.
 - **The simulators' own `.vxbin` loader checks the image's FP register model** (simx, rtlsim, gem5 and SST running an
   image without the runtime). *Why:* only the runtime refused a Zfinx image on a no-FP device or an F/D image on a Zfinx
   one; run directly, such an image decoded against the wrong registers.
