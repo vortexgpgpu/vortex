@@ -2,8 +2,9 @@
 #
 # Licensed under the Apache License, Version 2.0 (the "License").
 #
-# long_tier — the catalog's opt-in tier `long` (Vulkan and H200):
-# cases that exceed the default tiers' time budget, so ci.yml never plans
+# long_tier — the catalog's opt-in tier `long` (Vulkan, H200, and XLEN-64
+# RTL legs whose cost is a wide-lane build): cases that exceed the default
+# tiers' time budget or that run weekly for their cost, so ci.yml never plans
 # them (ci/testcase.py OPT_IN_TIERS). One job per case; each job's limit covers
 # the build plus the case's own `timeout:`, which is what bounds the job.
 #
