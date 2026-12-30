@@ -265,6 +265,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **[asic_gate runs six shards packed by measured time](docs/designs/continuous_integration.md#45-asic_gateyml).** `plan`
+  packs builds longest first by the last report's `build_time_s` and warms the toolchain. *Why:* the 12-28 nightly ran 18
+  jobs behind `max-parallel: 6` on a full pool; now ≤6 jobs start together, the short builds in ~65 min shards.
+
 - **[RTU geometry-PE FMA depth](docs/designs/ray_tracing_architecture.md) follows the FP32 datapath (`FMA_F32_LATENCY`, at least
   6 + `LATENCY_IMUL` = 9), not `FMA_LATENCY`.** The PEs hold no FP64, so the D extension no longer deepens them (12 → 9 in
   simulation and ASIC, 26 → 16 on Vivado). Without the D extension the depth goes 8 → 9: at 8 the multiply would get fewer

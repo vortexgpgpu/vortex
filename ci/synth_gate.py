@@ -2008,6 +2008,48 @@ def weight(build, tool):
     return recorded or tool.weights.get(build["dut"], tool.fallback_weight)
 
 
+def report_times(paths):
+    """{build id: build_time_s} from --report JSON files, later files winning.
+    A build that died before its report (out of memory, timed out) has none."""
+    times = {}
+    for path in paths:
+        try:
+            with open(path) as fh:
+                doc = json.load(fh)
+        except (OSError, ValueError) as e:
+            print("WARNING: --times %s: %s" % (path, e), file=sys.stderr)
+            continue
+        for b in doc.get("builds") or []:
+            t = (b.get("metrics") or {}).get("build_time_s")
+            if t:
+                times[b["id"]] = int(t)
+    return times
+
+
+def shards(builds, n, tool, times=None):
+    """At most n jobs for a workflow matrix, each running its builds one after
+    another: longest first, each onto the least-loaded job (LPT), so no job
+    outlasts the longest build by more than the shortest ones it got. Enqueued
+    together, the jobs never wait for a slot an earlier job frees. Its peak
+    memory is its largest build's, not their sum. A build weighs its time in
+    `times` (the previous run's), else weight()."""
+    times = times or {}
+
+    def cost(b):
+        return times.get(b["id"]) or weight(b, tool)
+    bins = [[] for _ in range(max(1, min(n, len(builds))))]
+    load = [0] * len(bins)
+    for b in sorted(builds, key=lambda b: (-cost(b), b["id"])):
+        i = load.index(min(load))
+        bins[i].append(b)
+        load[i] += cost(b)
+    order = sorted(range(len(bins)), key=lambda i: -load[i])
+    return [{"id": "shard%d" % (k + 1),
+             "builds": " ".join(b["id"] for b in bins[i]),
+             "minutes": -(-load[i] // 60)}
+            for k, i in enumerate(order) if bins[i]]
+
+
 def mem_need(build, tool):
     """Peak memory (GB) a build is admitted with; 0 when not estimated."""
     return tool.mem_gb.get(build["dut"], 0)
@@ -2887,6 +2929,14 @@ def main(argv=None, default_tool="xilinx"):
     ap.add_argument("--matrix", action="store_true",
                     help="emit the selected builds as JSON and exit -- the "
                          "fan-out a workflow turns into one job per build")
+    ap.add_argument("--shards", type=int, default=0, metavar="N",
+                    help="with --matrix: pack the selected builds into at most "
+                         "N jobs, longest first onto the least-loaded one, by "
+                         "recorded build time; a job runs its builds one after "
+                         "another")
+    ap.add_argument("--times", action="append", default=[], metavar="REPORT",
+                    help="with --shards: a --report JSON (the previous run's) "
+                         "whose build_time_s weighs each build it measured")
     ap.add_argument("--dry-run", action="store_true",
                     help="print the schedule without running the tool")
     args = ap.parse_args(argv)
@@ -2909,6 +2959,10 @@ def main(argv=None, default_tool="xilinx"):
         overrides[metric] = float(value)
     args.metric_threshold = overrides
 
+    if args.shards and not args.matrix:
+        sys.exit("ERROR: --shards packs the --matrix output; pass --matrix")
+    if args.times and not args.shards:
+        sys.exit("ERROR: --times weighs the --shards packing; pass --shards")
     if args.configs and args.update_baseline:
         sys.exit("ERROR: --configs cannot record a baseline: the catalog "
                  "baselines are the catalog configurations")
@@ -2917,6 +2971,11 @@ def main(argv=None, default_tool="xilinx"):
     if args.show_config:
         for b in select(builds, [args.show_config]):
             show_config(b, tool)
+        return 0
+
+    if args.matrix and args.shards > 0:
+        print(json.dumps(shards(select(builds, args.build), args.shards, tool,
+                                report_times(args.times))))
         return 0
 
     if args.matrix:

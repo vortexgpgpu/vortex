@@ -1,0 +1,51 @@
+#!/usr/bin/env python3
+"""synth_gate.py --matrix --shards: the asic gate's jobs, packed longest first
+onto the least-loaded shard, weighed by the previous run's build_time_s where
+it measured one and by the per-DUT estimate where it did not.
+
+  python3 -m pytest ci/test_synth_gate_shards.py
+"""
+
+import json
+import pathlib
+import sys
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "ci"))
+import synth_gate  # noqa: E402
+
+TOOL = synth_gate.TOOLS["yosys"]
+
+
+def build(bid, dut="unknown_dut"):
+    return {"id": bid, "dut": dut, "baseline": None}
+
+
+def test_long_builds_run_alone_and_short_ones_share():
+    times = {"big": 7200, "mid": 3600, "a": 1200, "b": 1200, "c": 600, "d": 600}
+    out = synth_gate.shards([build(b) for b in times], 3, TOOL, times)
+    assert [s["builds"] for s in out] == ["big", "mid", "a b c d"]
+    assert [s["minutes"] for s in out] == [120, 60, 60]
+
+
+def test_no_more_shards_than_builds():
+    out = synth_gate.shards([build("a"), build("b")], 6, TOOL, {"a": 60, "b": 60})
+    assert [s["id"] for s in out] == ["shard1", "shard2"]
+
+
+def test_a_build_without_a_measured_time_weighs_its_estimate():
+    # "core" is estimated in hours; an unmeasured core build is not packed as
+    # if it were short.
+    out = synth_gate.shards([build("c", "core"), build("x"), build("y")], 2, TOOL,
+                            {"x": 600, "y": 600})
+    assert out[0]["builds"] == "c"
+    assert out[1]["builds"] == "x y"
+
+
+def test_report_times_skips_builds_without_a_time(tmp_path):
+    rep = tmp_path / "r.json"
+    rep.write_text(json.dumps({"builds": [
+        {"id": "om", "metrics": {"build_time_s": 45}},
+        {"id": "core_simt", "metrics": None, "error": "exit 137"},
+    ]}))
+    assert synth_gate.report_times([str(rep), str(tmp_path / "missing.json")]) == {"om": 45}
