@@ -785,8 +785,8 @@ typedef float vx_float4 __attribute__((vector_size(16), aligned(4)));
 #ifdef __VX_NO_PINNED_GROUPS
 typedef float __vx_word_t __attribute__((may_alias));
 template <typename V, int N>
-__attribute__((always_inline)) inline V __vx_words_load(const void* addr) {
-  const __vx_word_t* w = static_cast<const __vx_word_t*>(addr);
+__attribute__((always_inline)) inline V __vx_words_load(const void *addr) {
+  const __vx_word_t *w = static_cast<const __vx_word_t *>(addr);
   V v;
   for (int k = 0; k < N; ++k) {
     v[k] = w[k];
@@ -794,8 +794,8 @@ __attribute__((always_inline)) inline V __vx_words_load(const void* addr) {
   return v;
 }
 template <typename V, int N>
-__attribute__((always_inline)) inline void __vx_words_store(void* addr, V v) {
-  __vx_word_t* w = static_cast<__vx_word_t*>(addr);
+__attribute__((always_inline)) inline void __vx_words_store(void *addr, V v) {
+  __vx_word_t *w = static_cast<__vx_word_t *>(addr);
   for (int k = 0; k < N; ++k) {
     w[k] = v[k];
   }
