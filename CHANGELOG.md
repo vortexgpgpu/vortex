@@ -588,6 +588,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX's cycle counter runs until the RTL's busy falls, four cycles after the core drains.** *Why:* the RTL's busy
+  sees the last commit through four registers, so every launch counted 4 cycles more on rtlsim than on SimX.
 - **rtlsim starts the host only after the caches' post-reset initialization.** *Why:* the first launch waited on the
   caches' tag sweep, which no host sees: rtlsim ran 6 cycles over SimX on the default configuration (demo 4,567 against
   4,561 settled); the `fullgpu64` sim_gate image starts after the sweep and does not move.
