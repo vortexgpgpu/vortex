@@ -362,21 +362,25 @@ busy for a multiple of the block count would find the same blocks chosen each
 time it frees, and the others would starve.
 
 **Why one port.** The banks are most of the unit's RAM area, and a second
-port nearly doubles an ASIC macro (`hw/syn/yosys/sram_cost.py`). A separate
-tensor read port, which let WGMMA read while the DXA or the LSU writes, was
-built, measured and removed (2026-12-30):
+port nearly doubles an ASIC macro. A separate tensor read port, which let
+WGMMA read while the DXA or the LSU writes, was removed for that cost
+(2026-12-30):
 
-| `h200s`, port built vs not | Not built | Built | Change |
+| `h200s`, one core | Not built | Built | Change |
 |---|---:|---:|---:|
-| RAM macros, 228 KB in 16 banks (µm², estimate) | 188,378 | 357,917 | +90% |
-| Cells / flip-flops (Beacon ASIC) | 1,361,198 / 205,590 | 1,362,237 / 205,591 | +0.1% / 0% |
-| Fmax (Beacon ASIC) | 1318 MHz | 1277 MHz | -3.1% |
+| RAM macros of the unit, 228 KB in 16 banks (µm², estimated) | 188,378 | 357,917 | +90% |
+| Cells / flip-flops of the unit (Beacon ASIC) | 1,361,198 / 205,590 | 1,362,237 / 205,591 | +0.1% / 0% |
+| Fmax of the unit (Beacon ASIC) | 1318 MHz | 1277 MHz | -3.1% |
 | `sgemm_tcu_umma -m64 -n16 -k128` (RTL cycles) | 7,072 | 7,072 | 0.0% |
 | `sgemm_tcu_umma -m128 -n128 -k256` (RTL cycles) | 29,122 | 23,428 | -19.6% |
 
-An FPGA hides this cost, since its block RAM has two ports anyway. If the
-overlap is needed again, split each bank into two single-ported halves, so
-a read and a write to different halves proceed together.
+The RAM row follows from the price model, 0.9 of a one-port macro for the
+second port, not from a layout (`hw/syn/yosys/sram_cost.py`). The Beacon rows
+are the `lmem` DUT on a 1000 MHz target; the cycles were measured on
+2026-12-25. An FPGA hides the cost, since its block RAM has two ports anyway.
+If the overlap is needed again, one option, not built or measured, is to split
+each bank into two single-ported halves, so a read and a write to different
+halves proceed together.
 
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
 whole bank rows. A DMA request seen in one cycle

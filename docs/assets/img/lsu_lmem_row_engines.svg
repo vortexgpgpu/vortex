@@ -17,7 +17,6 @@
     .hold { fill: #fdf0dc; stroke: #b5701c; }
     .bank { fill: #f3f5f8; stroke: #5a7184; }
     .line { stroke: #1b2733; fill: none; stroke-width: 1.4; marker-end: url(#row_arrow); }
-    .rule { stroke: #c9d1d9; stroke-dasharray: 3 4; }
   </style>
   <rect width="800" height="330" fill="white"/>
   <circle cx="22" cy="22" r="11" fill="#1b2733"/>
