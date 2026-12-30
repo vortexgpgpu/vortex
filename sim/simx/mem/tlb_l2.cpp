@@ -33,7 +33,9 @@ L2Tlb::L2Tlb(const SimContext &ctx, const char *name, const std::vector<uint32_t
     , mega_(VX_CFG_L2_TLB_MEGA_SIZE)
     , mshr_(VX_CFG_L2_TLB_MSHR_SIZE)
     , pipe_(VX_CFG_L2_TLB_NUM_PORTS)
-    , rsp_q_(VX_CFG_L2_TLB_NUM_PORTS) {
+    , rsp_q_(VX_CFG_L2_TLB_NUM_PORTS)
+    , rsp_room_(VX_CFG_L2_TLB_NUM_PORTS)
+    , rsp_last_(VX_CFG_L2_TLB_NUM_PORTS, 1) {
   for (uint32_t c = 0; c < num_clients_; ++c) {
     port_clients_.at(client_port_.at(c)).push_back(c);
   }
@@ -57,8 +59,12 @@ void L2Tlb::on_reset() {
     q = {};
   }
   std::fill(rr_client_.begin(), rr_client_.end(), 0);
+  // The arbiters start as if the drain was granted last: a hit goes first.
+  std::fill(rsp_last_.begin(), rsp_last_.end(), 1);
   rr_miss_ = 0;
   rr_walk_ = 0;
+  rr_drain_ = 0;
+  drain_sel_ = -1;
 }
 
 void L2Tlb::flush() {
@@ -84,7 +90,8 @@ bool L2Tlb::busy() const {
   return false;
 }
 
-bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint16_t* flags, uint8_t* level) {
+bool L2Tlb::lookup(uint64_t vpn, uint64_t *ppn, uint16_t *flags, uint8_t *level, Entry **bump) {
+  *bump = nullptr;
   // Megapage side array first (one entry covers the whole range).
   {
     auto res = mega_.lookup(vpn);
@@ -98,7 +105,7 @@ bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint16_t* flags, uint8_t* level)
   auto& set = sets_.at(vpn % num_sets_);
   for (auto& e : set) {
     if (e.valid && e.level == 0 && e.vpn == vpn) {
-      e.mru = true;
+      *bump = &e;
       *ppn = e.ppn;
       *flags = e.flags;
       *level = 0;
@@ -111,7 +118,7 @@ bool L2Tlb::lookup(uint64_t vpn, uint64_t* ppn, uint16_t* flags, uint8_t* level)
     const uint64_t mvpn = vpn >> TLB_VPN_LEVEL_BITS;
     for (auto &e : sets_.at(mvpn % num_sets_)) {
       if (e.valid && e.level == 1 && e.vpn == mvpn) {
-        e.mru = true;
+        *bump = &e;
         *ppn = e.ppn | (vpn & ((uint64_t(1) << TLB_VPN_LEVEL_BITS) - 1));
         *flags = e.flags;
         *level = 1;
@@ -169,33 +176,38 @@ void L2Tlb::fill_set(uint64_t vpn, uint64_t ppn, uint16_t flags, uint8_t level) 
 
 void L2Tlb::on_tick() {
   uint64_t cycle = SimPlatform::instance().cycles();
+  constexpr uint32_t NO_PORT = VX_CFG_L2_TLB_NUM_PORTS;
 
   // Last cycle's megapage install lands before this cycle's lookups: the
   // side array's entries and match vector are registered.
   mega_.commit();
 
-  // 1) Consume walker fills: install (faults install nothing) and queue
-  // a response for every requester attached to the MSHR entry.
+  // 1) Consume a walker fill: install it (a fault installs nothing) and mark
+  // its entry filled. Its requesters drain from the next cycle (2).
   if (!PtwRspIn.empty()) {
     const TlbRsp& rsp = PtwRspIn.peek();
     uint32_t id = rsp.slot;
     // Dropping a fill would strand every L1 miss station attached to it.
     VX_ASSERT(id < mshr_.size() && mshr_[id].valid,
              "walker fill does not match an outstanding entry");
+    auto &e = mshr_[id];
     if (!rsp.fault) {
-      fill(mshr_[id].vpn, rsp.ppn, rsp.flags, rsp.level);
+      fill(e.vpn, rsp.ppn, rsp.flags, rsp.level);
     }
-    for (auto& [client, slot] : mshr_[id].requesters) {
-      TlbRsp out = rsp;
-      out.client_id = client;
-      out.slot = slot;
-      rsp_q_.at(client_port_.at(client)).push(out);
-    }
-    mshr_[id] = MshrEntry();
+    e.filled = true;
+    e.fault = rsp.fault;
+    e.ppn = rsp.ppn;
+    e.flags = rsp.flags;
+    e.level = rsp.level;
     PtwRspIn.pop();
   }
 
-  // 2) Fan responses out, one per tick per port, through each client link's
+  // Each response buffer's ready, as this cycle starts.
+  for (uint32_t p = 0; p < VX_CFG_L2_TLB_NUM_PORTS; ++p) {
+    rsp_room_[p] = (rsp_q_[p].size() < RSP_BUF_SIZE);
+  }
+
+  // Each port's response buffer sends its head through the client link's
   // response switches (its bound latency).
   for (auto &q : rsp_q_) {
     if (!q.empty()) {
@@ -207,11 +219,54 @@ void L2Tlb::on_tick() {
     }
   }
 
+  // 2) The drain: the entry selected last cycle offers its oldest requester's
+  // response to that requester's port. The port's arbiter takes it or the
+  // port's ready lookup hit, round-robin, while its buffer has room; until it
+  // is taken, nothing else drains. A selected entry with an empty queue is a
+  // dead cycle.
+  int drain_sel = drain_sel_;
+  uint32_t drain_port = NO_PORT;
+  if (drain_sel >= 0 && !mshr_[drain_sel].requesters.empty()) {
+    drain_port = client_port_.at(mshr_[drain_sel].requesters.front().first);
+  }
+  bool drain_go = false;
+  if (drain_port != NO_PORT && rsp_room_[drain_port]) {
+    bool hit_ready = false;
+    const auto &pipe = pipe_[drain_port];
+    if (!pipe.empty() && pipe.front().first <= cycle && !pipe.front().second.report_only) {
+      uint64_t ppn;
+      uint16_t flags;
+      uint8_t level;
+      Entry *bump;
+      hit_ready = lookup(pipe.front().second.vpn, &ppn, &flags, &level, &bump);
+    }
+    drain_go = !(hit_ready && rsp_last_[drain_port]);
+  }
+  int drained = -1;
+  if (drain_go) {
+    auto &e = mshr_[drain_sel];
+    auto [client, slot] = e.requesters.front();
+    e.requesters.pop_front();
+    TlbRsp out;
+    out.ppn = e.ppn;
+    out.flags = e.flags;
+    out.level = e.level;
+    out.fault = e.fault;
+    out.client_id = client;
+    out.slot = slot;
+    rsp_q_[drain_port].push(out);
+    rsp_last_[drain_port] = 1;
+    drained = drain_sel;
+  }
+
   // 3) Retire each port's lookup-pipe head once its latency has elapsed. A
-  // miss needs an MSHR slot (or a same-VPN entry to attach to); one miss
-  // per tick may allocate, granted round-robin over the ports, and a head
-  // that is not granted or finds neither stalls.
+  // hit takes its port's response buffer when the arbiter grants it. A miss
+  // needs an MSHR slot (or a same-VPN entry to attach to, a filled one still
+  // draining included); one miss per tick may allocate, granted round-robin
+  // over the ports, and a head that is not granted or finds neither stalls.
   bool miss_granted = false;
+  bool report_sent = false;
+  int joined = -1;
   int allocated = -1;
   for (uint32_t n = 0; n < VX_CFG_L2_TLB_NUM_PORTS; ++n) {
     uint32_t p = (rr_miss_ + n) % VX_CFG_L2_TLB_NUM_PORTS;
@@ -227,13 +282,21 @@ void L2Tlb::on_tick() {
         PtwReqOut.send(req, 1);
         pipe.pop();
       }
-      return;
+      report_sent = true;
+      break;
     }
     uint64_t ppn;
     uint16_t flags;
     uint8_t level;
-    if (lookup(req.vpn, &ppn, &flags, &level)) {
+    Entry *bump;
+    if (lookup(req.vpn, &ppn, &flags, &level, &bump)) {
+      if (!rsp_room_[p] || (p == drain_port && drain_go)) {
+        continue;
+      }
       ++perf_.hits;
+      if (bump != nullptr) {
+        bump->mru = true;
+      }
       TlbRsp out;
       out.ppn = ppn;
       out.flags = flags;
@@ -241,6 +304,7 @@ void L2Tlb::on_tick() {
       out.client_id = req.client_id;
       out.slot = req.slot;
       rsp_q_[p].push(out);
+      rsp_last_[p] = 0;
       pipe.pop();
     } else {
       if (miss_granted) {
@@ -261,22 +325,55 @@ void L2Tlb::on_tick() {
           if (!mshr_[i].valid) {
             id = (int)i;
             allocated = id;
+            mshr_[i] = MshrEntry();
             mshr_[i].valid = true;
-            mshr_[i].issued = false;
             mshr_[i].vpn = req.vpn;
             mshr_[i].access = req.access;
             mshr_[i].amo = req.amo;
-            mshr_[i].requesters.clear();
             break;
           }
         }
       }
-      if (id >= 0 && mshr_[id].requesters.size() < MAX_REQUESTERS_PER_ENTRY) {
+      // The queue's room is its count as the cycle started: a drain this
+      // cycle frees its slot for the next one.
+      if (id >= 0 && mshr_[id].requesters.size() + (id == drained ? 1 : 0) < MAX_REQUESTERS_PER_ENTRY) {
         mshr_[id].requesters.emplace_back(req.client_id, req.slot);
+        joined = id;
         pipe.pop();
         rr_miss_ = (p + 1) % VX_CFG_L2_TLB_NUM_PORTS;
       }
     }
+  }
+
+  // Next cycle's drain selection: the filled entries, this cycle's fill
+  // included, round-robin from a pointer that moves past each drained entry
+  // a cycle late, so an entry can win two drains in a row. An entry freeing
+  // this cycle still counts, as in the RTL.
+  int next_sel = -1;
+  for (size_t n = 0; n < mshr_.size(); ++n) {
+    size_t i = (rr_drain_ + n) % mshr_.size();
+    if (mshr_[i].valid && mshr_[i].filled) {
+      next_sel = (int)i;
+      break;
+    }
+  }
+  if (drained >= 0) {
+    rr_drain_ = uint32_t((drained + 1) % mshr_.size());
+  }
+  drain_sel_ = next_sel;
+
+  // The entry selected for this cycle's drain frees once its queue is empty
+  // and no request joined it this cycle; its slot takes a new miss from the
+  // next cycle.
+  if (drain_sel >= 0 && drain_sel != joined) {
+    auto &e = mshr_[drain_sel];
+    if (e.valid && e.filled && e.requesters.empty()) {
+      e = MshrEntry();
+    }
+  }
+
+  if (report_sent) {
+    return;
   }
 
   // 4) Issue one pending walk request, round-robin from the entry after the

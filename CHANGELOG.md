@@ -588,6 +588,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX's cluster TLB drains a fill one requester a cycle, as `VX_tlb_l2`'s miss station.** The entry stays joinable
+  while it drains; each port's response arbiter takes a hit or a drained response into a 2-entry buffer. *Why:* SimX
+  answered every requester at the fill and freed the entry: sgemm −0.79 % → +0.22 % from rtlsim, vecadd −2.31 % → −0.97 %.
 - **SimX's page-table walker keeps the RTL's walker cycles.** A PTE response, the walker's next state and its result
   are registered as in `VX_ptw`, a freed walker takes a walk a cycle later, one cluster skips the device mux. *Why:* walks
   ran 3 cycles short per level; vm tlb-concurrent −12.69 % → −0.16 % from rtlsim.

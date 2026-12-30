@@ -860,8 +860,13 @@ units bound through ports:
   set-associative array (with `L2_TLB_MEGA_IN_SET`, its 4 KB set and its
   2 MB set in the same tick); an MSHR with up to four requesters per entry,
   one allocation per tick granted round-robin over the ports, a new entry
-  issuing its walk from the next cycle (its valid bit is registered); fills
-  fan out one response per tick per port.
+  issuing its walk from the next cycle (its valid bit is registered). A
+  filled entry drains one requester a cycle on the RTL's registered schedule
+  (the selection a cycle ahead, its pointer a cycle late) and stays joinable,
+  a faulted one included, until the drain selects it empty. Each port's
+  response arbiter takes its lookup hit or the drained response for one of
+  its requesters, round-robin, into a two-entry buffer whose ready is a
+  register; the drain waits for it, as the RTL's `drain_ready`.
 - **`Ptw`** ([`ptw.cpp`](../../sim/simx/mem/ptw.cpp)) — `PTW_NUM_WALKERS`
   walkers with the `W_IDLE/W_REQ/W_WAIT/W_FILL` machine, the same structural
   fault rules, the same walk cache (tag = `vpn >> LEVEL_BITS`, written on the

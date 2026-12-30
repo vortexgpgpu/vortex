@@ -40,6 +40,11 @@
 // A shared-TLB superpage fill lands in the megapage array: a later lookup of
 // another page inside it hits without a walk.
 //
+// A shared-TLB fill answers its waiting requesters one a cycle, through the
+// response buffer of each requester's port, as the RTL's miss station drains
+// them; the entry stays live until the last has drained, so a miss on its page
+// meanwhile, a faulted one included, joins it rather than walking again.
+//
 // The walker complex times a walk as the RTL's does (VX_ptw, VX_ptw_walker).
 // With several walkers, a PTE response reaches its walker through the PTE port
 // arbiter's response register; the walker's next state is registered; its
@@ -585,6 +590,70 @@ void test_l2_mega_fill(L2Bench &b) {
   std::cout << "L2 TLB megapage: a later page of the superpage hits" << std::endl;
 }
 
+// The shared TLB with its response output held by the test.
+struct L2HoldBench {
+  L2Tlb::Ptr l2 = L2Tlb::Create("l2tlb", std::vector<uint32_t>{0});
+  Stub<TlbReq, TlbRsp>::Ptr l1 = Stub<TlbReq, TlbRsp>::Create("l1tlb");
+  Stub<TlbRsp, TlbRsp>::Ptr fills = Stub<TlbRsp, TlbRsp>::Create("fills");
+  Stub<TlbReq, TlbRsp>::Ptr ptw = Stub<TlbReq, TlbRsp>::Create("ptw");
+
+  L2HoldBench() {
+    l1->req_out.bind(&l2->ReqIn.at(0));
+    l2->RspOut.at(0).bind(&fills->held);
+    l2->PtwReqOut.bind(&ptw->held);
+    ptw->rsp_out.bind(&l2->PtwRspIn);
+  }
+};
+
+void test_l2_drain_join(L2HoldBench &b) {
+  constexpr uint32_t waiting = L2Tlb::MAX_REQUESTERS_PER_ENTRY;
+  auto lookup = [&](uint32_t slot) {
+    TlbReq req;
+    req.vpn = FIRST_VPN;
+    req.client_id = 0;
+    req.slot = slot;
+    b.l1->req_out.send(req);
+    tick();
+  };
+
+  // Every requester the entry holds waits on one walk, which faults.
+  for (uint32_t slot = 0; slot < waiting; ++slot) {
+    lookup(slot);
+  }
+  TlbReq walk = wait_issue(b.ptw->held, "L2 TLB drain");
+  TlbRsp rsp = fill_for(walk.slot, walk.vpn);
+  rsp.fault = true;
+  b.ptw->rsp_out.send(rsp);
+  tick(16);
+
+  // The held output backs the drain up: a requester is still queued, so the
+  // entry is live and a new miss on the page joins it.
+  lookup(waiting);
+  for (uint32_t i = 0; i < 32; ++i) {
+    tick();
+    if (!b.ptw->held.empty()) {
+      fail("L2 TLB drain: a miss on a page whose fill was still draining walked again");
+    }
+  }
+
+  // Every requester, the joined one included, takes the fault.
+  uint32_t answered = 0;
+  for (uint32_t i = 0; i < 64 && answered < waiting + 1; ++i) {
+    if (!b.fills->held.empty()) {
+      if (!b.fills->held.pop().fault) {
+        fail("L2 TLB drain: a requester of the faulted walk took a translation");
+      }
+      ++answered;
+    }
+    tick();
+  }
+  if (answered != waiting + 1 || !b.ptw->held.empty()) {
+    fail("L2 TLB drain: " + std::to_string(answered) + " of " + std::to_string(waiting + 1) +
+         " requesters answered by the one walk");
+  }
+  std::cout << "L2 TLB drain: a miss joins a filled entry until its last requester drains" << std::endl;
+}
+
 // One access to FIRST_VPN through the L1 TLB, its miss filled at once; true
 // when it missed.
 bool l1_access(L1Bench &b, const char *what) {
@@ -770,6 +839,7 @@ int main() {
   L1HoldBench l1_hold_kill;
   L2Bench l2;
   L2Bench l2_mega;
+  L2HoldBench l2_drain;
   L1Bench l1_launch;
   L2Bench l2_launch;
   PtwBench ptw;
@@ -781,6 +851,7 @@ int main() {
   test_l1_drain_hold_kill(l1_hold_kill);
   test_l2_walk_issue(l2);
   test_l2_mega_fill(l2_mega);
+  test_l2_drain_join(l2_drain);
   test_ptw_walk_timing(ptw);
   // A launch resets every unit, so these run last.
   test_l1_launch_keep(l1_launch);
