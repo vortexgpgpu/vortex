@@ -270,6 +270,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   simulation and ASIC, 26 → 16 on Vivado). Without the D extension the depth goes 8 → 9: at 8 the multiply would get fewer
   stages than `LATENCY_IMUL` and build a hand Wallace tree. *Why:* rtx5080 SimX at 16 SMs: −4.8% trace latency; −16.8K LUT,
   −17% ASIC FF. Builds without D pay one cycle per PE operation: XLEN 32 SimX, rt_raycast +2.5%, rt_prune +3.4% cycles.
+- **The long tier's Vulkan scenarios run in pieces of at most 1.5 h, on the device without TEX, RASTER and OM only**
+  (`vulkan_long`; tess `-c` takes a list). *Why:* each 8.7-10.2 h case failed the tier's 9,600 s case cap, and the
+  draws of both tests (no texture; software raster merges in software) run the same on the device without RASTER alone.
 - **CI's weekly legs have no run budget** (`ci.yml` input `weekly`, `ci/schedules.py`). Their jobs keep 3 h each, and
   `ci/wall_budget.py` reports them without failing. *Why:* the 3 h rule now covers PR, master and daily runs only.
 - **A weekly run has no wall budget; the long tier runs hosted; sim_parts takes a night's share** (`VX_CI_WEEKLY`,
