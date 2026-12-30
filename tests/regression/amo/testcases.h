@@ -1341,6 +1341,54 @@ private:
 };
 
 
+// Atomics to the I/O window trap with a store/AMO access fault and change
+// nothing, one lane in the window is enough, a misaligned lane traps first,
+// LR reads the window without a trap, and an aligned atomic to ordinary
+// memory still runs.
+class Test_AMO_IO : public ITestCase {
+public:
+  Test_AMO_IO(TestSuite* s, uint32_t num_threads_per_warp)
+    : ITestCase(s, "amo_io"), num_threads_(num_threads_per_warp) {}
+  void setup(uint32_t n, uint32_t* shared, uint32_t*) override {
+    for (uint32_t h = 0; h < n; ++h)
+      for (uint32_t k = 0; k < AMO_MIS_BYTES / 4; ++k)
+        shared[h * (AMO_MIS_BYTES / 4) + k] = amo_mis_word(h, k);
+  }
+  int verify(uint32_t n, uint32_t,
+             const uint32_t* shared, const uint32_t* per_hart) override {
+    const uint32_t f = AMO_ACC_CAUSE_AMO;
+    const uint32_t d = (VX_CFG_XLEN == 64) ? f : 0u;
+    // a warp of one thread has no lane 1 to be misaligned
+    const uint32_t m = (num_threads_ > 1) ? AMO_MIS_CAUSE_AMO : f;
+    const uint32_t expected = f | (f << 4) | (f << 8) | (d << 12) | (f << 16) | (m << 20);
+    const uint32_t last = AMO_MIS_BYTES / 4 - 1;
+    int errors = 0;
+    for (uint32_t h = 0; h < n; ++h) {
+      if (per_hart[h] != expected && errors++ < 4) {
+        std::cout << "  hart " << h << " causes=0x" << std::hex << per_hart[h]
+                  << " expected=0x" << expected << std::dec << std::endl;
+      }
+      for (uint32_t k = 0; k < AMO_MIS_BYTES / 4; ++k) {
+        // word 3 takes the aligned atomic, word 6 the lanes in the packets
+        // ahead of the window lane
+        const uint32_t lane = h % num_threads_;
+        const bool added = (k == 3) || (k == 6 && lane < VX_CFG_NUM_LSU_LANES);
+        const uint32_t want = (k == last) ? 0x3ffu : amo_mis_word(h, k) + (added ? 1u : 0u);
+        if (shared[h * (AMO_MIS_BYTES / 4) + k] != want && errors++ < 4) {
+          std::cout << "  hart " << h << " word " << k << "=0x" << std::hex
+                    << shared[h * (AMO_MIS_BYTES / 4) + k] << " expected=0x" << want
+                    << std::dec << std::endl;
+        }
+      }
+    }
+    return errors;
+  }
+
+private:
+  uint32_t num_threads_;
+};
+
+
 inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   // Test_ATOMIC_CRITICAL needs to know VX_CFG_NUM_THREADS to compute the
   // expected count; query it from the device caps.
@@ -1404,6 +1452,7 @@ inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   add_test(new Test_AMO_LINE_BURST(this));
   add_test(new Test_AMOADD_MIXED(this));
   add_test(new Test_AMO_MISALIGNED(this, (uint32_t)num_threads));
+  add_test(new Test_AMO_IO(this, (uint32_t)num_threads));
 #if AMO64_TESTS
   add_test(new Test_AMO64_LMEM_STREAM(this));
 #endif

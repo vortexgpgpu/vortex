@@ -612,6 +612,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   one core -1.11% to -0.20% (RV32), -1.21% to -0.01% (RV64); two cores on one I-cache -1.00% to -0.02%, -5.85% to -0.03%.
 - **Platform beat rule.** `PLATFORM_MEMORY_DATA_SIZE` must hold a memory block too, so SimX and the RTL refuse the same builds.
 - **Mixed interleave on per-port DRAM models.** xrtsim, opaesim and the rtlsim AXI bank model refuse it. *Why:* they ignored it.
+- **[An atomic to the I/O window faults](docs/designs/atomic_memory_operations.md).** In both models it traps with a store/AMO
+  access fault (`mcause` 7) and performs nothing. *Why:* SimX hung and the RTL dropped it silently (case: `isa:amo-io`).
 - **`--merge-configs` turns an off boolean (`-DX=0`) off for `ifdef`:** `X_DISABLE` for an `X_ENABLE` knob, no flag for one
   off by default, a refusal for one on by default or in the profile with no `_DISABLE` form (`VX_CFG_TCU_FEDP2K` under
   `fullgpu64`, `h100`, `h200*`, where a later merge would restore it). *Why:* `logic_gate.py --configs

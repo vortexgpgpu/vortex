@@ -162,6 +162,9 @@ static inline uint64_t amo64_claim_value(uint32_t h) {
 #define AMO_MIS_CAUSE_LOAD 4u   // load address misaligned (LR)
 #define AMO_MIS_CAUSE_AMO  6u   // store/AMO address misaligned
 #define AMO_ACC_CAUSE_AMO  7u   // store/AMO access fault
+// amo_io: the word an atomic to the I/O window would touch, beyond the console
+// and the exit code
+#define AMO_IO_ADDR (VX_MEM_IO_END_ADDR - 64)
 // amo64_misaligned: a register-pair atomic on the stack faults where the stack
 // window interleaves the threads' stacks word by word, and performs elsewhere.
 #define AMO64_STACK_FAULTS (VX_CFG_LSU_STACK_INTERLEAVE_ENABLED && (VX_CFG_NUM_THREADS > 1))
