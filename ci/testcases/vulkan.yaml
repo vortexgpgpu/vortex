@@ -50,7 +50,10 @@ tests:
 # (SHARD=integ, the INTEG list of tests/vulkan/Makefile): the tests that
 # drive the command processor and the AFU, which only xrtsim elaborates; the
 # unit RTL runs on rtlsim and the suite's breadth on simx (isa-1). -k as isa-1.
-- {id: isa-4-integ, tier: smoke, via: make-run, drivers: [xrt], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: integ}, env: {MAKEFLAGS: -k}, est_s: {32: 4100, 64: 4300}}
+# The XLEN-64 leg is nightly: the command processor and AFU it drives are the
+# same at both XLENs, and the XLEN-32 leg runs per pull request and push.
+- {id: isa-4-integ, tier: smoke, via: make-run, drivers: [xrt], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: integ}, env: {MAKEFLAGS: -k}, xlen: [32], est_s: 4100}
+- {id: isa-4-integ-rv64, via: make-run, drivers: [xrt], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: integ}, env: {MAKEFLAGS: -k}, xlen: [64], est_s: 4300}
 # The whole suite on xrtsim, weekly (tier long, .github/workflows/long_tier.yml),
 # one case per SHARD_<k> list plus the rest (tests no list names): it took
 # 58,454 s at x32, and the integration set reaches every CP/AFU line it does.
