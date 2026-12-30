@@ -946,14 +946,17 @@ that each carry the build. Each case reports the seconds its own sim builds
 took (`blackbox.sh` and the `sim_build` fixture append them to
 `VX_BUILD_TIMES`; conftest writes their sum as the case's junit property
 `build_s`), and the recorder records that build apart from the case's time,
-at its cold cost: the most any run took since the committed table. A build
-from a warm class cache takes seconds, and a cell planned on that runs out of
-time when the cache is gone; the store of a cell can be deleted, evicted, or
-keyed apart when its shard count changes. A case recorded with its build in
-its time seeds the cold cost with the difference. A report without `build_s`
+at what a warm cell measured. A cell is warm when it restored a class store
+saved on its fsim tools (`VX_STORE_WARM`, written beside `build_s` as
+`store_warm`); a cold one compiles every class, so its build (or one from a
+report without `store_warm`) only seeds a case with none recorded, and a cold
+run never raises the table. A shard planned on warm builds that meets a cold
+store is stopped by its job's deadline bound, and the junit it still writes
+splits the cell next time. A case recorded with its build in its time seeds
+the build with the difference. A report without `build_s`
 falls back to the order its shard ran the cases in: the first of each sim
 group paid the build. A shard holds at most 90 minutes of cases with each
-sim build at its cold cost (the same cases run up to 1.8 times slower on one
+sim build at its recorded cost (the same cases run up to 1.8 times slower on one
 runner than on another), and at most 60 minutes of the cases' own time, the
 job's length once the class store is warm: the longest job bounds a run's
 wall time. Small cells pack into jobs of at most 60 minutes. A case no run has recorded on its XLEN weighs

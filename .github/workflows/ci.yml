@@ -644,6 +644,7 @@ jobs:
       # Without a store on these tools, one keyed on this toolchain release
       # serves.
       - name: Restore the fsim class store
+        id: fsim_store
         if: env.VX_SIM_TOOL == 'fsim'
         uses: actions/cache/restore@v4
         with:
@@ -670,6 +671,9 @@ jobs:
       - name: Run cell
         env:
           CELL_CASES: ${{ matrix.cases }}
+          # A store saved on these fsim tools: the cell's sim builds are warm,
+          # and ci/record_runtimes.py records them (conftest's store_warm).
+          VX_STORE_WARM: ${{ startsWith(steps.fsim_store.outputs.cache-matched-key, format('fsim-store-{0}-{1}-', runner.os, needs.setup.outputs.fsim_tools)) && '1' || '0' }}
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .
