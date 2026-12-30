@@ -280,7 +280,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Changed
 
 - **The guidelines name the ASIC flow as the one that decides Fmax and area** ([principles](docs/guidelines/principles.md),
-  V-TA-1, V-LIB-2, X-EV-4, X-EV-8, review policy); FPGA numbers are secondary. *Why:* the FPGA is a test platform, and a
+  V-TA-1, V-LIB-4, X-EV-4, X-EV-8, review policy); FPGA numbers are secondary. *Why:* the FPGA is a test platform, and a
   second RAM port is free there but not on an ASIC.
 - **A scheduled leg GitHub delivers over 60 min late is not dispatched** (`ci/schedules.py` `LEG_DEADLINE_S`). *Why:* the
   02:07 leg arrived at 09:20 and shared the 20 slots with a master run, which waited for them; the next night's leg runs
@@ -594,8 +594,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Fixed
 
 - **The ASIC area estimates charge a RAM for its second port** (`sram_cost.py`, `sram_area.tcl`): 1.9× the single-port RAM, in
-  Yosys, Synopsys and Beacon, whose ASIC run now reports `sram_area_um2`. *Why:* both kinds had one price, so the tensor
-  read port of the `lmem` DUT read as free; its macros go 83,520 → 158,688 µm².
+  Yosys, Synopsys and Beacon, whose ASIC run now reports `sram_area_um2`; Yosys prices `SIZE` words, not the next power of
+  two. *Why:* both kinds had one price, so the `lmem` DUT's tensor read port read as free; it adds 90% to its macros.
 - **A Xilinx image keeps the memory bank count its profile sets** (`gen_platform.py`). *Why:* the card's count was
   appended too, and the tools disagreed on which one won. `u55c_gate`, at 2 banks, failed elaboration with 8 AXI ports
   against the GPU's 2.

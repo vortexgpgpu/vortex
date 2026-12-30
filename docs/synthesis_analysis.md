@@ -719,7 +719,7 @@ Yosys uses blackbox modules (`VX_dp_ram_asic`, `VX_sp_ram_asic`) for SRAM. The `
 Area = (width x depth x SRAM_BIT_AREA + SRAM_OVERHEAD) x (1 + SRAM_PORT_AREA x (ports - 1))
 ```
 
-Defaults: `SRAM_BIT_AREA=0.1` um^2/bit, `SRAM_OVERHEAD=100.0` um^2, `SRAM_PORT_AREA=0.9`. These can be overridden via environment variables. This total is the `sram_area_um2` that `synth_summary.csv` and the gates read.
+Defaults: `SRAM_BIT_AREA=0.1` um^2/bit, `SRAM_OVERHEAD=100.0` um^2, `SRAM_PORT_AREA=0.9`. Environment variables override them in the Yosys flow only. The depth is the RAM's `SIZE`, not the power of two its address reaches. This total is the `sram_area_um2` that `synth_summary.csv` and the gates read.
 
 `ports` counts the address ports: `VX_sp_ram_asic` has one, `VX_dp_ram_asic` (one read, one write) two, so it costs 1.9 times the single-port RAM of its shape. The factor comes from two public sources: the compiled macros of the open IHP SG13G2 PDK (two ports over one: 1.88 to 2.05 times from 256 x 16 to 1,024 x 32 bits) and CACTI 7 at 22 nm (one read and one write port over one shared port: 1.98 to 2.10 times from 8 KB x 64 to 32 KB x 256 bits). A foundry's 8T one-read, one-write cell can land lower, so read it as a planning number.
 

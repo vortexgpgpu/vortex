@@ -346,7 +346,7 @@ tests:
     tier: nightly
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_sram_cost.py"
-    touches: [hw/syn/yosys/sram_cost.py, hw/syn/yosys/run_synth.sh, hw/syn/synopsys/sram_area.tcl, ci/test_sram_cost.py]
+    touches: [hw/syn/yosys/sram_cost.py, hw/syn/yosys/run_synth.sh, hw/syn/synopsys/sram_area.tcl, ci/synth_gate.py, ci/test_sram_cost.py]
   # hw/syn/yosys/sta_split.py times a hierarchical netlist one unique unit at a
   # time and matches whole-design OpenSTA's worst slack and TNS (toy Liberty).
   - id: ci-sta-split

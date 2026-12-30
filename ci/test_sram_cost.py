@@ -12,8 +12,11 @@ import pathlib
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
+import types
 import unittest
+import unittest.mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 RAMS = ("VX_dp_ram_asic", "VX_sp_ram_asic")
@@ -62,7 +65,7 @@ def yosys_cell(kind, addr_ports, **params):
 def yosys_json():
     return {"modules": {
         "bank": {"cells": {"ram": yosys_cell(RAMS[0], ("waddr", "raddr"), SIZE=800)}},
-        "single": {"cells": {"ram": yosys_cell("$paramod\\VX_sp_ram_asic", ("addr",), SIZE=800)}},
+        "single": {"cells": {"ram": yosys_cell("$paramod\\VX_sp_ram_asic\\SIZE=s32'800", ("addr",), SIZE=800)}},
         "top": {"cells": {"b0": {"type": "bank"}, "b1": {"type": "bank"},
                           "s": {"type": "single"}, "g": {"type": "$and"}}}}}
 
@@ -85,6 +88,18 @@ class SramCost(unittest.TestCase):
             rams = cost.count_rams("top", self.netlist(suffix, text), RAMS)
             self.assertEqual(dict(rams), want, suffix)
             self.assertAlmostEqual(cost.total_area(rams), (2 * 1.9 + 1) * ONE_PORT)
+
+    def test_logic_gate_reads_the_price_of_a_run(self):
+        sys.path.insert(0, str(ROOT / "ci"))
+        import synth_gate
+        with tempfile.TemporaryDirectory() as tmp:
+            run = pathlib.Path(tmp) / "beacon"
+            run.mkdir()
+            (run / "netlist.mlir").write_text(MLIR)
+            beacon = types.SimpleNamespace(netlist_top=lambda run_dir: "top")
+            with unittest.mock.patch.object(synth_gate, "beacon_module", lambda: beacon):
+                got = synth_gate.sram_area(tmp)
+        self.assertAlmostEqual(got["sram_area_um2"], (2 * 1.9 + 1) * ONE_PORT)
 
     def test_a_ram_without_a_shape_is_an_error(self):
         modules = {"top": {"cells": {"ram": {"type": RAMS[0], "connections": {}}}}}

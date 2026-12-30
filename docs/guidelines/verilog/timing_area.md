@@ -34,7 +34,6 @@ Why: the library carries consistent valid/ready semantics and FPGA/ASIC support 
 
 ### V-LIB-2 · MUST · Memories go through `VX_dp_ram` / `VX_sp_ram`
 - Never hand-write a RAM array.
-- Use `VX_sp_ram` where one access a cycle is enough. A second port is free in an FPGA block RAM, but nearly doubles the macro on an ASIC (`hw/syn/yosys/sram_cost.py`).
 - Choose the read form the design needs. A combinational read (`OUT_REG=0`) of a block-RAM-sized `VX_dp_ram` becomes block RAM through the synthesis flows' RAM fold, which computes its address one cycle early from the registers that feed it, wherever they are.
 - Keep that address computable:
   - drive it from registers on the RAM's clock, through assigns, ports, interfaces and functions;
@@ -52,3 +51,9 @@ Check: review; the RAM-fold report; Beacon's memory placement in `beacon_area.tx
 
 Why: a library module is instantiated across the whole design; a local improvement can break a distant user.
 Check: review; Beacon on the DUTs that instantiate it.
+
+### V-LIB-4 · SHOULD · One RAM port where one access a cycle is enough
+Use `VX_sp_ram` unless the design needs a read and a write in the same cycle.
+
+Why: a second port is free in an FPGA block RAM, but nearly doubles the macro on an ASIC (`hw/syn/yosys/sram_cost.py`).
+Check: `sram_area_um2` of `ci/logic_gate.py --tool beacon_asic`.

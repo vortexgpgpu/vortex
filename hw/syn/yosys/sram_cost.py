@@ -86,10 +86,10 @@ def count_ports(cell, addr_ports):
                if connections.get(p) or connections.get("\\" + p))
 
 def target_of(cell_type, target_modules):
-    """The black-box RAM a cell is an instance of, or None. Yosys may prefix
-    the name ('$paramod$...\\VX_sp_ram_asic')."""
-    name = cell_type.replace("\\", "/").rsplit("/", 1)[-1]
-    return name if name in target_modules else None
+    """The black-box RAM a cell is an instance of, or None. Yosys names a
+    parameterised one '$paramod$<hash>\\VX_sp_ram_asic' or
+    '$paramod\\VX_sp_ram_asic\\SIZE=...'."""
+    return next((n for n in cell_type.split("\\") if n in target_modules), None)
 
 def get_arg_list(arg_list):
     """

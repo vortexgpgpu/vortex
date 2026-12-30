@@ -374,6 +374,7 @@ def harness_ties(work):
 def sram_area(work):
     """The SRAM macros of a Beacon run's netlist priced as the synthesis flow
     prices its own (hw/syn/yosys/sram_cost.py): by words, width and ports."""
+    import importlib.util
     run = os.path.join(work, "beacon")
     netlist = os.path.join(run, "netlist.mlir")
     path = os.path.join(source_root(), "hw/syn/yosys/sram_cost.py")
@@ -1078,7 +1079,7 @@ class BeaconAsic(Tool):
         return dict(harness_ties(work), **sram_area(work))
 
     def incomplete(self, metrics):
-        return "tied_bits" not in metrics
+        return "tied_bits" not in metrics or "sram_area_um2" not in metrics
 
     def compare(self, metrics, base):
         return ties_reasons(metrics, base)

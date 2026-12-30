@@ -295,11 +295,11 @@ beacon: $(BUILD_DIR)/sources.txt
 	$(SCRIPT_DIR)/circt_elaborate.sh -t$(TOP_LEVEL_ENTITY) -I$(BUILD_DIR)/src -b'$(BB_MODULES),VX_clockgate_asic' \
 		-o$(BUILD_DIR)/beacon/netlist.mlir
 	$(BEACON) run --no-paths $(BUILD_DIR)/beacon/netlist.mlir $(BUILD_DIR)/beacon top=$(TOP_LEVEL_ENTITY) target=$(PDK)
-	python3 $(SRC_DIR)/sram_cost.py $(BUILD_DIR)/beacon/netlist.mlir --top $(TOP_LEVEL_ENTITY) \
-		--modules $(BB_MODULES) > $(BUILD_DIR)/beacon/sram_area.rpt
+	$(if $(BB_MODULES),python3 $(SRC_DIR)/sram_cost.py $(BUILD_DIR)/beacon/netlist.mlir --top $(TOP_LEVEL_ENTITY) \
+		--modules $(BB_MODULES) > $(BUILD_DIR)/beacon/sram_area.rpt)
 	@grep "^deepest path" $(BUILD_DIR)/beacon/report.txt
 	@head -1 $(BUILD_DIR)/beacon/area.txt
-	@grep "^TOTAL SRAM ESTIMATED" $(BUILD_DIR)/beacon/sram_area.rpt
+	$(if $(BB_MODULES),@grep "^TOTAL SRAM ESTIMATED" $(BUILD_DIR)/beacon/sram_area.rpt)
 
 # Gate-level SAIF (hw/syn/gate_saif.mk) of the mapped netlist, with the ASAP7
 # functional cell models.
