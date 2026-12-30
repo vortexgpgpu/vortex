@@ -2,7 +2,7 @@
 """Collapse the Yosys/OpenSTA report set into one synth_summary.csv.
 
 The Xilinx flow's project.tcl already emits a single synth_summary.csv, and
-ci/fpga_gate.py reads only that file. The Yosys flow instead scatters its
+ci/synth_gate.py reads only that file. The Yosys flow instead scatters its
 numbers across reports/{stat_lib,sram_area,wns,tns,power}.rpt, so a gate over
 this flow would need a parser per report. Emitting the same one-row CSV here
 keeps report-format knowledge next to the tool that produces it, and lets the
