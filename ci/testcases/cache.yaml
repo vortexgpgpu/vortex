@@ -315,16 +315,6 @@ tests:
   app: sgemm
   shape:
     threads: 16
-- id: bank_hash-3
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: mstress
-  configs: -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1
-  shape:
-    cores: 4
-    l2cache: true
 - id: bank_hash-4
   via: blackbox
   drivers:

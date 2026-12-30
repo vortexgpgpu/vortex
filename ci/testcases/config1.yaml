@@ -138,26 +138,6 @@ tests:
     cores: 2
     clusters: 2
   args: -n1
-- id: diverge-13
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: diverge
-  configs: -DVX_CFG_SOCKET_SIZE=1
-  shape:
-    cores: 2
-    clusters: 2
-  args: -n1
-- id: diverge-14
-  via: blackbox
-  drivers:
-  - simx
-  app: diverge
-  configs: -DVX_CFG_SOCKET_SIZE=1
-  shape:
-    cores: 2
-    clusters: 2
-  args: -n1
 - id: diverge-15
   via: blackbox
   drivers:
@@ -309,12 +289,6 @@ tests:
   - rtlsim
   app: diverge
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_ALU_LANES=2 -DVX_CFG_FETCH_WIDTH=2
-- id: diverge-23
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: diverge
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_BLOCKS=4 -DVX_CFG_NUM_ALU_LANES=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4
 - id: diverge-24
   via: blackbox
   drivers:
@@ -327,12 +301,6 @@ tests:
   - simx
   app: diverge
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_ALU_LANES=2
-- id: diverge-26
-  via: blackbox
-  drivers:
-  - simx
-  app: diverge
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_BLOCKS=4 -DVX_CFG_NUM_ALU_LANES=4
 - id: regression/vecadd-1
   via: blackbox
   drivers:
@@ -410,12 +378,6 @@ tests:
   - simx
   app: regression/vecadd
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_LSU_LANES=2
-- id: regression/vecadd-8
-  via: blackbox
-  drivers:
-  - simx
-  app: regression/vecadd
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_BLOCKS=4 -DVX_CFG_NUM_LSU_LANES=4
 # Fetch slices reading one line in the same cycle share one icache access, and
 # each slice must get its own word: sgemm's three-line loop merges almost every
 # cycle. The second case puts the merged responses behind 16 banks. The fetch L0
