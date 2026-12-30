@@ -411,10 +411,10 @@ nowhere.
 
 The opt-in tier `long` covers cases that exceed the hosted time or memory
 budget. The Vulkan software rasterizer scenarios in `ci/testcases/vulkan_long.yaml`
-take about 10 h of SimX in all, so each test's cases run in pieces of at most
-1.5 h. `ci/testcases/h200.yaml` runs a GEMM fed by DXA copies and a UMMA
-GEMM on RTL on one `h200s` core, with no SimX comparison, and the DXA GEMM
-across both `h200g2` groups on SimX.
+take 9.6 h of SimX in all (measured 2026-12-29), so each test's cases run in
+pieces of at most 1.5 h. `ci/testcases/h200.yaml` runs a GEMM fed by DXA
+copies and a UMMA GEMM on RTL on one `h200s` core, with no SimX comparison,
+and the DXA GEMM across both `h200g2` groups on SimX.
 The tier also takes the XLEN-64 RTL leg of a case whose cost there is a
 wide-lane fsim build and whose fault is not XLEN-specific, as the case's
 `-rv64` entry; its XLEN-32 RTL leg and its SimX legs stay nightly.
