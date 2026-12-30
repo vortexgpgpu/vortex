@@ -3096,9 +3096,14 @@ public:
     }
     VX_ASSERT(merge_group_ <= 1 || (merge_group_ <= 64 && ispow2(merge_group_) && (num_inputs % merge_group_) == 0),
              "a read-merge group must be a power of two of at most 64 dividing the ports");
+    // Each tree level's buffer is the RTL's 2-entry stream buffer, whose ready
+    // is a register: a slot its output frees is offered upstream next cycle.
     tree_stage_.reserve(levels_.size());
     for (auto slices : levels_) {
       tree_stage_.emplace_back(this, num_banks * slices, 2);
+      for (auto &buf : tree_stage_.back()) {
+        buf.set_registered_ready(true);
+      }
     }
     rr_.resize(levels_.size() + 1);
     for (uint32_t s = 0; s <= levels_.size(); ++s) {
