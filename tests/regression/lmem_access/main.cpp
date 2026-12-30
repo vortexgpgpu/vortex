@@ -73,8 +73,10 @@ int main(int argc, char** argv) {
   const uint32_t cf_words = W * W;
   const uint32_t slot_words = 4 + SUB_WORDS(W);
   uint32_t slots, resv_base, mix_base, mix_plane, words;
+  // each layout starts from the requested count: a smaller block may fit more
+  const uint32_t requested_iters = num_iters;
   auto layout = [&](uint32_t block_warps) {
-    for (;; num_iters /= 2) {
+    for (num_iters = requested_iters;; num_iters /= 2) {
       slots = block_warps * num_iters;
       resv_base = (RO_WORDS + slot_words * slots + cf_words + num_iters + 2 + 1) & ~1u;
       mix_base = resv_base + RESV_WORDS;
@@ -86,8 +88,6 @@ int main(int argc, char** argv) {
       }
     }
   };
-  // The buffers are sized for the whole-core block; a smaller block (below)
-  // needs no more.
   layout(static_cast<uint32_t>(nw));
 
   vx_queue_info_t qi = { sizeof(qi), nullptr, VX_QUEUE_PRIORITY_NORMAL, 0 };
@@ -97,7 +97,8 @@ int main(int argc, char** argv) {
   vx_buffer_h err_buf = nullptr;
   vx_buffer_h dump_buf = nullptr;
   CHECK(vx_buffer_create(dev, buf_threads * sizeof(uint32_t), VX_MEM_WRITE, &err_buf));
-  CHECK(vx_buffer_create(dev, grid * words * sizeof(uint32_t), VX_MEM_WRITE, &dump_buf));
+  uint32_t dump_words = words;
+  CHECK(vx_buffer_create(dev, grid * dump_words * sizeof(uint32_t), VX_MEM_WRITE, &dump_buf));
 
   vx_module_h mod = nullptr;
   vx_kernel_h kern = nullptr;
@@ -105,12 +106,18 @@ int main(int argc, char** argv) {
   CHECK(vx_module_get_kernel(mod, "main", &kern));
 
   // A register file that cannot hold every warp of the core at the kernel's
-  // register count takes the largest block that fits.
+  // register count takes the largest block that fits. Its layout may hold more
+  // iterations than the whole-core block's, and then a larger dump.
   uint32_t max_bx = 0, max_by = 0, max_bz = 0;
   CHECK(vx_kernel_get_max_block_size(kern, &max_bx, &max_by, &max_bz));
   if (block > max_bx * max_by * max_bz) {
     block = max_bx * max_by * max_bz;
     layout(block / W);
+    if (words > dump_words) {
+      vx_buffer_release(dump_buf);
+      dump_words = words;
+      CHECK(vx_buffer_create(dev, grid * dump_words * sizeof(uint32_t), VX_MEM_WRITE, &dump_buf));
+    }
     std::cout << "lmem_access: the register file holds " << block / W << " of " << nw
               << " warps, block size " << block << std::endl;
   }
