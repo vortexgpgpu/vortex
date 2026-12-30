@@ -960,7 +960,11 @@ enum vx_ldm_shape_t : int32_t {
   // XLEN 64, NT 32/8/2 only: the M-paired A and B of the block-scaled (MX)
   // formats; their C is a WG_C chunk
   VX_LDM_AM   = 6, // MX A, row-major
-  VX_LDM_BM   = 7  // MX B, col-major
+  VX_LDM_BM   = 7, // MX B, col-major
+  // imm[3] on VX_LDM_AM (XLEN 64, NT 32/8/2): the two-k-step M-paired A of a
+  // register-A (RS) warpgroup MMA, 2 registers (AMh); its byte offset is
+  // imm[11:4]
+  VX_LDM_AM_HALF = 8
 };
 
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE

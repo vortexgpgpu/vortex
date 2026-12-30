@@ -60,6 +60,12 @@ private:
   // (m = 0) and 2 + k (m = 1).
   static constexpr bool packed = ctx_c::packed;
 
+  // A packed register A fragment of a row-major tile moves with one vx_ldm
+  // (AMh, shape AM with imm[3]) where a B register holds two sub-blocks
+  // (NT 32, 8, 2): its words pair rows m = 0, 1 at the plain lane addresses.
+  static constexpr bool use_amh = packed && ldst_matrix && detail::ldm_packed_available && !is_sparse &&
+                                  (wmma_config_t<NT>::b_sub_blocks > 1);
+
   // The word of a register A fragment that holds today's register r.
   static constexpr uint32_t a_word(uint32_t r) {
     return packed ? (2 * (r % 2) + r / 2) : r;
@@ -265,11 +271,19 @@ public:
     load_matrix_sync<src_layout>(dst, src, ldm, lane_offset<Frag, src_layout>(ldm));
   }
 
-  template <mem_layout src_layout = row_major, typename Frag>
-  static __attribute__((always_inline)) void load_matrix_sync(Frag &dst, const void *src, size_t ldm, size_t lane_off) {
+  // k_off: a constant element offset from src, e.g. the next K slice of an
+  // unrolled loop, which a vx_ldm takes in its immediate where it can.
+  template <mem_layout src_layout = row_major, int32_t k_off = 0, typename Frag>
+  static __attribute__((always_inline)) void load_matrix_sync(Frag &dst, const void *src_base, size_t ldm,
+                                                              size_t lane_off) {
     static_assert(Frag::Use == frag_use_t::matrix_a, "only matrix_a fragment can be loaded from registers in wgmma context");
     static_assert(src_layout == row_major, "wgmma block-major load only accepts row_major caller hint");
     static_assert(tcM * tcK == NT, "wgmma block-major load assumes canonical config (TC_M*TC_K == NT)");
+    // the AMh immediate holds byte offsets of whole k-step pairs (imm[11:4])
+    constexpr int32_t k_off_bytes = k_off * int32_t(sizeof(input_t));
+    constexpr bool amh_folds = (k_off_bytes % int32_t(2 * tcK * 4) == 0) && (k_off_bytes >= -2048) &&
+                               (k_off_bytes <= 2032);
+    const void *src = reinterpret_cast<const input_t *>(src_base) + k_off;
 
     constexpr uint32_t k_row_elems = tcK * i_ratio;
     constexpr uint32_t sparse_blk_elems = tcM * k_row_elems;
@@ -297,6 +311,23 @@ public:
         dst.data[r] = load_reg(m_blk, k_blk);
       });
     } else {
+      if constexpr (use_amh) {
+        static_assert(tcK == wmma_config_t<NT>::tcK && m_steps == 2 && a_reg_k_steps == 2,
+                      "AMh moves the 2 x 2 register A fragment of the warp MMA's k-step");
+        if (ldm != 0) {
+          // row-major, packed: one vx_ldm of the two-k-step M-paired A (AMh),
+          // packed register k = rows m = 0, 1 of k-step k
+          uintptr_t g[2];
+          g[0] = reinterpret_cast<uintptr_t>(reinterpret_cast<const input_t *>(amh_folds ? src_base : src) + lane_off);
+          g[1] = g[0] + tcM * ldm * sizeof(input_t);
+          uint64_t v[2];
+          constexpr int32_t imm = (amh_folds ? k_off_bytes : 0) | detail::LDM_AMH;
+          detail::ldst_matrix_ops<ldst_matrix>::template ldm_p<2, 2, imm>(v, g);
+          dst.data.reg[0] = v[0];
+          dst.data.reg[1] = v[1];
+          return;
+        }
+      }
       detail::unroll_for<Frag::NR>([&](auto r) {
         uint32_t m_blk = r / a_reg_k_steps;
         uint32_t k_blk = r % a_reg_k_steps;

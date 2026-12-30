@@ -390,7 +390,8 @@ enum ldm_shape_t : int32_t {
   LDM_C = VX_LDM_C,
   LDM_WG_C = VX_LDM_WG_C,
   LDM_AM = VX_LDM_AM,
-  LDM_BM = VX_LDM_BM
+  LDM_BM = VX_LDM_BM,
+  LDM_AMH = VX_LDM_AM | VX_LDM_AM_HALF
 };
 
 // vx_ldm/vx_stm, reached through a context's ldst_matrix flag: a context
