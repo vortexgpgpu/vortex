@@ -551,6 +551,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The CI planner splits a cell into no more shards than it has pieces** (`ci/testcase.py shard_plan`). *Why:* the
+  one vulkan/xrtsim/64 case, over the shard budget, was planned as 2 shards; the second ran nothing.
 - **A push plans each cell from its last pass again** (`ci/last_green.py`). It reads the commit's `JOB_NAMES` with
   `git show`. *Why:* `git grep` has no `-x`; it rejected the check, so no run counted and every push ran in full.
 - **A CI fsim stores leg deletes only its own XLEN's entries of other tools** (`cache_store.py entries --tag`). *Why:*

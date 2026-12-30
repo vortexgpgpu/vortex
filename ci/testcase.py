@@ -1158,8 +1158,9 @@ def shard_plan(case_ids, xlen, shards=None):
             piece = [i for i in ids if where[i] == k]
             if piece:
                 pieces[piece[0]], cost[piece[0]], runs[piece[0]] = piece, b + load[k], load[k]
-    n = shards or max(1, math.ceil(sum(cost.values()) / budget),
-                      math.ceil(sum(runs.values()) / run_budget))
+    # A piece does not split further, so no more shards than pieces.
+    n = shards or min(len(cost), max(1, math.ceil(sum(cost.values()) / budget),
+                                     math.ceil(sum(runs.values()) / run_budget)))
     while True:
         where, load = _lpt(cost, n)
         run_load = [sum(runs[k] for k in where if where[k] == s) for s in range(n)]
