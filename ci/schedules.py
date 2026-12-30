@@ -6,9 +6,11 @@
 dispatches ci.yml with.
 
   python3 ci/schedules.py --cron "<cron>" --field drivers|tier|xlen|weekly
+  python3 ci/schedules.py --cron "<cron>" --due   # exit 1 past the deadline
 """
 
 import argparse
+import datetime
 import sys
 
 # Each nightly leg fits ci/wall_budget.py's budget on the hosted slots; a
@@ -30,6 +32,31 @@ LEGS = [
 ]
 
 
+# A leg GitHub delivers more than LEG_DEADLINE_S after its cron is not
+# dispatched (a cron job's starting deadline): run late, it would share the
+# hosted slots with the next leg and with the default branch's runs, which the
+# stagger keeps it clear of, and the next night's leg runs the same cases. At
+# most the shortest gap between two legs (ci/test_wall_budget.py).
+LEG_DEADLINE_S = 60 * 60
+
+
+def scheduled_at(cron, now):
+    """The newest time at or before `now` (UTC) that `cron` names: minute,
+    hour and day of week (0 = Sunday), as ci_schedule.yml's crons use."""
+    minute, hour, _, _, dow = cron.split()
+    for back in range(8):
+        day = (now - datetime.timedelta(days=back)).replace(hour=int(hour), minute=int(minute),
+                                                            second=0, microsecond=0)
+        if day <= now and (dow == "*" or day.isoweekday() % 7 == int(dow)):
+            return day
+    raise ValueError("cron '{}' names no time in the past week".format(cron))
+
+
+def due(cron, now):
+    """Whether a leg delivered at `now` is within its starting deadline."""
+    return (now - scheduled_at(cron, now)).total_seconds() <= LEG_DEADLINE_S
+
+
 def leg(cron):
     got = next((l for l in LEGS if l["cron"] == cron), None)
     return dict(got, weekly=weekly(got)) if got else None
@@ -43,12 +70,20 @@ def weekly(leg):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument("--cron", required=True)
-    p.add_argument("--field", required=True, choices=("drivers", "tier", "xlen", "weekly"))
+    g = p.add_mutually_exclusive_group(required=True)
+    g.add_argument("--field", choices=("drivers", "tier", "xlen", "weekly"))
+    g.add_argument("--due", action="store_true", help="exit 1 when delivered past LEG_DEADLINE_S")
     args = p.parse_args(argv)
     got = leg(args.cron)
     if got is None:
         sys.stderr.write("no scheduled leg for cron '{}'\n".format(args.cron))
         return 1
+    if args.due:
+        now = datetime.datetime.now(datetime.timezone.utc)
+        late = (now - scheduled_at(args.cron, now)).total_seconds()
+        print("{}: delivered {:.0f} min after its cron (deadline {} min)".format(
+            got["name"], late / 60, LEG_DEADLINE_S // 60))
+        return 0 if due(args.cron, now) else 1
     print(got[args.field])
     return 0
 

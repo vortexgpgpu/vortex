@@ -9,6 +9,9 @@
 # no two compete for the slots, nor with asic_gate (04:00) or sim_parts
 # (05:00).
 #
+# A leg delivered past its starting deadline (ci/schedules.py LEG_DEADLINE_S)
+# is not dispatched.
+#
 # A dispatch, not a schedule event of ci.yml: the dispatch inputs carry the
 # leg, and its concurrency group carries them, so legs never replace each other.
 #
@@ -42,6 +45,12 @@ jobs:
           REF_NAME: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
+          # GitHub can deliver a cron hours late; past the starting deadline
+          # the leg would run into the next one and the day's runs.
+          if ! python3 ci/schedules.py --cron "$CRON" --due; then
+            echo "::warning::leg past its starting deadline (ci/schedules.py LEG_DEADLINE_S): not dispatched"
+            exit 0
+          fi
           drivers=$(python3 ci/schedules.py --cron "$CRON" --field drivers)
           tier=$(python3 ci/schedules.py --cron "$CRON" --field tier)
           xlen=$(python3 ci/schedules.py --cron "$CRON" --field xlen)

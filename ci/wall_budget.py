@@ -161,6 +161,20 @@ def workflow_cell_slots(path=os.path.join(ROOT, ".github/workflows/ci.yml")):
     return int(m[1]) if m else None
 
 
+def shortest_leg_gap_s(legs=None):
+    """The shortest time between the starts of two scheduled legs over a
+    week: a leg dispatched within schedules.LEG_DEADLINE_S of its cron starts
+    before the next leg's cron when the deadline is at most this."""
+    week = 7 * 24 * 60
+    starts = []
+    for leg in legs or schedules.LEGS:
+        minute, hour, _, _, dow = leg["cron"].split()
+        days = range(7) if dow == "*" else [int(dow)]
+        starts += [(d * 24 + int(hour)) * 60 + int(minute) for d in days]
+    starts.sort()
+    return min((b - a) % week or week for a, b in zip(starts, starts[1:] + starts[:1])) * 60
+
+
 def schedule_mismatch(path=os.path.join(ROOT, ".github/workflows/ci_schedule.yml")):
     """The crons ci_schedule.yml and schedules.LEGS do not both name."""
     wf = yaml.safe_load(open(path))
@@ -177,6 +191,9 @@ def main(argv=None):
     if workflow_cell_slots() != CELL_SLOTS:
         errors.append("ci.yml tests max-parallel outside a pull request is {}, not CELL_SLOTS ({})".format(
             workflow_cell_slots(), CELL_SLOTS))
+    if schedules.LEG_DEADLINE_S > shortest_leg_gap_s():
+        errors.append("schedules.LEG_DEADLINE_S ({} min) exceeds the shortest gap between legs ({} min)".format(
+            schedules.LEG_DEADLINE_S // 60, shortest_leg_gap_s() // 60))
     errors += ["cron in only one of ci_schedule.yml and ci/schedules.py: " + c for c in schedule_mismatch()]
     for (name, drivers, tier, xlen, lint, weekly, cell_slots), builds in (
             (p, b) for p in plans() for b in tc.PLAN_BUILD_KINDS):

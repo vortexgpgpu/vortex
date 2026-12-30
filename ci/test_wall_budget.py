@@ -9,6 +9,7 @@ fail on plans that do not fit.
   python3 -m pytest -p no:xdist ci/test_wall_budget.py
 """
 
+import datetime
 import os
 import subprocess
 import sys
@@ -53,6 +54,35 @@ def test_a_leg_is_named_by_its_cron(capsys):
     assert schedules.main(["--cron", leg["cron"], "--field", "drivers"]) == 0
     assert capsys.readouterr().out.strip() == leg["drivers"]
     assert schedules.main(["--cron", "1 2 3 4 5", "--field", "tier"]) == 1
+
+
+def _utc(day, hour, minute):
+    return datetime.datetime(2026, 12, day, hour, minute, tzinfo=datetime.timezone.utc)
+
+
+def test_a_leg_past_its_starting_deadline_is_not_due():
+    """The 02:07 leg GitHub delivered at 09:20 on 12-30 is skipped; one
+    delivered within the deadline runs, a weekly one from its own day."""
+    assert not schedules.due("7 2 * * *", _utc(30, 9, 20))
+    assert schedules.due("7 2 * * *", _utc(30, 2, 40))
+    assert schedules.scheduled_at("7 7 * * 0", _utc(30, 9, 20)) == _utc(27, 7, 7)
+    assert schedules.due("7 7 * * 0", _utc(27, 7, 50))
+
+
+def test_the_deadline_ends_before_the_next_leg_starts():
+    assert schedules.LEG_DEADLINE_S <= wb.shortest_leg_gap_s() == 120 * 60
+
+
+def test_must_fail_legs_closer_than_the_deadline():
+    legs = [{"cron": "7 20 * * *"}, {"cron": "37 20 * * *"}]
+    assert wb.shortest_leg_gap_s(legs) == 30 * 60 < schedules.LEG_DEADLINE_S
+
+
+def test_ci_schedule_dispatches_only_a_due_leg():
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows",
+                           "ci_schedule.yml")) as fh:
+        run = fh.read()
+    assert run.index('schedules.py --cron "$CRON" --due') < run.index("gh workflow run ci.yml")
 
 
 def test_must_fail_everything_in_one_run():

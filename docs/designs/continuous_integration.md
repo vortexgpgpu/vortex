@@ -1029,7 +1029,11 @@ they plan every case the single weekly run did (`ci/test_wall_budget.py`). A
 dispatch's `xlen` input narrows it to one build tree; its concurrency group carries its inputs, so two legs on one commit
 never replace each other. A weekly leg (a cron on one day of the week) dispatches with `weekly=true`, which sets
 `VX_CI_WEEKLY`: its deadline steps stop no job for the run's age (`ci/run_deadline.py`), and each job keeps its own
-timeout.
+timeout. GitHub can deliver a cron hours late (the 02:07 leg arrived at 09:20 on 2026-12-30), and a late leg would
+share the slots with the next leg and the default branch's runs. A leg delivered more than `LEG_DEADLINE_S` (60 min)
+after its cron is therefore not dispatched: the dispatch step warns and the next night's leg runs the same cases. The
+deadline is at most the shortest gap between two legs (`ci/wall_budget.py`). A late leg capped at the 4 slots a master
+run leaves free would take 5-6 h on the model, past the run budget.
 
 #### Escalations
 
