@@ -30,6 +30,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     parameter NUM_WAYS              = 4,      // Number of associative ways
     parameter WORD_SIZE             = 16,     // Size of a word in bytes
     parameter SECTOR_SIZE           = LINE_SIZE, // Size of a sector in bytes (mem-request granule); = LINE_SIZE => 1 sector
+    parameter MEM_DATA_SIZE         = SECTOR_SIZE, // Memory bus word in bytes; a narrower sector rides its slot of the word
 
     parameter CRSQ_SIZE             = 0,      // Core Response Queue Size
     parameter MSHR_SIZE             = 16,     // Miss Reserv Queue Knob
@@ -96,6 +97,13 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     localparam BYPASS_TAG_WIDTH = cache_bypass_tag_width(NUM_REQS, MEM_PORTS, SECTOR_SIZE, WORD_SIZE, ARB_TAG_WIDTH);
     localparam NC_TAG_WIDTH = `MAX(CACHE_MEM_TAG_WIDTH, BYPASS_TAG_WIDTH) + 1;
     localparam MEM_TAG_WIDTH = PASSTHRU ? BYPASS_TAG_WIDTH : (NC_ENABLE ? NC_TAG_WIDTH : CACHE_MEM_TAG_WIDTH);
+    // A sector narrower than the memory word is widened (VX_mem_bus_widen)
+    // ahead of the memory-request output register, so the cluster's memory
+    // arbiter holds that register and the cache's own output is left
+    // unbuffered: the same latency, with the widening inside the owner.
+    localparam MEM_SLOT_BITS = `CLOG2(MEM_DATA_SIZE / SECTOR_SIZE);
+    localparam MEM_WIDEN     = (MEM_DATA_SIZE != SECTOR_SIZE);
+    localparam MEM_ARB_BUF   = (NUM_CACHES > 1) || MEM_WIDEN;
     `STATIC_ASSERT(NUM_INPUTS >= NUM_CACHES, ("invalid parameter"))
 `ifdef PERF_ENABLE
     cache_perf_t perf_cache_unit[NUM_CACHES];
@@ -346,7 +354,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .TAG_WIDTH    (ARB_TAG_WIDTH),
             .TAG_SEL_IDX  (TAG_SEL_IDX),
             .CORE_OUT_BUF ((NUM_INPUTS != NUM_CACHES) ? 2 : CORE_OUT_BUF),
-            .MEM_OUT_BUF  ((NUM_CACHES > 1) ? 2 : MEM_OUT_BUF),
+            .MEM_OUT_BUF  ((NUM_CACHES > 1) ? 2 : (MEM_WIDEN ? 0 : MEM_OUT_BUF)),
             .NC_ENABLE (NC_ENABLE),
             .PASSTHRU     (PASSTHRU),
             .IS_LLC       (IS_LLC),
@@ -375,15 +383,15 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     end
     for (genvar i = 0; i < MEM_PORTS; ++i) begin : g_mem_bus_if
         VX_mem_bus_if #(
-            .DATA_SIZE (SECTOR_SIZE),
-            .TAG_WIDTH (MEM_TAG_WIDTH)
+            .DATA_SIZE (MEM_DATA_SIZE),
+            .TAG_WIDTH (MEM_TAG_WIDTH + MEM_SLOT_BITS)
         ) arb_core_bus_tmp_if[NUM_CACHES]();
         VX_mem_bus_if #(
-            .DATA_SIZE (SECTOR_SIZE),
-            .TAG_WIDTH (MEM_TAG_WIDTH + arb_sel_bits(NUM_CACHES, 1))
+            .DATA_SIZE (MEM_DATA_SIZE),
+            .TAG_WIDTH (MEM_TAG_WIDTH + MEM_SLOT_BITS + arb_sel_bits(NUM_CACHES, 1))
         ) mem_bus_tmp_if[1]();
         for (genvar j = 0; j < NUM_CACHES; ++j) begin : g_arb_core_bus_tmp_if
-            VX_mem_bus_connect arb_core_bus_tmp_connect (
+            VX_mem_bus_widen cache_mem_widen (
                 .bus_in_if  (cache_mem_bus_if[j * MEM_PORTS + i]),
                 .bus_out_if (arb_core_bus_tmp_if[j])
             );
@@ -391,11 +399,11 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
         VX_mem_bus_arb #(
             .NUM_INPUTS  (NUM_CACHES),
             .NUM_OUTPUTS (1),
-            .DATA_SIZE   (SECTOR_SIZE),
-            .TAG_WIDTH   (MEM_TAG_WIDTH),
+            .DATA_SIZE   (MEM_DATA_SIZE),
+            .TAG_WIDTH   (MEM_TAG_WIDTH + MEM_SLOT_BITS),
             .TAG_SEL_IDX (TAG_SEL_IDX),
             .ARBITER     ("R"),
-            .REQ_OUT_BUF ((NUM_CACHES > 1) ? MEM_OUT_BUF : 0),
+            .REQ_OUT_BUF (MEM_ARB_BUF ? MEM_OUT_BUF : 0),
             .RSP_OUT_BUF ((NUM_CACHES > 1) ? 3 : 0)
         ) mem_arb (
             .clk        (clk),
@@ -403,7 +411,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .bus_in_if  (arb_core_bus_tmp_if),
             .bus_out_if (mem_bus_tmp_if)
         );
-        if (NUM_CACHES > 1) begin : g_mem_arb_pending
+        if (MEM_ARB_BUF) begin : g_mem_arb_pending
             wire [NUM_CACHES-1:0] in_fire;
             for (genvar j = 0; j < NUM_CACHES; ++j) begin : g_in_fire
                 assign in_fire[j] = arb_core_bus_tmp_if[j].req_valid && arb_core_bus_tmp_if[j].req_ready;
