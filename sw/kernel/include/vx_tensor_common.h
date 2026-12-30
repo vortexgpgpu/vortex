@@ -192,6 +192,88 @@ __attribute__((always_inline)) inline void from_reg_group(Array &data, reg_group
   }
 }
 
+// An XLEN-64 core packs two 32-bit fragment words per register (XB = 8): a
+// dense WMMA or WGMMA fragment of N words takes N / 2 registers. Word 0 of a
+// register is its bits 31:0, word 1 its bits 63:32.
+inline constexpr bool tcu_packed_xlen = (__riscv_xlen == 64);
+
+// The words of a packed fragment: N 32-bit words in N / 2 registers, word w in
+// half w % 2 of register w / 2, which is the order the tensor core reads them
+// in. data[w] reads and writes one word as a float, as an unpacked fragment's
+// data[w] does.
+template <uint32_t N>
+struct packed_words {
+  static_assert(N % 2 == 0, "a packed fragment has an even number of words");
+  static constexpr uint32_t NREGS = N / 2;
+  uint64_t reg[NREGS] = {};
+
+  class word_ref {
+  public:
+    word_ref(uint64_t &r, uint32_t h)
+        : r_(r)
+        , h_(h) {}
+    __attribute__((always_inline)) operator float() const {
+      return __builtin_bit_cast(float, static_cast<uint32_t>(r_ >> (32 * h_)));
+    }
+    __attribute__((always_inline)) word_ref &operator=(float v) {
+      uint64_t b = __builtin_bit_cast(uint32_t, v);
+      r_ = h_ ? ((r_ & 0xffffffffull) | (b << 32)) : ((r_ & ~0xffffffffull) | b);
+      return *this;
+    }
+    __attribute__((always_inline)) word_ref &operator=(const word_ref &o) {
+      return *this = static_cast<float>(o);
+    }
+    __attribute__((always_inline)) word_ref &operator+=(float v) {
+      return *this = static_cast<float>(*this) + v;
+    }
+    __attribute__((always_inline)) word_ref &operator-=(float v) {
+      return *this = static_cast<float>(*this) - v;
+    }
+    __attribute__((always_inline)) word_ref &operator*=(float v) {
+      return *this = static_cast<float>(*this) * v;
+    }
+    __attribute__((always_inline)) word_ref &operator/=(float v) {
+      return *this = static_cast<float>(*this) / v;
+    }
+
+  private:
+    uint64_t &r_;
+    uint32_t h_;
+  };
+
+  __attribute__((always_inline)) word_ref operator[](uint32_t w) {
+    return word_ref(reg[w / 2], w % 2);
+  }
+  __attribute__((always_inline)) float operator[](uint32_t w) const {
+    return __builtin_bit_cast(float, static_cast<uint32_t>(reg[w / 2] >> (32 * (w % 2))));
+  }
+  static constexpr uint32_t size() { return N; }
+};
+
+// A packed register group as the compiler's XLEN-64 builtins take it.
+template <uint32_t N>
+using reg_group_p_t = uint64_t __attribute__((ext_vector_type(N)));
+
+template <uint32_t N, uint32_t W>
+__attribute__((always_inline)) inline reg_group_p_t<N> to_reg_group_p(const packed_words<W> &data) {
+  static_assert(W == 2 * N, "group size mismatch");
+  reg_group_p_t<N> g;
+#pragma unroll
+  for (uint32_t i = 0; i < N; ++i) {
+    g[i] = data.reg[i];
+  }
+  return g;
+}
+
+template <uint32_t N, uint32_t W>
+__attribute__((always_inline)) inline void from_reg_group_p(packed_words<W> &data, reg_group_p_t<N> g) {
+  static_assert(W == 2 * N, "group size mismatch");
+#pragma unroll
+  for (uint32_t i = 0; i < N; ++i) {
+    data.reg[i] = g[i];
+  }
+}
+
 enum class frag_use_t { matrix_a,
                         matrix_b,
                         accumulator };

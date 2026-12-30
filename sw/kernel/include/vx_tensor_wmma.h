@@ -32,12 +32,23 @@ private:
 
   using vreg_t = float;
 
+public:
+  // XLEN 64 packs two fragment words per register (XB = 8) in the dense
+  // forms; the sparse forms keep one word per register.
+  static constexpr bool packed = detail::tcu_packed_xlen && !is_sparse;
+
+private:
+  // Packed fragments move with scalar loads and stores: vx_ldm/vx_stm have no
+  // packed shapes.
+  static constexpr bool use_ldm = ldst_matrix && !packed;
+
   template <frag_use_t U, typename T, uint32_t N>
   struct fragment_t {
     using Type = T;
     static constexpr frag_use_t Use = U;
+    // The fragment's 32-bit words (data[0 .. NR-1]); packed, NR / 2 registers.
     static constexpr uint32_t NR = N;
-    std::array<vreg_t, N> data;
+    std::conditional_t<packed, detail::packed_words<N>, std::array<vreg_t, N>> data;
   };
 
 public:
@@ -125,7 +136,7 @@ public:
   static __attribute__((always_inline)) void load_matrix_sync(Frag &dst, const void *src, size_t ldm) {
     uint32_t row, col;
     lane_coords<Frag, src_layout>(row, col);
-    if constexpr (ldst_matrix && ldm_shape<Frag, src_layout>() != detail::LDM_NONE) {
+    if constexpr (use_ldm && ldm_shape<Frag, src_layout>() != detail::LDM_NONE) {
       ldm_load<src_layout, 0>(dst, src, row * ldm + col, ldm);
     } else {
       load_fragment<src_layout>(dst, reinterpret_cast<const frag_elem_t<Frag> *>(src) + row * ldm + col, ldm);
@@ -136,7 +147,7 @@ public:
   // unrolled loop, which a vx_ldm takes in its immediate.
   template <mem_layout src_layout = row_major, int32_t k_off = 0, typename Frag>
   static __attribute__((always_inline)) void load_matrix_sync(Frag &dst, const void *src, size_t ldm, size_t lane_off) {
-    if constexpr (ldst_matrix && ldm_shape<Frag, src_layout>() != detail::LDM_NONE) {
+    if constexpr (use_ldm && ldm_shape<Frag, src_layout>() != detail::LDM_NONE) {
       ldm_load<src_layout, k_off>(dst, src, lane_off, ldm);
     } else {
       load_fragment<src_layout>(dst, reinterpret_cast<const frag_elem_t<Frag> *>(src) + lane_off + k_off, ldm);
@@ -155,18 +166,22 @@ private:
       uint32_t block_idx = (cfg::a_block_size == NT) ? 0 : (lane / cfg::a_block_size);
       uint32_t lane_in_blk = (cfg::a_block_size == NT) ? lane : (lane % cfg::a_block_size);
       row = (lane_in_blk / cfg::tcK) + (block_idx * cfg::tcM);
-      col = (lane_in_blk % cfg::tcK) * i_ratio;
+      col = (lane_in_blk % cfg::tcK) * (k_interleave ? 2 : 1) * i_ratio;
     } else if constexpr (Frag::Use == frag_use_t::matrix_b) {
       // Sparse B uses 2x tcK per block
       constexpr uint32_t b_tcK = is_sparse ? (cfg::tcK * 2) : cfg::tcK;
       constexpr uint32_t b_block_size = is_sparse ? cfg::b_block_size_sp : cfg::b_block_size;
       uint32_t block_idx = (b_block_size == NT) ? 0 : (lane / b_block_size);
       uint32_t lane_in_blk = (b_block_size == NT) ? lane : (lane % b_block_size);
-      row = (lane_in_blk % b_tcK) * i_ratio;
-      col = (lane_in_blk / b_tcK) + (block_idx * cfg::tcN);
+      row = (lane_in_blk % b_tcK) * (k_interleave ? 2 : 1) * i_ratio;
+      if constexpr (n_interleave) {
+        col = 2 * (lane_in_blk / b_tcK) + block_idx;
+      } else {
+        col = (lane_in_blk / b_tcK) + (block_idx * cfg::tcN);
+      }
     } else {
       row = lane / cfg::tcN;
-      col = lane % cfg::tcN;
+      col = (lane % cfg::tcN) * (n_interleave ? 2 : 1);
     }
     if constexpr (layout == col_major) {
       std::swap(row, col);
@@ -250,6 +265,222 @@ private:
     } else {
       return off;
     }
+  }
+
+  // ---- Packed fragments (XLEN 64, XB = 8) ----
+  //
+  // A packed register holds two words of today's fragment, which a packed
+  // micro-op takes in two FEDP passes. Where a B register holds two
+  // sub-blocks (NT 32, 8) and the format is not block-scaled, the passes run
+  // along K: word q of A and B is k-step 2k' + q, word s of C n-step 2n' + s.
+  // Elsewhere (NT 16, 4, the MX formats) they run along M: word p of A and C
+  // is m-step 2m' + p, word q of B k-step 2k' + q. The register offsets keep
+  // the three operands of a micro-op in different GPR banks. A packed
+  // fragment's data[w] is the word the tensor core reads, word w % 2 of
+  // register w / 2; the maps below place logical register r (A: m * k_steps
+  // + k, B: k * b_sub_steps + n, C: m * n_steps + n) there.
+  static constexpr bool pk_b2 = (b_sub_eff > 1); // two B sub-blocks a register (NT 32, 8)
+  static constexpr bool kpair = packed && pk_b2 && !input_is_mx;
+  // The K order of a packed fragment's words: within each pair of k-steps,
+  // lane z's word q holds K word 2z + q, for A and B alike, so a word pair
+  // along K is contiguous (one 64-bit load of a row-major A or a col-major
+  // B). Block-scaled formats keep the K order their scales follow.
+  static constexpr bool k_interleave = packed && !input_is_mx;
+  // The N order with K pairing: within each pair of n-steps (a B register's
+  // two sub-blocks), column j of n-step 2n' + s is column 2j + s, for B and C
+  // alike, so a C register's two words are adjacent columns (one 64-bit
+  // access of a row-major C).
+  static constexpr bool n_interleave = kpair;
+
+  static constexpr uint32_t pk_a_word(uint32_t r) {
+    uint32_t m = r / cfg::k_steps, k = r % cfg::k_steps;
+    if constexpr (kpair) {
+      return 2 * (m * (cfg::k_steps / 2) + k / 2) + (k % 2);
+    } else {
+      uint32_t off = pk_b2 ? k : (2 * (m / 2) + k);
+      return 2 * off + (m % 2);
+    }
+  }
+
+  static constexpr uint32_t pk_b_word(uint32_t r) {
+    uint32_t k = r / cfg::b_sub_steps, n = r % cfg::b_sub_steps;
+    uint32_t off = 0;
+    if constexpr (kpair) {
+      off = (2 * n + k / 2 + 1) & 3;
+    } else {
+      off = pk_b2 ? (n + 2 * (k / 2)) : n;
+    }
+    return 2 * off + (k % 2);
+  }
+
+  static constexpr uint32_t pk_c_word(uint32_t r) {
+    uint32_t m = r / cfg::n_steps, n = r % cfg::n_steps;
+    if constexpr (kpair) {
+      return 2 * (2 * m + ((n / 2) ^ m)) + (n % 2);
+    } else {
+      constexpr uint32_t b2_off[4] = {1, 3, 0, 2};
+      constexpr uint32_t b1_off[4] = {1, 0, 2, 3};
+      uint32_t off = pk_b2 ? b2_off[n] : b1_off[2 * (m / 2) + n];
+      return 2 * off + (m % 2);
+    }
+  }
+
+  // The fragment word holding logical register r: itself when unpacked.
+  template <typename Frag>
+  static constexpr uint32_t frag_word(uint32_t r) {
+    if constexpr (!packed) {
+      return r;
+    } else if constexpr (Frag::Use == frag_use_t::matrix_a) {
+      return pk_a_word(r);
+    } else if constexpr (Frag::Use == frag_use_t::matrix_b) {
+      return pk_b_word(r);
+    } else {
+      return pk_c_word(r);
+    }
+  }
+
+  // The logical register in fragment word w (the inverse of frag_word).
+  template <typename Frag>
+  static constexpr uint32_t frag_logical(uint32_t w) {
+    for (uint32_t r = 0; r < Frag::NR; ++r) {
+      if (frag_word<Frag>(r) == w) {
+        return r;
+      }
+    }
+    return Frag::NR;
+  }
+
+  // Element offset of k-step kb from the lane's first element along K.
+  static constexpr uint32_t k_elem_off(uint32_t kb, uint32_t k_words) {
+    if constexpr (k_interleave) {
+      return ((kb / 2) * 2 * k_words + (kb % 2)) * i_ratio;
+    } else {
+      return kb * k_words * i_ratio;
+    }
+  }
+
+  // Row and column (before the layout swap) of logical register r's element
+  // relative to the lane's first element, for a dense packed fragment.
+  template <typename Frag>
+  static constexpr void pk_elem(uint32_t r, uint32_t &row, uint32_t &col) {
+    if constexpr (Frag::Use == frag_use_t::matrix_a) {
+      row = (r / cfg::k_steps) * (cfg::a_sub_blocks * cfg::tcM);
+      col = k_elem_off(r % cfg::k_steps, cfg::tcK);
+    } else if constexpr (Frag::Use == frag_use_t::matrix_b) {
+      row = k_elem_off(r / cfg::b_sub_steps, cfg::tcK);
+      col = (r % cfg::b_sub_steps) * (cfg::b_sub_blocks * cfg::tcN);
+    } else {
+      uint32_t n = r % cfg::n_steps;
+      row = (r / cfg::n_steps) * cfg::tcM;
+      col = n_interleave ? ((n / 2) * 2 * cfg::tcN + (n % 2)) : (n * cfg::tcN);
+    }
+  }
+
+  // Whether word r of a fragment loads as one 32-bit word at its element
+  // (rather than packed from strided rows of a sub-word type).
+  template <typename Frag, mem_layout layout>
+  static constexpr bool pk_word_access() {
+    if constexpr (Frag::Use == frag_use_t::matrix_a) {
+      return layout == row_major || (sizeof(vreg_t) == sizeof(input_t) && !input_is_subbyte);
+    } else if constexpr (Frag::Use == frag_use_t::matrix_b) {
+      return layout == col_major || (sizeof(vreg_t) == sizeof(input_t) && !input_is_subbyte);
+    } else {
+      return sizeof(vreg_t) == sizeof(output_t);
+    }
+  }
+
+  // Whether packed register o's two words are adjacent in memory, low word
+  // first: one 64-bit access.
+  template <typename Frag, mem_layout layout>
+  static constexpr bool pk_contiguous(uint32_t o) {
+    if (!pk_word_access<Frag, layout>()) {
+      return false;
+    }
+    uint32_t r0 = 0, c0 = 0, r1 = 0, c1 = 0;
+    pk_elem<Frag>(frag_logical<Frag>(2 * o), r0, c0);
+    pk_elem<Frag>(frag_logical<Frag>(2 * o + 1), r1, c1);
+    constexpr uint32_t word_elems = 4 / sizeof(frag_elem_t<Frag>);
+    if (layout == col_major) {
+      return c0 == c1 && r1 == r0 + word_elems; // rows and columns swapped
+    }
+    return r0 == r1 && c1 == c0 + word_elems;
+  }
+
+  template <mem_layout src_layout, typename Frag>
+  static __attribute__((always_inline)) float pk_load_word(const frag_elem_t<Frag> *base, size_t ldm, uint32_t r) {
+    uint32_t row = 0, col = 0;
+    pk_elem<Frag>(r, row, col);
+    if constexpr (src_layout == col_major) {
+      std::swap(row, col);
+    }
+    auto ptr = base + row * ldm + col;
+    if constexpr (Frag::Use == frag_use_t::accumulator) {
+      if constexpr (sizeof(vreg_t) == sizeof(output_t)) {
+        return *reinterpret_cast<const vreg_t *>(ptr);
+      } else {
+        vreg_t tmp(0);
+        *reinterpret_cast<output_t *>(&tmp) = *ptr;
+        return tmp;
+      }
+    } else if constexpr (pk_word_access<Frag, src_layout>()) {
+      assert(reinterpret_cast<uintptr_t>(ptr) % alignof(vreg_t) == 0 && "pointer must be aligned to 4 bytes");
+      return *reinterpret_cast<const vreg_t *>(ptr);
+    } else {
+      static_assert(!input_is_subbyte, "this layout is not supported for sub-byte inputs");
+      return input_acessor_t::pack_row(ptr, ldm);
+    }
+  }
+
+  // base already points at the calling lane's first element
+  template <mem_layout dst_layout, typename Frag>
+  static __attribute__((always_inline)) void store_fragment_packed(output_t *base, const Frag &src, size_t ldm) {
+    detail::unroll_for<Frag::NR / 2>([&](auto o) {
+      constexpr uint32_t off = decltype(o)::value;
+      detail::unroll_for<2>([&](auto h) {
+        constexpr uint32_t w = 2 * off + decltype(h)::value;
+        if constexpr (decltype(h)::value == 1 && pk_contiguous<Frag, dst_layout>(off)) {
+          return; // stored with word 0
+        }
+        uint32_t row = 0, col = 0;
+        pk_elem<Frag>(frag_logical<Frag>(w), row, col);
+        if constexpr (dst_layout == col_major) {
+          std::swap(row, col);
+        }
+        auto ptr = base + row * ldm + col;
+        if constexpr (pk_contiguous<Frag, dst_layout>(off)) {
+          assert(reinterpret_cast<uintptr_t>(ptr) % 8 == 0 && "a packed word pair must be aligned to 8 bytes");
+          *reinterpret_cast<uint64_t *>(ptr) = src.data.reg[off];
+        } else if constexpr (sizeof(vreg_t) == sizeof(output_t)) {
+          *reinterpret_cast<vreg_t *>(ptr) = src.data[w];
+        } else {
+          vreg_t tmp(src.data[w]);
+          *ptr = *reinterpret_cast<const output_t *>(&tmp);
+        }
+      });
+    });
+  }
+
+  // base already points at the calling lane's first element
+  template <mem_layout src_layout, typename Frag>
+  static __attribute__((always_inline)) void load_fragment_packed(Frag &dst, const frag_elem_t<Frag> *base, size_t ldm) {
+    static_assert(NR_ == 8 && DK_ == 0, "packed fragments are defined on the 8-register tile");
+    static_assert(pk_b2 || cfg::b_sub_blocks == 1, "unsupported B sub-block count");
+    detail::unroll_for<Frag::NR / 2>([&](auto o) {
+      constexpr uint32_t off = decltype(o)::value;
+      if constexpr (pk_contiguous<Frag, src_layout>(off)) {
+        uint32_t row = 0, col = 0;
+        pk_elem<Frag>(frag_logical<Frag>(2 * off), row, col);
+        if constexpr (src_layout == col_major) {
+          std::swap(row, col);
+        }
+        auto ptr = base + row * ldm + col;
+        assert(reinterpret_cast<uintptr_t>(ptr) % 8 == 0 && "a packed word pair must be aligned to 8 bytes");
+        dst.data.reg[off] = *reinterpret_cast<const uint64_t *>(ptr);
+      } else {
+        dst.data[2 * off] = pk_load_word<src_layout, Frag>(base, ldm, frag_logical<Frag>(2 * off));
+        dst.data[2 * off + 1] = pk_load_word<src_layout, Frag>(base, ldm, frag_logical<Frag>(2 * off + 1));
+      }
+    });
   }
 
   // vx_ldm/vx_stm geometry of a fragment: NR registers from FD in J row groups
@@ -364,7 +595,9 @@ private:
   // base already points at the calling lane's first element
   template <mem_layout src_layout, typename Frag>
   static __attribute__((always_inline)) void load_fragment(Frag &dst, const frag_elem_t<Frag> *base, size_t ldm) {
-    if constexpr (Frag::Use == frag_use_t::matrix_a) {
+    if constexpr (packed) {
+      load_fragment_packed<src_layout>(dst, base, ldm);
+    } else if constexpr (Frag::Use == frag_use_t::matrix_a) {
       // Load row-major matrix A
       uint32_t m_stride = cfg::a_sub_blocks * cfg::tcM;
       uint32_t k_stride = cfg::tcK * i_ratio;
@@ -540,12 +773,13 @@ public:
   template <mem_layout dst_layout = row_major, typename Frag>
   static __attribute__((always_inline)) void store_matrix_sync(void *dst, const Frag &src, size_t ldm) {
     static_assert(Frag::Use == frag_use_t::accumulator, "only accumulator fragment can be stored");
+    static_assert(!packed || (NR_ == 8 && DK_ == 0), "packed fragments are defined on the 8-register tile");
     uint32_t block_row, block_col;
     lane_coords<Frag, dst_layout>(block_row, block_col);
     uint32_t m_stride = cfg::tcM;
     uint32_t n_stride = cfg::tcN;
     auto base = reinterpret_cast<output_t *>(dst) + block_row * ldm + block_col;
-    if constexpr (ldst_matrix && ldm_shape<Frag, dst_layout>() != detail::LDM_NONE) {
+    if constexpr (use_ldm && ldm_shape<Frag, dst_layout>() != detail::LDM_NONE) {
       using geom = ldm_geom<Frag>;
       uintptr_t g[geom::J];
       ldm_group<Frag, 0>(g, dst, block_row * ldm + block_col, ldm);
@@ -554,6 +788,10 @@ public:
         v[r] = src.data[rc_idx(r)];
       });
       detail::ldst_matrix_ops<ldst_matrix>::template stm<geom::FD, 8, geom::J, geom::Q, detail::LDM_C>(v, g);
+      return;
+    }
+    if constexpr (packed) {
+      store_fragment_packed<dst_layout>(base, src, ldm);
       return;
     }
     detail::unroll_for<Frag::NR>([&](auto r) {
@@ -584,24 +822,41 @@ public:
 
     // vx_wmma names its fragments' register groups: the compiler allocates
     // them (C/D and B at 0 mod 4, A at 2 mod 4, each inside one window).
-    typedef float frag8_t __attribute__((ext_vector_type(8)));
-    typedef float frag4_t __attribute__((ext_vector_type(4)));
-    frag8_t c, a, d;
-    detail::unroll_for<8>([&](auto r) {
-      c[r.value] = frag_c.data[rc_idx(r)];
-      a[r.value] = frag_a.data[ra_idx(r)];
-    });
-    if constexpr (FragB::NR == 8) {
-      frag8_t b;
-      detail::unroll_for<8>([&](auto r) { b[r.value] = frag_b.data[rb_idx(r)]; });
-      d = __builtin_riscv_vx_wmma8(c, a, b, Ot::id, It::id, flags);
+    if constexpr (packed) {
+      // The packed registers go to the MMA as they are: their words are in
+      // the order it reads them.
+      static_assert(FragA::NR == 8 && FragC::NR == 8 && FragD::NR == 8, "packed WMMA fragments have 8 words");
+      using g4_t = detail::reg_group_p_t<4>;
+      g4_t c = detail::to_reg_group_p<4>(frag_c.data);
+      g4_t a = detail::to_reg_group_p<4>(frag_a.data);
+      g4_t d;
+      if constexpr (FragB::NR == 8) {
+        d = __builtin_riscv_vx_wmma8p(c, a, detail::to_reg_group_p<4>(frag_b.data), Ot::id, It::id, flags);
+      } else {
+        static_assert(FragB::NR == 4, "Unsupported number of registers for FragB");
+        d = __builtin_riscv_vx_wmma4p(c, a, detail::to_reg_group_p<2>(frag_b.data), Ot::id, It::id, flags);
+      }
+      detail::from_reg_group_p<4>(frag_d.data, d);
     } else {
-      static_assert(FragB::NR == 4, "Unsupported number of registers for FragB");
-      frag4_t b;
-      detail::unroll_for<4>([&](auto r) { b[r.value] = frag_b.data[rb_idx(r)]; });
-      d = __builtin_riscv_vx_wmma4(c, a, b, Ot::id, It::id, flags);
+      typedef float frag8_t __attribute__((ext_vector_type(8)));
+      typedef float frag4_t __attribute__((ext_vector_type(4)));
+      frag8_t c, a, d;
+      detail::unroll_for<8>([&](auto r) {
+        c[r.value] = frag_c.data[rc_idx(r)];
+        a[r.value] = frag_a.data[ra_idx(r)];
+      });
+      if constexpr (FragB::NR == 8) {
+        frag8_t b;
+        detail::unroll_for<8>([&](auto r) { b[r.value] = frag_b.data[rb_idx(r)]; });
+        d = __builtin_riscv_vx_wmma8(c, a, b, Ot::id, It::id, flags);
+      } else {
+        static_assert(FragB::NR == 4, "Unsupported number of registers for FragB");
+        frag4_t b;
+        detail::unroll_for<4>([&](auto r) { b[r.value] = frag_b.data[rb_idx(r)]; });
+        d = __builtin_riscv_vx_wmma4(c, a, b, Ot::id, It::id, flags);
+      }
+      detail::unroll_for<8>([&](auto r) { frag_d.data[rc_idx(r)] = d[r.value]; });
     }
-    detail::unroll_for<8>([&](auto r) { frag_d.data[rc_idx(r)] = d[r.value]; });
   }
 };
 
