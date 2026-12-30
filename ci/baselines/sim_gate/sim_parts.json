@@ -23,8 +23,8 @@
   },
   "sim_parts:rtx5080-rt_raycast:rtlsim": {
     "64": {
-      "config_hash": "dc884504457c05ca",
-      "cycles": 16734,
+      "config_hash": "654613a1ac66dd85",
+      "cycles": 10539,
       "instrs": 6192
     },
     "app": "rt_raycast",

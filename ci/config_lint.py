@@ -123,6 +123,18 @@ EXCLUDED = {
     "VX_CFG_L2_SLICE_BIND": {
         "category": "topology",
         "reason": "binding L2 banks to DRAM channels needs one cluster; fullgpu64 has four"},
+    "VX_CFG_RTU_CTX_POOL_ENABLE": {
+        "category": "image",
+        "reason": "the RTU's ray-context pool and fused walk; it turns on in the fullgpu "
+                  "feature-completion change, which re-records the sim_gate suites and "
+                  "every fullgpu RTU entry",
+        "measured_by": "the gpu_rtx5080 build (rtx5080 profile) and the rt_prune_pool_fused, "
+                       "rt_prune_pool_diet and rt_nested_shared_reserve cases"},
+    "VX_CFG_RTU_PASS_DIET_ENABLE": {
+        "category": "image",
+        "reason": "the fused walk's pass diet, which needs the context pool; it turns on "
+                  "with it",
+        "measured_by": "the gpu_rtx5080 build (rtx5080 profile) and the rt_prune_pool_diet case"},
     "VX_CFG_RTU_MERGE_DEPTH": {
         "category": "no RTL",
         "reason": "node-fetch merging is not built: the RTL and SimX reject any depth but "

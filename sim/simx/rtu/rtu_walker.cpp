@@ -114,9 +114,10 @@ void queue_commit(const SceneView &sv, PerfStats &perf, uint32_t rows) {
 
 // The walk's last pass so far parks its context on a PE (the PE's result wakes
 // it for the next pass), or takes or gives back a box collector entry.
-void mark(const SceneView &sv, const PerfStats &perf, WalkEventKind kind) {
+// A fused box park also carries the cycles its feed lane adds (`feed`).
+void mark(const SceneView &sv, const PerfStats &perf, WalkEventKind kind, uint32_t feed = 0) {
   if (sv.events) {
-    sv.events->push_back({perf.walk_passes, kind, 0});
+    sv.events->push_back({perf.walk_passes, kind, 0, feed});
   }
 }
 
@@ -288,8 +289,10 @@ struct ShortStack {
     uint32_t lvl;
     uint32_t rank;
     uint32_t off;
+    bool row_end; // the last of its node's row to pop (kRtuFuse)
   };
   std::vector<Entry> entries;
+  uint32_t rows = 0;                      // kRtuFuse: rows held, one per node's siblings
   std::array<uint32_t, kLevels> path{};   // rank taken at each level
   bool     ovf      = false;   // a child was dropped since the walk (re)started
   uint32_t nd_lvl   = 0;       // the nearest dropped child
@@ -352,6 +355,9 @@ void walk_bvh4_subtree(SceneView& sv,
       float t_hit = 0.f, u = 0.f, v = 0.f;
       bool back_facing = false;
       ++perf.bvh_tri_tests;
+      if (kRtuFuse) {
+        ++perf.walk_passes; // the pass that takes the record feeds the PE
+      }
       mark(sv, perf, WalkEventKind::TRI_PARK);
       ++perf.walk_passes; // the result's pass
       // The interval shrinks to the committed hit: a hit is only reported
@@ -438,7 +444,7 @@ void walk_bvh4_subtree(SceneView& sv,
       ++perf.bvh_box_tests;
       ++perf.walk_box_parks;
       mark(sv, perf, WalkEventKind::COLL_TAKE);
-      mark(sv, perf, WalkEventKind::BOX_PARK);
+      mark(sv, perf, WalkEventKind::BOX_PARK, kRtuFuse ? kRtuFeedLatency : 0);
       ++perf.walk_passes; // the result's pass
       mark(sv, perf, WalkEventKind::COLL_FREE);
       if (!ray_box(rel_mn, rel_mx, inv, ctx.tmin, ctx.best_t, t_near)) {
@@ -483,7 +489,8 @@ void walk_bvh4_subtree(SceneView& sv,
       read_scene_bytes(sv, insts_off + i * kVxBvhInstanceStride,
                        kVxBvhInstanceStride, inst_buf);
       if (sv.miss) return;
-      if (one_line(sv, insts_off + i * kVxBvhInstanceStride, kVxBvhInstanceStride)) {
+      // fused, the pass that takes the record's last line reads it
+      if (kRtuFuse || one_line(sv, insts_off + i * kVxBvhInstanceStride, kVxBvhInstanceStride)) {
         ++perf.walk_passes;
       }
       const VxBvhInstance* inst =
@@ -503,9 +510,9 @@ void walk_bvh4_subtree(SceneView& sv,
       world_to_object_ray(inst->xform, ro, rd, obj_ro, obj_rd);
       ++perf.bvh_instance_descents;
       // the object ray's pass and one reciprocal issue per axis, then the last
-      // reciprocal's pass
+      // reciprocal's pass (DIET: the object ray's pass issues all three axes)
       mark(sv, perf, WalkEventKind::XFORM_PARK);
-      perf.walk_passes += 4;
+      perf.walk_passes += kRtuDiet ? 1 : 4;
       mark(sv, perf, WalkEventKind::RECIP_PARK);
       ++perf.walk_passes;
       // The BLAS is a scene of its own: its offsets are taken from its address.
@@ -663,24 +670,49 @@ void walk_bvh4_subtree(SceneView& sv,
       }
       // a FEED per child, the pass the box collection wakes, the pushes
       if (nv.n_children != 0) {
+        uint32_t feed = nv.n_children;
+        uint32_t feed_lat = 0;
+        if (kRtuFuse) {
+          // the dispatch pass hands the node to a box feed lane, and the pass
+          // the collection wakes pushes the siblings and descends
+          feed = 0;
+          push_passes = 0;
+          feed_lat = kRtuFeedLatency + nv.n_children - 1;
+        }
         mark(sv, perf, WalkEventKind::COLL_TAKE);
-        perf.walk_passes += nv.n_children;
-        mark(sv, perf, WalkEventKind::BOX_PARK);
+        perf.walk_passes += feed;
+        mark(sv, perf, WalkEventKind::BOX_PARK, feed_lat);
         perf.walk_passes += 1 + push_passes;
         mark(sv, perf, WalkEventKind::COLL_FREE);
         ++perf.walk_box_parks;
       }
-      if (descend) {
+      if (descend && kRtuFuse) {
+        // the siblings as one row, or the row dropped whole
+        if (hit_count > dsc + 1) {
+          if (ss.rows < VX_CFG_RTU_STACK_DEPTH) {
+            for (uint32_t i = hit_count; i-- > dsc + 1;) {
+              ss.entries.push_back({lvl + 1, i, hits[i].offset, i == hit_count - 1});
+            }
+            ++ss.rows;
+          } else {
+            ss.ovf = true;
+            ss.nd_lvl = lvl + 1;
+            ss.nd_rank = dsc + 1;
+          }
+        }
+      } else if (descend) {
         // Farther children first, so the last one dropped is the nearest.
         for (uint32_t i = hit_count; i-- > dsc + 1; ) {
           if (ss.entries.size() < VX_CFG_RTU_STACK_DEPTH) {
-            ss.entries.push_back({lvl + 1, i, hits[i].offset});
+            ss.entries.push_back({lvl + 1, i, hits[i].offset, true});
           } else {
             ss.ovf     = true;
             ss.nd_lvl  = lvl + 1;
             ss.nd_rank = i;
           }
         }
+      }
+      if (descend) {
         current = hits[dsc].offset;
         ++lvl;
         ss.set_path(lvl, dsc);
@@ -692,7 +724,9 @@ void walk_bvh4_subtree(SceneView& sv,
     }
 
     if (ctx.terminated) return;
-    ++perf.walk_passes; // the pop
+    if (!kRtuDiet) {
+      ++perf.walk_passes; // the pop (DIET: in the pass before it)
+    }
     if (ss.ovf) {
       ++perf.bvh_stack_restarts;
       ss.restart = true;
@@ -702,6 +736,8 @@ void walk_bvh4_subtree(SceneView& sv,
     ss.follow = false;
     const ShortStack::Entry e = ss.entries.back();
     ss.entries.pop_back();
+    if (kRtuFuse && e.row_end)
+      --ss.rows;
     current = e.off;
     lvl     = e.lvl;
     ss.set_path(e.lvl, e.rank);
@@ -1040,6 +1076,7 @@ WalkResult Bvh4Walker::walk_lane(const RtuReq& req, uint32_t t, SceneView& sv,
     if (sv.miss) return {true, false};
     if (!ss.restart) break;
     ss.entries.clear();
+    ss.rows = 0;
     ss.restart  = false;
     ss.ovf      = false;
     ss.follow   = true;

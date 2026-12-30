@@ -9,6 +9,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[RTU pass diet](docs/designs/ray_tracing_architecture.md#pass-diet-vx_cfg_rtu_pass_diet_enable-off)
+  (`VX_CFG_RTU_PASS_DIET_ENABLE`, off).** With the pool, a leaf's last pass also pops and fetches; one pass issues the
+  reciprocal. *Why:* SimX at 16 SMs (rtx5080): 1.11–1.30× fewer cycles per ray at 64/1K triangles, −189 LUT, same Fmax.
+- **[RTU context pool](docs/designs/ray_tracing_architecture.md#33--slot-pool-and-fill-engine) (`VX_CFG_RTU_CTX_POOL_ENABLE`,
+  off).** Slots share the contexts, a core keeps one slot reserve, and BVH scenes walk in fused steps (2 passes a node).
+  *Why:* RTL at 1 SM, 5 slots: 2.37–2.76× fewer cycles per ray than without the pool, for +5.8% LUT; same Fmax.
+- **[RTU front-end lanes](docs/designs/ray_tracing_architecture.md#411-front-end-lanes-vx_cfg_rtu_fe_width).** Width 2
+  (`VX_CFG_RTU_FE_WIDTH`, with the pool and a BVH scene) runs two banked walker pipelines, each with its own box PE. *Why:* one
+  walk step per cycle bounds fused walks; RTL at 1 SM runs 1.70–1.94× fewer cycles per ray for +24.5% LUT and +41 BRAM.
 - **sim_gate at 256 registers (`sim_variants`: `r256-sgemm`, `r256-wgmma-int8`).** fullgpu64 at 256 registers in its
   512-row file: packed sets, the resident-warp bound and the sectored scoreboard table. *Why:* no gate compared SimX
   with the RTL above 64 registers.
@@ -256,6 +265,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **[RTU geometry-PE FMA depth](docs/designs/ray_tracing_architecture.md) follows the FP32 datapath (`FMA_F32_LATENCY`, at least
+  6 + `LATENCY_IMUL` = 9), not `FMA_LATENCY`.** The PEs hold no FP64, so the D extension no longer deepens them (12 → 9 in
+  simulation and ASIC, 26 → 16 on Vivado). Without the D extension the depth goes 8 → 9: at 8 the multiply would get fewer
+  stages than `LATENCY_IMUL` and build a hand Wallace tree. *Why:* rtx5080 SimX at 16 SMs: −4.8% trace latency; −16.8K LUT,
+  −17% ASIC FF. Builds without D pay one cycle per PE operation: XLEN 32 SimX, rt_raycast +2.5%, rt_prune +3.4% cycles.
 - **CI's weekly legs have no run budget** (`ci.yml` input `weekly`, `ci/schedules.py`). Their jobs keep 3 h each, and
   `ci/wall_budget.py` reports them without failing. *Why:* the 3 h rule now covers PR, master and daily runs only.
 - **A weekly run has no wall budget; the long tier runs hosted; sim_parts takes a night's share** (`VX_CI_WEEKLY`,

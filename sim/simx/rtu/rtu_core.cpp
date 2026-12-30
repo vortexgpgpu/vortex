@@ -72,11 +72,14 @@ constexpr uint32_t kRtuSrcBits = log2ceil(kRtuCoresPerRtu);
 // staged trace from launch to release. A trace holding no slot launches only
 // when the free slots cover its warp's remaining claim (free >= min(D, P) - k
 // for a warp already holding k of its core's P slots), so with P > 1 traces
-// without nesting keep one traversal per core; a nested trace that finds no
-// slot free has a parked one evicted (lazy eviction).
+// without nesting keep one traversal per core; with VX_CFG_RTU_CTX_POOL_ENABLE the
+// rule is shared: a warp holding none needs more than R = min(1, P - 1) free
+// and a warp holding one any free slot. A nested trace that finds no slot free
+// has a parked one evicted (lazy eviction).
 //
 // CONTEXTS are live ray walks: context slot * NUM_THREADS + lane walks that
-// lane of the slot's trace. A context walks by demand fetch: the walker replays
+// lane of the slot's trace, or, with the context pool, the context the lane
+// took from it (TraceEntry::lane_ctx). A context walks by demand fetch: the walker replays
 // the ray, stalls on the first node line it does not hold, and the context
 // requests exactly that line. The box and tri PEs are shared and issue one test
 // per cycle, and the whole thing runs as a barrel scheduler over the contexts.
@@ -94,7 +97,8 @@ public:
       , win_last_(kRtuCoresPerRtu * VX_CFG_NUM_WARPS)
       , tslots_(VX_CFG_RTU_NUM_SLOTS, -1)
       , slot_free_at_(VX_CFG_RTU_NUM_SLOTS, 0)
-      , contexts_(VX_CFG_RTU_NUM_CTX)
+      , contexts_(kRtuCtxPool)
+      , ctx_held_(kRtuCtxPool, false)
       , perf_stats_()
       , mem_engine_(contexts_,
                     simobject->dcache_req_out,
@@ -170,6 +174,8 @@ public:
     for (auto& cx : contexts_) cx = Context{};
     live_traces_ = 0;
     bound_contexts_ = 0;
+    ctx_held_.assign(contexts_.size(), false);
+    held_contexts_ = 0;
     mem_engine_.reset();
     record_port_.reset();
     now_ = 0;
@@ -177,11 +183,17 @@ public:
     // kernel launch re-enters reset().
     last_signature_ = 0;
     fe_rr_ = 0;
+    fe_rr_g_ = fe_rr_init();
     fe_slot_ = 0;
+    box_free_at_.fill(0);
+    for (auto &q : feed_take_)
+      q.fill(0);
+    feed_head_.fill(0);
     commit_last_ = 0;
-    commit_done_.fill(0);
-    commit_head_ = 0;
-    coll_used_ = 0;
+    for (auto &q : commit_done_)
+      q.fill(0);
+    commit_head_.fill(0);
+    coll_used_.fill(0);
     fill_busy_until_ = 0;
     fill_pick_ = -1;
     rst_pend_ = 0;
@@ -531,6 +543,7 @@ public:
     if (te.in_use) {
       --live_traces_;
     }
+    drop_holds(te);
     te = TraceEntry{};
   }
 
@@ -788,11 +801,13 @@ public:
   // slot it already holds. A fresh trace takes the lowest free slot of its
   // core's once the reservation rule admits it: the core's free slots must
   // cover the min(D, P) - k its warp could still claim, k being the slots that
-  // warp already holds. Fresh traces launch lowest staging entry first, one at
-  // a time. A spilled trace asked back goes ahead of every fresh trace of its
-  // core: while one is (until it is in again), the pick grants that core no
-  // fresh trace; the hold is registered, a cycle behind the restore requests.
-  // The eviction still sees the reservation rule alone.
+  // warp already holds (shared reserve: more than kRtuSlotReserve free for a
+  // warp holding none, one for a warp holding one). Fresh traces launch lowest
+  // staging entry first, one at a time. A spilled trace asked back goes ahead
+  // of every fresh trace of its core: while one is (until it is in again), the
+  // pick grants that core no fresh trace; the hold is registered, a cycle
+  // behind the restore requests. The eviction still sees the reservation rule
+  // alone.
   void promote_traces() {
     for (uint32_t i = 0; i < traces_.size(); ++i) {
       TraceEntry &te = traces_.at(i);
@@ -801,6 +816,9 @@ public:
       }
       if (te.ready_at > now_) {
         continue;
+      }
+      if (kRtuPooled && walk_lanes(te) > free_contexts()) {
+        continue; // waits for the pool to take its lanes
       }
       if (!bind_lanes(i, true)) {
         decide_record(i);
@@ -821,6 +839,7 @@ public:
     bool pick_ready = false, pick_back = false;
     fill_pick_ = -1;
     int32_t blocked = -1;
+    uint32_t slot_short = 0; // the cores with an entry short of a slot, not only of contexts
     for (uint32_t i = 0; i < traces_.size(); ++i) {
       TraceEntry &te = traces_.at(i);
       if (!te.in_use || te.tslot >= 0) {
@@ -844,9 +863,17 @@ public:
           held += (traces_.at(o).req.warp_id == te.req.warp_id);
         }
       }
-      if (free_slots == 0 || free_slots + held < kRtuSlotKeep) {
+      // the context pool: warp-atomic admission, all of a trace's lanes at
+      // once (a spilled one's every active lane)
+      const bool pool_short = kRtuPooled && ((fresh ? walk_lanes(te) : active_lanes(te)) > free_contexts());
+      const bool slot_ok = kRtuSharedReserve ? (held != 0 || free_slots > kRtuSlotReserve)
+                                             : (free_slots + held >= kRtuSlotKeep);
+      if (free_slots == 0 || !slot_ok || pool_short) {
         if (blocked < 0) {
           blocked = int32_t(i);
+        }
+        if (free_slots == 0 || !slot_ok) {
+          slot_short |= 1u << te.src;
         }
         continue;
       }
@@ -899,7 +926,7 @@ public:
           continue;
         }
         at += lane_cycles;
-        contexts_.at(uint32_t(slot) * VX_CFG_NUM_THREADS + t).start_at = at;
+        contexts_.at(ctx_of(te, uint32_t(slot), t)).start_at = at;
       }
       // the engine returns to idle the cycle after its last lane
       fill_busy_until_ = at + 1;
@@ -912,10 +939,11 @@ public:
     }
 #ifndef VX_DBG_RTU_EAGER_EVICT
     if (blocked >= 0) {
-      evict_for(uint32_t(blocked));
+      evict_for(uint32_t(blocked), (slot_short >> traces_.at(uint32_t(blocked)).src) & 1u);
     }
 #else
     (void)blocked;
+    (void)slot_short;
 #endif
   }
 
@@ -961,7 +989,9 @@ public:
     return te.state == TraceState::HELD || te.state == TraceState::CBWAIT || te.state == TraceState::DELIVERED;
   }
 
-  void evict_for(uint32_t waiting) {
+  // Short only of contexts (slot_short false), it spills only a trace that
+  // holds some: one that holds none frees nothing the waiting entry needs.
+  void evict_for(uint32_t waiting, bool slot_short) {
     if (evicting_ >= 0) {
       return; // one spill at a time
     }
@@ -983,7 +1013,7 @@ public:
       if (!is_parked(v) || v.restoring) {
         return;
       }
-      if (victim < 0 && !v.pinned) {
+      if (victim < 0 && !v.pinned && (slot_short || v.held_lanes != 0)) {
         victim = o;
       }
     }
@@ -1091,6 +1121,13 @@ public:
                                 kRtuSpillPartBytes, false, idx);
       }
     }
+    if (kRtuPooled) {
+      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+        if (te.lanes[t].active) {
+          hold_ctx(te, t, alloc_context());
+        }
+      }
+    }
     // the fill engine reloads the lanes' rays from staging without starting them
     uint64_t at = now_;
     uint32_t lane_cycles = te.req.per_lane ? kRtuFillPlLaneCycles : kRtuFillLaneCycles;
@@ -1143,6 +1180,7 @@ public:
       TraceEntry &v = traces_.at(evicting_);
       const bool same = v.in_use && v.gen == ev_gen_ && v.state == ev_state_ && v.parked_at == ev_parked_ && v.tslot >= 0;
       if (same) {
+        drop_holds(v); // the spill record keeps the walk state
         v.spilled = true;
         slot_free_at_.at(v.tslot) = now_ + kRtuSlotReuseCycles;
         tslots_.at(v.tslot) = -1;
@@ -1176,6 +1214,16 @@ public:
       if (te.restore_cx_done > now_) {
         continue;
       }
+      if (kRtuPooled) {
+        // back in: only its candidate lanes keep a context
+        for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+          const LaneState &l = te.lanes[t];
+          const bool cand = l.active && l.cb_pending && (l.cb_type == VX_RT_CB_TYPE_ANYHIT || l.cb_type == VX_RT_CB_TYPE_PROC);
+          if (((te.held_lanes >> t) & 1) && !cand) {
+            drop_hold(te, t);
+          }
+        }
+      }
       te.restoring = false;
       te.spilled = false;
       te.pinned = true;
@@ -1202,14 +1250,32 @@ public:
     te.reloaded = false;
     uint32_t need = 0;
     te.round_lanes = 0;
+    if (kRtuPooled) {
+      // a held context goes back once its CONTINUE answered without a re-walk
+      for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+        const LaneState &l = te.lanes[t];
+        if (((te.held_lanes >> t) & 1) && !(l.active && l.walk_needed) && !l.cb_pending) {
+          drop_hold(te, t);
+        }
+      }
+    }
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       LaneState &l = te.lanes[t];
       if (!l.active || !l.walk_needed) {
         continue;
       }
       l.walk_needed = false;
-      bind_context(uint32_t(te.tslot) * VX_CFG_NUM_THREADS + t, idx, t, te.req.scene_root[t],
-                   setup);
+      uint32_t ci = uint32_t(te.tslot) * VX_CFG_NUM_THREADS + t;
+      if (kRtuPooled) {
+        if ((te.held_lanes >> t) & 1) {
+          ci = uint32_t(te.lane_ctx[t]); // the re-walk walks in its held context
+          drop_hold(te, t);
+        } else {
+          ci = alloc_context();
+          te.lane_ctx[t] = int32_t(ci);
+        }
+      }
+      bind_context(ci, idx, t, te.req.scene_root[t], setup);
       te.round_lanes |= uint64_t(1) << t;
       ++need;
     }
@@ -1220,6 +1286,59 @@ public:
     te.state = TraceState::WALKING;
     te.pinned = false;
     return true;
+  }
+
+  // Context-pool helpers: the lanes a trace would take new contexts for now
+  // (a held one is walked in again), its active lanes, the pool's free
+  // contexts, the lowest free one, the context a lane walks in, and a lane's
+  // hold across its CONTINUE.
+  static uint32_t walk_lanes(const TraceEntry &te) {
+    uint32_t n = 0;
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+      n += (te.lanes[t].active && te.lanes[t].walk_needed && !((te.held_lanes >> t) & 1));
+    }
+    return n;
+  }
+  static uint32_t active_lanes(const TraceEntry &te) {
+    uint32_t n = 0;
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+      n += te.lanes[t].active;
+    }
+    return n;
+  }
+  uint32_t free_contexts() const { return uint32_t(contexts_.size()) - bound_contexts_ - held_contexts_; }
+  uint32_t alloc_context() const {
+    for (uint32_t i = 0; i < contexts_.size(); ++i) {
+      if (!contexts_[i].valid && !ctx_held_[i]) {
+        return i;
+      }
+    }
+    RTU_CHECK(false && "RTU: no free context in the pool");
+    return 0;
+  }
+  void hold_ctx(TraceEntry &te, uint32_t lane, uint32_t ci) {
+    RTU_CHECK(!ctx_held_.at(ci) && "RTU: a context held twice");
+    ctx_held_.at(ci) = true;
+    ++held_contexts_;
+    te.lane_ctx[lane] = int32_t(ci);
+    te.held_lanes |= uint64_t(1) << lane;
+  }
+  void drop_hold(TraceEntry &te, uint32_t lane) {
+    const uint32_t ci = uint32_t(te.lane_ctx[lane]);
+    RTU_CHECK(ctx_held_.at(ci) && "RTU: dropping a context not held");
+    ctx_held_.at(ci) = false;
+    --held_contexts_;
+    te.held_lanes &= ~(uint64_t(1) << lane);
+  }
+  void drop_holds(TraceEntry &te) {
+    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
+      if ((te.held_lanes >> t) & 1) {
+        drop_hold(te, t);
+      }
+    }
+  }
+  static uint32_t ctx_of(const TraceEntry &te, uint32_t slot, uint32_t lane) {
+    return kRtuPooled ? uint32_t(te.lane_ctx[lane]) : slot * VX_CFG_NUM_THREADS + lane;
   }
 
   void bind_context(uint32_t ci, uint32_t trace, uint32_t lane,
@@ -1238,6 +1357,7 @@ public:
     // the header request.
     cx.state = CtxState::PROBE;
     cx.launch = true;
+    cx.hdr = false;
     cx.setup = setup;
   }
 
@@ -1329,21 +1449,38 @@ public:
       lat += cycles;
     };
     uint32_t steps = passes;
+    // Fused steps (kRtuFuse): the step's last pass also requests the next
+    // line, except the scene header's, which leaves the root's fetch to a pass
+    // of its own (the root offset is in the line it takes).
+    const bool hdr_step = cx.hdr;
+    cx.hdr = false;
+    bool req_fused = false;
     if (cx.launch) {
       cx.launch = false;
+      cx.hdr = kRtuFuse;
       steps = 0;
       // one reciprocal issue per axis, parked on the last, then the pass that
       // takes its result
       if (cx.setup) {
-        add_park(kRtuSetupPasses - 1, kRtuSetupLatency - 1);
+        add_park(kRtuSetupPasses - 1, kRtuRecipParkLatency);
         steps = kRtuSetupPasses;
       }
+      req_fused = kRtuFuse && steps != 0;
     } else {
-      ++steps;
+      // Fused, the take goes into the pass that uses the line; a step that
+      // only takes a line and stalls again, or whose first event falls on the
+      // take, keeps its pass.
+      const bool take = !kRtuFuse || passes == 0 ||
+                        (cx.chg_events < walk_events_.size() && walk_events_[cx.chg_events].pass == pass0);
+      if (take) {
+        ++steps;
+      }
+      req_fused = kRtuFuse && !hdr_step;
+      uint32_t fed = 0;
       for (size_t e = cx.chg_events; e < walk_events_.size(); ++e) {
         const WalkEvent &ev = walk_events_[e];
         RTU_CHECK(ev.pass >= pass0 && "RTU: a walk event replayed out of order");
-        const uint32_t pos = 1 + uint32_t(ev.pass - pass0);
+        const uint32_t pos = (take ? 1 : 0) + uint32_t(ev.pass - pass0);
         switch (ev.kind) {
         case WalkEventKind::COMMIT: {
           Context::StepRun &rn = run_to(pos);
@@ -1364,7 +1501,14 @@ public:
           break;
         }
         case WalkEventKind::BOX_PARK:
-          add_park(pos, BoxPe::pipe_depth());
+          add_park(pos, BoxPe::pipe_depth() + ev.feed);
+          if (kRtuFuse) {
+            // the node's children (or a procedural leaf's one box), handed to
+            // the feed lane by the pass that parks on them
+            const uint32_t n = ev.feed + 1 - kRtuFeedLatency;
+            run_to(pos).feed_boxes += n;
+            fed += n;
+          }
           break;
         case WalkEventKind::TRI_PARK:
           add_park(pos, TriPe::pipe_depth() - 1);
@@ -1373,13 +1517,15 @@ public:
           add_park(pos, kRtuXformLatency - 1);
           break;
         case WalkEventKind::RECIP_PARK:
-          add_park(pos, kRtuSetupLatency - 1);
+          add_park(pos, kRtuRecipParkLatency);
           break;
         }
       }
+      // the lane takes a node's every child slot, an empty one included
+      RTU_CHECK((!kRtuFuse || fed >= box) && "RTU: a fused step's box parks do not cover its box tests");
     }
     cx.chg_events = walk_events_.size();
-    if (r.stalled) {
+    if (r.stalled && !req_fused) {
       ++steps;
     }
     if (steps > placed) {
@@ -1408,30 +1554,39 @@ public:
   }
 
   // The commit engine's queue has room for a result.
-  bool commit_room() const { return commit_done_[commit_head_] < now_; }
+  // Each front-end lane b has a queue of its own into the one engine.
+  bool commit_room(uint32_t b) const { return commit_done_[b][commit_head_[b]] < now_; }
 
-  void queue_commit(uint32_t rows) {
+  void queue_commit(uint32_t b, uint32_t rows) {
     commit_last_ = std::max(commit_last_, now_) + rows;
-    commit_done_[commit_head_] = commit_last_;
-    commit_head_ = (commit_head_ + 1) % kRtuCommitQueueDepth;
+    commit_done_[b][commit_head_[b]] = commit_last_;
+    commit_head_[b] = (commit_head_[b] + 1) % kRtuCommitQueueDepth;
   }
 
+  // A feed lane's queue has room unless its last kRtuFeedQueueDepth jobs are all
+  // still in it: the lane takes a job the cycle before it feeds the job's first
+  // box, and the queue counts it until that cycle ends.
+  bool feed_room(uint32_t b) const { return feed_take_[b][feed_head_[b]] <= now_; }
+
   // The last state of a run does what it does beside advancing, or, with the
-  // commit queue full or no box collector entry free, runs again; false then.
-  bool finish_run(const Context::StepRun &rn) {
-    const bool coll_full = rn.coll_take && !rn.coll_free && coll_used_ == kRtuBoxCollectors;
-    if (coll_full || (rn.rows != 0 && !commit_room())) {
+  // commit queue or its feed lane's queue full, or no box collector entry free,
+  // runs again; false then.
+  // Front-end lane b's queue and collector bank (kRtuBoxCollectors /
+  // kRtuFeWidth entries).
+  bool finish_run(const Context::StepRun &rn, uint32_t b) {
+    const bool coll_full = rn.coll_take && !rn.coll_free && coll_used_[b] == kRtuBoxCollectors / kRtuFeWidth;
+    if (coll_full || (rn.feed_boxes != 0 && !feed_room(b)) || (rn.rows != 0 && !commit_room(b))) {
       return false;
     }
     if (rn.rows != 0) {
-      queue_commit(rn.rows);
+      queue_commit(b, rn.rows);
     }
     if (rn.coll_free) {
-      RTU_CHECK(coll_used_ != 0 && "RTU: a box collector entry given back twice");
-      --coll_used_;
+      RTU_CHECK(coll_used_[b] != 0 && "RTU: a box collector entry given back twice");
+      --coll_used_[b];
     }
     if (rn.coll_take) {
-      ++coll_used_;
+      ++coll_used_[b];
     }
     return true;
   }
@@ -1445,14 +1600,15 @@ public:
   // a result while its queue is full, or takes a box collector entry while none
   // is free, runs again a turn later.
   //
-  // Selection is slot-major: it picks among one slot's contexts, round-robin
-  // by lane, and the slot it picks from was chosen the cycle before among the
-  // slots that would still have a ready context once that cycle's pick is taken.
-  // A slot that runs dry costs one idle selection before the other slot is
-  // picked; with a single busy slot it never switches.
+  // Selection is group-major: it picks among one group's NUM_THREADS
+  // contexts, round-robin by lane, and the group it picks from was chosen the
+  // cycle before among the groups that would still have a ready context once
+  // that cycle's pick is taken. A group that runs dry costs one idle selection
+  // before another group is picked; with a single busy group it never
+  // switches. Without the context pool a group is a slot's contexts.
   void run_front_end() {
     constexpr uint32_t NT = VX_CFG_NUM_THREADS;
-    const uint32_t ns = uint32_t(tslots_.size());
+    const uint32_t ns = uint32_t(contexts_.size()) / NT;
     bool busy = false;
 
     auto ready_at = [&](const Context &cx, uint64_t t) {
@@ -1461,32 +1617,44 @@ public:
     };
 
     uint32_t base = fe_slot_ * NT;
-    int32_t picked = -1;
-    for (uint32_t i = 0; i < NT; ++i) {
-      uint32_t lane = (fe_rr_ + i) % NT;
-      Context &cx = contexts_[base + lane];
-      if (!ready_at(cx, now_)) {
-        continue;
+    std::array<int32_t, kRtuFeWidth> picks;
+    picks.fill(-1);
+    // kRtuFeWidth front-end lanes: lane b takes the group's lanes
+    // lane % kRtuFeWidth == b, each with its own round-robin
+    for (uint32_t b = 0; b < kRtuFeWidth; ++b) {
+      // with the pool, or more than one front-end lane, each group keeps its
+      // own rotation per lane (as the RTL's per-group arbiters), so no
+      // group's rotation falls into step with the group rotation
+      uint32_t &rr = (kRtuPooled || kRtuFeWidth > 1) ? fe_rr_g_[fe_slot_ * kRtuFeWidth + b] : fe_rr_;
+      for (uint32_t i = 0; i < NT; i += kRtuFeWidth) {
+        uint32_t lane = (rr + i) % NT;
+        Context &cx = contexts_[base + lane];
+        if (!ready_at(cx, now_)) {
+          continue;
+        }
+        cx.fe_ready_at = now_ + kRtuStateTurnCycles;
+        Context::StepRun &rn = cx.runs[cx.run];
+        const bool held = (rn.passes == 1) && !finish_run(rn, b);
+        if (!held && rn.passes == 1 && rn.feed_boxes != 0) {
+          feed_boxes(rn, b);
+        }
+        if (!held && --rn.passes == 0) {
+          cx.fe_ready_at += rn.lat;
+          ++cx.run;
+        }
+        rr = (lane + kRtuFeWidth) % NT;
+        picks[b] = int32_t(base + lane);
+        ++perf_stats_.front_end_busy_ticks;
+        break;
       }
-      cx.fe_ready_at = now_ + kRtuStateTurnCycles;
-      Context::StepRun &rn = cx.runs[cx.run];
-      const bool held = (rn.passes == 1) && !finish_run(rn);
-      if (!held && --rn.passes == 0) {
-        cx.fe_ready_at += rn.lat;
-        ++cx.run;
-      }
-      fe_rr_ = (lane + 1) % NT;
-      picked = int32_t(base + lane);
-      ++perf_stats_.front_end_busy_ticks;
-      break;
     }
-    // the next selection's slot, from the work ready then other than the
-    // context just selected
+    // the next selection's group, from the work ready then other than the
+    // contexts just selected
     for (uint32_t k = 1; k <= ns; ++k) {
       uint32_t s = (fe_slot_ + k) % ns;
       bool pending = false;
       for (uint32_t lane = 0; lane < NT && !pending; ++lane) {
-        if (int32_t(s * NT + lane) == picked) {
+        if (std::find(picks.begin(), picks.end(), int32_t(s * NT + lane)) != picks.end()) {
           continue;
         }
         pending = ready_at(contexts_[s * NT + lane], now_ + 1);
@@ -1518,6 +1686,21 @@ public:
     if (busy) ++perf_stats_.walker_busy_ticks;
   }
 
+  // Fused steps: each pass that dispatches a node (or a procedural leaf's box)
+  // hands its boxes to a feed lane, which feeds one a cycle into its box PE
+  // once the boxes queued ahead of them are fed. Front-end lane b feeds PE b.
+  // The wait stretches that pass's box park.
+  void feed_boxes(Context::StepRun &rn, uint32_t fe_lane) {
+    const uint32_t p = fe_lane;
+    const uint64_t at = now_ + kRtuFeedLatency;
+    const uint64_t start = std::max(at, box_free_at_[p]);
+    box_free_at_[p] = start + rn.feed_boxes;
+    feed_take_[p][feed_head_[p]] = start;
+    feed_head_[p] = (feed_head_[p] + 1) % kRtuFeedQueueDepth;
+    rn.feed_boxes = 0;
+    rn.lat += uint32_t(start - at);
+  }
+
   // A context starts over empty, keeping its step-run buffer.
   static void clear_context(Context &cx) {
     std::vector<Context::StepRun> runs = std::move(cx.runs);
@@ -1531,8 +1714,17 @@ public:
     TraceEntry &s = traces_.at(cx.trace);
     RTU_CHECK(s.ctx_pending > 0 && "RTU: context retiring against an idle trace");
     --s.ctx_pending;
+    const uint32_t ci = uint32_t(&cx - contexts_.data());
+    const uint32_t lane = cx.lane;
     clear_context(cx);
     --bound_contexts_;
+    if (kRtuPooled) {
+      // a lane left with a candidate to answer for keeps its context
+      const LaneState &l = s.lanes[lane];
+      if (l.active && l.cb_pending && (l.cb_type == VX_RT_CB_TYPE_ANYHIT || l.cb_type == VX_RT_CB_TYPE_PROC)) {
+        hold_ctx(s, lane, ci);
+      }
+    }
   }
 
   // The finalise walk of a round: the lanes that walked it to a closest-hit or
@@ -1640,6 +1832,9 @@ private:
   std::vector<Context> contexts_;
   uint32_t live_traces_ = 0;    // staging entries in use
   uint32_t bound_contexts_ = 0; // contexts walking a ray
+  // the context pool: contexts a lane holds across its CONTINUE
+  std::vector<bool> ctx_held_;
+  uint32_t held_contexts_ = 0;
   RtuCore::PerfStats perf_stats_;
   RecordPort record_port_;
   uint64_t now_ = 0; // RTU ticks since reset
@@ -1654,12 +1849,28 @@ private:
   uint32_t rr_req_ = 0;          // request-channel rotation
   uint32_t fe_slot_ = 0;         // slot the front end selects from
   uint32_t fe_rr_ = 0;           // front-end lane rotation
+  // per group and front-end lane, with the pool or more than one lane: lane b
+  // starts at b
+  static std::vector<uint32_t> fe_rr_init() {
+    std::vector<uint32_t> v(kRtuCtxPool / VX_CFG_NUM_THREADS * kRtuFeWidth);
+    for (size_t i = 0; i < v.size(); ++i) {
+      v[i] = uint32_t(i % kRtuFeWidth);
+    }
+    return v;
+  }
+  std::vector<uint32_t> fe_rr_g_ = fe_rr_init();
+  // the tick each box PE's feed is free
+  std::array<uint64_t, kRtuBoxPes> box_free_at_{};
+  // the first-box tick of each of the last kRtuFeedQueueDepth jobs queued on
+  // each feed lane, oldest at feed_head_
+  std::array<std::array<uint64_t, kRtuFeedQueueDepth>, kRtuBoxPes> feed_take_{};
+  std::array<uint32_t, kRtuBoxPes> feed_head_{};
   uint64_t commit_last_ = 0;     // the commit engine's last queued row
   // The tick each of the last kRtuCommitQueueDepth results queued for the commit
-  // engine leaves its queue (its last row), oldest at commit_head_.
-  std::array<uint64_t, kRtuCommitQueueDepth> commit_done_{};
-  uint32_t commit_head_ = 0;
-  uint32_t coll_used_ = 0;             // box collector entries taken
+  // engine leaves its lane's queue (its last row), oldest at commit_head_.
+  std::array<std::array<uint64_t, kRtuCommitQueueDepth>, kRtuFeWidth> commit_done_{};
+  std::array<uint32_t, kRtuFeWidth> commit_head_{};
+  std::array<uint32_t, kRtuFeWidth> coll_used_{}; // box collector entries taken, per bank
   std::vector<WalkEvent> walk_events_; // a probe's replayed walk
   uint64_t fill_busy_until_ = 0; // the fill engine streams one trace at a time
   int32_t fill_pick_ = -1;       // the registered entry pick

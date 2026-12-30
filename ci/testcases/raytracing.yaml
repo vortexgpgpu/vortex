@@ -1,9 +1,9 @@
 # Test cases for `raytracing` (RTU), ported from regression.sh.in raytracing().
 #
 # xlen defaults to 32; rt_suite-x64 runs the suite on RV64.
-# model_parity-rt_raycast names xlen [32, 64] itself: on RV64 the D extension
-# deepens the FMA pipes of the RTU's box, triangle and transform PEs
-# (VX_CFG_FMA_LATENCY 12).
+# model_parity-rt_raycast names xlen [32, 64] itself, so the RTU runs on RTL
+# with 64-bit scene and payload addresses too. Its box, triangle and transform
+# PEs are FP32 at both XLENs (VX_CFG_FMA_F32_LATENCY, which D does not deepen).
 #
 # Every case is in the nightly tier but those marked `tier: smoke`, the
 # category's representatives per unit, driver and XLEN (ci/smoke_budget.py).
@@ -135,6 +135,65 @@ tests:
   args: -w1 -n
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
   timeout: 900
+
+# The context pool's shared slot reserve at three slots per core (a flat
+# scene: the pool's pass-per-state walk): one warp's nested trace and its second
+# open trace take the free slots without an eviction (-n).
+- id: rt_nested_shared_reserve
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_nested
+  args: -w1 -n
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=3 -DVX_CFG_RTU_CTX_POOL_ENABLE
+  timeout: 900
+
+# Eviction under the shared reserve: two traces per warp over three slots, every
+# warp's traces evicted for the other warps' and brought back for their
+# CONTINUEs.
+- id: rt_evict_race_shared_reserve
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_evict_race
+  args: -c -t2 -i4
+  flags: --perf=1
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=3 -DVX_CFG_RTU_CTX_POOL_ENABLE
+
+# The context pool over a BVH scene walks in fused steps (one box PE at
+# front-end width 1, one per lane at width 2): a resumed walk after an ignored
+# candidate, with the box bound per ray, on each width.
+- id: rt_prune_pool_fused
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -i -b128
+  flags: --perf=15
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_CTX_POOL_ENABLE
+- id: rt_prune_pool_fused_w2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -i -b128
+  flags: --perf=15
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_CTX_POOL_ENABLE -DVX_CFG_RTU_FE_WIDTH=2
+# The pass diet: pops folded into the pass before them, the reciprocals (the
+# ray's and each instance's object ray's) issued from one pass.
+- id: rt_prune_pool_diet
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -i -b128
+  flags: --perf=15
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_CTX_POOL_ENABLE -DVX_CFG_RTU_PASS_DIET_ENABLE
 
 # Four traces in the per-lane form back to back: the last TRACE.PL's config
 # beats follow the arm that took the warp's last handle.
