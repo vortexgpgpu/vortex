@@ -212,15 +212,10 @@ tests:
   args: -n64
   configs: -DVX_CFG_ICACHE_L0_DISABLE
 # 8-byte fetch words (a window write and the instruction after it decode
-# together): one slice of two warps; two slices with four lines, so a missed
-# beat answers a word; and one warp with two buffer entries, so a word ends on
-# the room in the buffer.
-- id: parity-l0-w8-sgemm-2w
-  driver: rtlsim
-  via: blackbox
-  app: sgemm
-  args: -n64
-  configs: -DVX_CFG_NUM_WARPS=2
+# together), which every build fetches (one slice of two warps is
+# parity-l0-sgemm-2w's run): two slices with four lines, so a missed beat
+# answers a word; and one warp with two buffer entries, so a word ends on the
+# room in the buffer.
 - id: parity-l0-w8-softmax-fw2
   driver: rtlsim
   via: blackbox

@@ -405,7 +405,7 @@ that decode alone needs.
   above `x31` would double their schedule, fetch and decode steps.
 - **Mechanism:** ③ fetches 8 bytes and ④ decodes the pair in one step.
 - **Gain:** a fused window write costs no schedule, fetch, decode or issue
-  step of its own. The `rwin` case measures it on both drivers: its fusion
+  step of its own. The `rwin` app measures it on both drivers: its fusion
   probe runs the same `vx_rpfx` + `add` pairs with every write at the lower
   half of its fetch word (fused) and at the upper half (alone), and fails if
   alone costs no cycles. In the default configuration at 256 registers a
@@ -501,7 +501,7 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
 
 | test | covers |
 |---|---|
-| `rwin` ([`isa/rwin.yaml`](../../ci/testcases/isa/rwin.yaml), `tests/regression/rwin`), SimX and rtlsim, 256 registers | hand-written asm: `rs1` and `rs2` in different windows, windows that persist across instructions, field 0 as `x96` in window 3 and as `x0` in window 0, FP operands (`fsgnj.s`) in `x225`, a value in `x200` that compiled code (built with `-riscv-vortex-max-regs=32`) does not touch; fused and alone window writes; an illegal-instruction trap in window 1 whose handler must run in window 0 and whose `MRET` must restore window 1, with the window write fused with the trapping word and alone; a trap under `vx_rpfx` whose `mepc` is the prefix's PC, and a handler that returns to re-execute it under its prefix, fused and alone; the fusion probe (§4.1), which fails if window writes taken alone cost no cycles over fused ones (not checked with C, where none fuses) |
+| `isa-1` (SimX), `isa-2` (rtlsim) ([`regression.yaml`](../../ci/testcases/regression.yaml)): the suite runs the `rwin` app (`tests/regression/rwin`) at 256 registers | hand-written asm: `rs1` and `rs2` in different windows, windows that persist across instructions, field 0 as `x96` in window 3 and as `x0` in window 0, FP operands (`fsgnj.s`) in `x225`, a value in `x200` that compiled code (built with `-riscv-vortex-max-regs=32`) does not touch; fused and alone window writes; an illegal-instruction trap in window 1 whose handler must run in window 0 and whose `MRET` must restore window 1, with the window write fused with the trapping word and alone; a trap under `vx_rpfx` whose `mepc` is the prefix's PC, and a handler that returns to re-execute it under its prefix, fused and alone; the fusion probe (§4.1), which fails if window writes taken alone cost no cycles over fused ones (not checked with C, where none fuses) |
 | `rwin-softmax` (`rp_softmax`) | compiled window code on both drivers |
 | `rwin-rvc`, `rwin-rvc-sgemmx`, `rwin-rvc-probes` (`rp_softmax`, `sgemmx -n64`, `rwin`; C on; XLEN 32 and 64) | compiled code with C and windows: no windowed instruction compressed (§2.3), window writes all taken alone (4-byte fetch word), the hand-written probes and trap handler between compressed compiled code |
 | `rwin-l0` (`rp_keccak`, 128 registers, 4 warps) | the fetch L0 serving most fetches: writes fused in their word and alone at its upper half |
