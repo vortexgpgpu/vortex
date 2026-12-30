@@ -72,6 +72,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "gfx_tess.h"
@@ -1465,6 +1466,29 @@ run_levels_max(uint32_t npatch)
    return bad;
 }
 
+/* Whether every name of a -c list names a case, so a misspelled one fails. */
+static bool
+cases_known(const char *list, const std::vector<tess_case> &cases)
+{
+   for (const char *p = list; *p;) {
+      const char *e = strchr(p, ',');
+      const std::string name(p, e ? (size_t)(e - p) : strlen(p));
+      bool known = name == "multiview" || name == "handoff" || name == "levels_max";
+      for (const tess_case &c : cases) {
+         known = known || name == c.name;
+      }
+      if (!known) {
+         printf("FAILED (tess: no case named '%s')\n", name.c_str());
+         return false;
+      }
+      if (!e) {
+         break;
+      }
+      p = e + 1;
+   }
+   return true;
+}
+
 int
 main(int argc, char **argv)
 {
@@ -1957,6 +1981,10 @@ main(int argc, char **argv)
 
    /* Cases whose levels the host knows: the run's vortexpipe-tess line must
     * attribute as many draws to that path (TESS_STATIC in the Makefile). */
+   if (only && !cases_known(only, cases)) {
+      teardown();
+      return 1;
+   }
    unsigned failed = 0, ran = 0, host_levels = 0;
    for (const tess_case &c : cases) {
       if (only && !case_named(only, c.name)) {
