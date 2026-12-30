@@ -1030,7 +1030,12 @@ The cache and dependency boilerplate is one composite action,
 parameterized by a profile — `lite`, or `full` when a cell needs SST or
 gem5. It installs the baseline and Vulkan apt groups (`--all` for `full`):
 `make tests` builds `unittest/gfx_tex_fmt`, which takes Vulkan's format enums
-from `tests/vulkan/tex_fmt`. A `prepare` input, true only in the
+from `tests/vulkan/tex_fmt`. On a hosted runner the packages come from a
+cache of their `.deb` files (`ci/apt_debs.sh`, about 150 MB), keyed on the
+image's installed package set, so a job installs offline what an online
+install gives that image (in run 52564600707 of 2026-12-29, the mirror's tail
+fetches took 3.3 of the 4.2 runner-hours that went to apt). A new image misses and installs from the mirror; the `setup` job of a
+push, schedule or dispatch run then saves its entry. A `prepare` input, true only in the
 `setup` job, makes it populate the
 caches on a miss; every other job only restores the toolchain, and fails at
 once on a miss rather than running its tests against an empty `tools`. A job
