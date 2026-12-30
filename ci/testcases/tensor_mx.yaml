@@ -326,14 +326,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DITYPE=mxfp4 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_DPI
   args: -m 64 -n 64 -k 128 -u
 
-# The MX datapath on rtlsim.
-- id: model_parity-mxfp8
-  driver: rtlsim
-  xlen: [32]
-  via: blackbox
-  app: sgemm_tcu
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DITYPE=mxfp8 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_DPI
-  args: -m 64 -n 64 -k 64
+# The MX datapath on rtlsim (mxfp8 at 8 threads: sgemm_tcu-mx-rtlsim-mxfp8-nt8).
 - id: model_parity-lnsf4
   driver: rtlsim
   xlen: [32]
