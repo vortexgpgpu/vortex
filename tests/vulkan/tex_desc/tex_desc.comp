@@ -51,13 +51,16 @@ void main() {
        * trip of a loop whose trip count is uniform but not a constant, each
        * trip also sampling a loop-invariant index: the descriptor work of the
        * invariant sample may leave the loop, that of the changing one may not.
-       * The changing index never equals the invariant one, and its stride (11,
-       * coprime to the 3 shapes and 5 formats) changes both every trip. The
-       * invariant sample's LOD follows the trip, so the sample itself stays in
-       * the loop while its descriptor stays invariant. */
+       * The changing index never equals the invariant one. Its step is 13, or
+       * -19 where it wraps (mod 32); neither is a multiple of 3 or 5, so every
+       * trip changes the texel data, the format (index % 5) and the shape
+       * (index % 3), and the wrap and sampler too whenever it enters or leaves
+       * the square REPEAT shape: from base 15 (28, 9, 22) they change on every
+       * trip. The invariant sample's LOD follows the trip, so the sample
+       * itself stays in the loop while its descriptor stays invariant. */
       uint trips = base % 4u;
       for (uint k = 0u; k < trips; k++)
-         r += textureLod(tex[(base + 11u * (k + 1u)) & 31u], uv, lod)
+         r += textureLod(tex[(base + 13u * (k + 1u)) & 31u], uv, lod)
             + 0.25 * textureLod(tex[base], uv, lod + 0.25 * float(k));
    } else {
       /* a dynamically uniform index (no nonuniformEXT) */

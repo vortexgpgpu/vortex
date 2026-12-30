@@ -513,7 +513,9 @@ int main(int argc, char **argv) {
       if (only && strcmp(only, names[cs])) continue;
       ran++;
       const uint32_t mode = cs == 12 ? 5u : cs == 11 ? 4u : cs <= 3 || cs >= 7 ? 0u : cs == 4 ? 1u : cs == 5 ? 2u : 3u;
-      const uint32_t base = 7u;
+      /* uniloop's three trips from base 15 (textures 28, 9, 22) change shape,
+       * format, wrap and sampler on every trip */
+      const uint32_t base = cs == 12 ? 15u : 7u;
       rs = 0xabcdu + cs * 7919u;
       for (uint32_t i = 0; i < N; i++) {
          const uint32_t g = i / 32u;
@@ -593,7 +595,7 @@ int main(int argc, char **argv) {
                   t4[0] = 2.0 / 255.0; t4[1] = t4[2] = t4[3] = 1e-30;   /* exact 0 */
                } else if (mode == 5) {
                   for (uint32_t k = 0; k < base % 4u; k++) {
-                     sample_ref(&tx[perm[(base + 11u * (k + 1u) + sh) % NTEX]], 0, u, v, lod, 1, ref, t4);
+                     sample_ref(&tx[perm[(base + 13u * (k + 1u) + sh) % NTEX]], 0, u, v, lod, 1, ref, t4);
                      sample_ref(&tx[perm[(base + sh) % NTEX]], 0, u, v, lod + 0.25f * (float)k, 0.25, ref, t4);
                   }
                } else {
