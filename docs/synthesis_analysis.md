@@ -607,6 +607,7 @@ Key variables:
 | `ABC_DRIVER_CELL` | ASAP7 RVT: `BUFx4_ASAP7_75t_R` | Input driver cell used by ABC for buffering and sizing |
 | `ABC_LOAD` | ASAP7: `5.0` | ABC primary-output load in fF |
 | `YOSYS_FLATTEN` | 1 | Flatten hierarchy before technology mapping for better cross-module optimization |
+| `STA_SPLIT` | 1 | Time a netlist that kept units one unique unit at a time ([Split STA](#split-sta-sta_split)) |
 | `YOSYS_SHARE` | 1 | Enable Yosys resource sharing before mapping; set to 0 to disable |
 | `PDK` | `asap7` | `asap7` or the legacy `nangate45` library |
 | `ASAP7_VT` | `rvt` | ASAP7 threshold-voltage library: `rvt` or `lvt` |
@@ -626,6 +627,23 @@ Output reports are written to `build/hw/syn/yosys/tfr_fedp_VX_tcu_fedp_tfr/repor
 Build directory: `<PREFIX>_<TOP_LEVEL_ENTITY>/` (e.g., `test_Vortex/`).
 
 Yosys reads the same preprocessed, RAM-folded sources as every other synthesis flow, never an elaborated netlist, and elaborates them itself with its built-in slang frontend (`read_slang`, in [hw/syn/yosys/run_synth.sh](../hw/syn/yosys/run_synth.sh)). The SRAM macros (`BB_MODULES`) stay black-box instances with their parameter values (`--blackboxed-module`).
+
+#### Split STA (`STA_SPLIT`)
+
+OpenSTA holds every instance of a netlist: core_simt's flat netlist peaked at 16.7 GB in OpenSTA 3.1.0 (2026-12). When the mapped netlist kept units (more than one module, e.g. `YOSYS_FLATTEN=0`), `run_synth.sh` times it with [hw/syn/yosys/sta_split.py](../hw/syn/yosys/sta_split.py) instead, each unique unit once, however many instances share it:
+
+```
+ leaf ──STA: own cells──────────────> paths between leaf's registers
+   └─ILM: the cells a path through its ports reaches, and their loads
+ mid ──STA: own cells + leaf ILMs───> paths between mid's registers, through leaf's ports
+   └─ILM
+ top ──STA: own cells + mid ILMs────> the rest
+ combine: worst slack = min over levels; TNS = each endpoint once, at its worst slack
+```
+
+- **Interface logic model.** A unit's ILM keeps the logic from its inputs to the first registers, from the last registers to its outputs, from its output nets back in, every clock gate, and every cell loading a net those drive, so the level above times a boundary path with its real cells, slews and loads (OpenSTA's `write_timing_model` tables ignore the input slew and read a toy design 39 ps optimistic).
+- **Units.** A unit's own run takes the clocks of `project.sdc` but no I/O delays (`STA_UNIT=1`); a unit with no clock port gets a virtual clock.
+- **Results.** Worst slack and TNS equal the whole-design STA (`ci-sta-split`, on a toy two-level design). Power adds each level's own cells once per instance at a fixed toggle rate on every pin (`POWER_ACTIVITY`, 0.1), so it does not depend on where the boundaries fall. A SAIF annotation still runs whole-design STA.
 
 #### Per-DUT synthesis
 
