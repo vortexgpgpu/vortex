@@ -29,7 +29,9 @@ KERNEL_LIB := vortex2
 
 # The kernel keeps values in x200 and x225 across asm statements, out of the
 # compiler's sight; compiled code stays in window 0 so it cannot overwrite them.
-KERNEL_MAX_REGS := 32
+# override: a KERNEL_MAX_REGS from the command line or a parent make must
+# not lift it.
+override KERNEL_MAX_REGS := 32
 
 ifeq ($(RWIN_SKIP),1)
 .PHONY: all clean run-simx run-rtlsim run-opae run-xrt run-firesim run-foldsim run-aved run-kria

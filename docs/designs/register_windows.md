@@ -273,9 +273,11 @@ in `tests/regression/common.mk`, which the kernel sees as
 `VX_KERNEL_MAX_REGS`): it names no more, so more of its warps stay
 resident. Below 64 at XLEN 64, where no register above `x31` exists for the
 kernel, `vx_intrinsics.h`'s wide loads and stores move their words with plain
-loads and stores, its matrix loads and stores are refused at compile time,
-and `vx_tensor.h`'s contexts load fragments without them (CI case
-`ldst-wide-regs32`).
+loads and stores (CI case `ldst-wide-regs32`), its matrix loads and stores
+are refused at compile time, and `vx_tensor.h`'s contexts load fragments
+without them. Tensor-core kernels at XLEN 64 do not compile below 64
+registers yet: their fragments do not fit in window 0, and LLVM's register
+allocation fails.
 
 ## 3. How does it work?
 
