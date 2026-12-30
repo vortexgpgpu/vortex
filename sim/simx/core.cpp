@@ -993,10 +993,10 @@ public:
 #ifndef VX_CFG_EXT_C_ENABLE
       // An 8-byte fetch word: the instruction at PC, and with it the word after
       // it when PC is the word's lower half, so that decode takes a window write
-      // and the instruction it names together. With C, or without register
-      // windows, the fetch word is 4 bytes (RWIN_FUSED_FETCH in the RTL), so a
-      // window write never fuses.
-      trace->code2_valid = RWIN_EN && ((offset & 4) == 0);
+      // and the instruction it names together. With C, without register
+      // windows, or with an L1 line under 8 bytes, the fetch word is 4 bytes
+      // (RWIN_FUSED_FETCH in the RTL), so a window write never fuses.
+      trace->code2_valid = RWIN_EN && (VX_CFG_L1_LINE_SIZE >= 8) && ((offset & 4) == 0);
       trace->code2 = 0;
       if (trace->code2_valid) {
         std::memcpy(&trace->code2, mem_rsp.data->data() + offset + sizeof(uint32_t), sizeof(uint32_t));
@@ -1775,8 +1775,9 @@ public:
   // the data cache: the switch and the coalescer or lane adapter have handed every
   // one over (the share past the core is the SFU's dcache_path_idle_in), and
   // the local memory has taken every one off its block inputs. A shared engine
-  // keeps them in order. For independent engines the LSU also counts writes
-  // until their last pass, when another block can no longer overtake them.
+  // keeps them in order against the LSU blocks. With the DMA ports or row
+  // engines (LocalMem::WRITE_DRAIN) the LSU also counts writes until their
+  // last pass, when nothing can overtake them.
   bool mem_req_drained(uint32_t blocks) const {
     for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
       if (!(blocks & (1u << b))) {

@@ -308,10 +308,11 @@ PC is stepped at decode instead (by 2 or 4), and a window write steps it by 4.
 
 ### 3.3 ③ Fetch
 
-With windows and no C (`RWIN_FUSED_FETCH`), the I-cache word is 8 bytes
-(`ICACHE_WORD_SIZE`), and `VX_fetch` (`g_fused_fetch`) returns the aligned
-8-byte word around the PC: `instr` is the word's half at the PC, and `instr2`
-is always its upper half. A fetch through the fetch L0 returns the same word.
+With windows, no C and an L1 line of at least 8 bytes (`RWIN_FUSED_FETCH`),
+the I-cache word is 8 bytes (`ICACHE_WORD_SIZE`), and `VX_fetch`
+(`g_fused_fetch`) returns the aligned 8-byte word around the PC: `instr` is
+the word's half at the PC, and `instr2` is always its upper half. A fetch
+through the fetch L0 returns the same word.
 
 ### 3.4 ④ Fuse or drop
 
@@ -490,6 +491,8 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
   `auipc` + `jalr`: `multikernel` takes about 11 % more cycles than on the
   32-register master of the §4.3 snapshot.
 - **C extension.** No fusion with C (§2.3).
+- **L1 lines under 8 bytes.** The fetch word is one line at most, so a 4-byte
+  line fetches 4-byte words and no window write fuses, as with C.
 - **A prefix ahead of a window write** is spent on that write (§2.2).
 
 ## 6. How is it checked and configured?

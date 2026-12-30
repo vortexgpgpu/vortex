@@ -67,9 +67,8 @@ P_64C := rv64uc-p
 endif
 
 # Known-unsupported tests, skipped by run_isa: fence_i (no instruction-cache
-# coherence), ma_data (no misaligned-access trap), rv64uc-p-rvc (misaligned
-# C.FLD the upstream test expects to trap on).
-ISA_SKIP := *-fence_i|*-ma_data|rv64uc-p-rvc
+# coherence), ma_data (no misaligned-access trap).
+ISA_SKIP := *-fence_i|*-ma_data
 # The machine-mode suites run mcsr, scall, sbreak, illegal, shamt, csr, and
 # ma_fetch. The tests that need a trap source or a CSR Vortex does not model
 # are skipped:

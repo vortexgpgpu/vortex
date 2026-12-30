@@ -94,7 +94,9 @@ read-only zero. The trap is precise: no instruction after the atomic runs
 before the handler, and the handler may return to `mepc + 4`. A register-pair
 atomic with an active lane in the interleaved stack window takes the same path
 with a store/AMO access fault (7) when no lane is misaligned (see **AMO64
-requests**).
+requests**), and so does any atomic other than `LR` with an active lane in the
+I/O window (`VX_MEM_IO_BASE_ADDR` to `VX_MEM_IO_END_ADDR`), which takes no
+atomic: the RISC-V PMA rule for a region without AMO support.
 
 - **The check.** The uop sequencer (`VX_uop_amo`) puts an alignment check
   ahead of every atomic: a branch-port uop on `rs1` (`INST_BR_AMOCHK`,

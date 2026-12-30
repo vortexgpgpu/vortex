@@ -14,6 +14,8 @@
 #include "vortex2_internal.h"
 #include "common.h"
 
+#include <cstdlib>
+
 #include <VX_types.h>
 
 using namespace vx;
@@ -59,6 +61,12 @@ extern "C" int vx_dev_close(vx_device_h hdevice) {
     if (Event* last = dev->legacy_take_last_event()) {
         last->wait(VX_TIMEOUT_INFINITE);
         last->release();
+    }
+    // With VORTEX_PROFILING set, close prints the performance report unless
+    // the host printed it after its last launch completed. The launch has
+    // drained above, so the counters are final.
+    if (getenv("VORTEX_PROFILING") && !dev->legacy_perf_dumped()) {
+      vx_device_dump_perf(hdevice, stdout);
     }
     return to_int(vx_device_release(hdevice));
 }
