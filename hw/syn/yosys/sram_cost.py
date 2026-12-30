@@ -13,10 +13,49 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""SRAM area of a design whose RAMs are black boxes, from its netlist: the JSON
+Yosys writes, or the MLIR Beacon reads (hw/scripts/circt_elaborate.sh).
+
+One RAM costs
+
+    (width x depth x bit area + overhead) x (1 + PORT_AREA x (ports - 1))
+
+where the ports are the address ports connected: one on a single-port RAM
+(`addr`), two on a one-read, one-write RAM (`waddr` and `raddr`).
+hw/syn/synopsys/sram_area.tcl prices the DC flow's RAMs by the same formula;
+ci/test_sram_cost.py holds the two together.
+"""
+
+import collections
 import json
+import re
 import sys
 import os
 import argparse
+
+# Area a second port adds, as a fraction of the single-port macro. Two public
+# sources agree on it:
+#   - IHP SG13G2 (open PDK) compiled macros, two ports over one at the same
+#     words x bits: 1.88-2.05x from 256x16 to 1024x32. Both of these ports read
+#     and write; IHP has no one-read, one-write macro.
+#   - CACTI 7 at 22 nm, one read and one write port over one shared port:
+#     1.98-2.10x from 8 KB x 64 to 32 KB x 256.
+# A foundry 8T one-read, one-write bit cell alone is about 1.3-1.4x its 6T cell,
+# so a compiler built on one can land lower: PORT_AREA is a planning number for
+# macros, not a sign-off figure.
+PORT_AREA = 0.9
+BIT_AREA = 0.1          # um^2 per bit, single port
+OVERHEAD = 100.0        # um^2 per macro
+W_PORTS = ("wdata", "rdata", "din", "dout")
+A_PORTS = ("addr", "waddr", "raddr", "address")
+
+def port_factor(ports, port_area=PORT_AREA):
+    """Area of a RAM of `ports` ports over the single-port RAM of its shape."""
+    return 1.0 + port_area * (max(1, ports) - 1)
+
+def macro_area(width, depth, ports, bit_area=BIT_AREA, overhead=OVERHEAD,
+               port_area=PORT_AREA):
+    return (width * depth * bit_area + overhead) * port_factor(ports, port_area)
 
 # -----------------------------------------------------------------------------
 # Robustness Helper
@@ -40,23 +79,17 @@ def get_connection_width(cell, port_candidates):
                     return len(conn_bits)
     return 0
 
-def is_target_module(cell_type, target_modules):
-    """
-    Checks if the cell type matches our Blackbox RAMs.
-    Handles Yosys prefixing (e.g., '$paramod$...\VX_sp_ram_asic').
-    """
-    # 1. Exact match
-    if cell_type in target_modules:
-        return True
+def count_ports(cell, addr_ports):
+    """The RAM's ports: its connected address ports."""
+    connections = cell.get("connections", {})
+    return sum(1 for p in addr_ports
+               if connections.get(p) or connections.get("\\" + p))
 
-    # 2. Suffix match
-    normalized_type = cell_type.replace('\\', '/')
-
-    for t in target_modules:
-        if normalized_type.endswith(f"/{t}"):
-            return True
-
-    return False
+def target_of(cell_type, target_modules):
+    """The black-box RAM a cell is an instance of, or None. Yosys names a
+    parameterised one '$paramod$<hash>\\VX_sp_ram_asic' or
+    '$paramod\\VX_sp_ram_asic\\SIZE=...'."""
+    return next((n for n in cell_type.split("\\") if n in target_modules), None)
 
 def get_arg_list(arg_list):
     """
@@ -106,89 +139,122 @@ def param_int(cell, name):
     if v is None:
         return 0
     try:
-        return int(v, 2) if set(str(v)) <= {"0", "1"} else int(v)
+        # Yosys writes a parameter as its 32 bits, Beacon's netlist in decimal.
+        v = str(v)
+        return int(v, 2) if len(v) >= 32 and set(v) <= {"0", "1"} else int(v)
     except ValueError:
         return 0
 
 # -----------------------------------------------------------------------------
 # Hierarchical Calculation
 # -----------------------------------------------------------------------------
-TILED = []
+def ram_shape(cell, w_ports, a_ports):
+    """(words, width, ports) of a RAM instance, or None."""
+    width = get_connection_width(cell, w_ports)
+    addr_bits = get_connection_width(cell, a_ports)
+    # The words built, where the netlist keeps the parameter: an 800-word RAM
+    # has 10 address bits and is not a 1,024-word one.
+    depth = param_int(cell, "SIZE") or (1 << addr_bits if addr_bits else 0)
+    if not width or not depth:
+        return None
+    return depth, width, count_ports(cell, a_ports)
 
-def get_module_area(mod_name, modules_dict, target_modules, w_ports, a_ports, args, memo, verbose=False):
-    # Memoization to handle multiple instantiations of the same core/cluster
-    if mod_name in memo:
-        return memo[mod_name]
+def count_rams(top, modules, target_modules, w_ports=W_PORTS, a_ports=A_PORTS):
+    """How many RAMs of each (module, words, width, ports) are in `top`. A RAM
+    whose shape cannot be read is an error, never a free one."""
+    memo = {}
 
-    if mod_name not in modules_dict:
-        return 0.0
+    def below(name):
+        if name not in memo:
+            rams = collections.Counter()
+            for cell_name, cell in modules[name].get("cells", {}).items():
+                kind = target_of(cell["type"], target_modules)
+                if kind:
+                    shape = ram_shape(cell, w_ports, a_ports)
+                    if shape is None:
+                        raise ValueError("%s/%s: cannot read the RAM's width and depth" % (name, cell_name))
+                    rams[(kind,) + shape] += 1
+                elif cell["type"] in modules:
+                    rams.update(below(cell["type"]))
+            memo[name] = rams
+        return memo[name]
 
-    total_area = 0.0
-    cells = modules_dict[mod_name].get("cells", {})
+    return below(top)
 
-    for cell_name, cell_data in cells.items():
-        cell_type = cell_data.get("type")
+def total_area(rams, **price):
+    """Area of `count_rams`'s RAMs."""
+    return sum(n * macro_area(width, depth, ports, **price)
+               for (_, depth, width, ports), n in rams.items())
 
-        if is_target_module(cell_type, target_modules):
-            # --- HIT: Found a Blackbox RAM Instance ---
+# -----------------------------------------------------------------------------
+# Netlist readers
+# -----------------------------------------------------------------------------
+MLIR_MODULE = re.compile(r'\s*hw\.module(?:\.extern)?\s+(?:private\s+)?@("[^"]+"|[\w$.]+)')
+MLIR_INSTANCE = re.compile(r'hw\.instance\s+"([^"]*)"\s+(?:sym\s+@\S+\s+)?'
+                           r'@("[^"]+"|[\w$.]+)(?:<([^>]*)>)?\((.*?)\)\s*->')
+MLIR_PARAM = re.compile(r'(\w+):\s*\w+\s*=\s*(\d+)')
+MLIR_PORT = re.compile(r'(\w+):\s*%[\w$.#-]+:\s*i(\d+)')
 
-            # 1. Infer Width (DATAW) from data ports
-            w = get_connection_width(cell_data, w_ports)
+def read_mlir(path, target_modules):
+    """The hierarchy of an hw-dialect netlist in the shape of Yosys's JSON:
+    every instance with its module, and a RAM's parameters and connections."""
+    modules, cells = {}, None
+    with open(path) as f:
+        for line in f:
+            if "hw.module" in line:
+                m = MLIR_MODULE.match(line)
+                if m:
+                    cells = {}
+                    modules[m[1].strip('"')] = {"cells": cells}
+            elif "hw.instance" in line:
+                m = MLIR_INSTANCE.search(line)
+                if not m or cells is None:
+                    raise ValueError("%s: cannot read the instance: %s" % (path, line.strip()[:200]))
+                module = m[2].strip('"')
+                cell = {"type": module}
+                if module in target_modules:
+                    cell["parameters"] = dict(MLIR_PARAM.findall(m[3] or ""))
+                    # An output is a result: its width is after the arrow.
+                    cell["connections"] = {p: range(int(n)) for p, n in MLIR_PORT.findall(m[4])}
+                name = m[1]
+                while name in cells:
+                    name += "'"
+                cells[name] = cell
+    return modules
 
-            # 2. Infer Depth (SIZE) from address ports (Size = 2 ^ Addr_Bits)
-            addr_bits = get_connection_width(cell_data, a_ports)
-            d = 1 << addr_bits if addr_bits > 0 else 0
-
-            # 3. Calculate
-            if w > 0 and d > 0:
-                inst_area = (w * d * args.bit_area) + args.overhead
-                total_area += inst_area
-                size = param_int(cell_data, "SIZE") or d
-                t_area, words, rows, ws = tile(size, w)
-                TILED.append((cell_name, size, w, inst_area, t_area, words, rows, ws))
-                if verbose:
-                    print(f"  [RAM MATCH] {cell_name} ({cell_type})\n              -> inferred: {w}x{d} = {inst_area:.2f}")
-            else:
-                if verbose:
-                    print(f"  [RAM FAIL]  {cell_name} ({cell_type})\n              -> Could not infer dims (w={w}, addr_bits={addr_bits})")
-
-        else:
-            # --- MISS: It's a sub-module, recurse down ---
-            total_area += get_module_area(cell_type, modules_dict, target_modules, w_ports, a_ports, args, memo, verbose)
-
-    memo[mod_name] = total_area
-    return total_area
+def read_netlist(path, target_modules):
+    if path.endswith(".mlir"):
+        return read_mlir(path, target_modules)
+    with open(path) as f:
+        return json.load(f).get("modules", {})
 
 # -----------------------------------------------------------------------------
 # Main
 # -----------------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(description="Robust SRAM Area Estimator via Port Inference")
-    parser.add_argument("json_file")
+    parser.add_argument("netlist", help="Yosys JSON, or a .mlir netlist")
     parser.add_argument("--top", required=True)
     parser.add_argument("-m", "--modules", nargs='+', required=True,
                         help="Blackbox Module names (comma or space separated)")
-    parser.add_argument("--width-ports", nargs='+', default=["wdata", "rdata", "din", "dout"],
+    parser.add_argument("--width-ports", nargs='+', default=W_PORTS,
                         help="Data ports to infer width (comma or space separated)")
-    parser.add_argument("--addr-ports", nargs='+', default=["addr", "waddr", "raddr", "address"],
+    parser.add_argument("--addr-ports", nargs='+', default=A_PORTS,
                         help="Address ports to infer depth (comma or space separated)")
-    parser.add_argument("--bit-area", type=float, default=0.1)
-    parser.add_argument("--overhead", type=float, default=100.0)
-    parser.add_argument("-v", "--verbose", action="store_true")
+    parser.add_argument("--bit-area", type=float, default=BIT_AREA)
+    parser.add_argument("--overhead", type=float, default=OVERHEAD)
+    parser.add_argument("--port-area", type=float, default=PORT_AREA,
+                        help="area each port past the first adds, over the single-port macro")
 
     args = parser.parse_args()
 
-    if not os.path.exists(args.json_file):
-        print(f"Error: File {args.json_file} not found.")
+    if not os.path.exists(args.netlist):
+        print(f"Error: File {args.netlist} not found.")
         sys.exit(1)
-
-    with open(args.json_file, 'r') as f:
-        data = json.load(f)
-
-    modules_dict = data.get("modules", {})
 
     # Clean up input lists (handle commas)
     target_modules = set(get_arg_list(args.modules))
+    modules_dict = read_netlist(args.netlist, target_modules)
     w_ports = get_arg_list(args.width_ports)
     a_ports = get_arg_list(args.addr_ports)
 
@@ -201,27 +267,35 @@ def main():
                 break
 
     if real_top not in modules_dict:
-        print(f"Error: Top module '{args.top}' not found in JSON.")
+        print(f"Error: Top module '{args.top}' not found in the netlist.")
         sys.exit(1)
 
     print("\n" + "="*80)
-    print(f"SRAM AREA ESTIMATION (Connectivity Inference)")
+    print(f"SRAM AREA ESTIMATION")
     print(f"  Top Module  : {real_top}")
     print(f"  Target RAMs : {list(target_modules)}")
     print(f"  Scanning    : Data Ports={w_ports} | Addr Ports={a_ports}")
     print("-" * 80)
 
-    total_area = get_module_area(real_top, modules_dict, target_modules, w_ports, a_ports, args, {}, args.verbose)
+    price = dict(bit_area=args.bit_area, overhead=args.overhead, port_area=args.port_area)
+    rams = count_rams(real_top, modules_dict, target_modules, w_ports, a_ports)
+
+    # The estimate, and beside it the same RAMs tiled on the generator's banks;
+    # the gates read the first total.
+    tiled = 0.0
+    for (kind, depth, width, ports), n in sorted(rams.items(), key=lambda r: (-r[0][1] * r[0][2] * r[1], r[0])):
+        area = macro_area(width, depth, ports, **price)
+        t_area, words, rows, ws = tile(depth, width)
+        t_area *= port_factor(ports, args.port_area)
+        tiled += n * t_area
+        grid = "%d x [%s] of %d words" % (rows, "+".join(map(str, ws)), words)
+        print(f"  {n:5d} of {depth:6d} x {width:5d}  {ports} port(s)  "
+              f"est {area:10.1f}  tiled {t_area:10.1f}  {grid:40s} {kind}")
 
     print("-" * 80)
-    print(f"TOTAL SRAM ESTIMATED AREA: {total_area:.4f} um^2")
-    # The same macros tiled on the generator's banks, for comparison with the
-    # per-bit estimate above; the gates read the line above.
-    for name, size, w, a, t, words, rows, ws in sorted(TILED, key=lambda r: -r[4]):
-        grid = "%d x [%s] of %d words" % (rows, "+".join(map(str, ws)), words)
-        print(f"  {size:6d} x {w:5d}  est {a:10.1f}  tiled {t:10.1f}  {grid:40s} {name}")
-    print(f"TOTAL SRAM TILED AREA (ASAP7 generator banks, {len(TILED)} macros): "
-          f"{sum(r[4] for r in TILED):.4f} um^2")
+    print(f"TOTAL SRAM ESTIMATED AREA: {total_area(rams, **price):.4f} um^2")
+    print(f"TOTAL SRAM TILED AREA (ASAP7 generator banks, {sum(rams.values())} macros): "
+          f"{tiled:.4f} um^2")
     print("="*80 + "\n")
 
 if __name__ == "__main__":
