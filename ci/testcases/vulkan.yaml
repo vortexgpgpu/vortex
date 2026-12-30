@@ -508,8 +508,10 @@ tests:
 # stay inside their buffer; a storage image slot rewritten to null.
 # robust-desc: on simx in isa-1 (tests/vulkan/robust_desc run-simx, the same command)
 # Robust texelFetch: inside and outside a 2D array, a 3D image, a 1D array, a
-# multisample image, a BC1 RGBA image and a texel buffer; null texel buffers and
-# images; more than 16 (texture, sampler) pairs.
+# multisample image, a BC1 RGBA image, a texel buffer, and a float RGBA8 2D image
+# through views of every level and of level 1 (four probes a workgroup, at most
+# one of them outside); null texel buffers and images; more than 16 (texture,
+# sampler) pairs.
 # tex-robust: on simx in isa-1 (tests/vulkan/tex_robust run-simx, the same command)
 # Anisotropic filtering composed from vx_tex probes (VORTEXPIPE_TEX_ANISO=a_lazy),
 # byte for byte against the software route, over probe counts, filters, wraps,
