@@ -337,7 +337,9 @@ context.
   the pool to hold all its lanes, and reserves them at the launch (warp-atomic
   admission). Its releasers never wait on a context: a walk ends, a CONTINUE
   answers, or the eviction rule above, which counts a launch short of contexts
-  as held back, frees what parked traces hold.
+  as held back, frees what parked traces hold. A launch short only of contexts
+  spills only a parked trace that holds some (a yielded any-hit or procedural
+  lane); spilling one that holds none would free nothing it needs.
 - *Front end:* SELECT picks among groups of `NUM_THREADS` contexts instead of
   slots (§3.4), with a round-robin per group. One rotation shared by the groups
   can fall into step with the group rotation, and then the same few contexts

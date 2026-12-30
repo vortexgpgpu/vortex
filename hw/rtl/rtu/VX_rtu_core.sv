@@ -35,14 +35,16 @@
 //            contexts from a pool of NUM_CTX as their rays land and a launch
 //            waits for the pool to hold its lanes; here it is a small
 //            descriptor: the staging pointer, the warp identity, and a
-//            record-walk FSM. The fill engine claims a free slot of the trace's core for a staged ray and streams
+//            record-walk FSM. The fill engine claims a free slot of the
+//            trace's core for a staged ray and streams
 //            the per-lane rays into the scheduler's ray store, lane by lane — each
 //            lane starts traversing as its ray lands. A staged trace may claim a
 //            slot only while the core's free slots cover its warp's remaining
 //            claim (free >= min(D, P) - k for a warp holding k slots), so traces
-//            without nesting traverse one per core; with RTU_CTX_POOL_ENABLE the rule
-//            is shared: a warp holding none needs more than RSV = min(1,
-//            P - 1) free and a warp holding one any free slot. A warp may hold more open
+//            without nesting traverse one per core; with RTU_CTX_POOL_ENABLE
+//            the rule is shared: a warp holding none needs more than
+//            RSV = min(1, P - 1) free and a warp holding one any free slot.
+//            A warp may hold more open
 //            traces (D) than its core has slots: a nested trace that finds none
 //            free has a parked one evicted (below).
 //
@@ -621,6 +623,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // trace arming only makes a just-written record unsafe once it has its own
     // record, and launches are spaced by a whole fill).
     reg [NUM_STG-1:0]   grantable_r;
+    reg [NUM_STG-1:0]   slot_fit_r;   // ... with a slot for it (grantable_r less the pool test)
     reg [NUM_SLOTS-1:0] single_r;
 
     wire [NUM_STG-1:0] ctx_fit;   // the context pool holds the entry's lanes (g_ctx_resv)
@@ -673,6 +676,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         wire grantable = (n_free != '0) && slot_ok && ctx_fit[i];
         always @(posedge clk) begin
             grantable_r[i] <= grantable;
+            slot_fit_r[i]  <= (n_free != '0) && slot_ok;
             grant_go_r[i]  <= grantable && (~rst_pend_r[SRC] || (stg_spl[i] && stg_rst[i]));
         end
     end
@@ -1126,8 +1130,9 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // ── the eviction engine ───────────────────────────────────────────
     // A staged trace (or a spilled one asked back) that the reservation rule
     // holds back makes the lowest slot of its core holding a parked trace, not
-    // pinned, the victim, once every occupied slot of the core is parked. One
-    // eviction at a time.
+    // pinned, the victim, once every occupied slot of the core is parked (with
+    // the pool, one held back only by the pool picks among the parked traces
+    // that hold contexts). One eviction at a time.
     localparam [1:0] EV_IDLE = 2'd0, EV_SPILL = 2'd1, EV_ACK = 2'd2;
     reg [1:0]            ev_state;
     reg [SLOT_W-1:0]     ev_slot;
@@ -1138,10 +1143,34 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     reg                  ev_dirty;    // it moved on: the eviction is off
     reg [AW-1:0]         ev_addr;
 
-    wire [NUM_STG-1:0] stg_blocked = ((stg_armed & stg_full) | (stg_spl & stg_rst)) & ~grantable_r;
+    wire [NUM_STG-1:0] stg_wants   = (stg_armed & stg_full) | (stg_spl & stg_rst);
+    wire [NUM_STG-1:0] stg_blocked = stg_wants & ~grantable_r;
     wire [NUM_SRCS-1:0] src_blocked;
+    // With the pool, an entry short only of contexts evicts only a trace that
+    // holds some (a yielded any-hit or procedural lane keeps its context); one
+    // short of a slot evicts any parked trace.
+    wire [NUM_SLOTS-1:0] ev_frees;
     for (genvar c = 0; c < NUM_SRCS; ++c) begin : g_src_blocked
         assign src_blocked[c] = (| stg_blocked[c * H +: H]);
+    end
+    if (CTX_POOL != 0) begin : g_ev_ctx
+        wire [NUM_SRCS-1:0] src_slot_short;
+        for (genvar c = 0; c < NUM_SRCS; ++c) begin : g_src
+            assign src_slot_short[c] = (| (stg_wants[c * H +: H] & ~slot_fit_r[c * H +: H]));
+        end
+        for (genvar s = 0; s < NUM_SLOTS; ++s) begin : g_held
+            wire [NUM_LANES-1:0] held;
+            for (genvar l = 0; l < NUM_LANES; ++l) begin : g_l
+                assign held[l] = sch_yld_s[s][l]
+                    && ((sch_cbtype_s[s][l] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT))
+                     || (sch_cbtype_s[s][l] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC)));
+            end
+            assign ev_frees[s] = src_slot_short[s / P] || (| held);
+        end
+    end else begin : g_ev_ctx
+        // every block is a slot block
+        `UNUSED_VAR (slot_fit_r)
+        assign ev_frees = '1;
     end
     // only a partition gone quiet: no trace in its slots traversing, filling,
     // writing a record or resuming, so none of them frees a slot by itself
@@ -1166,6 +1195,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     localparam DBG_EV_BITS = `VX_DBG_RTU_EAGER_EVICT_BITS;
     `UNUSED_VAR (src_blocked)
     `UNUSED_VAR (src_quiet)
+    `UNUSED_VAR (ev_frees)
     reg [15:0] dbg_ev_lfsr;
     reg [NUM_SLOTS-1:0] dbg_ev_parked;
     reg [NUM_SLOTS-1:0][DBG_EV_BITS-1:0] dbg_ev_wait;
@@ -1192,7 +1222,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 `else
     for (genvar s = 0; s < NUM_SLOTS; ++s) begin : g_ev_able
         always @(posedge clk) begin
-            ev_able_r[s] <= parked[s] && ~pinned[s] && src_blocked[s / P] && src_quiet[s / P];
+            ev_able_r[s] <= parked[s] && ~pinned[s] && src_blocked[s / P] && src_quiet[s / P] && ev_frees[s];
         end
     end
 `endif
@@ -1247,6 +1277,10 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         .valid_out  (orph_any)
     );
     wire orph_rel = orph_any && ~ev_commit && ~wait_hit[orph_slot];
+    // nor does a release or an arm's claim: a restarted warp sends no CONTINUE
+    // for the trace it left, and an arm claims a delivered slot, never a parked one
+    `RUNTIME_ASSERT(~(is_cont && ((orph_rel && (orph_slot == cont_slot)) || arm_dlv_hit[cont_slot])),
+        ("%t: *** %s: a CONTINUE beat for slot %0d meets its release or an arm's claim", $time, INSTANCE_ID, cont_slot))
 
     // The copy takes the entry's next value: the launch that hands a slot its
     // entry, else the slot's own entry, with this cycle's FLUSH (sets it) and
@@ -2036,9 +2070,10 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                 end
             end
             // The CONTINUE beats' state writes, after every other one: no other
-            // write lands on a slot parked for its CONTINUE (asserted at ev_commit), so
-            // the order changes nothing, and the beat, decoded off the bus, no
-            // longer runs through the whole chain of later writes to tstate.
+            // write lands on a slot parked for its CONTINUE (asserted at ev_commit
+            // and orph_rel), so the order changes nothing, and the beat, decoded
+            // off the bus, no longer runs through the whole chain of later writes
+            // to tstate.
             if (cont_beat0) begin
                 tstate[cont_slot] <= T_CBATTR;
             end else if (cont_beat1) begin
@@ -2289,6 +2324,5 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         end
     end
 `endif
-
 
 endmodule

@@ -186,6 +186,9 @@ public:
     fe_rr_g_ = fe_rr_init();
     fe_slot_ = 0;
     box_free_at_.fill(0);
+    for (auto &q : feed_take_)
+      q.fill(0);
+    feed_head_.fill(0);
     commit_last_ = 0;
     for (auto &q : commit_done_)
       q.fill(0);
@@ -836,6 +839,7 @@ public:
     bool pick_ready = false, pick_back = false;
     fill_pick_ = -1;
     int32_t blocked = -1;
+    uint32_t slot_short = 0; // the cores with an entry short of a slot, not only of contexts
     for (uint32_t i = 0; i < traces_.size(); ++i) {
       TraceEntry &te = traces_.at(i);
       if (!te.in_use || te.tslot >= 0) {
@@ -867,6 +871,9 @@ public:
       if (free_slots == 0 || !slot_ok || pool_short) {
         if (blocked < 0) {
           blocked = int32_t(i);
+        }
+        if (free_slots == 0 || !slot_ok) {
+          slot_short |= 1u << te.src;
         }
         continue;
       }
@@ -932,10 +939,11 @@ public:
     }
 #ifndef VX_DBG_RTU_EAGER_EVICT
     if (blocked >= 0) {
-      evict_for(uint32_t(blocked));
+      evict_for(uint32_t(blocked), (slot_short >> traces_.at(uint32_t(blocked)).src) & 1u);
     }
 #else
     (void)blocked;
+    (void)slot_short;
 #endif
   }
 
@@ -981,7 +989,9 @@ public:
     return te.state == TraceState::HELD || te.state == TraceState::CBWAIT || te.state == TraceState::DELIVERED;
   }
 
-  void evict_for(uint32_t waiting) {
+  // Short only of contexts (slot_short false), it spills only a trace that
+  // holds some: one that holds none frees nothing the waiting entry needs.
+  void evict_for(uint32_t waiting, bool slot_short) {
     if (evicting_ >= 0) {
       return; // one spill at a time
     }
@@ -1003,7 +1013,7 @@ public:
       if (!is_parked(v) || v.restoring) {
         return;
       }
-      if (victim < 0 && !v.pinned) {
+      if (victim < 0 && !v.pinned && (slot_short || v.held_lanes != 0)) {
         victim = o;
       }
     }
@@ -1445,7 +1455,6 @@ public:
     const bool hdr_step = cx.hdr;
     cx.hdr = false;
     bool req_fused = false;
-    cx.box_owed = 0;
     if (cx.launch) {
       cx.launch = false;
       cx.hdr = kRtuFuse;
@@ -1467,7 +1476,7 @@ public:
         ++steps;
       }
       req_fused = kRtuFuse && !hdr_step;
-      int32_t feed_run = -1;
+      uint32_t fed = 0;
       for (size_t e = cx.chg_events; e < walk_events_.size(); ++e) {
         const WalkEvent &ev = walk_events_[e];
         RTU_CHECK(ev.pass >= pass0 && "RTU: a walk event replayed out of order");
@@ -1493,8 +1502,12 @@ public:
         }
         case WalkEventKind::BOX_PARK:
           add_park(pos, BoxPe::pipe_depth() + ev.feed);
-          if (feed_run < 0) {
-            feed_run = int32_t(cx.runs.size()) - 1;
+          if (kRtuFuse) {
+            // the node's children (or a procedural leaf's one box), handed to
+            // the feed lane by the pass that parks on them
+            const uint32_t n = ev.feed + 1 - kRtuFeedLatency;
+            run_to(pos).feed_boxes += n;
+            fed += n;
           }
           break;
         case WalkEventKind::TRI_PARK:
@@ -1508,11 +1521,8 @@ public:
           break;
         }
       }
-      if (kRtuFuse && parks != 0) {
-        RTU_CHECK(feed_run >= 0 && "RTU: a fused step's box parks with no park run");
-        cx.box_owed = box;
-        cx.feed_run = uint32_t(feed_run);
-      }
+      // the lane takes a node's every child slot, an empty one included
+      RTU_CHECK((!kRtuFuse || fed >= box) && "RTU: a fused step's box parks do not cover its box tests");
     }
     cx.chg_events = walk_events_.size();
     if (r.stalled && !req_fused) {
@@ -1553,13 +1563,19 @@ public:
     commit_head_[b] = (commit_head_[b] + 1) % kRtuCommitQueueDepth;
   }
 
+  // A feed lane's queue has room unless its last kRtuFeedQueueDepth jobs are all
+  // still in it: the lane takes a job the cycle before it feeds the job's first
+  // box, and the queue counts it until that cycle ends.
+  bool feed_room(uint32_t b) const { return feed_take_[b][feed_head_[b]] <= now_; }
+
   // The last state of a run does what it does beside advancing, or, with the
-  // commit queue full or no box collector entry free, runs again; false then.
+  // commit queue or its feed lane's queue full, or no box collector entry free,
+  // runs again; false then.
   // Front-end lane b's queue and collector bank (kRtuBoxCollectors /
   // kRtuFeWidth entries).
   bool finish_run(const Context::StepRun &rn, uint32_t b) {
     const bool coll_full = rn.coll_take && !rn.coll_free && coll_used_[b] == kRtuBoxCollectors / kRtuFeWidth;
-    if (coll_full || (rn.rows != 0 && !commit_room(b))) {
+    if (coll_full || (rn.feed_boxes != 0 && !feed_room(b)) || (rn.rows != 0 && !commit_room(b))) {
       return false;
     }
     if (rn.rows != 0) {
@@ -1617,11 +1633,11 @@ public:
           continue;
         }
         cx.fe_ready_at = now_ + kRtuStateTurnCycles;
-        if (cx.box_owed != 0) {
-          feed_boxes(cx, b);
-        }
         Context::StepRun &rn = cx.runs[cx.run];
         const bool held = (rn.passes == 1) && !finish_run(rn, b);
+        if (!held && rn.passes == 1 && rn.feed_boxes != 0) {
+          feed_boxes(rn, b);
+        }
         if (!held && --rn.passes == 0) {
           cx.fe_ready_at += rn.lat;
           ++cx.run;
@@ -1670,16 +1686,19 @@ public:
     if (busy) ++perf_stats_.walker_busy_ticks;
   }
 
-  // Fused steps: the step's dispatch hands its boxes to a feed lane, which
-  // feeds one a cycle into its box PE once the boxes queued ahead of them are
-  // fed. Front-end lane b feeds PE b. The wait stretches the step's box park.
-  void feed_boxes(Context &cx, uint32_t fe_lane) {
+  // Fused steps: each pass that dispatches a node (or a procedural leaf's box)
+  // hands its boxes to a feed lane, which feeds one a cycle into its box PE
+  // once the boxes queued ahead of them are fed. Front-end lane b feeds PE b.
+  // The wait stretches that pass's box park.
+  void feed_boxes(Context::StepRun &rn, uint32_t fe_lane) {
     const uint32_t p = fe_lane;
     const uint64_t at = now_ + kRtuFeedLatency;
     const uint64_t start = std::max(at, box_free_at_[p]);
-    box_free_at_[p] = start + cx.box_owed;
-    cx.box_owed = 0;
-    cx.runs.at(cx.feed_run).lat += uint32_t(start - at);
+    box_free_at_[p] = start + rn.feed_boxes;
+    feed_take_[p][feed_head_[p]] = start;
+    feed_head_[p] = (feed_head_[p] + 1) % kRtuFeedQueueDepth;
+    rn.feed_boxes = 0;
+    rn.lat += uint32_t(start - at);
   }
 
   // A context starts over empty, keeping its step-run buffer.
@@ -1842,6 +1861,10 @@ private:
   std::vector<uint32_t> fe_rr_g_ = fe_rr_init();
   // the tick each box PE's feed is free
   std::array<uint64_t, kRtuBoxPes> box_free_at_{};
+  // the first-box tick of each of the last kRtuFeedQueueDepth jobs queued on
+  // each feed lane, oldest at feed_head_
+  std::array<std::array<uint64_t, kRtuFeedQueueDepth>, kRtuBoxPes> feed_take_{};
+  std::array<uint32_t, kRtuBoxPes> feed_head_{};
   uint64_t commit_last_ = 0;     // the commit engine's last queued row
   // The tick each of the last kRtuCommitQueueDepth results queued for the commit
   // engine leaves its lane's queue (its last row), oldest at commit_head_.

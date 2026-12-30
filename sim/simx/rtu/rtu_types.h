@@ -394,6 +394,9 @@ constexpr bool kRtuDiet = kRtuFuse;
 // Cycles a fused dispatch's feed lane adds to the box park ahead of a child's
 // PE entry: the queue write, the lane's take, then one per earlier child.
 constexpr uint32_t kRtuFeedLatency = 2;
+// Jobs a feed lane's queue holds (VX_rtu_box_feed DEPTH): a dispatch that finds
+// it full runs again a turn later, as one that finds no collector entry free.
+constexpr uint32_t kRtuFeedQueueDepth = 4;
 // VX_CFG_RTU_FE_WIDTH front-end lanes, as in the scheduler: lane b selects
 // among the contexts whose index is b modulo the lane count, one a cycle, with
 // a round-robin per group of its own.
@@ -804,6 +807,7 @@ struct Context {
     bool coll_free = false;
     bool coll_take = false;
     uint32_t lat = 0;
+    uint32_t feed_boxes = 0; // fused: the boxes its last pass hands a feed lane
   };
   std::vector<StepRun> runs;
   uint32_t run = 0;      // the run the front end is on
@@ -819,11 +823,6 @@ struct Context {
   bool launch = false;
   bool hdr = false;   // ... and its next step takes the scene header
   bool setup = false; // ... and it opens on the reciprocals
-  // Fused steps: the step's box tests, fed at its first pass (the dispatch)
-  // through a feed lane to a box PE behind the tests already queued there,
-  // and the run whose park the feed's wait stretches.
-  uint32_t box_owed = 0;
-  uint32_t feed_run = 0;
 };
 
 // ════════════════════════════════════════════════════════════════════

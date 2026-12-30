@@ -1,9 +1,9 @@
 # Test cases for `raytracing` (RTU), ported from regression.sh.in raytracing().
 #
 # xlen defaults to 32; rt_suite-x64 runs the suite on RV64.
-# model_parity-rt_raycast names xlen [32, 64] itself: on RV64 the D extension
-# deepens the FMA pipes of the RTU's box, triangle and transform PEs
-# (VX_CFG_FMA_LATENCY 12).
+# model_parity-rt_raycast names xlen [32, 64] itself, so the RTU runs on RTL
+# with 64-bit scene and payload addresses too. Its box, triangle and transform
+# PEs are FP32 at both XLENs (VX_CFG_FMA_F32_LATENCY, which D does not deepen).
 #
 # Every case is in the nightly tier but those marked `tier: smoke`, the
 # category's representatives per unit, driver and XLEN (ci/smoke_budget.py).
