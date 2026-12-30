@@ -8,6 +8,7 @@ dispatches ci.yml with, and the dispatcher that runs them on time.
   python3 ci/schedules.py --cron "<cron>" --field drivers|tier|xlen|weekly
   python3 ci/schedules.py --cron "<cron>" --due   # exit 1 past the deadline
   python3 ci/schedules.py --dispatch [--cron "<cron>"] [--dry-run]
+  python3 ci/schedules.py --asic-nightly-done   # exit 0 when it ran today
 
 GitHub delivers this repository's crons hours late, so ci/schedule_dispatch.sh
 runs --dispatch from a crontab on orcas1 every 15 minutes: each leg whose slot
@@ -70,7 +71,8 @@ def due(cron, now):
 
 # The ASIC gate's nightly slot: dispatched only while the workflow is armed
 # (enabled; ci.yml's plan arms it, the nightly disarms it as it starts).
-ASIC_GATE = {"name": "asic-gate", "cron": "0 4 * * *", "workflow": "asic_gate.yml"}
+ASIC_GATE = {"name": "asic-gate", "cron": "0 4 * * *", "workflow": "asic_gate.yml",
+             "run_name": "ASIC Gate nightly"}
 REPO = os.environ.get("GITHUB_REPOSITORY", "vortexgpgpu/vortex")
 
 
@@ -103,6 +105,15 @@ def asic_gate_due(now, state, runs):
     since = scheduled_at(ASIC_GATE["cron"], now)
     return (due(ASIC_GATE["cron"], now) and state == "active"
             and not any(_created(r) >= since for r in runs))
+
+
+def asic_nightly_dispatched(since, runs):
+    """Whether the ASIC gate's `runs` hold its nightly dispatch (run-name
+    ASIC_GATE["run_name"]) created at or after `since`. GitHub decides a
+    schedule run at its slot, while the workflow is still armed, and creates it
+    hours late: that run finds the night already gated and stops."""
+    return any(r["event"] == "workflow_dispatch" and r["display_title"] == ASIC_GATE["run_name"]
+               and _created(r) >= since for r in runs)
 
 
 def _gh(*args):
@@ -155,6 +166,8 @@ def main(argv=None):
     g = p.add_mutually_exclusive_group(required=True)
     g.add_argument("--field", choices=("drivers", "tier", "xlen", "weekly"))
     g.add_argument("--due", action="store_true", help="exit 1 when delivered past LEG_DEADLINE_S")
+    g.add_argument("--asic-nightly-done", action="store_true",
+                   help="exit 0 when the ASIC gate's nightly was dispatched since today's slot")
     g.add_argument("--dispatch", action="store_true",
                    help="dispatch each due leg not yet dispatched, and the armed ASIC gate's nightly")
     p.add_argument("--dry-run", action="store_true", help="with --dispatch: print, dispatch nothing")
@@ -162,6 +175,12 @@ def main(argv=None):
     now = datetime.datetime.now(datetime.timezone.utc)
     if args.dispatch:
         return dispatch(now, [args.cron] if args.cron else None, args.dry_run)
+    if args.asic_nightly_done:
+        since = scheduled_at(ASIC_GATE["cron"], now)
+        done = asic_nightly_dispatched(since, _runs_since(ASIC_GATE["workflow"], since))
+        print("the ASIC gate's nightly {} dispatched since {}".format(
+            "was" if done else "was not", since.strftime("%FT%RZ")))
+        return 0 if done else 1
     if not args.cron:
         p.error("--field and --due need --cron")
     got = leg(args.cron)

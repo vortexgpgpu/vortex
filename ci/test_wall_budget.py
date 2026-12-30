@@ -121,11 +121,37 @@ def test_the_asic_gate_nightly_is_dispatched_only_armed_and_once():
     assert not schedules.asic_gate_due(_utc(30, 5, 30), "active", [])
 
 
+def _nightly_check(done):
+    """`done(since, runs)` stops exactly the late schedule run of a night the
+    04:00 dispatch gated."""
+    slot = _utc(30, 4, 0)
+    assert done(slot, [_run("ASIC Gate nightly", "2026-12-30T04:00:40Z")])
+    for other in (_run("ASIC Gate", "2026-12-30T05:00:00Z"),
+                  _run("ASIC Gate nightly", "2026-12-30T04:00:40Z", "schedule"),
+                  _run("ASIC Gate nightly", "2026-12-29T04:00:40Z")):
+        assert not done(slot, [other])
+
+
+def test_a_late_schedule_run_stops_on_a_night_the_dispatch_gated():
+    _nightly_check(schedules.asic_nightly_dispatched)
+    gate = _read(".github", "workflows", "asic_gate.yml")
+    assert gate.index("schedules.py --asic-nightly-done") < gate.index("/asic_gate.yml/disable")
+    assert 'if [ "$SKIP" = true ]; then echo "run=false"' in gate
+
+
+def test_must_fail_any_dispatch_counted_as_the_nightly():
+    """Must-fail: a hand run that morning would then stop the night's gate."""
+    with pytest.raises(AssertionError):
+        _nightly_check(lambda since, runs: any(r["event"] == "workflow_dispatch" for r in runs))
+
+
 def test_the_workflows_name_and_disarm_a_dispatched_nightly():
     assert schedules.run_name("x") == "CI leg x"
     assert "format('CI leg {0}', github.event.inputs.leg)" in _read(".github", "workflows", "ci.yml")
-    assert ("github.event_name == 'schedule' || github.event.inputs.nightly == 'true'"
-            in _read(".github", "workflows", "asic_gate.yml"))
+    gate = _read(".github", "workflows", "asic_gate.yml")
+    assert ("(github.event_name == 'schedule' && steps.dup.outputs.skip != 'true') || "
+            "github.event.inputs.nightly == 'true'" in gate)
+    assert "github.event.inputs.nightly == 'true' && 'ASIC Gate nightly'" in gate
     assert "schedules.py\" --dispatch" in _read("ci", "schedule_dispatch.sh")
 
 
