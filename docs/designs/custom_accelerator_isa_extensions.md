@@ -361,7 +361,11 @@ builtins (LLVM features `xvortex` and, for the wide forms,
 the header stops with `#error` under a compiler that lacks them. At XLEN 64,
 which those builtins do not support, the intrinsics are `.insn` with the group
 at `x32 + FD` bound by register-pinned asm operands: any `FD` is correct, and
-giving groups that are live at once different `FD` saves register copies. `vx_tensor.h`'s contexts use
+giving groups that are live at once different `FD` saves register copies. A
+64-bit kernel compiled for 32 registers (`VX_KERNEL_MAX_REGS`) has no
+register above `x31`: there the wide forms are plain loads and stores, with
+the same values, and the matrix forms stop the build
+([register_windows.md §2.8](register_windows.md)). `vx_tensor.h`'s contexts use
 `vx_ldm`/`vx_stm` when their `ldst_matrix` argument is set, which a kernel
 takes from `vortex::tensor::ldst_matrix_enabled`.
 

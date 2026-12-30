@@ -1,7 +1,7 @@
-# Zfhmin: half-precision load/store, move and fp16<->fp32/fp64 conversion.
+# Zfhmin as Zhinxmin: fp16<->fp32/fp64 conversion on x registers.
 # The `zfhmin` app checks every conversion bit-exactly against softfloat, with
 # fflags, across all rounding modes, exhaustively for the widening direction,
-# plus flh/fsh/fmv NaN-boxing. The converter datapath is also covered by
+# plus the sign-extended half results. The converter datapath is also covered by
 # unittest:hw-fpu (fcvt_unit).
 category: isa
 defaults:

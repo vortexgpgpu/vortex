@@ -534,6 +534,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The simulators' own `.vxbin` loader checks the image's FP register model** (simx, rtlsim, gem5 and SST running an
   image without the runtime). *Why:* only the runtime refused a Zfinx image on a no-FP device or an F/D image on a Zfinx
   one; run directly, such an image decoded against the wrong registers.
+- **A 64-bit kernel compiled for 32 registers builds with the wide loads** (`KERNEL_MAX_REGS=32`, e.g. on `h100`).
+  `vx_intrinsics.h` moves the words with plain loads there; the matrix forms stop the build. *Why:* the pinned `x32`-up
+  groups do not exist at 32 registers, so sgemm failed to compile. Code at 64 registers and up is unchanged.
 - **A CI plan checks the smoke budget on the committed runtimes** (`ci.yml`, step "Lint the catalog"). *Why:* the
   times a cold-store master run recorded failed `smoke_budget.py` in every plan after it, so no push could run.
 - **An L1 line under 8 bytes builds with register windows.** The fetch word is one line at most: with a 4-byte line it

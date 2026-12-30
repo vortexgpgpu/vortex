@@ -405,11 +405,26 @@ tests:
   via: blackbox
   drivers:
   - xrt
+  xlen: [32]
   app: wb_drain
   args: -n16
   shape:
     warps: 32
     threads: 32
+# The same at XLEN 64, nightly: its cost is the 32x32 XLEN-64 xrtsim build
+# (2,395 s of its 2,420 s, run 52612202416), and the bank queue it checks is
+# the same at both XLENs.
+- id: wb_drain-1-rv64
+  via: blackbox
+  drivers:
+  - xrt
+  xlen: [64]
+  app: wb_drain
+  args: -n16
+  shape:
+    warps: 32
+    threads: 32
+  est_s: 3300
 # The same stream from four cores into a 16 KB write-back L2 with two sectors
 # per line: most fills evict a dirty victim, and a fill that starts a lazy
 # chain writes its victim back while the chain holds its reservation. The
