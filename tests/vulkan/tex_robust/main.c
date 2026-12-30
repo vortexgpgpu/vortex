@@ -9,10 +9,13 @@
  * (4x4, 2 layers, 3 levels), an R32_UINT 3D image (4x4x4, 3 levels), an R32_UINT
  * texel buffer of 8 elements, an R32_UINT 1D array (4 wide, 2 layers), an R32_UINT
  * 4-sample image cleared to 77, a BC1 RGBA image, and a float RGBA8 2D image
- * (4x4, 3 levels) through a view of every level and a view of level 1 alone (the
- * TEX unit's descriptor-mode texelFetch); a fetch through a null texel buffer;
- * textureSize of a null sampled image and a null texel buffer. Probes run four
- * to a workgroup, so a warp mixes probes inside and outside a view.
+ * (4x4, 3 levels) read through a float sampler2D, which a driver may serve on the
+ * TEX unit, by a view of every level and a view of level 1 alone; a fetch
+ * through a null texel buffer; textureSize of a null sampled image and a null
+ * texel buffer. Probes run four to a workgroup. The RGBA8 probes come in
+ * workgroups of one view each: one workgroup all inside per view, then
+ * workgroups of one outside probe among three inside, one for each way out, so
+ * no outside probe's result rests on another's.
  * Every probe inside reads its texel; outside -- past a row or column, the last
  * layer, a level's last 3D slice, the last level, the last sample, the buffer's
  * end, or at a negative coordinate -- it reads (0, 0, 0, 1), or (0, 0, 0, 0) for
@@ -85,22 +88,36 @@ static const struct probe probes[] = {
    { K_ARR1D, 3, 1, 0, 0 }, { K_ARR1D, 0, 2, 0, 0 }, { K_ARR1D, 4, 0, 0, 0 },
    /* the 4-sample image: the last sample, past it, past the row */
    { K_MS, 1, 1, 3, 0 }, { K_MS, 0, 0, 4, 0 }, { K_MS, 2, 0, 0, 0 },
-   /* BC1 RGBA: inside, and outside, where alpha is 0 */
-   { K_BC, 3, 3, 0, 0 }, { K_BC, 4, 0, 0, 0 },
-   /* sizes of the null sampled image and the null texel buffer */
-   { K_NULLIMG_SIZE, 0, 0, 0, 0 }, { K_NULLTB_SIZE, 0, 0, 0, 0 },
-   /* the float RGBA8 2D image, inside and outside in turn: column, row,
-    * negative, past the last level, the smaller level's column and row */
-   { K_F2D, 3, 3, 0, 0 }, { K_F2D, 4, 0, 0, 0 }, { K_F2D, 1, 1, 0, 1 }, { K_F2D, 0, 4, 0, 0 },
-   { K_F2D, 0, 0, 0, 2 }, { K_F2D, -1, 0, 0, 0 }, { K_F2D, 3, 0, 0, 0 }, { K_F2D, 0, 0, 0, 3 },
-   { K_F2D, 0, 1, 0, 1 }, { K_F2D, 2, 0, 0, 1 }, { K_F2D, 1, 0, 0, 1 }, { K_F2D, 0, 2, 0, 1 },
-   /* the view of level 1 alone: inside, then past its row and column, and at its
-    * level 1, which the image has but the view does not */
-   { K_F2D1, 1, 1, 0, 0 }, { K_F2D1, 2, 0, 0, 0 }, { K_F2D1, 0, 0, 0, 0 }, { K_F2D1, 0, 2, 0, 0 },
-   { K_F2D1, 1, 0, 0, 0 }, { K_F2D1, 0, 0, 0, 1 },
+   /* BC1 RGBA inside, and the sizes of the null sampled image and the null
+    * texel buffer; then BC1 RGBA outside, where alpha is 0, in another
+    * workgroup, and inside probes of the 2D array up to the next workgroup */
+   { K_BC, 3, 3, 0, 0 }, { K_NULLIMG_SIZE, 0, 0, 0, 0 }, { K_NULLTB_SIZE, 0, 0, 0, 0 },
+   { K_BC, 4, 0, 0, 0 }, { K_ARR, 2, 1, 0, 0 }, { K_ARR, 1, 2, 1, 0 }, { K_ARR, 1, 0, 0, 1 },
+   /* the float RGBA8 2D image's view of every level (F2D_FIRST): all inside, at
+    * every level */
+   { K_F2D, 3, 3, 0, 0 }, { K_F2D, 1, 1, 0, 1 }, { K_F2D, 0, 0, 0, 2 }, { K_F2D, 1, 0, 0, 1 },
+   /* one outside each: past the column, past the row, a negative column, past
+    * the last level, past level 1's column, past level 1's row, a negative row */
+   { K_F2D, 2, 2, 0, 0 }, { K_F2D, 0, 1, 0, 1 }, { K_F2D, 4, 0, 0, 0 }, { K_F2D, 1, 2, 0, 0 },
+   { K_F2D, 0, 4, 0, 0 }, { K_F2D, 3, 0, 0, 0 }, { K_F2D, 1, 1, 0, 1 }, { K_F2D, 0, 0, 0, 2 },
+   { K_F2D, 1, 3, 0, 0 }, { K_F2D, -1, 0, 0, 0 }, { K_F2D, 0, 1, 0, 1 }, { K_F2D, 2, 1, 0, 0 },
+   { K_F2D, 3, 3, 0, 0 }, { K_F2D, 1, 0, 0, 1 }, { K_F2D, 0, 0, 0, 2 }, { K_F2D, 0, 0, 0, 3 },
+   { K_F2D, 0, 2, 0, 0 }, { K_F2D, 2, 0, 0, 1 }, { K_F2D, 1, 1, 0, 1 }, { K_F2D, 3, 1, 0, 0 },
+   { K_F2D, 1, 0, 0, 1 }, { K_F2D, 2, 3, 0, 0 }, { K_F2D, 0, 2, 0, 1 }, { K_F2D, 0, 0, 0, 2 },
+   { K_F2D, 0, -1, 0, 0 }, { K_F2D, 3, 2, 0, 0 }, { K_F2D, 1, 1, 0, 1 }, { K_F2D, 0, 0, 0, 2 },
+   /* the view of level 1 alone: all inside; then one outside each: past its
+    * column, past its row, and at its level 1, which the image has (level 2)
+    * but the view does not */
+   { K_F2D1, 1, 1, 0, 0 }, { K_F2D1, 0, 0, 0, 0 }, { K_F2D1, 1, 0, 0, 0 }, { K_F2D1, 0, 1, 0, 0 },
+   { K_F2D1, 1, 1, 0, 0 }, { K_F2D1, 2, 0, 0, 0 }, { K_F2D1, 0, 1, 0, 0 }, { K_F2D1, 1, 0, 0, 0 },
+   { K_F2D1, 0, 0, 0, 0 }, { K_F2D1, 1, 1, 0, 0 }, { K_F2D1, 0, 2, 0, 0 }, { K_F2D1, 0, 1, 0, 0 },
+   { K_F2D1, 1, 0, 0, 0 }, { K_F2D1, 0, 1, 0, 0 }, { K_F2D1, 1, 1, 0, 0 }, { K_F2D1, 0, 0, 0, 1 },
 };
 #define NPROBES (sizeof(probes) / sizeof(probes[0]))
 #define PROBE_LANES 4u   /* trobust.comp's local_size_x */
+#define F2D_FIRST 36u    /* the first RGBA8 probe, at a workgroup's start */
+_Static_assert(F2D_FIRST % PROBE_LANES == 0, "the RGBA8 probes must start a workgroup");
+_Static_assert(NPROBES % PROBE_LANES == 0, "the RGBA8 probes must fill their workgroups");
 
 static uint32_t arr_val(uint32_t x, uint32_t y, uint32_t L, uint32_t l)
 {
@@ -185,6 +202,28 @@ static void expected(const struct probe *p, uint32_t out[4])
       out[3] = 0;   /* a null descriptor, and a size */
       break;
    }
+}
+
+/* The RGBA8 probes' layout: from F2D_FIRST on, every workgroup holds one view's
+ * probes and at most one outside probe (one reading alpha 0), so an outside
+ * probe never shares its warp with another. */
+static bool probe_layout_ok(void)
+{
+   if (probes[F2D_FIRST].kind != K_F2D || probes[F2D_FIRST - 1].kind == K_F2D)
+      return false;
+   for (uint32_t g = F2D_FIRST; g < NPROBES; g += PROBE_LANES) {
+      unsigned outside = 0;
+      for (uint32_t i = g; i < g + PROBE_LANES; i++) {
+         uint32_t want[4];
+         expected(&probes[i], want);
+         if (probes[i].kind != probes[g].kind || (probes[i].kind != K_F2D && probes[i].kind != K_F2D1))
+            return false;
+         outside += want[3] == 0;
+      }
+      if (outside > 1)
+         return false;
+   }
+   return true;
 }
 
 static uint32_t *
@@ -398,6 +437,10 @@ to_layout(VkCommandBuffer cb, VkImage img, uint32_t levels, uint32_t layers,
 static int
 run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_size)
 {
+   if (!probe_layout_ok()) {
+      printf("FAILED (tex_robust: an RGBA8 probe workgroup mixes views or holds two outside probes)\n");
+      return 1;
+   }
    VkImage arr, vol, a1d, ms, bc, f2d;
    VkDeviceMemory arr_mem, vol_mem, a1d_mem, ms_mem, bc_mem, f2d_mem;
    if (make_image(c, VK_IMAGE_TYPE_2D, VK_FORMAT_R32_UINT, (VkExtent3D){ AW, AH, 1 }, LEVELS,
@@ -633,8 +676,9 @@ run_probes(const struct ctx *c, VkSampler smp, const uint32_t *spv, size_t spv_s
       expected(&probes[i], want);
       const uint32_t *got = op + 4u * i;
       bool ok = !memcmp(got, want, sizeof want);
-      if (!ok && (probes[i].kind == K_F2D || probes[i].kind == K_F2D1)) {
-         /* A unorm byte's float may round either way: a quarter step either side. */
+      if (!ok && (probes[i].kind == K_F2D || probes[i].kind == K_F2D1) && want[3] != 0) {
+         /* Inside, a unorm byte's float may round either way: a quarter step
+          * either side. Outside reads exactly zero. */
          ok = true;
          for (int ch = 0; ch < 4; ch++) {
             float g, e;
