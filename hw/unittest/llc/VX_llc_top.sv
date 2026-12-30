@@ -108,6 +108,8 @@ module VX_llc_top import VX_gpu_pkg::*; #(
         .PASSTHRU       (!`VX_CFG_L2_ENABLED),
         .IS_LLC         (L2_IS_LLC),
         .SHARED_LLC     (L2_SHARED_LLC),
+        .SLICE_BIND     (L2_SLICE_BIND),
+        .SLICE_GRANULE  (L2_SLICE_GRANULE),
         .BANK_HASH      (`VX_CFG_L2_BANK_HASH),
         .AMO_ENABLE     (`VX_CFG_EXT_A_ENABLED),
         .WRSP_PORTS     (L2_CACHE_REQS'(`VX_CFG_EXT_GEOM_ENABLED) << L2_GFX_GEOM_IDX)

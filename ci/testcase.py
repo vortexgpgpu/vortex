@@ -1630,10 +1630,29 @@ def sim_gate_image(case):
 
 
 # The knobs a variant may set over the image: one side of an exclusive choice,
-# and what that side requires (UMMA has no WGMMA swizzling), or an opt-in mode
-# the image leaves off (the scoped barrier drain).
-_VARIANT_KNOBS = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_TYPE_UMMA",
-                  "VX_CFG_TCU_SWIZZLE_DISABLE", "VX_CFG_BAR_DRAIN_SCOPE"}
+# a memory mechanism the image leaves off, or an opt-in mode it leaves off (the
+# scoped barrier drain) (_VARIANT_CHOICES), and what a choice requires
+# (_VARIANT_NEEDS). A needed knob is set only beside a choice that needs it, so
+# no variant changes it alone: UMMA has no WGMMA swizzling; row engines need
+# VX_CFG_LMEM_STORE_MERGE_UNIT=1 when store merging is on; two DXA ports need
+# two socket memory ports (D-cache banks); SM groups exclude the cluster's
+# graphics caches; slice binding needs one L2 slice per memory channel.
+_VARIANT_CHOICES = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_TYPE_UMMA",
+                    "VX_CFG_LMEM_WR_ROW_ENABLE", "VX_CFG_LMEM_RD_ROW_ENABLE",
+                    "VX_CFG_DXA_MEM_PORTS", "VX_CFG_DXA_LMEM_ROW",
+                    "VX_CFG_NOC_GROUP_SIZE", "VX_CFG_L2_SLICE_BIND", "VX_CFG_BAR_DRAIN_SCOPE"}
+_NOC_GROUPS = {"VX_CFG_NOC_GROUP_SIZE"}
+_VARIANT_NEEDS = {
+    "VX_CFG_TCU_SWIZZLE_DISABLE": {"VX_CFG_TCU_TYPE_UMMA"},
+    "VX_CFG_LMEM_STORE_MERGE_UNIT": {"VX_CFG_LMEM_WR_ROW_ENABLE"},
+    "VX_CFG_DCACHE_NUM_BANKS": {"VX_CFG_DXA_MEM_PORTS"},
+    "VX_CFG_NOC_UPLINK_PORTS": _NOC_GROUPS,
+    "VX_CFG_EXT_RASTER_DISABLE": _NOC_GROUPS, "VX_CFG_RASTER_EARLYZ_DISABLE": _NOC_GROUPS,
+    "VX_CFG_EXT_OM_DISABLE": _NOC_GROUPS, "VX_CFG_EXT_OM_SRGB_DISABLE": _NOC_GROUPS,
+    "VX_CFG_EXT_GEOM_DISABLE": _NOC_GROUPS,
+    "VX_CFG_L2_NUM_BANKS": {"VX_CFG_L2_SLICE_BIND"},
+}
+_VARIANT_KNOBS = _VARIANT_CHOICES | set(_VARIANT_NEEDS)
 
 
 # A UMMA variant at the DSP FEDP: the FEDP type and what it requires (the zero
@@ -1646,12 +1665,14 @@ _VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
 # them. Above 128 registers the scoreboard keeps a sectored in-flight table,
 # and fewer rows than a full set per warp pack the sets by the kernel's count
 # and bound the resident warps; the image, at 64 registers, builds neither.
+_VARIANT_CHOICES |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 _VARIANT_KNOBS |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 
 
 # The front end without C, the default build: an 8-byte fetch word, where a
 # window write fuses with the instruction after it. The image builds C, whose
 # 4-byte word takes every window write alone.
+_VARIANT_CHOICES |= {"VX_CFG_EXT_C_DISABLE"}
 _VARIANT_KNOBS |= {"VX_CFG_EXT_C_DISABLE"}
 
 
@@ -1688,9 +1709,13 @@ def lint_sim_gate(cases):
         if c.category in SIM_GATE_SUITES:
             images.setdefault(sim_gate_image(c), []).append(c.id)
         elif c.category == SIM_GATE_VARIANTS:
-            pick = tuple(t for t in hw if t[2:].split("=")[0] in _VARIANT_KNOBS)
-            if not pick:
+            names = {t[2:].split("=")[0] for t in hw}
+            if not names & _VARIANT_CHOICES:
                 errors.append("{}: a variant case takes an exclusive choice".format(c.id))
+            for k in sorted(names & set(_VARIANT_NEEDS)):
+                if not names & _VARIANT_NEEDS[k]:
+                    errors.append("{}: {} is set only with {}".format(
+                        c.id, k, " or ".join(sorted(_VARIANT_NEEDS[k]))))
             base[c.id] = (profile, xlens, shape,
                           tuple(t for t in hw if t[2:].split("=")[0] not in _VARIANT_KNOBS))
     if len(images) > 1:

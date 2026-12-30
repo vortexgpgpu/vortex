@@ -51,8 +51,6 @@ module VX_noc_switch import VX_gpu_pkg::*; #(
     output wire             req_empty,
     output wire             rsp_empty
 );
-    `UNUSED_VAR (deliver_port)
-    `UNUSED_VAR (deliver_token)
     `STATIC_ASSERT(`IS_POW2(NUM_LANES), ("invalid parameter: NUM_LANES=%0d must be a power of two", NUM_LANES))
 
     localparam DATA_WIDTH = (8 * DATA_SIZE);
@@ -64,6 +62,25 @@ module VX_noc_switch import VX_gpu_pkg::*; #(
     localparam DELIVERW   = `CLOG2(NUM_LANES + 1);
     // Count switched requests until L2 acceptance, including uplink delay.
     localparam FLIGHTW    = 16;
+
+    // Each lane's delivery is taken one cycle after the request enters the L2,
+    // so the L2's acceptance reaches only these registers. A request enters a
+    // port's count (fired_r below) and leaves it (here) one cycle late alike,
+    // so the count is never below the port's requests in flight.
+    reg [NUM_LANES-1:0]                     deliver_valid_r;
+    reg [NUM_LANES-1:0][`UP(PORT_BITS)-1:0] deliver_port_r;
+    reg [NUM_LANES-1:0]                     deliver_token_r;
+    always @(posedge clk) begin
+        if (reset) begin
+            deliver_valid_r <= '0;
+        end else begin
+            deliver_valid_r <= deliver_valid;
+        end
+        deliver_port_r  <= deliver_port;
+        deliver_token_r <= deliver_token;
+    end
+    `UNUSED_VAR (deliver_port_r)
+    `UNUSED_VAR (deliver_token_r)
 
     ///////////////////////////////////////////////////////////////////////////
 
@@ -99,11 +116,19 @@ module VX_noc_switch import VX_gpu_pkg::*; #(
             assign lane_sel = '0;
         end
 
+        // The count and the token state take a request one cycle after it
+        // leaves the port (fired_r), so the arbiter's grant reaches only those
+        // two registers; in_flight_r + fired_r is the port's count. A token's
+        // hold starts on the same cycle as with a count taken at the grant; it
+        // ends, and the port reads empty, one cycle later.
         reg [FLIGHTW-1:0] in_flight_r;
+        reg               fired_r, fired_token_r;
         reg               token_out_r;
 
-        wire is_token = port_bus_if[p].req_data.attr[MEM_ATTR_FLUSH_OFFS];
-        wire hold = token_out_r || (is_token && (in_flight_r != 0));
+        wire is_token  = port_bus_if[p].req_data.attr[MEM_ATTR_FLUSH_OFFS];
+        wire in_flight = (in_flight_r != 0) || fired_r;
+        wire token_out = token_out_r || fired_token_r;
+        wire hold = token_out || (is_token && in_flight);
 
         assign req_valid_in[p] = port_bus_if[p].req_valid && ~hold;
         assign req_data_in[p]  = port_bus_if[p].req_data;
@@ -115,38 +140,42 @@ module VX_noc_switch import VX_gpu_pkg::*; #(
         wire [NUM_LANES-1:0] delivered_here;
         for (genvar l = 0; l < NUM_LANES; ++l) begin : g_delivered
             if (PORT_BITS != 0) begin : g_match
-                assign delivered_here[l] = deliver_valid[l] && (deliver_port[l] == PORT_BITS'(p));
+                assign delivered_here[l] = deliver_valid_r[l] && (deliver_port_r[l] == PORT_BITS'(p));
             end else begin : g_one_port
-                assign delivered_here[l] = deliver_valid[l];
+                assign delivered_here[l] = deliver_valid_r[l];
             end
         end
         wire [DELIVERW-1:0] delivered_cnt;
         `POP_COUNT(delivered_cnt, delivered_here);
 
-        wire [FLIGHTW-1:0] in_flight_n = in_flight_r + FLIGHTW'(req_fire_in[p]) - FLIGHTW'(delivered_cnt);
+        wire [FLIGHTW-1:0] in_flight_all = in_flight_r + FLIGHTW'(fired_r);
+        wire [FLIGHTW-1:0] in_flight_n = in_flight_all - FLIGHTW'(delivered_cnt);
+        // in_flight_n == 0, with the sum taken from registers only
+        wire drained = (in_flight_all == FLIGHTW'(delivered_cnt));
 
         always @(posedge clk) begin
             if (reset) begin
-                in_flight_r <= '0;
-                token_out_r <= 1'b0;
+                in_flight_r   <= '0;
+                fired_r       <= 1'b0;
+                fired_token_r <= 1'b0;
+                token_out_r   <= 1'b0;
             end else begin
-                in_flight_r <= in_flight_n;
-                if (req_fire_in[p]) begin
-                    token_out_r <= is_token;
-                end else if (in_flight_n == 0) begin
-                    token_out_r <= 1'b0;
-                end
+                in_flight_r   <= in_flight_n;
+                fired_r       <= req_fire_in[p];
+                fired_token_r <= req_fire_in[p] && is_token;
+                // a held port fires nothing, so in_flight_n is its whole count
+                token_out_r   <= token_out && ~drained;
             end
         end
 
-        `RUNTIME_ASSERT(~(| delivered_cnt) || (in_flight_r >= FLIGHTW'(delivered_cnt)),
+        `RUNTIME_ASSERT(~(| delivered_cnt) || (in_flight_all >= FLIGHTW'(delivered_cnt)),
             ("%t: port %0d: a delivery the port did not send", $time, p))
-        `RUNTIME_ASSERT(~req_fire_in[p] || (in_flight_r != {FLIGHTW{1'b1}}),
+        `RUNTIME_ASSERT(~fired_r || (in_flight_r != {FLIGHTW{1'b1}}),
             ("%t: port %0d: more requests in flight than the counter holds", $time, p))
-        `RUNTIME_ASSERT(~(| (delivered_here & deliver_token)) || (in_flight_r == FLIGHTW'(1)),
+        `RUNTIME_ASSERT(~(| (delivered_here & deliver_token_r)) || (in_flight_all == FLIGHTW'(1)),
             ("%t: port %0d: a token entered the L2 with other requests of its port in flight", $time, p))
 
-        assign port_req_idle[p] = (in_flight_r == 0);
+        assign port_req_idle[p] = ~in_flight;
     end
 
     assign req_empty = (& port_req_idle);

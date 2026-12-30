@@ -12,7 +12,7 @@
 # Optional: <dut>_CLOCKS, the DUT's clock ports besides clk as <port>=<MHz>,
 # each constrained asynchronous to clk (project.sdc), as in the Xilinx catalog.
 
-DUTS := cache core cp cp_dma fpu_unit kmu llc lmem tcu tcu_fedp tcu_umma tcu_umma_tbuf gfx gfxvm tex raster om rtu geom geom_core dxa tfu vm tensor top vortex display
+DUTS := cache core cp cp_dma fpu_unit kmu llc lmem noc tcu tcu_fedp tcu_umma tcu_umma_tbuf gfx gfxvm tex raster om rtu geom geom_core dxa tfu vm tensor top vortex display
 
 UNITTEST_DIR ?= $(VORTEX_HOME)/hw/unittest
 AFU_RTL_DIR  ?= $(VORTEX_HOME)/hw/rtl/afu
@@ -25,6 +25,14 @@ cache_CFG := -DVX_CFG_EXT_A_ENABLE
 llc_TOP := VX_llc_top
 llc_INC := -I$(UNITTEST_DIR)/llc
 llc_CFG :=
+
+# One SM group's switch (VX_CFG_NOC_GROUP_SIZE): VX_cluster's noc_switch with
+# its ports and lanes flattened. Without a profile, groups of one socket. A
+# profile must set VX_CFG_NOC_GROUP_SIZE itself: the DUT has no switch without
+# groups.
+noc_TOP := VX_noc_switch_top
+noc_INC := -I$(UNITTEST_DIR)/noc_switch
+noc_CFG  = $(if $(PROFILE),,-DVX_CFG_NOC_GROUP_SIZE=1)
 
 core_TOP := VX_core_top
 core_INC := -I$(UNITTEST_DIR)/core

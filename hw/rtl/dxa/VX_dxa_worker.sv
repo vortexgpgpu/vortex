@@ -19,7 +19,9 @@
 
 module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
-    parameter GMEM_TAG_WIDTH = SOCKET_MEM_TAG_WIDTH
+    parameter GMEM_TAG_WIDTH = SOCKET_MEM_TAG_WIDTH,
+    // SMEM write output buffer (`TO_OUT_BUF_*` encoding)
+    parameter SMEM_OUT_BUF = 0
 ) (
     input wire clk,
     input wire reset,
@@ -243,7 +245,8 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .SMEM_WORD_SIZE  (SMEM_BYTES),
         .SMEM_ADDR_WIDTH (SMEM_ADDR_WIDTH),
         .GMEM_DATAW      (GMEM_DATAW),
-        .CTXS            (CTXS)
+        .CTXS            (CTXS),
+        .OUT_BUF         (SMEM_OUT_BUF)
     ) smem_wr (
         .clk                   (clk),
         .reset                 (reset),

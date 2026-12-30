@@ -75,16 +75,19 @@ EXCLUDED = {
                   "beside fullgpu64's LMEM_STORE_MERGE_ENABLE; it turns on with that unit "
                   "in the fullgpu feature-completion change, landed with the next re-record "
                   "of the four sim_gate suites",
-        "measured_by": "the lmem build and the core, dxa, tensor_wg and amo cases"},
+        "measured_by": "the lmem build, the h200 profile builds and cases, the sim_variants "
+                       "lmem-rows case and the core, dxa and tensor_wg cases"},
     "VX_CFG_LMEM_RD_ROW_ENABLE": {
         "category": "image",
         "reason": "the row read engine needs the row write engine; it turns on with it",
-        "measured_by": "the lmem build and the core, dxa and amo cases"},
+        "measured_by": "the lmem build, the h200 profile builds and cases, the sim_variants "
+                       "lmem-rows case and the core and dxa cases"},
     "VX_CFG_LMEM_TCU_RDPORT_ENABLE": {
         "category": "image",
         "reason": "the tensor read port needs byte store merging like the row write "
                   "engine; it turns on with it",
-        "measured_by": "the lmem build and the dxa and tensor_wg cases"},
+        "measured_by": "the lmem build, the h200 profile builds and cases and the dxa and "
+                       "tensor_wg cases"},
     "VX_CFG_BAR_ARRIVE_TX_ENABLE": {
         "category": "image",
         "reason": "arrive.expect_tx barriers; no rule keeps them off, and they turn on in "
@@ -99,30 +102,35 @@ EXCLUDED = {
         "category": "image",
         "reason": "fair arbitration of lazy refetches and fills; it turns on in the "
                   "fullgpu feature-completion change",
-        "measured_by": "nothing yet: only the h200s profile sets it"},
+        "measured_by": "the h200 profile builds and cases, the only ones that set it"},
     "VX_CFG_DXA_PREFER_IDLE": {
         "category": "image",
         "reason": "DXA transfers to idle workers first; it turns on in the fullgpu "
                   "feature-completion change",
-        "measured_by": "the dxa and unittest cases"},
+        "measured_by": "the dxa and unittest cases and the h200 profile builds and cases"},
     "VX_CFG_DXA_LMEM_ROW": {
         "category": "image",
         "reason": "DXA beats packed into one local-memory row; it turns on in the "
                   "fullgpu feature-completion change",
-        "measured_by": "the dxa and unittest cases"},
+        "measured_by": "the dxa, unittest and vm cases, the sim_variants dxa-ports-noc case "
+                       "and the h200 profile builds and cases"},
     "VX_CFG_LMEM_STORE_MERGE_UNIT": {
         "category": "image",
         "reason": "byte store merging, which the row engines and the tensor read port "
                   "need; it turns on with them",
-        "measured_by": "the lmem build and the core cases"},
+        "measured_by": "the lmem build, the h200 profile builds and cases, the sim_variants "
+                       "lmem-rows case and the core cases"},
     "VX_CFG_NOC_GROUP_SIZE": {
         "category": "exclusive",
         "reason": "a socket switch excludes the cluster graphics caches (OM, raster), "
                   "which fullgpu64 has",
-        "measured_by": "the core and dxa cases"},
+        "measured_by": "the core and dxa cases, the sim_variants dxa-ports-noc case, the noc "
+                       "build and the h200g2 profile builds and case"},
     "VX_CFG_L2_SLICE_BIND": {
         "category": "topology",
-        "reason": "binding L2 banks to DRAM channels needs one cluster; fullgpu64 has four"},
+        "reason": "binding L2 banks to DRAM channels needs one cluster; fullgpu64 has four",
+        "measured_by": "the core case, the sim_variants dxa-ports-noc case and the h200g2 "
+                       "profile builds and case"},
     "VX_CFG_RTU_CTX_POOL_ENABLE": {
         "category": "image",
         "reason": "the RTU's ray-context pool and fused walk; it turns on in the fullgpu "
