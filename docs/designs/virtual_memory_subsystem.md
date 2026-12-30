@@ -298,7 +298,10 @@ is `{lane, req_fields}`). Its four operations:
    advances past each pop a cycle late (an entry can win two pops in a row),
    and presented as the RAM read address — so the token and payload RAMs
    read with registered addresses and add no latency, and an entry fed a
-   steady join stream cannot starve the others. The selected entry frees
+   steady join stream cannot starve the others. A pop waits for the token's
+   lane (`drain_ready`): its output stage for a replay, its kill-response
+   buffer for a kill; until then the pointer holds and no other token
+   drains. The selected entry frees
    when its queue empties with no push that cycle; an entry freeing this
    cycle can still be selected for one dead cycle.
 
@@ -803,8 +806,8 @@ units bound through ports:
 - **`Mmu`** ([`mmu.cpp`](../../sim/simx/mem/mmu.cpp)) — the L1 stage.
   `ReqIn/ReqOut` per port, a `Tlb` CAM (`mmu_tlb.cpp`, MRU replacement,
   superpage splice), an `L1_TLB_MSHR_SIZE`-entry miss station with two parked
-  requests per entry, per-port replay queues that drain ahead of new input,
-  per-port kill-response queues, a one-entry permission-fault slot per port
+  requests per entry, a two-entry kill-response buffer per port, a one-entry
+  permission-fault slot per port
   (a port stalls its next fault while it is full), and the
   `TlbMissOut/TlbFillIn` link. Fills install, then re-check each parked
   request's own permission and either replay it translated or kill it. An
@@ -813,9 +816,11 @@ units bound through ports:
   lagging pointer, an entry's queue room and each port's parked count are
   taken as the cycle starts, as the RTL registers them, so a port's hit joins
   its page's entry while the port's last parked request is draining. The
-  drain does not wait for its lane: a drained request waits in its port's
-  replay or kill-response queue, where the RTL holds the drain until the
-  lane's output stage (or, for a kill, its response buffer) takes it. With
+  drain waits for its lane, as the RTL's `drain_ready`: a replay pops only
+  when the lane's output stage takes it, a kill that owes a response only
+  while the lane's kill buffer held fewer than two as the cycle started.
+  Until then the entry stays live, the pointer holds and no other token
+  drains. With
   writing data-side clients a flush token holds while its port has requests
   in the miss station. Each port is its client's two-entry output buffer,
   ahead of the lane's two-entry input stage; both readies are registers, so a

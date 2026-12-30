@@ -32,7 +32,10 @@
 // The L1 TLB's miss station drains one parked request a cycle, from an entry
 // selected a cycle ahead by a round-robin pointer that moves past each drain
 // a cycle late, as the RTL's does: an entry that is selected again before
-// the pointer moves drains twice in a row.
+// the pointer moves drains twice in a row. The drain waits until the
+// request's lane takes it, its output stage for a replay or its two-entry
+// kill-response buffer for a kill, and holds the whole miss station meanwhile:
+// another lane's filled entry does not drain past it.
 //
 // A shared-TLB superpage fill lands in the megapage array: a later lookup of
 // another page inside it hits without a walk.
@@ -47,6 +50,7 @@
 #include <iostream>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include <VX_types.h>
@@ -248,6 +252,33 @@ struct L1DrainBench {
   }
 };
 
+// Two L1 TLB lanes: lane 0's request output and response output end in
+// one-entry ports the test drains when it chooses, lane 1's replays are
+// recorded.
+struct L1HoldBench {
+  Mmu::Ptr mmu = Mmu::Create("mmu", 2, VX_CFG_DTLB_SIZE, 0, false);
+  Stub<MemReq, MemRsp>::Ptr core0 = Stub<MemReq, MemRsp>::Create("core0");
+  Stub<MemReq, MemRsp>::Ptr core1 = Stub<MemReq, MemRsp>::Create("core1");
+  Stub<MemReq, MemRsp>::Ptr cache0 = Stub<MemReq, MemRsp>::Create("cache0");
+  Stub<MemRsp, MemRsp>::Ptr rsp0 = Stub<MemRsp, MemRsp>::Create("rsp0");
+  Recorder::Ptr cache1 = Recorder::Create("cache1");
+  Sink<MemRsp>::Ptr rsp1 = Sink<MemRsp>::Create("rsp1");
+  Stub<TlbReq, TlbRsp>::Ptr l2 = Stub<TlbReq, TlbRsp>::Create("l2tlb");
+
+  L1HoldBench() {
+    core0->req_out.bind(&mmu->ReqIn.at(0));
+    core0->rsp_out.bind(&mmu->RspIn.at(0));
+    core1->req_out.bind(&mmu->ReqIn.at(1));
+    core1->rsp_out.bind(&mmu->RspIn.at(1));
+    mmu->ReqOut.at(0).bind(&cache0->held);
+    mmu->RspOut.at(0).bind(&rsp0->held);
+    mmu->ReqOut.at(1).bind(&cache1->in);
+    mmu->RspOut.at(1).bind(&rsp1->in);
+    mmu->TlbMissOut.bind(&l2->held);
+    l2->rsp_out.bind(&mmu->TlbFillIn);
+  }
+};
+
 // The shared TLB's walk station, its link to the walker held by the test.
 struct L2Bench {
   // One client, on lookup port 0.
@@ -365,6 +396,108 @@ void test_l1_drain_order(L1DrainBench &b) {
          std::to_string(b.cache->cycles.back() - b.cache->cycles.front() + 1) + " cycles, not four");
   }
   std::cout << "L1 TLB drain: an entry selected before the pointer moves drains twice in a row" << std::endl;
+}
+
+// Lane 1's replay waits while the drain is held on lane 0's entry; true when
+// it does, and when it follows once lane 0's output takes a request.
+void check_hold(L1HoldBench &b, SimPortIn<MemReq> *req0, SimPortIn<MemRsp> *rsp0,
+                const char *what) {
+  tick(32);
+  if (!b.cache1->tags.empty()) {
+    fail(std::string(what) + ": lane 1's replay drained past lane 0's held drain");
+  }
+  if (b.mmu->empty()) {
+    fail(std::string(what) + ": the held request left the miss station");
+  }
+  if (req0 != nullptr) {
+    req0->pop();
+  }
+  if (rsp0 != nullptr) {
+    rsp0->pop();
+  }
+  for (uint32_t i = 0; i < 64 && b.cache1->tags.empty(); ++i) {
+    tick();
+  }
+  if (b.cache1->tags.empty()) {
+    fail(std::string(what) + ": lane 1's replay did not follow once lane 0 took its request");
+  }
+}
+
+void test_l1_drain_hold_replay(L1HoldBench &b) {
+  constexpr uint64_t vpn_a = FIRST_VPN;
+  constexpr uint64_t vpn_b = FIRST_VPN + 1;
+
+  // Before translation is on, a bypass fills lane 0's output, which the test
+  // does not drain.
+  b.core0->req_out.send(MemReq(MemOp::LD, 0x1000, nullptr, 0xf, 9));
+  tick(8);
+  if (b.cache0->held.empty()) {
+    fail("L1 TLB drain hold: the bypass did not reach lane 0's output");
+  }
+  b.mmu->set_satp(SATP_t(uint64_t(1) << VX_VM_PAGE_LOG2_SIZE, 0).get_satp());
+
+  // Lane 0 parks a miss on page A (entry 0), lane 1 one on page B (entry 1).
+  b.core0->req_out.send(MemReq(MemOp::LD, vpn_a << VX_VM_PAGE_LOG2_SIZE, nullptr, 0xf, 1));
+  tick(4);
+  b.core1->req_out.send(MemReq(MemOp::LD, vpn_b << VX_VM_PAGE_LOG2_SIZE, nullptr, 0xf, 2));
+  TlbReq walk_a = wait_issue(b.l2->held, "L1 TLB drain hold");
+  TlbReq walk_b = wait_issue(b.l2->held, "L1 TLB drain hold");
+  if (walk_a.vpn != vpn_a) {
+    std::swap(walk_a, walk_b);
+  }
+
+  // A fills first and is selected; its replay cannot enter lane 0's output.
+  b.l2->rsp_out.send(fill_for(walk_a.slot, walk_a.vpn));
+  tick();
+  b.l2->rsp_out.send(fill_for(walk_b.slot, walk_b.vpn));
+  check_hold(b, &b.cache0->held, nullptr, "L1 TLB drain hold (replay)");
+  for (uint32_t i = 0; i < 64 && b.cache0->held.empty(); ++i) {
+    tick();
+  }
+  if (b.cache0->held.empty() || b.cache0->held.pop().tag != 1) {
+    fail("L1 TLB drain hold (replay): lane 0's replay did not follow");
+  }
+  std::cout << "L1 TLB drain hold: a replay waits for its lane's output stage, holding the drain" << std::endl;
+}
+
+void test_l1_drain_hold_kill(L1HoldBench &b) {
+  b.mmu->set_satp(SATP_t(uint64_t(1) << VX_VM_PAGE_LOG2_SIZE, 0).get_satp());
+  auto park = [&](Stub<MemReq, MemRsp> &core, uint64_t vpn, uint32_t tag) {
+    core.req_out.send(MemReq(MemOp::LD, vpn << VX_VM_PAGE_LOG2_SIZE, nullptr, 0xf, tag));
+    tick(4);
+  };
+  auto fault_fill = [&](const TlbReq &walk) {
+    TlbRsp rsp = fill_for(walk.slot, walk.vpn);
+    rsp.fault = true;
+    b.l2->rsp_out.send(rsp);
+  };
+
+  // Three loads of lane 0 fault: the first takes lane 0's response output,
+  // which the test does not drain, the other two fill its kill buffer.
+  park(*b.core0, FIRST_VPN + 0x10, 1);
+  park(*b.core0, FIRST_VPN + 0x10, 2);
+  park(*b.core0, FIRST_VPN + 0x11, 3);
+  fault_fill(wait_issue(b.l2->held, "L1 TLB kill hold"));
+  fault_fill(wait_issue(b.l2->held, "L1 TLB kill hold"));
+  tick(32);
+  if (b.rsp0->held.empty()) {
+    fail("L1 TLB drain hold (kill): no kill response reached lane 0");
+  }
+
+  // A fourth faulting load of lane 0 and a load of lane 1: the kill is
+  // selected first and cannot enter lane 0's full kill buffer.
+  park(*b.core0, FIRST_VPN + 0x12, 4);
+  park(*b.core1, FIRST_VPN + 0x13, 5);
+  TlbReq walk_c = wait_issue(b.l2->held, "L1 TLB kill hold");
+  TlbReq walk_d = wait_issue(b.l2->held, "L1 TLB kill hold");
+  if (walk_c.vpn != FIRST_VPN + 0x12) {
+    std::swap(walk_c, walk_d);
+  }
+  fault_fill(walk_c);
+  tick();
+  b.l2->rsp_out.send(fill_for(walk_d.slot, walk_d.vpn));
+  check_hold(b, nullptr, &b.rsp0->held, "L1 TLB drain hold (kill)");
+  std::cout << "L1 TLB drain hold: a kill waits for its lane's kill buffer, holding the drain" << std::endl;
 }
 
 void test_l2_walk_issue(L2Bench &b) {
@@ -527,6 +660,8 @@ int main() {
   L1Bench l1;
   L1RateBench l1_rate;
   L1DrainBench l1_drain;
+  L1HoldBench l1_hold_replay;
+  L1HoldBench l1_hold_kill;
   L2Bench l2;
   L2Bench l2_mega;
   L1Bench l1_launch;
@@ -535,6 +670,8 @@ int main() {
   test_l1_miss_issue(l1);
   test_l1_hit_rate(l1_rate);
   test_l1_drain_order(l1_drain);
+  test_l1_drain_hold_replay(l1_hold_replay);
+  test_l1_drain_hold_kill(l1_hold_kill);
   test_l2_walk_issue(l2);
   test_l2_mega_fill(l2_mega);
   // A launch resets every unit, so these run last.
