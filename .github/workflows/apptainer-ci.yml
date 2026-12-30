@@ -47,7 +47,11 @@ jobs:
         if: steps.cache-sif.outputs.cache-hit != 'true'
         run: |
           rm -f miscs/apptainer/vortex.sif
-          cd miscs/apptainer && apptainer build vortex.sif vortex.def
+          # The limit is what the run's 3 h budget leaves less the smoke's
+          # reserve (the deadline step), at most 35 min of the job's 45.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 40 ? LEFT - 5 : 35 ))
+          cd miscs/apptainer && timeout -k 2m ${LIMIT}m apptainer build vortex.sif vortex.def
       - uses: actions/upload-artifact@v4
         with:
           name: vortex-sif
@@ -99,7 +103,11 @@ jobs:
           toolchain: ${{ needs.setup.outputs.toolchain }}
       - name: Build + smoke inside container
         run: |
-          apptainer exec --writable-tmpfs \
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # at most 110 min of the job's 120.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 115 ? LEFT - 5 : 110 ))
+          timeout -s INT -k 2m ${LIMIT}m apptainer exec --writable-tmpfs \
             --bind ${{ github.workspace }}:${{ github.workspace }} \
             --bind ${{ github.workspace }}/tools:/tools \
             --bind ${{ github.workspace }}/third_party:${{ github.workspace }}/third_party \

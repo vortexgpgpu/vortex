@@ -17,19 +17,31 @@ on:
   push:
     branches: [master]
   pull_request:
-  schedule:
-    - cron: '0 6 * * 1'        # Mondays 06:00 UTC — full suite
+  # The nightly and weekly runs are dispatches, one per leg of
+  # ci/schedules.py, from ci_schedule.yml: no run fits three hours with
+  # everything in it (ci/wall_budget.py).
   workflow_dispatch:
     inputs:
       drivers:
-        description: "comma list: simx,rtlsim,xrtsim,opaesim,rtl,profile (blank = all; rtl: the logic gate alone; profile: every hardware profile on SimX)"
+        description: "comma list: simx,rtlsim,xrtsim,opaesim,kriasim,host,rtl,profile (blank = all; host: the driverless cases; rtl: the logic gate alone; profile: every hardware profile on SimX)"
         default: ""
       tier:
-        description: "comma list: smoke,full,nightly (blank = all)"
+        description: "comma list: smoke,full,nightly (blank = all; every tier of every driver does not fit 3 h)"
+        default: ""
+      xlen:
+        description: "32 or 64 (blank = both)"
         default: ""
       sim_tool:
         description: "RTL engine of the rtlsim, xrtsim and opaesim cases: fsim or verilator (blank = the repository variable VX_SIM_TOOL, else fsim)"
         default: ""
+      weekly:
+        description: "true for a weekly leg (ci/schedules.py): no 3 h run budget, each job keeps its own"
+        default: "false"
+
+# A weekly leg has no run budget, only its jobs' 3 h each: the deadline steps
+# stop no job for the run's age (ci/run_deadline.py). Every other run keeps it.
+env:
+  VX_CI_WEEKLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}
 
 # ccache stays on, with one store the cells share across runs (the stores job
 # below): it keys an object on its compiler, its flags and the contents of
@@ -52,11 +64,13 @@ on:
 # never cancels the run in flight: GitHub keeps that run and only the newest
 # push waiting, and cancels a waiting run a newer push replaces, so merges never
 # queue behind a backlog of master runs. Nothing escapes the skipped commits:
-# a push plans from the last commit CI passed (ci/last_green.py), so the newest
-# run covers every change since. The default branch's other events keep a group
-# per commit. The branch is named, as on.push and the ASIC-gate arming name it.
+# a push plans each cell from the last commit where it passed
+# (ci/last_green.py), so the newest run covers every change since. The default branch's other events keep a group
+# per commit, and a dispatch per commit and leg (its inputs), so two scheduled
+# legs on one commit never replace each other. The branch is named, as on.push
+# and the ASIC-gate arming name it.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref != 'refs/heads/master' && github.ref || (github.event_name == 'push' && 'default-branch' || github.sha) }}
+  group: ci-${{ github.event_name }}-${{ github.ref != 'refs/heads/master' && github.ref || (github.event_name == 'push' && 'default-branch' || github.sha) }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-{1}-{2}', github.event.inputs.drivers, github.event.inputs.tier, github.event.inputs.xlen) || '' }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
@@ -75,9 +89,7 @@ jobs:
       run: ${{ steps.q.outputs.run }}
       profile: ${{ steps.q.outputs.profile }}
       toolchain: ${{ steps.vers.outputs.toolchain }}
-      rtl_lint: ${{ steps.q.outputs.rtl_lint }}
-      rtl_lint_from: ${{ steps.q.outputs.rtl_lint_from }}
-      rtl_lint_shards: ${{ steps.q.outputs.rtl_lint_shards }}
+      rtl_lint_matrix: ${{ steps.q.outputs.rtl_lint_matrix }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -118,29 +130,14 @@ jobs:
             && echo "ASIC gate armed for tonight" \
             || echo "::warning::could not enable asic_gate.yml; the next qualifying push retries"
       - run: pip install --quiet pyyaml
-      # Resolve the toolchain identity once per run: probed below, and handed to
-      # every setup-vortex so all jobs key the cache `tools` is saved under
+      # Resolve the toolchain identity once per run, handed to every setup-vortex
+      # so all jobs key the cache `tools` is saved under
       # (`${{ runner.os }}-toolchain-<rev>-<sha>-<profile>`) on the same commit.
       - name: Read toolchain rev
         id: vers
         run: |
           rev=$(bash ci/toolchain_rev.sh)
           echo "toolchain=$rev" >> "$GITHUB_OUTPUT"
-      # Probe (lookup-only, no download) whether this toolchain has a cache. A
-      # MISS — deleted, expired (GitHub's 7-day eviction), the pinned tag moved to
-      # new prebuilts, or first run — means the build job will REBUILD the
-      # toolchain, which affects every driver. We force full coverage on that.
-      # Either profile counts as a hit: the toolchain is the same prebuilt commit,
-      # and a run forced to full coverage only ever saves the `full` cache, so
-      # requiring `lite` would force full coverage again on every later push.
-      - name: Probe toolchain cache
-        id: tc
-        uses: actions/cache/restore@v4
-        with:
-          path: tools
-          key: ${{ runner.os }}-toolchain-${{ steps.vers.outputs.toolchain }}-lite
-          restore-keys: ${{ runner.os }}-toolchain-${{ steps.vers.outputs.toolchain }}-
-          lookup-only: true
       # The per-case times the shards are balanced on, as the newest master
       # run recorded them (the runtimes job below); the committed table until
       # one has. The entries are keyed on the committed table, so committing a
@@ -171,7 +168,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           IN_DRIVERS: ${{ github.event.inputs.drivers }}
           IN_TIER: ${{ github.event.inputs.tier }}
-          TOOLCHAIN_CACHE_HIT: ${{ steps.tc.outputs.cache-matched-key != '' }}
+          IN_XLEN: ${{ github.event.inputs.xlen }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
@@ -180,76 +177,64 @@ jobs:
           set -euo pipefail
           # Driver/tier policy by event (workflow_dispatch overrides).
           case "$EVENT" in
-            schedule)          DRIVERS=""; TIER="" ;;                        # everything
-            pull_request)      DRIVERS="simx,rtlsim"; TIER="smoke,full" ;;
+            pull_request)      DRIVERS="simx,rtlsim"; TIER="smoke" ;;
             push)              DRIVERS="simx"; TIER="smoke" ;;
             workflow_dispatch) DRIVERS="$IN_DRIVERS"; TIER="$IN_TIER" ;;
             *)                 DRIVERS="simx"; TIER="smoke" ;;
           esac
-          # Toolchain (re)built -> 100% coverage. If the toolchain cache missed
-          # (deleted / out-of-date / evicted / key changed / first run) the build
-          # will rebuild the toolchain, which affects EVERY driver — so validate
-          # them all (drivers="" tier="" = everything) instead of the event
-          # default. schedule is already full; workflow_dispatch is an explicit
-          # manual choice, so leave those.
-          if [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; then
-            if [ "${TOOLCHAIN_CACHE_HIT:-}" != "true" ]; then
-              echo "toolchain cache miss -> rebuild -> forcing 100% full coverage"
-              DRIVERS=""; TIER=""
-            fi
-          fi
           # Change-aware driver escalation: simx is a separate C++ model and cannot
           # exercise the RTL, so a change under hw/rtl, hw/dpi, sim/rtlsim|xrtsim|
           # opaesim, or vendored RTL must force the matching sim driver in even on a
-          # push (which is otherwise simx-only). A push diffs from the last commit
-          # CI passed, not from the previous push: a failed or cancelled run
-          # verified nothing, so its changes must stay in the diff. An
-          # indeterminate diff (no such commit, no base) escalates to full coverage.
-          # rtl-lint (below): all of it on every full run, and for a change that
+          # push (which is otherwise simx-only). The diff selects the sim_gate
+          # suites too, and what of rtl-lint runs: all of it for a change that
           # reaches the RTL or this planner (or an indeterminate one); only the
           # builds new since the base for a change to the test cases alone
-          # (testcase.py lint-scope); else none. A push to the default branch
-          # diffs from its last green commit like any other push, so a change
-          # the lint already passed is not linted again.
-          RTL_LINT=false; RTL_LINT_FROM=""
-          if [ "$EVENT" = "schedule" ] || [ -z "$TIER" ]; then
-            RTL_LINT=true
-          fi
-          if { [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; } && [ -n "$DRIVERS" ]; then
-            BASE="$PR_BASE"
-            if [ "$EVENT" = "push" ]; then
-              BASE=$(python3 ci/last_green.py --repo "$GITHUB_REPOSITORY" \
-                       --branch "$REF_NAME" --branch "$DEFAULT_BRANCH" || true)
-              echo "last green commit: ${BASE:-none}"
-            fi
-            ESC=$(python3 ci/testcase.py drivers --changed-from="$BASE" || echo ALL)
+          # (testcase.py lint-scope); else none. A run of every tier lints all
+          # of it. A new toolchain (VERSION's TOOLCHAIN_REV since the base) is an
+          # indeterminate diff: every driver at the event's tiers and all of
+          # rtl-lint. A toolchain cache miss alone (evicted) only rebuilds the
+          # cache: the same prebuilt release tests the same.
+          #
+          # A push plans each cell (category x driver x xlen, and each rtl-lint
+          # shard) from the newest commit where that cell passed
+          # (ci/last_green.py), not from the previous push nor from the last
+          # commit the whole run passed: a failed or cancelled cell verified
+          # nothing, so its changes stay in its own diff, and one red cell
+          # re-runs itself instead of every driver. A cell with no such commit
+          # (or an API failure) has an indeterminate diff and is planned as
+          # one. A pull request plans from its base.
+          F=""; LINT=""
+          if [ "$EVENT" = "push" ] && [ -n "$DRIVERS" ]; then
+            python3 ci/testcase.py cell-keys --tier="$TIER" > "$RUNNER_TEMP/cell_keys.json"
+            python3 ci/last_green.py --repo "$GITHUB_REPOSITORY" --branch "$REF_NAME" \
+              --branch "$DEFAULT_BRANCH" --want "$RUNNER_TEMP/cell_keys.json" \
+              > "$RUNNER_TEMP/cell_bases.json" || echo '{}' > "$RUNNER_TEMP/cell_bases.json"
+            echo "cells with a passing run: $(jq length "$RUNNER_TEMP/cell_bases.json") of $(jq length "$RUNNER_TEMP/cell_keys.json")"
+            F="--cell-bases=$RUNNER_TEMP/cell_bases.json"
+            LINT="--cell-bases=$RUNNER_TEMP/cell_bases.json"
+          elif [ "$EVENT" = "pull_request" ] && [ -n "$DRIVERS" ]; then
+            ESC=$(python3 ci/testcase.py drivers --changed-from="$PR_BASE" || echo ALL)
             if [ "$ESC" = "ALL" ]; then
               echo "indeterminate diff -> full driver coverage"; DRIVERS=""
             elif [ -n "$ESC" ]; then
               DRIVERS=$(printf '%s\n' "$DRIVERS" "$ESC" | tr ',' '\n' | grep . | sort -u | paste -sd,)
               echo "RTL-affecting change -> drivers=$DRIVERS"
             fi
-            if [ "$RTL_LINT" != true ]; then
-              case $(python3 ci/testcase.py lint-scope --changed-from="$BASE" || echo full) in
-                full)    RTL_LINT=true ;;
-                changed) RTL_LINT=true; RTL_LINT_FROM="$BASE" ;;
-              esac
-            fi
+            [ -n "$TIER" ] && F="--gate-changed-from=$PR_BASE"
+            LINT="--changed-from=$PR_BASE"
           fi
-          F=""
-          # The sim_gate suites a pull request or push runs are those its diff
-          # touches (an indeterminate diff runs them all); a full run runs all.
-          if { [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; } && [ -n "${BASE:-}" ] && [ -n "$TIER" ]; then
-            F="$F --gate-changed-from=$BASE"
+          if [ -z "$TIER" ]; then
+            LINT="--full"
           fi
           [ -n "$DRIVERS" ] && F="$F --drivers=$DRIVERS"
           [ -n "$TIER" ] && F="$F --tier=$TIER"
+          [ "$EVENT" = "workflow_dispatch" ] && [ -n "$IN_XLEN" ] && F="$F --xlen=$IN_XLEN"
           cells=$(python3 ci/testcase.py matrix $F)
+          lint="[]"
+          [ -n "$LINT" ] && lint=$(python3 ci/testcase.py lint-plan $LINT)
           echo "cells=$cells" >> "$GITHUB_OUTPUT"
-          echo "rtl_lint=$RTL_LINT" >> "$GITHUB_OUTPUT"
-          echo "rtl_lint_from=$RTL_LINT_FROM" >> "$GITHUB_OUTPUT"
-          [ -n "$RTL_LINT_FROM" ] && echo "rtl_lint_shards=[1]" >> "$GITHUB_OUTPUT" || echo "rtl_lint_shards=[1,2]" >> "$GITHUB_OUTPUT"
-          echo "rtl-lint: $RTL_LINT${RTL_LINT_FROM:+ (builds new since $RTL_LINT_FROM)}"
+          echo "rtl_lint_matrix=$lint" >> "$GITHUB_OUTPUT"
+          echo "rtl-lint: $lint"
           [ "$cells" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
           # full toolchain (SST build + gem5) only when a cell needs sst or gem5
           if echo "$cells" | grep -qE '"needs": \[[^]]*"(sst|gem5)"'; then echo "profile=full" >> "$GITHUB_OUTPUT"; else echo "profile=lite" >> "$GITHUB_OUTPUT"; fi
@@ -437,31 +422,31 @@ jobs:
   # SELF_HOSTED_LINT), with any other case's build that lints over 12 GB
   # (lint_self_hosted), so `--runner hosted` lints every other build. Each lint
   # prints its line as it ends, so a runner that dies names what it was doing. Two shards per XLEN keep each job near half an hour, beside the tests. All
-  # of it runs on a full run, a push to the default branch, and a change that
-  # reaches the RTL or the planner (or an indeterminate diff); a change to the
-  # test cases alone lints the builds it adds (one job per XLEN); any other
-  # change pays nothing.
+  # of it runs on a full run and for a change that reaches the RTL or the
+  # planner (or an indeterminate diff); a change to the test cases alone lints
+  # the builds it adds (one job per XLEN); any other change pays nothing. A
+  # push plans each XLEN, and each shard, from its own last pass (testcase.py
+  # lint-plan), so a red shard runs again alone.
   # ---------------------------------------------------------------------------
   rtl-lint:
     needs: [plan, build]
-    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.rtl_lint == 'true'
-    name: rtl-lint (${{ matrix.xlen }}${{ needs.plan.outputs.rtl_lint_from && ', new builds' || format(', {0}/2', matrix.shard) }})
+    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.rtl_lint_matrix != '[]'
+    name: rtl-lint (${{ matrix.xlen }}${{ matrix.from && ', new builds' || format(', {0}/{1}', matrix.shard, matrix.shards) }})
     strategy:
       fail-fast: false
       matrix:
-        xlen: [32, 64]
-        shard: ${{ fromJSON(needs.plan.outputs.rtl_lint_shards || '[1,2]') }}
+        include: ${{ fromJSON(needs.plan.outputs.rtl_lint_matrix) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 140
     env:
       VX_SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
-      LINT_FROM: ${{ needs.plan.outputs.rtl_lint_from }}
-      LINT_SHARDS: ${{ needs.plan.outputs.rtl_lint_from && '1' || '2' }}
+      LINT_FROM: ${{ matrix.from }}
+      LINT_SHARDS: ${{ matrix.shards }}
     steps:
       - uses: actions/checkout@v4
         with:
           # --changed-from reads the base's test cases from history
-          fetch-depth: ${{ needs.plan.outputs.rtl_lint_from && '0' || '1' }}
+          fetch-depth: ${{ matrix.from && '0' || '1' }}
       # No workflow runs more than 3 h: a job that starts late stops here, and
       # `left` bounds what follows (ci/run_deadline.py).
       - name: Check the run's 3 h budget
@@ -482,7 +467,11 @@ jobs:
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .
-          VX_XLEN=${{ matrix.xlen }} python3 ci/testcase.py rtl-lint --runner hosted --shard ${{ matrix.shard }}/$LINT_SHARDS \
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # at most 130 min of the job's 140.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
+          VX_XLEN=${{ matrix.xlen }} timeout -s INT -k 2m ${LIMIT}m python3 ci/testcase.py rtl-lint --runner hosted --shard ${{ matrix.shard }}/$LINT_SHARDS \
             ${LINT_FROM:+--changed-from "$LINT_FROM"}
 
   # ---------------------------------------------------------------------------
@@ -495,7 +484,10 @@ jobs:
   tests:
     needs: [plan, setup, build]
     if: needs.plan.outputs.run == 'true'
-    name: tests (${{ matrix.category }}, ${{ matrix.driver }}, ${{ matrix.xlen }}${{ matrix.shards && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    # A cell planned without the smoke tier names its tiers, and one on another
+    # engine than fsim names it: ci/last_green.py counts a passing cell as one
+    # that ran the smoke cases at least, on fsim.
+    name: tests (${{ matrix.category }}, ${{ matrix.driver }}, ${{ matrix.xlen }}${{ matrix.shards && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }}${{ (matrix.tier && !contains(format(',{0},', matrix.tier), ',smoke,')) && format(', {0}', matrix.tier) || '' }}${{ (github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim') != 'fsim' && format(', {0}', github.event.inputs.sim_tool || vars.VX_SIM_TOOL) || '' }})
     # A pull request's run can be held to CI_PR_MAX_PARALLEL (repository
     # variable) of the org's 20 hosted job slots, so one large pull request
     # cannot hold the default branch's runs in the queue. Unset, no cap: a
@@ -566,19 +558,14 @@ jobs:
       - name: Use them in the build tree
         if: matrix.shards
         run: cp "$RUNNER_TEMP/runtimes/runtimes.json" build${{ matrix.xlen }}/ci/runtimes.json
-      - name: Per-category deps
-        run: |
-          case "${{ matrix.category }}" in
-            vulkan) sudo bash ./ci/install_dependencies.sh --vulkan ;;
-          esac
       # A check's cell gathers cases from every category, so per-case tools are
-      # keyed on the cell's needs, not its name.
+      # keyed on the cell's needs, not its name. The Vulkan group comes with
+      # setup-vortex in every profile.
       - name: Per-case deps
-        if: contains(matrix.needs, 'mpi') || contains(matrix.needs, 'gem5') || (contains(matrix.needs, 'vulkan') && matrix.category != 'vulkan')
+        if: contains(matrix.needs, 'mpi') || contains(matrix.needs, 'gem5')
         run: |
           ${{ contains(matrix.needs, 'mpi') && 'sudo bash ./ci/install_dependencies.sh --mpi' || 'true' }}
           ${{ contains(matrix.needs, 'gem5') && 'sudo bash ./ci/install_dependencies.sh --gem5' || 'true' }}
-          ${{ (contains(matrix.needs, 'vulkan') && matrix.category != 'vulkan') && 'sudo bash ./ci/install_dependencies.sh --vulkan' || 'true' }}
       # ASAP7's downloads are content-addressed by its manifest, so the
       # manifest's hash is the cache key. A hit skips the fetch from GitHub,
       # which can fail a whole cell on a transient 5xx.
@@ -923,9 +910,11 @@ jobs:
   # ---------------------------------------------------------------------------
   runtimes:
     needs: [tests]
-    # A push measures the smoke cells and the weekly full run the gate cells;
-    # each run's times are merged into the newest recorded table.
-    if: always() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.tests.result == 'success' || needs.tests.result == 'failure')
+    # A push measures the smoke cells, the scheduled legs (dispatches) the
+    # others; each run's times are merged into the newest recorded table. A
+    # dispatch onto another engine (sim_tool) records nothing: the table holds
+    # the fsim times the planner shards on.
+    if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.sim_tool == '')) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.tests.result == 'success' || needs.tests.result == 'failure')
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:

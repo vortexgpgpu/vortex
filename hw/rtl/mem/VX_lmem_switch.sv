@@ -25,10 +25,17 @@ module VX_lmem_switch import VX_gpu_pkg::*; #(
     parameter GLOBAL_OUT_BUF = 1,
     parameter LOCAL_OUT_BUF = 1,
     parameter RSP_OUT_BUF = 0,
-    parameter `STRING ARBITER = "R"
+    parameter `STRING ARBITER = "R",
+    // A release token waits for the local writes before it: other LSU blocks
+    // or the DMA ports can otherwise reach the banks first.
+    parameter RELEASE_DRAIN = 1
 ) (
     input wire              clk,
     input wire              reset,
+    // The block's local stores have all issued their last bank pass (always 1
+    // when nothing reaches the banks around the queue). The engine's passes
+    // clear it; they never wait on this switch.
+    input wire              store_empty,
     VX_lsu_mem_if.slave     lsu_in_if,
     VX_lsu_mem_if.master    global_out_if,
     VX_lsu_mem_if.master    local_out_if
@@ -59,7 +66,21 @@ module VX_lmem_switch import VX_gpu_pkg::*; #(
         ("invalid parameter: GLOBAL_OUT_BUF=%0d LOCAL_OUT_BUF=%0d", GLOBAL_OUT_BUF, LOCAL_OUT_BUF))
 
     wire req_global_ok = !is_addr_global || req_global_ready;
-    wire req_local_ok  = !is_addr_local  || req_local_ready;
+    // The two outputs drain independently. A release token must not
+    // leave ahead of a write in the local buffer or in its bank passes.
+    mem_bus_attr_t attr;
+    assign attr = mem_bus_attr_t'(lsu_in_if.req_data.user[0]);
+    `UNUSED_VAR (attr)
+`ifdef VX_CFG_EXT_A_ENABLE
+    fence_op_t op;
+    assign op = mem_attr_fence_op(attr);
+    `UNUSED_VAR (op)
+    wire release_token = attr.is_flush && op.rel;
+`else
+    wire release_token = attr.is_flush && attr.is_noalloc;
+`endif
+    wire release_ready = !RELEASE_DRAIN || !release_token || (!local_out_if.req_valid && store_empty);
+    wire req_local_ok = (!is_addr_local || req_local_ready) && release_ready;
 
     assign lsu_in_if.req_ready = req_global_ok && req_local_ok;
 

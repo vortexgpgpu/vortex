@@ -2588,8 +2588,9 @@ package VX_gpu_pkg;
     // The fetch side: VX_fetch's word, in bytes, and its word address
     // With register windows and without C the word is 8 bytes, so a vx_rwin
     // or vx_rpfx and the instruction after it in the same aligned pair reach
-    // decode together.
-    localparam RWIN_FUSED_FETCH     = RWIN_EN && !`VX_CFG_EXT_C_ENABLED;
+    // decode together. The word is one cache line at most: an L1 line under
+    // 8 bytes keeps the 4-byte word, and every window write is alone, as with C.
+    localparam RWIN_FUSED_FETCH     = RWIN_EN && !`VX_CFG_EXT_C_ENABLED && (`VX_CFG_L1_LINE_SIZE >= 8);
     localparam ICACHE_WORD_SIZE     = RWIN_FUSED_FETCH ? 8 : 4;
     // Predecode bits per fetch word, one per 32-bit slot: the slot holds a
     // window write (is_rwin_instr). The front end computes them as a line comes

@@ -8,6 +8,8 @@
 #      test_module_kernel and test_indirect consume those regression .vxbins,
 #      which run-simx does NOT build.
 #   3. `make -C tests/runtime run-simx` — build + run the test binaries.
+#   4. `make -C tests/runtime run-legacy-perf-simx` — the performance report
+#      vx_dev_close prints with VORTEX_PROFILING set (test_basic).
 category: sw
 defaults:
   xlen:
@@ -18,7 +20,7 @@ tests:
 - id: runtime-1
   tier: smoke
   via: script
-  run: "make -C sw/runtime simx && make -C tests/regression/basic kernel.vxbin && make -C tests/regression/indirect kernel.vxbin && make -C tests/runtime run-simx"
+  run: "make -C sw/runtime simx && make -C tests/regression/basic kernel.vxbin && make -C tests/regression/indirect kernel.vxbin && make -C tests/runtime run-simx && make -C tests/runtime run-legacy-perf-simx"
 # Imported host memory (VX_MEM_IMPORT_HOST): device and host share the bytes,
 # including a host write between two launches, which must not meet a stale
 # cache line. Both backends that implement the import.

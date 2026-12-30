@@ -98,8 +98,12 @@ jobs:
           ARGS=()
           for b in ${IN_BUILDS:-}; do ARGS+=(-b "$b"); done
           [ -n "${IN_AGAINST:-}" ] && ARGS+=(--against-rev "$IN_AGAINST")
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # at most 80 min of the job's 90.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 85 ? LEFT - 5 : 80 ))
           rc=0
-          $CMD "${ARGS[@]}" --timeout 3600 || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --timeout 3600 || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 
@@ -191,8 +195,11 @@ jobs:
           # -b selections add up, so the dispatched builds replace the
           # catalog's `-b <group>` instead of joining it.
           [ ${#ARGS[@]} -gt 0 ] && CMD=$(echo "$CMD" | sed -E 's/(^| )-b (gpu|split)( |$)/ /')
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # less the steps after this one.
+          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
           rc=0
-          $CMD "${ARGS[@]}" --report logic_gate_gpu.json || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report logic_gate_gpu.json || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 

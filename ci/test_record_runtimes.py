@@ -29,8 +29,13 @@ def table(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "sim_group", lambda i, xlen: i.split("/")[0])
     monkeypatch.setattr(tc, "case_estimates", lambda xlen: {})
 
-    def record(start, reports):
+    def record(start, reports, removed=()):
         path.write_text(json.dumps(start))
+        # the catalog: every case the test names, but those it removed
+        named = {i for x, t in start.items() if x.isdigit() for i in t}
+        named |= {i for x in start.get("build", {}).values() for i in x}
+        named |= {c[0] for cases in reports for c in cases}
+        monkeypatch.setattr(rr, "catalog_ids", lambda xlen: named - set(removed))
         junit = tmp_path / "junit"
         junit.mkdir(exist_ok=True)
         for k, cases in enumerate(reports):
@@ -142,3 +147,10 @@ def test_an_unmeasured_case_runs_to_the_jobs_interrupt(tmp_path, monkeypatch):
     path.write_text(json.dumps({}))
     case.est_s = {}
     assert tc.case_timeout(case, 32) is None
+
+
+def test_a_case_the_catalog_dropped_loses_its_entries(table):
+    t = table({"64": {"a/x": 1800, "b/y": 60}, "build": {"64": {"b/y": 300}}},
+              [[("a/x", 1700, True)]], removed={"b/y"})
+    assert t["64"] == {"a/x": 1700}
+    assert t["build"]["64"] == {}

@@ -8,8 +8,11 @@ cells of one driver and xlen share jobs.
   python3 -m pytest -p no:xdist ci/test_cell_plan.py
 """
 
+import json
 import os
 import sys
+
+import pytest
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import testcase as tc  # noqa: E402
@@ -54,7 +57,7 @@ def test_pack_stays_within_the_budget():
     secs = tc.PACK_BELOW_S - 1
     cost = {(c["category"], "simx", 32): secs for c in cells}
     out = tc._pack(cells, cost)
-    per_job = tc.SHARD_BUDGET_S // secs
+    per_job = tc.SHARD_RUN_BUDGET_S // secs
     assert all(len(c["category"].split("+")) <= per_job for c in out)
     assert sorted(n for c in out for n in c["category"].split("+")) == list("abcd")
 
@@ -68,7 +71,6 @@ def test_pack_leaves_large_sharded_and_exempt_cells():
 
 
 def test_matrix_cells_run_only_their_tiers(capsys):
-    import json
     args = type("A", (), dict(drivers="simx", tier="smoke", xlen="32", changed_from=None,
                               gate_changed_from=None))
     tc.cmd_matrix(args)
@@ -77,3 +79,163 @@ def test_matrix_cells_run_only_their_tiers(capsys):
     planned = {n for c in cells for n in c["category"].split("+")}
     assert planned == {c.category for c in tc.load_all()
                        if c.driver == "simx" and c.tier == "smoke" and 32 in c.xlens}
+
+
+# --------------------------------------------------------------------------- #
+# Per-cell bases (--cell-bases): each cell planned from its own last pass.
+# --------------------------------------------------------------------------- #
+
+def _args(**kw):
+    base = dict(drivers="simx", tier="smoke", xlen=None, changed_from=None,
+                gate_changed_from=None, cell_bases=None)
+    base.update(kw)
+    return type("A", (), base)
+
+
+def _keys(plan):
+    return {tc.cell_key(tc.cell_name(c), c.marker_driver or "host", x) for c, x in plan}
+
+
+@pytest.fixture
+def diffs(monkeypatch):
+    """{base: [changed files]}: what _changed_files answers for each base."""
+    table = {}
+    monkeypatch.setattr(tc, "_changed_files", lambda ref: table.get(ref))
+    return table
+
+
+def _bases_file(tmp_path, bases):
+    p = tmp_path / "bases.json"
+    p.write_text(json.dumps(bases))
+    return str(p)
+
+
+DIFFS = {
+    "rtl": ["hw/rtl/core/VX_decode.sv"],
+    "simx": ["sim/simx/execute.cpp"],
+    "afu": ["hw/rtl/afu/xrt/VX_afu_wrap.sv"],
+    "docs": ["docs/simulation.md"],
+    "suite": ["ci/testcases/sim_tensor.yaml"],
+}
+
+
+@pytest.mark.parametrize("name", sorted(DIFFS))
+def test_one_base_for_every_cell_plans_as_one_diff(name, diffs, tmp_path):
+    """Every cell from the same base plans what the single-diff plan did:
+    the event's drivers, those the diff forces in, the suites it touches."""
+    diffs["b"] = DIFFS[name]
+    cases = tc.load_all()
+    bases = _bases_file(tmp_path, dict.fromkeys(tc.cell_keys(cases), "b"))
+    drivers = ",".join(sorted({"simx"} | tc.drivers_for_changes(DIFFS[name])))
+    single = tc._cell_plan(cases, _args(drivers=drivers, gate_changed_from="b"))
+    assert _keys(tc._cell_plan(cases, _args(cell_bases=bases))) == _keys(single)
+
+
+def test_no_base_plans_the_cell_as_an_indeterminate_diff(diffs, tmp_path):
+    cases = tc.load_all()
+    planned = _keys(tc._cell_plan(cases, _args(cell_bases=_bases_file(tmp_path, {}))))
+    assert planned == _keys(tc._cell_plan(cases, _args(drivers=None)))
+
+
+def red_cell_check(planned):
+    """Only the red cell and the event's simx cells: the others passed on
+    the commit before HEAD, and nothing since reaches them."""
+    assert {k for k in planned if "/simx/" not in k} == {"vulkan/rtlsim/32"}
+
+
+def test_a_red_cell_reruns_alone(diffs, tmp_path):
+    """vulkan/rtlsim/32 failed on the commit that changed the RTL ("old" is
+    its last pass); every other cell passed on that commit ("head")."""
+    diffs.update(head=[], old=DIFFS["rtl"])
+    cases = tc.load_all()
+    bases = dict.fromkeys(tc.cell_keys(cases), "head")
+    bases["vulkan/rtlsim/32"] = "old"
+    red_cell_check(_keys(tc._cell_plan(cases, _args(cell_bases=_bases_file(tmp_path, bases)))))
+
+
+def test_the_check_fails_on_the_whole_run_base(diffs, tmp_path):
+    """Must-fail: the previous policy planned every cell from the newest
+    commit the whole run passed, the red cell's "old", so its RTL change
+    escalated every rtlsim cell."""
+    diffs.update(head=[], old=DIFFS["rtl"])
+    cases = tc.load_all()
+    whole_run = dict.fromkeys(tc.cell_keys(cases), "old")
+    with pytest.raises(AssertionError):
+        red_cell_check(_keys(tc._cell_plan(cases, _args(cell_bases=_bases_file(tmp_path, whole_run)))))
+
+
+# --------------------------------------------------------------------------- #
+# rtl-lint per XLEN and shard.
+# --------------------------------------------------------------------------- #
+
+def _lint(scopes, bases=None):
+    return tc.lint_plan(lambda k: scopes.get(k, "none"), lambda k: (bases or {}).get(k, ""))
+
+
+def test_lint_none_when_nothing_reaches_it():
+    assert _lint({}) == []
+
+
+def test_lint_a_red_shard_runs_alone():
+    jobs = _lint({"rtl-lint/64": "full", "rtl-lint/64/2of2": "full"})
+    assert jobs == [{"xlen": 64, "shard": 2, "shards": 2, "from": ""}]
+
+
+def test_lint_every_shard_when_their_own_diffs_need_it():
+    jobs = _lint({"rtl-lint/32": "full", "rtl-lint/32/1of2": "full", "rtl-lint/32/2of2": "changed"})
+    assert [j["shard"] for j in jobs] == [1, 2]
+
+
+def test_lint_new_builds_from_the_xlen_base():
+    jobs = _lint({"rtl-lint/32": "changed"}, {"rtl-lint/32": "abc"})
+    assert jobs == [{"xlen": 32, "shard": 1, "shards": 1, "from": "abc"}]
+
+
+def test_lint_from_one_diff_matches_lint_scope():
+    """A pull request's plan: one scope for every key, every shard when full."""
+    assert len(tc.lint_plan(lambda k: "full", lambda k: "b")) == len(tc.LINT_XLENS) * tc.LINT_SHARDS
+    assert {j["from"] for j in tc.lint_plan(lambda k: "changed", lambda k: "b")} == {"b"}
+
+
+def _git_world(monkeypatch, changed, revs):
+    """A fake git: `git diff` lists `changed`, `git show <ref>:VERSION` gives
+    TOOLCHAIN_REV=revs[ref] (no entry: git cannot read it)."""
+    class Out:
+        def __init__(self, rc, out=""):
+            self.returncode, self.stdout, self.stderr = rc, out, ""
+
+    def run(cmd, **kw):
+        if cmd[:2] == ["git", "diff"]:
+            return Out(0, "".join(f + "\n" for f in changed))
+        if cmd[:2] == ["git", "merge-base"]:
+            return Out(0, cmd[2] + "\n")
+        if cmd[:2] == ["git", "show"]:
+            ref = cmd[2].split(":")[0]
+            return Out(0, "VORTEX_VERSION=3.0\nTOOLCHAIN_REV={}\n".format(revs[ref])) if ref in revs else Out(128)
+        raise AssertionError(cmd)
+    monkeypatch.setattr(tc.subprocess, "run", run)
+
+
+def toolchain_check(monkeypatch):
+    """A new TOOLCHAIN_REV since the base is an indeterminate diff; another
+    change to VERSION (or none) is an ordinary one."""
+    _git_world(monkeypatch, ["VERSION", "sim/simx/x.cpp"], {"base": "v3.0.14", "HEAD": "v3.0.15"})
+    assert tc._changed_files("base") is None
+    _git_world(monkeypatch, ["VERSION"], {"base": "v3.0.15", "HEAD": "v3.0.15"})
+    assert tc._changed_files("base") == ["VERSION"]
+    _git_world(monkeypatch, ["VERSION"], {"HEAD": "v3.0.15"})
+    assert tc._changed_files("base") is None
+    _git_world(monkeypatch, ["sim/simx/x.cpp"], {})
+    assert tc._changed_files("base") == ["sim/simx/x.cpp"]
+
+
+def test_only_a_new_toolchain_forces_full_coverage(monkeypatch):
+    toolchain_check(monkeypatch)
+
+
+def test_the_check_fails_when_the_toolchain_rev_is_ignored(monkeypatch):
+    """Must-fail: a planner blind to TOOLCHAIN_REV reads a toolchain bump as
+    an ordinary change to VERSION."""
+    monkeypatch.setattr(tc, "_toolchain_rev", lambda ref: "v3.0.15")
+    with pytest.raises(AssertionError):
+        toolchain_check(monkeypatch)
