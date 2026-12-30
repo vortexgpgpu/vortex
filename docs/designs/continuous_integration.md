@@ -1168,7 +1168,7 @@ qualifying pushes, and a disabled workflow's schedule never fires:
 |---|---|
 | arm | `ci.yml`'s `plan` job enables it on a push to master that touches `hw/`, `profiles/`, the configuration TOMLs, `VERSION`, `ci/gen_config.py`, the gate's scripts, `logic_gate.yaml`, `asic_gate.yaml` or baselines, or the workflow; an indeterminate diff arms it too. The diff runs from the newest earlier master push whose run reached the arming step: a push whose run a newer one replaced while waiting (§4.1) never armed, so its changes stay in the diff. It does not run from the last green commit: a red master would re-arm the same inputs on every push |
 | disarm | the scheduled run disables it as its first step, so a push that lands while it synthesizes re-arms the next night |
-| retry | a build error re-enables it; a pass or a regression is a verdict, and its run is the record |
+| retry | a build error, or a build that did not run (`NOT-RUN`: the run's 3 h budget expired while its shard queued), re-enables it; a pass or a regression is a verdict, and its run is the record. A build that did not run is reported apart, as a warning, never as a regression; a run in which no build ran fails its report job |
 
 A quiet night creates no run. A manual run needs the workflow enabled first
 (`gh workflow enable asic_gate.yml`).
