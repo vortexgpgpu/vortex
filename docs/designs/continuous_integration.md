@@ -1152,7 +1152,10 @@ by the per-DUT estimate. A long design runs alone and the short ones share
 the rest. Six shards, the matrix's `max-parallel`, all start at once, so no
 shard waits for a slot an earlier one frees. A shard's peak memory is its
 largest build's. Each build gets its own gate invocation, report and
-`--timeout`, the part of the job's time still left.
+`--timeout`: the job's time still left, less the estimates of the builds
+after it, so a hung build cannot starve them. A build its shard has no time
+left to start is reported as a build error, and a build that errored weighs
+a whole shard the next night.
 
 It pins master. A hosted runner has no host to run a dispatcher from, so the
 nightly **arms and disarms itself**. The workflow stays disabled between

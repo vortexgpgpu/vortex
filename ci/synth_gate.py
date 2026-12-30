@@ -2008,9 +2008,16 @@ def weight(build, tool):
     return recorded or tool.weights.get(build["dut"], tool.fallback_weight)
 
 
+# What a build that errored in the last run weighs: a whole shard, so it runs
+# alone and a hang or a timeout cannot starve the builds packed behind it.
+DIED_WEIGHT = 130 * 60
+
+
 def report_times(paths):
     """{build id: build_time_s} from --report JSON files, later files winning.
-    A build that died before its report (out of memory, timed out) has none."""
+    A build whose report carries an error and no time weighs DIED_WEIGHT; one
+    its shard never started, or that died before writing a report (killed out
+    of memory), is absent and falls back to weight()."""
     times = {}
     for path in paths:
         try:
@@ -2023,6 +2030,8 @@ def report_times(paths):
             t = (b.get("metrics") or {}).get("build_time_s")
             if t:
                 times[b["id"]] = int(t)
+            elif b.get("error") and not b.get("not_started"):
+                times[b["id"]] = DIED_WEIGHT
     return times
 
 
@@ -2046,6 +2055,7 @@ def shards(builds, n, tool, times=None):
     order = sorted(range(len(bins)), key=lambda i: -load[i])
     return [{"id": "shard%d" % (k + 1),
              "builds": " ".join(b["id"] for b in bins[i]),
+             "times": " ".join(str(-(-cost(b) // 60)) for b in bins[i]),
              "minutes": -(-load[i] // 60)}
             for k, i in enumerate(order) if bins[i]]
 

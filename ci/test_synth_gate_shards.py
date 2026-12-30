@@ -42,10 +42,26 @@ def test_a_build_without_a_measured_time_weighs_its_estimate():
     assert out[1]["builds"] == "x y"
 
 
-def test_report_times_skips_builds_without_a_time(tmp_path):
+def test_report_times_reads_each_measured_time(tmp_path):
     rep = tmp_path / "r.json"
     rep.write_text(json.dumps({"builds": [
         {"id": "om", "metrics": {"build_time_s": 45}},
-        {"id": "core_simt", "metrics": None, "error": "exit 137"},
+        {"id": "cp", "metrics": {}},
     ]}))
     assert synth_gate.report_times([str(rep), str(tmp_path / "missing.json")]) == {"om": 45}
+
+
+def test_a_build_that_errored_last_run_runs_alone(tmp_path):
+    rep = tmp_path / "r.json"
+    rep.write_text(json.dumps({"builds": [
+        {"id": "hung", "metrics": None, "error": "timed out in timing"},
+        {"id": "skipped", "verdict": "BUILD-FAIL", "not_started": True, "error": "not started"},
+        {"id": "a", "metrics": {"build_time_s": 600}},
+        {"id": "b", "metrics": {"build_time_s": 600}},
+    ]}))
+    times = synth_gate.report_times([str(rep)])
+    assert times["hung"] == synth_gate.DIED_WEIGHT
+    assert "skipped" not in times
+    out = synth_gate.shards([build(b) for b in ("hung", "a", "b")], 2, TOOL, times)
+    assert out[0]["builds"] == "hung"
+    assert out[1]["builds"] == "a b" and out[1]["times"] == "10 10"

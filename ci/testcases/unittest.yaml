@@ -192,6 +192,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gate_ledger.py"
     touches: [ci/gate_ledger.py, ci/test_gate_ledger.py, ci/testcase.py]
+  # ci/synth_gate.py --shards: the asic gate's builds packed longest first by
+  # the last run's measured times.
+  - id: ci-synth-gate-shards
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_synth_gate_shards.py"
+    touches: [ci/synth_gate.py, ci/test_synth_gate_shards.py]
   # ci/smoke_budget.py: the smoke tier fits its runner-hour budget per driver,
   # and growth past it fails (X-EV-9).
   - id: ci-smoke-budget

@@ -196,26 +196,38 @@ jobs:
         id: run
         env:
           BUILDS: ${{ matrix.shard.builds }}
+          TIMES: ${{ matrix.shard.times }}
         run: |
           set -uo pipefail
           CMD=$(python3 -c "import yaml; print(yaml.safe_load(open('ci/testcases/asic_gate.yaml'))['tests'][0]['run'])")
           rc=0
           # Each build's --timeout is what remains of the job's timeout-minutes
-          # and of the run's 3 h budget (the deadline step), so a hung build is
-          # reported BY the gate (with the phase it died in, and a report to
-          # upload) instead of vanishing into a GitHub job kill.
+          # and of the run's 3 h budget (the deadline step), less the packed
+          # estimates of the builds after it, so a hung build is reported BY
+          # the gate (with the phase it died in, and a report to upload)
+          # instead of vanishing into a GitHub job kill, and cannot take the
+          # time of the builds behind it.
           LEFT=${{ steps.deadline.outputs.left }}
           LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
           START=$(date +%s)
-          for b in $BUILDS; do
+          read -ra B <<< "$BUILDS"
+          read -ra T <<< "$TIMES"
+          for i in "${!B[@]}"; do
+            b=${B[$i]}
             REMAIN=$(( LIMIT - ($(date +%s) - START) / 60 ))
+            LATER=0
+            for t in "${T[@]:$(( i + 1 ))}"; do LATER=$(( LATER + t )); done
+            BOUND=$(( REMAIN - LATER > 10 ? REMAIN - LATER : 10 ))
             if [ "$REMAIN" -lt 10 ]; then
+              # A report of its own, so the joined report counts it as a build
+              # error and the nightly re-arms.
               echo "::error::asic_gate $b not started: the shard's time ran out"
+              printf '{"builds": [{"id": "%s", "verdict": "BUILD-FAIL", "not_started": true, "error": "not started: its shard ran out of time"}]}\n' "$b" > "asic_gate_$b.json"
               rc=2
               continue
             fi
             r=0
-            $CMD -b "$b" --timeout $(( REMAIN * 60 )) --report "asic_gate_$b.json" || r=$?
+            $CMD -b "$b" --timeout $(( BOUND * 60 )) --report "asic_gate_$b.json" || r=$?
             echo "asic_gate $b rc=$r"
             [ "$r" -gt "$rc" ] && rc=$r
           done
