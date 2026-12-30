@@ -13,8 +13,8 @@
 #     (64 warps x 32 threads, 32 x 64).
 #   - trigger: profile. The cells run only when a diff forces `profile` in
 #     (ci/testcase.py _DRIVER_PATHS: profiles/, VX_config.toml, sim/simx/ and
-#     this file), and in the weekly full run. Other pull requests do not run
-#     them.
+#     this file), and in the weekly integration leg (ci/schedules.py). Other
+#     pull requests do not run them.
 #   - xlen: the width each profile models; a 64-bit profile is rejected in a
 #     32-bit tree. tinygpu names none and runs at 32.
 #
