@@ -564,6 +564,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The ASIC gate reports a build that never started as `NOT-RUN`** and re-arms the nightly. *Why:* a run whose 3 h
   budget expired in the hosted queue lost those builds silently or read red; a busy CI day is not an RTL failure.
 
+- **The ASIC gate reports Yosys and OpenSTA peak memory** (`yosys_peak_mb`, `sta_peak_mb`) for every design. *Why:* a
+  hosted runner has 16 GB and an over-budget build is killed with no report; the margin is now on every run.
+
 ### Removed
 
 - **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
