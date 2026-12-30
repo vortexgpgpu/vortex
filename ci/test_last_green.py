@@ -10,6 +10,7 @@ bases where their own passes put them.
 """
 
 import os
+import subprocess
 import sys
 
 import pytest
@@ -176,16 +177,35 @@ def test_a_failing_job_on_the_second_page_fails_its_key(monkeypatch):
     assert len(jobs) == 101 and lg.passed_keys(jobs) == set()
 
 
-def test_only_commits_with_this_job_naming_count(monkeypatch):
+def _commit(repo, policy_text):
+    path = os.path.join(repo, lg.POLICY_FILE)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as fh:
+        fh.write(policy_text)
+    git = ["git", "-C", repo, "-c", "user.name=ci", "-c", "user.email=ci@localhost"]
+    subprocess.run(git + ["add", lg.POLICY_FILE], check=True)
+    subprocess.run(git + ["commit", "-q", "--allow-empty", "-m", "c"], check=True)
+    return subprocess.run(git + ["rev-parse", "HEAD"], check=True, capture_output=True,
+                          text=True).stdout.strip()
+
+
+def test_only_commits_with_this_job_naming_count(monkeypatch, tmp_path):
     """A run on a commit whose last_green.py parsed other job names (the old
-    whole-run policy, whose legs' jobs carry no tiers) does not count."""
+    whole-run policy, whose legs' jobs carry no tiers) does not count; one on a
+    commit whose copy names them as this one does, an ancestor of HEAD, does.
+    Real git, in a repository of its own: a stub of git cannot tell a check
+    git rejects from one that fails."""
     monkeypatch.setattr(lg, "counted", REAL_COUNTED)
-    has_line = {"new"}
-    monkeypatch.setattr(lg, "_git_ok", lambda *a: a[0] == "merge-base" or (
-        a[:3] == ("grep", "-qxF", lg.JOB_NAMES_LINE) and a[3] in has_line))
-    assert lg.counted({"head_sha": "new", "event": "workflow_dispatch"})
-    assert not lg.counted({"head_sha": "old", "event": "workflow_dispatch"})
-    assert not lg.counted({"head_sha": "new", "event": "pull_request"})
+    repo = str(tmp_path)
+    subprocess.run(["git", "init", "-q", repo], check=True)
+    old = _commit(repo, "JOB_NAMES = {}\n".format(lg.JOB_NAMES - 1))
+    new = _commit(repo, "x = 1\n{}\n".format(lg.JOB_NAMES_LINE))
+    _commit(repo, "x = 2\n{}\n".format(lg.JOB_NAMES_LINE))
+    monkeypatch.chdir(repo)
+    assert lg.counted({"head_sha": new, "event": "workflow_dispatch"})
+    assert lg.counted({"head_sha": new, "event": "push"})
+    assert not lg.counted({"head_sha": old, "event": "workflow_dispatch"})
+    assert not lg.counted({"head_sha": new, "event": "pull_request"})
     with open(lg.__file__) as fh:
         assert lg.JOB_NAMES_LINE in fh.read().splitlines()
 
