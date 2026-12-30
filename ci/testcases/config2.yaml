@@ -174,10 +174,13 @@ tests:
   - xrt
   app: mstress
   configs: -DVX_CFG_PLATFORM_MEMORY_INTERLEAVE=0
+# At XLEN 64 mstress-3 is this run (8-byte blocks; two memory banks is the
+# default).
 - id: mstress-11
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: mstress
   configs: -DVX_CFG_MEM_BLOCK_SIZE=8 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_ICACHE_L0_DISABLE
 - id: mstress-12

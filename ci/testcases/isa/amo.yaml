@@ -236,19 +236,13 @@ tests:
     configs+: "-DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4 -DVX_CFG_NUM_LSU_BLOCKS=1"
     shape: {threads: 8}
     args: "-n8 -t cas_ladder -t cas_lmem -t cas_counter -t cas_counter_lmem"
-  # Write-back D-cache variants (rtlsim only in the legacy suite).
+  # Write-back D-cache without lazy fetch or dirty bytes. The default build's
+  # D-cache (base) is the single-core LLC: write-back, 4 ways, dirty bytes
+  # with lazy fetch.
   - id: wb-dirtybytes0
     app: amo
     drivers: [rtlsim]
     configs+: "-DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_LAZY_FETCH=0 -DVX_CFG_DCACHE_DIRTYBYTES=0 -DVX_CFG_DCACHE_NUM_WAYS=4"
-  - id: wb-dirtybytes1
-    app: amo
-    drivers: [rtlsim]
-    configs+: "-DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_DIRTYBYTES=1 -DVX_CFG_DCACHE_NUM_WAYS=4"
-  - id: wb
-    app: amo
-    drivers: [simx]
-    configs+: "-DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_NUM_WAYS=4"
   # A write-through LLC (as an L2 LLC is across clusters): stores commit and
   # break reservations on the write-through path.
   - id: wt
