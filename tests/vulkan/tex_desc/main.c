@@ -296,15 +296,16 @@ int main(int argc, char **argv) {
    VkPhysicalDeviceVulkan12Features have12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES };
    VkPhysicalDeviceFeatures2 f2 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, .pNext = &have12 };
    vkGetPhysicalDeviceFeatures2(pd, &f2);
-   if (!have12.shaderSampledImageArrayNonUniformIndexing || !f2.features.textureCompressionBC) {
-      printf("FAILED: non-uniform sampled-image indexing or BC textures unsupported\n"); return 1;
+   if (!have12.shaderSampledImageArrayNonUniformIndexing || !f2.features.shaderSampledImageArrayDynamicIndexing ||
+       !f2.features.textureCompressionBC) {
+      printf("FAILED: sampled-image array indexing or BC textures unsupported\n"); return 1;
    }
    const bool uab = have12.descriptorBindingSampledImageUpdateAfterBind;
    float prio = 1;
    VkDeviceQueueCreateInfo qci = { .sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO, .queueCount = 1, .pQueuePriorities = &prio };
    VkPhysicalDeviceVulkan12Features f12 = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES,
       .shaderSampledImageArrayNonUniformIndexing = VK_TRUE, .descriptorBindingSampledImageUpdateAfterBind = uab };
-   VkPhysicalDeviceFeatures feats = { .textureCompressionBC = VK_TRUE };
+   VkPhysicalDeviceFeatures feats = { .shaderSampledImageArrayDynamicIndexing = VK_TRUE, .textureCompressionBC = VK_TRUE };
    VkDeviceCreateInfo dci = { .sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO, .pNext = &f12, .queueCreateInfoCount = 1,
       .pQueueCreateInfos = &qci, .pEnabledFeatures = &feats };
    VkDevice dev; CHECK(vkCreateDevice(pd, &dci, NULL, &dev));
@@ -553,10 +554,6 @@ int main(int argc, char **argv) {
             VkWriteDescriptorSet w0 = { .sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET, .dstSet = ds, .dstBinding = 0, .descriptorCount = NTEX,
                .descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER, .pImageInfo = dii };
             vkUpdateDescriptorSets(dev, 1, &w0, 0, NULL);
-         } else if (mode == 5) {
-            /* binding 0 back to the plain textures, which lvl replaced */
-            for (uint32_t k = 0; k < NTEX; k++) perm[k] = k;
-            WRITE_TEX();
          }
          if (s == 0 || !uab) {
             CHECK(vkResetCommandBuffer(cb, 0));
@@ -596,8 +593,8 @@ int main(int argc, char **argv) {
                   t4[0] = 2.0 / 255.0; t4[1] = t4[2] = t4[3] = 1e-30;   /* exact 0 */
                } else if (mode == 5) {
                   for (uint32_t k = 0; k < base % 4u; k++) {
-                     sample_ref(&tx[perm[(base + 9u * k + sh) % NTEX]], 0, u, v, lod, 1, ref, t4);
-                     sample_ref(&tx[perm[(base + sh) % NTEX]], 0, u, v, lod, 0.25, ref, t4);
+                     sample_ref(&tx[perm[(base + 11u * (k + 1u) + sh) % NTEX]], 0, u, v, lod, 1, ref, t4);
+                     sample_ref(&tx[perm[(base + sh) % NTEX]], 0, u, v, lod + 0.25f * (float)k, 0.25, ref, t4);
                   }
                } else {
                   sample_ref(&tx[perm[(base + sh) % NTEX]], 0, u, v, lod, 1, ref, t4);
@@ -613,11 +610,16 @@ int main(int argc, char **argv) {
                if (!(e <= tol[c])) {
                   if (bad < 4)
                      printf("  %s sub %u inv %u ch %d: got %.6f want %.6f (tol %.2g, texture %u, uv %.4f %.4f lod %.2f)\n",
-                            names[cs], s, i, c, g, want, tol[c], idx, u, v, lod);
+                            names[cs], s, i, c, g, want, tol[c], mode == 3 || mode == 5 ? base : idx, u, v, lod);
                   bad++;
                }
             }
          }
+      }
+      if (cs == 10) {
+         /* binding 0 back to the plain textures for the cases after lvl */
+         for (uint32_t k = 0; k < NTEX; k++) perm[k] = k;
+         WRITE_TEX();
       }
       printf("%s: %s (%u channel(s) outside the bounds; worst %.3g of the bound)\n", names[cs], bad ? "FAIL" : "pass", bad, worst);
       if (bad) failed++;

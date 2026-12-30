@@ -50,10 +50,15 @@ void main() {
       /* a dynamically uniform index (no nonuniformEXT) that changes on every
        * trip of a loop whose trip count is uniform but not a constant, each
        * trip also sampling a loop-invariant index: the descriptor work of the
-       * invariant sample may leave the loop, that of the changing one may not */
+       * invariant sample may leave the loop, that of the changing one may not.
+       * The changing index never equals the invariant one, and its stride (11,
+       * coprime to the 3 shapes and 5 formats) changes both every trip. The
+       * invariant sample's LOD follows the trip, so the sample itself stays in
+       * the loop while its descriptor stays invariant. */
       uint trips = base % 4u;
       for (uint k = 0u; k < trips; k++)
-         r += textureLod(tex[(base + 9u * k) & 31u], uv, lod) + 0.25 * textureLod(tex[base], uv, lod);
+         r += textureLod(tex[(base + 11u * (k + 1u)) & 31u], uv, lod)
+            + 0.25 * textureLod(tex[base], uv, lod + 0.25 * float(k));
    } else {
       /* a dynamically uniform index (no nonuniformEXT) */
       r = textureLod(tex[base], uv, lod);
