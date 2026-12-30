@@ -362,8 +362,8 @@ context.
   launch → trace state) reaches 21. The pool gains nothing at 4 slots (a slot
   per warp of contexts); 5 slots give about 95% of the gain of 8, 6 about
   99%, and 8 the same as 16. With 64 entries and the FP32 PE depth, 5 slots
-  cost 191.2K LUT with the pool and the pass diet against 179.3K without the
-  pool (+6.6%), at 17 and 18 levels. ASIC Fmax at 5 slots with the pool was
+  cost 191.4K LUT with the pool and the pass diet against 179.3K without the
+  pool (+6.7%), at 17 and 18 levels. ASIC Fmax at 5 slots with the pool was
   1,001 MHz until the box feed's pruning bound moved to a register-headed
   queue, and is 1,079 MHz after it, the 4-slot core's with 16 entries.
 
