@@ -951,9 +951,14 @@ at what a warm cell measured. A cell is warm when it restored a class store
 saved on its fsim tools (`VX_STORE_WARM`, written beside `build_s` as
 `store_warm`); a cold one compiles every class, so its build (or one from a
 report without `store_warm`) only seeds a case with none recorded, and a cold
-run never raises the table. A shard planned on warm builds that meets a cold
-store is stopped by its job's deadline bound, and the junit it still writes
-splits the cell next time. A case recorded with its build in its time seeds
+run never raises the table. The recorder holds a cold cell's build apart, as
+the case's cold cost (`build_cold`), the last one a cold cell measured. The
+plan job plans twice, on warm and on cold builds (`testcase.py matrix
+--builds=cold`), and the setup job looks up a class store on the run's fsim
+tools for each XLEN: when either has none (a new fsim), the tests job runs the
+cold plan, whose jobs hand their shards `VX_PLAN_BUILDS` so each splits its
+cell as planned. `ci/wall_budget.py` checks both plans of each event and leg,
+and no job of either over the cell's 130-minute interrupt. A case recorded with its build in its time seeds
 the build with the difference. A report without `build_s`
 falls back to the order its shard ran the cases in: the first of each sim
 group paid the build. A shard holds at most 90 minutes of cases with each

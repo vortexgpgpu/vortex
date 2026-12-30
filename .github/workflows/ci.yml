@@ -86,6 +86,7 @@ jobs:
       contents: read
     outputs:
       cells: ${{ steps.q.outputs.cells }}
+      cells_cold: ${{ steps.q.outputs.cells_cold }}
       run: ${{ steps.q.outputs.run }}
       profile: ${{ steps.q.outputs.profile }}
       toolchain: ${{ steps.vers.outputs.toolchain }}
@@ -243,9 +244,13 @@ jobs:
           [ -n "$TIER" ] && F="$F --tier=$TIER"
           [ "$EVENT" = "workflow_dispatch" ] && [ -n "$IN_XLEN" ] && F="$F --xlen=$IN_XLEN"
           cells=$(python3 ci/testcase.py matrix $F)
+          # The same plan on cold sim builds, for a run whose cells find no
+          # class store saved on their fsim tools (the setup job looks).
+          cells_cold=$(python3 ci/testcase.py matrix $F --builds=cold)
           lint="[]"
           [ -n "$LINT" ] && lint=$(python3 ci/testcase.py lint-plan $LINT)
           echo "cells=$cells" >> "$GITHUB_OUTPUT"
+          echo "cells_cold=$cells_cold" >> "$GITHUB_OUTPUT"
           echo "rtl_lint_matrix=$lint" >> "$GITHUB_OUTPUT"
           echo "rtl-lint: $lint"
           [ "$cells" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
@@ -366,6 +371,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       fsim_tools: ${{ steps.fsim.outputs.tools }}
+      builds: ${{ steps.builds.outputs.builds }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -386,6 +392,37 @@ jobs:
           tools=$(python3 ci/cache_store.py tools-id tools/foldsim)
           echo "fsim tools: $tools"
           echo "tools=$tools" >> "$GITHUB_OUTPUT"
+      # Whether the cells will restore a class store saved on these tools, as
+      # the tests job's restore matches it: without one every sim build
+      # compiles each class, and the tests job runs the plan weighed on cold
+      # builds (testcase.py matrix --builds=cold).
+      - name: Look up the fsim class store (x32)
+        id: store32
+        uses: actions/cache/restore@v4
+        with:
+          path: .fsim_classes
+          key: fsim-store-${{ runner.os }}-${{ steps.fsim.outputs.tools }}-x86-64-v3-32-
+          restore-keys: fsim-store-${{ runner.os }}-${{ steps.fsim.outputs.tools }}-x86-64-v3-32-
+          lookup-only: true
+      - name: Look up the fsim class store (x64)
+        id: store64
+        uses: actions/cache/restore@v4
+        with:
+          path: .fsim_classes
+          key: fsim-store-${{ runner.os }}-${{ steps.fsim.outputs.tools }}-x86-64-v3-64-
+          restore-keys: fsim-store-${{ runner.os }}-${{ steps.fsim.outputs.tools }}-x86-64-v3-64-
+          lookup-only: true
+      - name: Weigh the sim builds
+        id: builds
+        env:
+          SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
+          STORE32: ${{ steps.store32.outputs.cache-matched-key }}
+          STORE64: ${{ steps.store64.outputs.cache-matched-key }}
+        run: |
+          builds=warm
+          if [ "$SIM_TOOL" = fsim ] && { [ -z "$STORE32" ] || [ -z "$STORE64" ]; }; then builds=cold; fi
+          echo "fsim class store x32: ${STORE32:-none}, x64: ${STORE64:-none} -> $builds sim builds"
+          echo "builds=$builds" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
   # build — one build tree per xlen, shared by all that xlen's test cells.
@@ -510,7 +547,7 @@ jobs:
       fail-fast: false
       max-parallel: ${{ github.event_name == 'pull_request' && fromJSON(vars.CI_PR_MAX_PARALLEL || '256') || 16 }}
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.cells) }}
+        include: ${{ fromJSON(needs.setup.outputs.builds == 'cold' && needs.plan.outputs.cells_cold || needs.plan.outputs.cells) }}
     runs-on: ubuntu-22.04
     timeout-minutes: 140
     env:
@@ -676,6 +713,9 @@ jobs:
           CELL_CASES: ${{ matrix.cases }}
           # A store saved on these fsim tools: the cell's sim builds are warm,
           # and ci/record_runtimes.py records them (conftest's store_warm).
+          # VX_PLAN_BUILDS: the sim builds the plan weighed, so --shard
+          # splits the cell as it did.
+          VX_PLAN_BUILDS: ${{ matrix.builds }}
           VX_STORE_WARM: ${{ startsWith(steps.fsim_store.outputs.cache-matched-key, format('fsim-store-{0}-{1}-', runner.os, needs.setup.outputs.fsim_tools)) && '1' || '0' }}
         run: |
           cd build${{ matrix.xlen }}
