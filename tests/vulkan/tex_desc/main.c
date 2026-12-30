@@ -513,7 +513,9 @@ int main(int argc, char **argv) {
       if (only && strcmp(only, names[cs])) continue;
       ran++;
       const uint32_t mode = cs == 12 ? 5u : cs == 11 ? 4u : cs <= 3 || cs >= 7 ? 0u : cs == 4 ? 1u : cs == 5 ? 2u : 3u;
-      const uint32_t base = 7u;
+      /* uniloop's three trips from base 15 (textures 28, 9, 22) change shape,
+       * format, wrap and sampler on every trip */
+      const uint32_t base = cs == 12 ? 15u : 7u;
       rs = 0xabcdu + cs * 7919u;
       for (uint32_t i = 0; i < N; i++) {
          const uint32_t g = i / 32u;
