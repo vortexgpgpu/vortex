@@ -59,19 +59,28 @@ def test_every_job_states_a_timeout_within_the_budget(path):
         assert t <= BUDGET, "%s: job %s times out at %d min, over %d" % (path, name, t, BUDGET)
 
 
-def triggers(wf):
-    on = wf.get("on", wf.get(True))
-    return on if isinstance(on, dict) else {t: None for t in ([on] if isinstance(on, str) else on)}
-
-
-def weekly_only(path):
-    """Whether a workflow's one automatic trigger is a weekly cron (a
-    dispatch is manual)."""
+def triggers(path):
     with open(path) as f:
-        on = triggers(yaml.safe_load(f))
+        d = yaml.safe_load(f)
+    on = d.get("on", d.get(True))  # YAML 1.1 reads a bare `on` key as True
+    if isinstance(on, str):
+        return {on: None}
+    if isinstance(on, list):
+        return {t: None for t in on}
+    return on or {}
+
+
+def weekly_on(on):
+    """Whether these triggers run a workflow only weekly: its one automatic
+    trigger a weekly cron (a dispatch is manual). Such a run is exempt from
+    the run's 3 h limit; its jobs still keep theirs."""
     crons = [c["cron"].split() for c in (on.get("schedule") or [])]
     return (set(on) <= {"schedule", "workflow_dispatch"} and bool(crons)
             and all(c[2] == "*" and c[4] != "*" for c in crons))
+
+
+def weekly_only(path):
+    return weekly_on(triggers(path))
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
@@ -105,25 +114,6 @@ def test_a_long_job_checks_the_run_deadline(path):
             "%s: job %s (%d min) has no deadline step" % (path, name, job["timeout-minutes"])
 
 
-def triggers(path):
-    with open(path) as f:
-        d = yaml.safe_load(f)
-    on = d.get("on", d.get(True))  # YAML 1.1 reads a bare `on` key as True
-    if isinstance(on, str):
-        return {on: None}
-    if isinstance(on, list):
-        return {t: None for t in on}
-    return on or {}
-
-
-def weekly_only(on):
-    """A workflow scheduled only weekly (and dispatched): exempt from the run's
-    3 h limit; its jobs still keep theirs."""
-    crons = [c["cron"] for c in on.get("schedule") or []]
-    return (set(on) <= {"schedule", "workflow_dispatch"} and bool(crons)
-            and all(c.split()[4] != "*" for c in crons))
-
-
 def job_ignores_the_deadline(job):
     """A job that waited for a runner, or a matrix cell that started after
     others, starts late, past what the chain of timeouts accounts for: a job
@@ -136,7 +126,7 @@ def job_ignores_the_deadline(job):
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
 def test_a_job_bounds_its_work_by_the_deadline(path):
-    if weekly_only(triggers(path)):
+    if weekly_only(path):
         pytest.skip("weekly runs are exempt from the run's limit")
     for name, job in jobs(path).items():
         assert not job_ignores_the_deadline(job), \
@@ -152,10 +142,10 @@ def test_a_job_without_the_bound_fails_the_check():
 
 
 def test_only_a_weekly_schedule_is_exempt():
-    assert weekly_only({"schedule": [{"cron": "0 4 * * 6"}], "workflow_dispatch": None})
-    assert not weekly_only({"schedule": [{"cron": "0 5 * * *"}]})
-    assert not weekly_only({"workflow_dispatch": None})
-    assert not weekly_only({"schedule": [{"cron": "0 6 * * 1"}], "push": None})
+    assert weekly_on({"schedule": [{"cron": "0 4 * * 6"}], "workflow_dispatch": None})
+    assert not weekly_on({"schedule": [{"cron": "0 5 * * *"}]})
+    assert not weekly_on({"workflow_dispatch": None})
+    assert not weekly_on({"schedule": [{"cron": "0 6 * * 1"}], "push": None})
 
 
 def test_every_case_timeout_fits_its_job():
