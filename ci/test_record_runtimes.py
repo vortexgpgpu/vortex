@@ -174,6 +174,7 @@ def test_a_cold_run_reshards_only_a_cold_plan(table, monkeypatch):
     monkeypatch.setattr(tc, "_RECORDED", {})
     monkeypatch.setattr(tc, "_case_index", lambda: dict.fromkeys(ids))
     monkeypatch.setattr(tc, "shard_budget", lambda ids: 90 * 60)
+    monkeypatch.setattr(tc, "PLAN_BUILDS", "warm")
     assert tc.shard_plan(ids, 64)[0] == 1
     monkeypatch.setattr(tc, "PLAN_BUILDS", "cold")
     assert tc.shard_plan(ids, 64)[0] == 2
