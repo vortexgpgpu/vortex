@@ -778,8 +778,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`--merge-configs` turns an off boolean (`-DX=0`) off for `ifdef`:** `X_DISABLE` for an `X_ENABLE` knob, no flag for one
   off by default, a refusal for one on by default or in the profile with no `_DISABLE` form (`VX_CFG_TCU_FEDP2K` under
   `fullgpu64`, `h100`, `h200*`, where a later merge would restore it). *Why:* `logic_gate.py --configs
-  -DVX_CFG_TCU_FEDP2K=0` built FEDP2K. Flows that take CONFIGS raw (`sim/rtlsim`, direct SimX builds, the Altera, XRT
-  and OPAE flows) still need the `X_DISABLE` form.
+  -DVX_CFG_TCU_FEDP2K=0` built FEDP2K.
+- **A raw off boolean (`-DX=0`, `-DX_DISABLE=0`) is refused** by the flows that resolve CONFIGS without merging them
+  (`sim/rtlsim`, direct SimX, the Altera, XRT and OPAE flows, ...). *Why:* `make -C sim/rtlsim
+  CONFIGS=-DVX_CFG_EXT_F_ENABLE=0` still built F in the RTL.
 - **`PACKAGE_ASSERT` stops the build on a false condition** under Verilator (even with `-Wno-fatal`) and circt-verilog
   (fsim). *Why:* its packed `[-1:0]` range is a legal two-bit type, so the package checks in `VX_gpu_pkg` checked
   nothing under fsim, and Verilator caught one only through a warning.

@@ -524,12 +524,12 @@ def _expand_sweep(entry):
 
 
 def lint_config_knobs(cases, root):
-    """Every -DVX_CFG_* a case sets names a knob of VX_config.toml, and no -D
-    names a knob without its VX_CFG_ prefix.
+    """Every -DVX_CFG_* a case sets names a knob of VX_config.toml, no -D names a
+    knob without its VX_CFG_ prefix, and none turns a boolean off with a value.
 
     gen_config.py rejects such a build; the lint names the case before any
-    build, by the same rules (gen_config.unknown_knobs, unprefixed_knobs). The synthesis builds'
-    flags are ci/config_lint.py's.
+    build, by the same rules (gen_config.unknown_knobs, unprefixed_knobs,
+    valued_bool_flags). The synthesis builds' flags are ci/config_lint.py's.
     """
     import gen_config
     cfg = gen_config._load_config(os.path.join(root, "VX_config.toml"))
@@ -543,6 +543,8 @@ def lint_config_knobs(cases, root):
         for name in gen_config.unprefixed_knobs(cfg, defs):
             errors.append("{}: configs set {}, a knob without its VX_CFG_ prefix "
                           "(use -DVX_CFG_{})".format(c.id, name, name))
+        for flag in gen_config.valued_bool_flags(cfg, defs):
+            errors.append("{}: configs set {}".format(c.id, flag))
     return errors
 
 

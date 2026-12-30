@@ -391,14 +391,37 @@ def test_merged_flags_turn_every_boolean_knob_off_for_ifdef(value):
             assert merged == "", (flag, merged)
 
 
-def test_merged_off_flags_resolve_as_the_raw_ones():
+def test_merged_off_flags_resolve_off():
     c = gc._load_config(VX_CONFIG)
     flags = "-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_EXT_A_ENABLE=1 -DVX_CFG_EXT_F_ENABLE=0 -DVX_CFG_NUM_CORES=2"
     merged = gc.merge_configs(None, flags, c.enums, gc.bool_knobs(c))
     assert merged == "-DVX_CFG_EXT_A_ENABLE=1 -DVX_CFG_EXT_F_DISABLE -DVX_CFG_NUM_CORES=2"
-    raw = gc.resolve_config(VX_CONFIG, flags, xlen=32).values
-    assert gc.resolve_config(VX_CONFIG, merged, xlen=32).values == raw
-    assert not raw["VX_CFG_TCU_FEDP2K"] and not raw["VX_CFG_EXT_F_ENABLE"]
+    values = gc.resolve_config(VX_CONFIG, merged, xlen=32).values
+    assert not values["VX_CFG_TCU_FEDP2K"] and not values["VX_CFG_EXT_F_ENABLE"]
+    assert values["VX_CFG_EXT_A_ENABLE"] and values["VX_CFG_NUM_CORES"] == 2
+
+
+# The flows that take CONFIGS raw (sim/rtlsim, direct SimX, xrtsim and opaesim
+# builds, the Altera, XRT and OPAE flows) resolve them here and hand the same
+# flags to the HDL, which would build the opposite of what is resolved: the
+# flag is refused, and the error names the one to use.
+@pytest.mark.parametrize("value", ["0", "false"])
+def test_a_raw_off_boolean_is_refused(value):
+    bools = gc.bool_knobs(gc._load_config(VX_CONFIG))
+    for knob in sorted(bools):
+        use = f"use -D{knob[:-len('_ENABLE')]}_DISABLE" if knob.endswith("_ENABLE") else "drop the flag"
+        with pytest.raises(ValueError, match=f"-D{knob}={value} \\({use}\\)"):
+            gc.resolve_config(VX_CONFIG, f"-D{knob}={value}", xlen=32)
+    with pytest.raises(ValueError, match="use -DVX_CFG_EXT_F_ENABLE"):
+        gc.resolve_config(VX_CONFIG, f"-DVX_CFG_EXT_F_DISABLE={value}", xlen=32)
+    # an integer knob's 0 and a boolean turned on with a value are read alike
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_DCACHE_REPL_POLICY=0 -DVX_CFG_EXT_F_ENABLE=1", xlen=32)
+
+
+def test_the_cli_refuses_a_raw_off_boolean():
+    r = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), "--config=" + VX_CONFIG,
+                        "--cflags=-DVX_CFG_EXT_F_ENABLE=0"], capture_output=True, text=True)
+    assert r.returncode != 0 and "use -DVX_CFG_EXT_F_DISABLE" in r.stderr
 
 
 def test_merge_configs_cli_drops_an_off_boolean():

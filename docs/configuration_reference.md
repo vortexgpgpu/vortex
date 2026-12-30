@@ -24,7 +24,8 @@ Conventions:
   (`--merge-configs`) rewrite it to `X_DISABLE`, or drop it for a knob that is off by
   default, and refuse it for a knob that is on (by default or in the profile) and has no
   `_DISABLE` form; the flows that take `CONFIGS` raw (`sim/rtlsim`, a direct SimX build)
-  need the `X_DISABLE` form ([build_configuration_system.md](designs/build_configuration_system.md) §4.1).
+  refuse it and name the form to use; most `hw/unittest` benches do not run the
+  generator and still read it as on ([build_configuration_system.md](designs/build_configuration_system.md) §4.1).
 - An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).
 - A knob named after a feature (`VX_CFG_X_*` for `VX_CFG_X_ENABLE`, and `VX_CFG_Y_*` for
   `VX_CFG_EXT_Y_ENABLE`) has no effect while the feature is off; one whose name does not
