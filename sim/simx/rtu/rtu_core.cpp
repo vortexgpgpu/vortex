@@ -182,7 +182,6 @@ public:
     // perf_stats_ survives: the MPM counters run from device reset, and every
     // kernel launch re-enters reset().
     last_signature_ = 0;
-    fe_rr_ = 0;
     fe_rr_g_ = fe_rr_init();
     fe_slot_ = 0;
     box_free_at_.fill(0);
@@ -1622,10 +1621,11 @@ public:
     // kRtuFeWidth front-end lanes: lane b takes the group's lanes
     // lane % kRtuFeWidth == b, each with its own round-robin
     for (uint32_t b = 0; b < kRtuFeWidth; ++b) {
-      // with the pool, or more than one front-end lane, each group keeps its
-      // own rotation per lane (as the RTL's per-group arbiters), so no
-      // group's rotation falls into step with the group rotation
-      uint32_t &rr = (kRtuPooled || kRtuFeWidth > 1) ? fe_rr_g_[fe_slot_ * kRtuFeWidth + b] : fe_rr_;
+      // each group keeps its own rotation per lane (as the RTL's per-group
+      // arbiters): one rotation shared by the groups falls into step with the
+      // group rotation, and the same few contexts of each group then win
+      // forever
+      uint32_t &rr = fe_rr_g_[fe_slot_ * kRtuFeWidth + b];
       for (uint32_t i = 0; i < NT; i += kRtuFeWidth) {
         uint32_t lane = (rr + i) % NT;
         Context &cx = contexts_[base + lane];
@@ -1848,9 +1848,7 @@ private:
   uint8_t last_signature_ = 0;
   uint32_t rr_req_ = 0;          // request-channel rotation
   uint32_t fe_slot_ = 0;         // slot the front end selects from
-  uint32_t fe_rr_ = 0;           // front-end lane rotation
-  // per group and front-end lane, with the pool or more than one lane: lane b
-  // starts at b
+  // front-end rotation per group and front-end lane: lane b starts at b
   static std::vector<uint32_t> fe_rr_init() {
     std::vector<uint32_t> v(kRtuCtxPool / VX_CFG_NUM_THREADS * kRtuFeWidth);
     for (size_t i = 0; i < v.size(); ++i) {
