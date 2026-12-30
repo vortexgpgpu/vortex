@@ -588,6 +588,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The RTL load counters leave out fence tokens** (`VX_lsu_mem_path.sv`, `PERF_ENABLE` only). *Why:* a fence's flush
+  token goes out as a read on every lane, so rtlsim counted 32 loads per fence and their round trip in `load_lat`; SimX
+  counts neither (#967).
 - **SimX's cache request crossbar offers a freed tree-buffer slot one cycle later, as the RTL's stream buffers do**
   (`cache.cpp`). *Why:* SimX refilled a slot the cycle it drained and took core requests a cycle early under bank
   conflicts. `cache_port_replay` now matches the RTL L1 data cache cycle for cycle (#1085).
