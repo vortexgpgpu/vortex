@@ -114,6 +114,13 @@ fi
 
 YS="$OUT_DIR/synth.ys"
 YLOG="$RPT_DIR/yosys.log"
+# GNU time, where installed, records each tool's peak memory for the summary
+# (`-f %M`: the largest resident set among the tool and its children, ABC
+# included). Another time(1) lacks -f/-o, so it is not used.
+PEAK_TIME=()
+if /usr/bin/time --version 2>&1 | grep -q GNU; then
+  PEAK_TIME=(/usr/bin/time -f %M -o)
+fi
 NET_PRE="$OUT_DIR/${TOP}_syn.v"
 NET_POST="$OUT_DIR/${TOP}_mapped.v"
 JOUT="$OUT_DIR/${TOP}.json"
@@ -367,7 +374,11 @@ stamp "gen-ys"
 
 # -------- run yosys --------
 log "$YOSYS -q -s $YS -l $YLOG"
-"$YOSYS" -q -s "$YS" -l "$YLOG"
+YOSYS_RUN=("$YOSYS" -q -s "$YS" -l "$YLOG")
+if [[ ${#PEAK_TIME[@]} -gt 0 ]]; then
+  YOSYS_RUN=("${PEAK_TIME[@]}" "$RPT_DIR/yosys_peak_kb.rpt" "${YOSYS_RUN[@]}")
+fi
+"${YOSYS_RUN[@]}"
 stamp "yosys"
 
 # -------- strip net signedness for OpenSTA --------
@@ -458,7 +469,11 @@ if [[ "$RUN_STA" == "1" ]]; then
   # dynamic-loader error above all, which prints nothing on the terminal and
   # only sets exit 127 -- would leave the build with no diagnosis at all.
   sta_rc=0
-  TOP=$TOP NETLIST="$NETLIST" LIB_TGT="$LIB_TGT" LIB_ROOT="$LIB_ROOT" SDC_FILE="$STA_SDC" RPT_DIR="$RPT_DIR" SAIF_FILE="$SAIF_FILE" SAIF_INST="$SAIF_INST" "$STA" "$STA_SCRIPT" > "$RPT_DIR/sta.log" 2>&1 || sta_rc=$?
+  STA_RUN=("$STA" "$STA_SCRIPT")
+  if [[ ${#PEAK_TIME[@]} -gt 0 ]]; then
+    STA_RUN=("${PEAK_TIME[@]}" "$RPT_DIR/sta_peak_kb.rpt" "${STA_RUN[@]}")
+  fi
+  TOP=$TOP NETLIST="$NETLIST" LIB_TGT="$LIB_TGT" LIB_ROOT="$LIB_ROOT" SDC_FILE="$STA_SDC" RPT_DIR="$RPT_DIR" SAIF_FILE="$SAIF_FILE" SAIF_INST="$SAIF_INST" "${STA_RUN[@]}" > "$RPT_DIR/sta.log" 2>&1 || sta_rc=$?
   cat "$RPT_DIR/sta.log"
   if [[ $sta_rc -ne 0 ]]; then
     die "OpenSTA ('$STA') exited $sta_rc; see $RPT_DIR/sta.log"
