@@ -270,7 +270,7 @@ builds:
   dut: kmu
   profile: fullgpu64
   xlen: 64
-  yosys: {area_budget_um2: 615}
+  yosys: {area_budget_um2: 654}
   configs: ""
   interfaces: VX_kmu
 

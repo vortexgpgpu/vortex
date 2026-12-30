@@ -75,7 +75,8 @@ not hold, and says why.
 **The order of attention.** A review reads the change in five tiers and spends
 its effort in this order:
 1. **Design:** the right unit and extension point; a better alternative; the
-   budget in area, depth and cycles.
+   budget in area, depth and cycles, area and Fmax as the ASIC flow
+   estimates them (FPGA numbers are secondary).
 2. **Correctness:** contracts, handshakes, forward progress, edge
    configurations, XLEN 32 and 64.
 3. **Evidence:** the change's row of the evidence matrix
