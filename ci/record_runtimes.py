@@ -20,9 +20,9 @@ is recorded apart, under "build", and the case keeps its own time: the planner
 weighs a build once per shard a group runs in, wherever the group's cases land.
 A build is recorded at what a warm cell (one that restored a class store of
 its fsim tools, `store_warm`) measured: a cold cell compiles every class anew,
-so its build only seeds a case with none recorded. A plan sized on warm builds
-that meets a cold store is stopped by its job's deadline bound, and the junit
-it still writes splits the cell next time.
+so its build only seeds a case with none recorded, and is recorded apart, under
+"build_cold", the last a cold cell measured: the plan of a run whose cells
+will find no store weighs that (testcase.PLAN_BUILDS).
 
   ci/record_runtimes.py --run 37241939097 [--repo vortexgpgpu/vortex]
 
@@ -195,15 +195,20 @@ def main():
         runs, builds, failed, measured = split_builds(int(xlen), [t for x, t in found if x == xlen])
         times = table.setdefault(xlen, {})
         recorded = table.setdefault("build", {}).setdefault(xlen, {})
+        cold = table.setdefault("build_cold", {}).setdefault(xlen, {})
         # A warm cell's measured build is the build's cost. A cold cell's (or
-        # one of a report without store_warm) only seeds a case with none: a
-        # cold class store makes a build compile every class. A case recorded
-        # with no build held it in its time, which seeds it too.
+        # one of a report without store_warm) is its cold cost, and only seeds
+        # a case with no warm one: a cold class store makes a build compile
+        # every class. A case recorded with no build held it in its time,
+        # which seeds it too.
         for i, (b, warm) in measured.items():
             if warm:
                 if b:
                     recorded[i] = b
-            elif i not in recorded:
+                continue
+            if b:
+                cold[i] = b
+            if i not in recorded:
                 seed = times[i] - runs[i] if i in times else 0
                 if max(b, seed):
                     recorded[i] = max(b, seed)
@@ -231,7 +236,8 @@ def main():
     dropped = 0
     for xlen in [k for k in table if k.isdigit()]:
         keep = catalog_ids(xlen)
-        for t in (table[xlen], table.get("build", {}).get(xlen, {})):
+        for t in (table[xlen], table.get("build", {}).get(xlen, {}),
+                  table.get("build_cold", {}).get(xlen, {})):
             for i in [i for i in t if i not in keep]:
                 del t[i]
                 dropped += 1

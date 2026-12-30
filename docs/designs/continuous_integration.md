@@ -251,7 +251,7 @@ the image enables is under test and the build is shared by every case
 | `sim_simt` | `ci/testcases/sim_simt.yaml` | SIMT kernels: GEMM, GEMV, stencil, softmax, atomics, shuffles, the global barrier, pointer chase |
 | `sim_tensor` | `ci/testcases/sim_tensor.yaml` | WMMA, WGMMA (fp16, int8, MX, sparse), DXA copy and multicast |
 | `sim_graphics` | `ci/testcases/sim_graphics.yaml` | the fixed-function pipeline (draw3d, TEX, raster, OM) and ray tracing |
-| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), one opt-in mode it leaves off (`VX_CFG_BAR_DRAIN_SCOPE`), or a register file it does not build (256 registers in 512 rows) |
+| `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), a memory mechanism it leaves off (the LMEM row engines; DXA ports and row packing through SM groups to a slice-bound L2), one opt-in mode it leaves off (`VX_CFG_BAR_DRAIN_SCOPE`), or a register file it does not build (256 registers in 512 rows) |
 
 A suite runs when the diff touches what its cases name (`--gate-changed-from`
 on a push or pull request), and always on the weekly smoke leg. `testcase.py
@@ -724,6 +724,22 @@ machine (Beacon bf6d2b5ac); none fits a 16 GB hosted runner. The builds use 4
 cores: the core count widens only the arbiters and crossbars, and in an
 earlier sweep of 1 to 8 cores the deepest path was the same at every count,
 while memory grows with it.
+The group also holds the H200 memory system. `gpu_h200s` is one SM of the
+`h200s` profile at the `top` DUT. `gpu_h200g2` is four SMs of `h200g2` in two
+groups with two uplinks each and the profile's 32 L2 slices. The AFU tops
+refuse slice binding, so it builds the `vortex` DUT, without the command
+processor. `llc_h200g2` and `noc_h200g2` build the full `h200g2` L2, whose
+bypass crossbars take the uplinks of 32 SMs, and one group's 64-port switch:
+the networks the four SMs narrow. Each was measured once on each platform
+(Beacon bf6d2b5ac, one build per job; peak is the job's):
+
+| build | fpga time | fpga peak | asic time | asic peak | fpga end points |
+|---|---|---|---|---|---|
+| `gpu_h200s` | 10 min | 13.3 GiB | 14 min | 11.9 GiB | 3.1 M |
+| `gpu_h200g2` | 15 min | 16.7 GiB | 16 min | 23.7 GiB | 10.2 M |
+| `llc_h200g2` | 38 min | 20.4 GiB | 36 min | 20.4 GiB | 2.9 M |
+| `noc_h200g2` | 1 min | 6.6 GiB | 1 min | 7.7 GiB | 0.8 M |
+
 The group is opt-in in the gate (`ci/logic_gate.py -b gpu -j 1`) and its own
 tier, `timing_gpu`, in the catalog, so no CI sweep picks it up.
 
@@ -951,9 +967,14 @@ at what a warm cell measured. A cell is warm when it restored a class store
 saved on its fsim tools (`VX_STORE_WARM`, written beside `build_s` as
 `store_warm`); a cold one compiles every class, so its build (or one from a
 report without `store_warm`) only seeds a case with none recorded, and a cold
-run never raises the table. A shard planned on warm builds that meets a cold
-store is stopped by its job's deadline bound, and the junit it still writes
-splits the cell next time. A case recorded with its build in its time seeds
+run never raises the table. The recorder holds a cold cell's build apart, as
+the case's cold cost (`build_cold`), the last one a cold cell measured. The
+plan job plans twice, on warm and on cold builds (`testcase.py matrix
+--builds=cold`), and the setup job looks up a class store on the run's fsim
+tools for each XLEN: when either has none (a new fsim), the tests job runs the
+cold plan, whose jobs hand their shards `VX_PLAN_BUILDS` so each splits its
+cell as planned. `ci/wall_budget.py` checks both plans of each event and leg,
+and no job of either over the cell's 130-minute interrupt. A case recorded with its build in its time seeds
 the build with the difference. A report without `build_s`
 falls back to the order its shard ran the cases in: the first of each sim
 group paid the build. A shard holds at most 90 minutes of cases with each
@@ -1048,7 +1069,9 @@ API cost is bounded; a key no run in that window passed is indeterminate.
 The same diff path-scales the cases (`testcase.py path_selected`). A pull
 request diffs from its base (`matrix --changed-from`), a push cell from its
 own last pass. A case that declares `touches` runs when the diff reaches one
-of them or its own catalog file; a case without `touches` always runs. An
+of them or its own sources (`own_paths`: its catalog file, the app or make
+directory that builds it, the scripts its `run` names); a case without
+`touches` always runs. An
 indeterminate diff, or one that reaches the harness every case runs through
 (`HARNESS_PATHS`: `testcase.py`, `conftest.py`, `test_runner.py` and the
 modules and scripts it runs cases through), runs every case. A narrowed cell's job names its cases (matrix `cases`,
@@ -1137,15 +1160,26 @@ only when the runner is up and no gate run is queued or in progress.
 ### 4.5 `asic_gate.yml`
 
 Nightly, on hosted runners. It needs no license and no dedicated machine;
-what it needs is time — one to two hours per design — so its builds, the
-`yosys` builds of `logic_gate.yaml`, **fan out to one job each**.
+what it needs is time — from a minute to over an hour per design — so its
+builds, the `yosys` builds of `logic_gate.yaml`, **fan out over six shards,
+packed by measured time**.
 
 | job | does |
 |---|---|
-| `plan` | disarms the nightly, reads the spec and emits one matrix entry per build, longest first |
-| `toolchain` | warms the toolchain cache ahead of the matrix |
-| `synth` | one build per job, `fail-fast: false` — each design is an independent measurement |
-| `report` | joins the per-job reports into one summary; re-arms the nightly after a build error |
+| `plan` | disarms the nightly, packs the builds into shards (`synth_gate.py --matrix --shards`), warms the toolchain cache |
+| `synth` | one shard per job, its builds one after another, `fail-fast: false` — each design is an independent measurement |
+| `report` | joins the per-build reports into one summary; re-arms the nightly after a build error |
+
+The packing is longest first onto the least-loaded shard, by each build's
+`build_time_s` in the last run's joined report (`ci/last_report.py`), else
+by the per-DUT estimate. A long design runs alone and the short ones share
+the rest. Six shards, the matrix's `max-parallel`, all start at once, so no
+shard waits for a slot an earlier one frees. A shard's peak memory is its
+largest build's. Each build gets its own gate invocation, report and
+`--timeout`: the job's time still left, less the estimates of the builds
+after it, so a hung build cannot starve them. A build its shard has no time
+left to start is reported as a build error, and a build that errored weighs
+a whole shard the next night.
 
 It pins master. A hosted runner has no host to run a dispatcher from, so the
 nightly **arms and disarms itself**. The workflow stays disabled between
@@ -1155,15 +1189,16 @@ qualifying pushes, and a disabled workflow's schedule never fires:
 |---|---|
 | arm | `ci.yml`'s `plan` job enables it on a push to master that touches `hw/`, `profiles/`, the configuration TOMLs, `VERSION`, `ci/gen_config.py`, the gate's scripts, `logic_gate.yaml`, `asic_gate.yaml` or baselines, or the workflow; an indeterminate diff arms it too. The diff runs from the newest earlier master push whose run reached the arming step: a push whose run a newer one replaced while waiting (§4.1) never armed, so its changes stay in the diff. It does not run from the last green commit: a red master would re-arm the same inputs on every push |
 | disarm | the scheduled run disables it as its first step, so a push that lands while it synthesizes re-arms the next night |
-| retry | a build error re-enables it; a pass or a regression is a verdict, and its run is the record |
+| retry | a build error, or a build that did not run (`NOT-RUN`: the run's 3 h budget expired while its shard queued), re-enables it; a pass or a regression is a verdict, and its run is the record. A build that did not run is reported apart, as a warning, never as a regression; a run in which no build ran fails its report job |
 
 A quiet night creates no run. A manual run needs the workflow enabled first
 (`gh workflow enable asic_gate.yml`).
 
-The `toolchain` job exists because the cache key carries the commit the
-toolchain pin resolves to: refreshing the prebuilt toolchain misses it by
-construction, and without the warm job a toolchain bump would surface as
-every design failing at once.
+`plan` warms the toolchain cache because the cache key carries the commit
+the toolchain pin resolves to: refreshing the prebuilt toolchain misses it by
+construction, and without the warm step a toolchain bump would surface as
+every design failing at once. It does so in `plan` rather than a job of its
+own, to save a queue hop on the saturated hosted pool.
 
 **A hosted runner's 16 GB of memory bounds the build list, not its clock.**
 Yosys holds the whole elaborated netlist in memory and offers no cap, so a

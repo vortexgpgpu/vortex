@@ -22,8 +22,11 @@
 // Agents other than the LSU (the DXA writing, the TCU reading) take whole bank
 // rows through two DMA ports, one for row writes and one for row reads. By
 // default a DMA request blocks new passes and competes for the next cycle,
-// with round-robin arbitration between reads and writes. TCU_PORT allows a
-// tensor read alongside a nonconflicting LSU store or DXA write.
+// with round-robin arbitration between reads and writes. With TCU_RDPORT the
+// banks get a second port for row reads: a tensor read goes in the same cycle
+// as an LSU store or DXA row write that uses a different row in each bank it
+// shares. A same-row collision delays the read one cycle, and the read then
+// takes the next slot.
 // An atomic owns its bank for three cycles (read, capture, write back), so no
 // pass or DMA access is issued in the two cycles after an atomic pass.
 //
@@ -42,6 +45,20 @@
 // atomic, which goes alone; a second block left out comes first in the next
 // choice. The round-robin order moves past the blocks taken only. Two
 // responses a cycle reach the blocks' response registers.
+//
+// With row engines (WR_ROW, more than one block), each block has its own
+// engine, input queue and response slots, and the engines share the banks. An
+// engine with a pass ready claims its banks; an earlier claimant in round-robin
+// order blocks a later one whose banks overlap, even if the earlier one does
+// not issue, and the first claimant always issues. Atomics, and all reads
+// without RD_ROW, go alone. Engines can overtake each other, so a block's
+// store_empty is low while its engine holds a store or atomic whose last pass
+// has not issued; with one engine it stays high, since the engine keeps order.
+//
+// With STORE_MERGE, plain stores of one request to different MERGE_UNIT-byte
+// units (4 or 1) of a bank word share its access. MULTI_REQ excludes row
+// engines, TCU_RDPORT and 1-byte units; row engines or TCU_RDPORT with
+// STORE_MERGE need 1-byte units.
 module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
 
@@ -77,9 +94,13 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     // Take two blocks' requests a cycle, as one request
     parameter MULTI_REQ     = 0,
+    // One engine per LSU block; with RD_ROW, loads also use the engines and
+    // can issue in the same cycle
     parameter WR_ROW        = 0,
     parameter RD_ROW        = 0,
+    // Bytes per merged store unit: 4, or 1 with STORE_MERGE
     parameter MERGE_UNIT    = 4,
+    // A second bank port for tensor row reads
     parameter TCU_RDPORT    = 0
 ) (
     input wire clk,

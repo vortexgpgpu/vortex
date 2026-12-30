@@ -10,10 +10,12 @@ fail on plans that do not fit.
 """
 
 import os
+import subprocess
 import sys
 import textwrap
 
 import pytest
+import yaml
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import schedules  # noqa: E402
@@ -58,6 +60,36 @@ def test_must_fail_everything_in_one_run():
     fit, which is why the schedule runs as legs."""
     cells = wb._matrix("", "")
     assert wb.wall(wb.lint_costs("full") + wb.job_costs(cells, "")) > wb.WALL_BUDGET_S - wb.CASE_RESERVE_S
+
+
+def test_must_fail_a_job_over_the_cells_interrupt(monkeypatch, capsys):
+    """Must-fail: a plan whose job outlasts the cell's pytest interrupt (as a
+    warm plan's one sim_variants job did on cold stores: 131 min) fails the
+    check, on warm or cold builds alike."""
+    monkeypatch.setattr(wb, "plans", lambda: [("push", "", "", "", None, False, wb.CELL_SLOTS)])
+    monkeypatch.setattr(wb, "_matrix", lambda *a: [])
+    for builds in tc.PLAN_BUILD_KINDS:
+        monkeypatch.setattr(wb, "job_costs", lambda cells, tier, b=builds: [
+            ("sim_variants/rtlsim/64", wb.JOB_LIMIT_S + 60 if tc.PLAN_BUILDS == b else 60)])
+        assert wb.main([]) == 1
+        assert "planned at 131 min" in capsys.readouterr().err
+
+
+def test_a_shard_splits_on_the_builds_its_plan_weighed():
+    """ci.yml runs the cold plan on cold stores, and each of its jobs hands
+    the shard's pytest the builds it was weighed on, so --shard splits the
+    cell as the plan did."""
+    jobs = yaml.safe_load(open(os.path.join(wb.ROOT, ".github/workflows/ci.yml")))["jobs"]
+    assert "needs.setup.outputs.builds == 'cold' && needs.plan.outputs.cells_cold" in \
+        jobs["tests"]["strategy"]["matrix"]["include"]
+    run = next(s for s in jobs["tests"]["steps"] if s.get("name") == "Run cell")
+    assert run["env"]["VX_PLAN_BUILDS"] == "${{ matrix.builds }}"
+    assert {c.get("builds") for c in wb._matrix("simx", "smoke", builds="cold")} == {"cold"}
+    assert {c.get("builds") for c in wb._matrix("simx", "smoke")} == {None}
+    read = subprocess.run([sys.executable, "-c", "import testcase; print(testcase.PLAN_BUILDS)"],
+                          capture_output=True, text=True, check=True, cwd=os.path.dirname(tc.__file__),
+                          env=dict(os.environ, VX_PLAN_BUILDS="cold"))
+    assert read.stdout.strip() == "cold"
 
 
 def test_must_fail_a_forced_plan_of_every_tier(tmp_path):
@@ -119,6 +151,16 @@ def test_a_group_with_a_long_case_does_not_split_into_singletons(monkeypatch):
     monkeypatch.setattr(tc, "shard_budget", lambda i: tc.SHARD_BUDGET_S)
     n, _ = tc.shard_plan(ids, 64)
     assert n == 3
+
+
+def test_a_single_case_over_the_budget_plans_one_shard(monkeypatch):
+    """A cell of one case whose build and run exceed the budget: the case does
+    not split, so a second shard would run nothing."""
+    run, group = {"v/one": 50 * 60}, {"v/one": "img"}
+    monkeypatch.setattr(tc, "case_costs", lambda i, x: (run, group, {"img": 80 * 60}, {"img": 80 * 60}))
+    monkeypatch.setattr(tc, "shard_budget", lambda i: tc.SHARD_BUDGET_S)
+    n, where = tc.shard_plan(["v/one"], 64)
+    assert (n, where) == (1, {"v/one": 0})
 
 
 @pytest.mark.parametrize("budget", [tc.SHARD_RUN_BUDGET_S])

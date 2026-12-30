@@ -125,8 +125,9 @@ public:
   void on_tick() {
     uint64_t now = SimPlatform::instance().cycles();
 
-    // A delivery counts from the cycle after the L2 took the request.
-    while (!delivered_.empty() && delivered_.front().cycle < now) {
+    // A delivery leaves the port's count two cycles after the L2 took the
+    // request: the switch registers the L2's acceptance before it counts.
+    while (!delivered_.empty() && delivered_.front().cycle + 1 < now) {
       uint32_t p = delivered_.front().port;
       bool token = delivered_.front().token;
       delivered_.pop_front();

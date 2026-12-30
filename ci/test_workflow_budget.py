@@ -189,6 +189,16 @@ def test_a_weekly_run_has_no_run_budget(monkeypatch, capsys):
     assert run_deadline.main(["--repo", "r", "--run-id", "1", "--need", "30"]) == 1
 
 
+def test_an_expired_budget_can_exit_apart_as_a_warning(monkeypatch, capsys):
+    start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=500)
+    monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: start)
+    monkeypatch.delenv(run_deadline.WEEKLY_ENV, raising=False)
+    assert run_deadline.main(["--repo", "r", "--run-id", "1", "--expired-exit", "3"]) == 3
+    assert capsys.readouterr().err.startswith("::warning::")
+    assert run_deadline.main(["--repo", "r", "--run-id", "1"]) == 1
+    assert capsys.readouterr().err.startswith("::error::")
+
+
 def test_weekly_only_tells_a_weekly_cron_from_a_daily_one(tmp_path):
     def wf(on):
         f = tmp_path / "w.yml"

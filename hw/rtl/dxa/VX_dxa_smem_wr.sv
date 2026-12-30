@@ -34,6 +34,9 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter SMEM_ADDR_WIDTH = DXA_LMEM_ADDR_W,
     parameter GMEM_DATAW      = CL_SIZE * 8,
     parameter CTXS            = 1,
+    // SMEM bus output buffer (`TO_OUT_BUF_*` encoding); 0 drives the bus
+    // straight from the drain.
+    parameter OUT_BUF         = 0,
     localparam CTX_W          = `LOG2UP(CTXS),
     localparam CL_OFF_BITS    = `CLOG2(CL_SIZE),
     localparam SEQ_W          = DXA_LINE_CNT_W
@@ -723,15 +726,20 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Pipelined multicast replay control
     // ════════════════════════════════════════════════════════════════════
     // cta_mask/smem_stride are stable per transfer, so the replay walk is a
-    // deterministic iteration over the set bits of a fixed mask. The
-    // NUM_WARPS-wide priority encoder + popcount are kept in the
-    // register-input path; only registered control reaches the drain-ready
-    // feedback, so smem_wr_ready_internal does not traverse the PE.
-    reg  [`VX_CFG_NUM_WARPS-1:0] replay_vec_r;       // active remaining mask
-    reg  [MC_NW_BITS-1:0]        replay_next_idx_r;  // PE index of replay_vec_r
-    reg  [`VX_CFG_NUM_WARPS-1:0] replay_onehot_r;    // PE onehot of replay_vec_r
-    reg                          replay_has_rem_r;   // PE valid of replay_vec_r
-    reg                          replay_is_last_r;   // replay_vec_r is one bit
+    // deterministic iteration over the set bits of a fixed mask: the current
+    // receiver, and the receivers after it in this word. Only registered
+    // control reaches the drain-ready feedback. The next state is one of three
+    // candidates (reload from cta_mask, hold, advance to the next receiver),
+    // each decoded from registers in parallel; the beat's fire only picks one,
+    // so no priority encoder follows the drain's valid or ready.
+    reg  [`VX_CFG_NUM_WARPS-1:0] replay_rest_r;      // receivers after the current one
+    reg  [MC_NW_BITS-1:0]        replay_next_idx_r;  // the current receiver
+    reg                          replay_has_rem_r;   // a receiver is current
+    reg                          replay_is_last_r;   // and none follows it
+    // High from reset or a transfer start until the walk's first update: the
+    // registers hold no decode yet, so a cycle without a beat reloads cta_mask
+    // instead of holding.
+    reg                          replay_fresh_r;
     // Per-receiver SMEM word offset = stride_words × (receivers serviced so far
     // in this word). Maintained as a running accumulator instead of a multiply:
     // +stride_words per serviced receiver, reset at each word boundary. Removes
@@ -744,26 +752,26 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     wire mc_write_valid = transfer_active && drain_valid
                        && (!is_multicast || replay_has_remaining);
-    wire mc_write_fire = mc_write_valid && smem_bus_if.req_ready;
+    wire smem_wr_ready;
+    wire mc_write_fire = mc_write_valid && smem_wr_ready;
     assign smem_wr_ready_internal = is_multicast
-        ? (smem_bus_if.req_ready && (!replay_has_remaining || replay_is_last))
-        : smem_bus_if.req_ready;
+        ? (smem_wr_ready && (!replay_has_remaining || replay_is_last))
+        : smem_wr_ready;
 
-    // Next-cycle replay mask: clear the bit that fires this beat, reload
-    // cta_mask at word boundaries (after the last receiver) and whenever the
-    // engine is idle, so the first beat of any word starts from the full mask
-    // without a reload bubble (reproduces the old combinational reload_now).
+    // The walk reloads cta_mask at word boundaries (after the last receiver)
+    // and whenever the engine is idle, so the first beat of any word starts
+    // from the full mask without a reload bubble; it holds on a stall and
+    // advances one receiver per beat.
     wire replay_beat_fire = mc_write_fire && replay_has_remaining;
-    wire [`VX_CFG_NUM_WARPS-1:0] replay_vec_next =
-          ~drain_valid      ? cta_mask                          // idle: keep primed
-        : ~replay_beat_fire ? replay_vec_r                      // stalled mid-word
-        : replay_is_last    ? cta_mask                          // word done: reload
-        :                     (replay_vec_r & ~replay_onehot_r); // advance in word
+    wire replay_reload  = ~drain_valid
+                       || (replay_beat_fire && replay_is_last)
+                       || (~replay_beat_fire && replay_fresh_r);
+    wire replay_advance = replay_beat_fire && ~replay_is_last;
 
     // stride_words: smem_stride is byte units on the bus; convert to word units
-    // (SMEM_OFF_W = log2(SMEM_WORD_SIZE)). The accumulator mirrors the
-    // replay_vec_next state machine: 0 when idle/word-boundary, hold on stall,
-    // +stride_words per serviced receiver.
+    // (SMEM_OFF_W = log2(SMEM_WORD_SIZE)). The accumulator follows the walk:
+    // 0 when idle/word-boundary, hold on stall, +stride_words per serviced
+    // receiver.
     wire [SMEM_ADDR_WIDTH-1:0] stride_words = SMEM_ADDR_WIDTH'(smem_stride >> SMEM_OFF_W);
     wire [SMEM_ADDR_WIDTH-1:0] beat_offset_next =
           ~drain_valid      ? '0                              // idle: prime to 0
@@ -771,35 +779,44 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         : replay_is_last    ? '0                              // word done: reset
         :                     (beat_offset_r + stride_words); // advance one receiver
 
-    // Pre-decode the next mask for the registered control.
-    wire [MC_NW_BITS-1:0]        replay_idx_next;
-    wire [`VX_CFG_NUM_WARPS-1:0] replay_onehot_next;
-    wire                         replay_hasrem_next;
-    VX_priority_encoder #(
-        .N (`VX_CFG_NUM_WARPS)
-    ) replay_pe (
-        .data_in    (replay_vec_next),
-        .onehot_out (replay_onehot_next),
-        .index_out  (replay_idx_next),
-        .valid_out  (replay_hasrem_next)
-    );
-    wire replay_islast_next = replay_hasrem_next
-                           && (replay_vec_next == replay_onehot_next);
+    // A walk's first receiver, the rest, and whether the rest is empty, for
+    // the two masks a walk can move to: cta_mask and the current rest.
+    wire [1:0][`VX_CFG_NUM_WARPS-1:0] cand_vec = {replay_rest_r, cta_mask};
+    wire [1:0][`VX_CFG_NUM_WARPS-1:0] cand_rest;
+    wire [1:0][MC_NW_BITS-1:0]        cand_idx;
+    wire [1:0]                        cand_has;
+    wire [1:0]                        cand_last;
+    for (genvar c = 0; c < 2; ++c) begin : g_cand
+        wire [`VX_CFG_NUM_WARPS-1:0] first;
+        VX_priority_encoder #(
+            .N     (`VX_CFG_NUM_WARPS),
+            .MODEL (2)
+        ) first_pe (
+            .data_in    (cand_vec[c]),
+            .onehot_out (first),
+            .index_out  (cand_idx[c]),
+            .valid_out  (cand_has[c])
+        );
+        assign cand_rest[c] = cand_vec[c] & ~first;
+        assign cand_last[c] = cand_has[c] && ~(| cand_rest[c]);
+    end
 
     always @(posedge clk) begin
         if (reset || transfer_start) begin
-            replay_vec_r      <= cta_mask;
+            replay_rest_r     <= '0;
             replay_next_idx_r <= '0;
-            replay_onehot_r   <= '0;
             replay_has_rem_r  <= 1'b0;
             replay_is_last_r  <= 1'b0;
+            replay_fresh_r    <= 1'b1;
             beat_offset_r     <= '0;
         end else if (transfer_active && is_multicast) begin
-            replay_vec_r      <= replay_vec_next;
-            replay_next_idx_r <= replay_idx_next;
-            replay_onehot_r   <= replay_onehot_next;
-            replay_has_rem_r  <= replay_hasrem_next;
-            replay_is_last_r  <= replay_islast_next;
+            if (replay_reload || replay_advance) begin
+                replay_rest_r     <= cand_rest[replay_advance];
+                replay_next_idx_r <= cand_idx[replay_advance];
+                replay_has_rem_r  <= cand_has[replay_advance];
+                replay_is_last_r  <= cand_last[replay_advance];
+            end
+            replay_fresh_r    <= 1'b0;
             beat_offset_r     <= beat_offset_next;
         end
     end
@@ -830,7 +847,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // Completion attr: bar_stride hardcoded to 1.
     // Use mc_write_valid (not mc_write_fire) to break a UNOPTFLAT loop:
-    // mc_write_fire = mc_write_valid && smem_bus_if.req_ready, and using
+    // mc_write_fire = mc_write_valid && smem_wr_ready, and using
     // it on the request side closes a comb cycle through the downstream
     // LMEM arbiter. Attr is sampled by the receiver only when req_valid
     // && req_ready, so qualifying with req_ready here is redundant.
@@ -844,15 +861,36 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
     // SMEM bus wiring
     // ════════════════════════════════════════════════════════════════════
-    assign smem_bus_if.req_valid       = smem_wr_valid;
-    assign smem_bus_if.req_data.rw     = 1'b1;
-    assign smem_bus_if.req_data.addr   = smem_wr_addr;
-    assign smem_bus_if.req_data.data   = fb_word_data;
-    assign smem_bus_if.req_data.byteen = fb_word_byteen;
-    assign smem_bus_if.req_data.attr   = DXA_LMEM_ATTR_W'({smem_wr_attr_last, smem_wr_attr_bar});
-    assign smem_bus_if.req_data.tag.uuid  = fb_meta.uuid;  // tag DXA write with its issuing uuid
-    assign smem_bus_if.req_data.tag.value = SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W;
-    assign smem_bus_if.rsp_ready       = 1'b0;
+    localparam SMEM_REQ_DATAW = SMEM_ADDR_WIDTH + SMEM_DATAW + SMEM_WORD_SIZE + DXA_LMEM_ATTR_W
+                              + UUID_WIDTH + SMEM_TAG_VALUE_W;
+
+    VX_elastic_buffer #(
+        .DATAW   (SMEM_REQ_DATAW),
+        .SIZE    (`TO_OUT_BUF_SIZE(OUT_BUF)),
+        .OUT_REG (`TO_OUT_BUF_REG(OUT_BUF)),
+        .LUTRAM  (`TO_OUT_BUF_LUTRAM(OUT_BUF))
+    ) out_buf (
+        .clk       (clk),
+        .reset     (reset),
+        .valid_in  (smem_wr_valid),
+        .ready_in  (smem_wr_ready),
+        .data_in   ({smem_wr_addr,
+                     fb_word_data,
+                     fb_word_byteen,
+                     DXA_LMEM_ATTR_W'({smem_wr_attr_last, smem_wr_attr_bar}),
+                     fb_meta.uuid,  // tag DXA write with its issuing uuid
+                     SMEM_TAG_VALUE_W'(SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W)}),
+        .data_out  ({smem_bus_if.req_data.addr,
+                     smem_bus_if.req_data.data,
+                     smem_bus_if.req_data.byteen,
+                     smem_bus_if.req_data.attr,
+                     smem_bus_if.req_data.tag.uuid,
+                     smem_bus_if.req_data.tag.value}),
+        .valid_out (smem_bus_if.req_valid),
+        .ready_out (smem_bus_if.req_ready)
+    );
+    assign smem_bus_if.req_data.rw = 1'b1;
+    assign smem_bus_if.rsp_ready   = 1'b0;
 
     `UNUSED_VAR (smem_bus_if.rsp_valid)
     `UNUSED_VAR (smem_bus_if.rsp_data)

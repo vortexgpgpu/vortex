@@ -166,7 +166,8 @@ import="${output_file%.*}.import.mlir"
 # whole-variable value first; a variable written by several processes (one per
 # generate instance); a loop CIRCT cannot unroll (a step other than +/- a
 # constant, or a bound that is not `i < N`/`i >= N`); an array an initial
-# block fills.
+# block fills; a memory of 2^24 bits or more (a 32768 x 512 RAM stays a
+# signal, 40960 x 256 lowers).
 if grep -q 'llhd\.' "$output_file"; then
     echo "ERROR: $top: CIRCT left LLHD ops in $output_file (constructs it could not lower):" >&2
     python3 - "$output_file" >&2 <<'PYEOF'

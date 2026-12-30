@@ -10,6 +10,28 @@
     "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_BAR_DRAIN_SCOPE=1",
     "driver": "rtlsim"
   },
+  "sim_variants:dxa-ports-noc:rtlsim": {
+    "64": {
+      "config_hash": "87e203acd2c95907",
+      "cycles": 19343,
+      "instrs": 9418
+    },
+    "app": "sgemm_tcu_wg",
+    "args": "-m 128 -n 128 -k 64",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DCACHE_NUM_BANKS=2 -DVX_CFG_NOC_GROUP_SIZE=1 -DVX_CFG_NOC_UPLINK_PORTS=2 -DVX_CFG_L2_SLICE_BIND=1 -DVX_CFG_L2_NUM_BANKS=32 -DVX_CFG_EXT_RASTER_DISABLE -DVX_CFG_RASTER_EARLYZ_DISABLE -DVX_CFG_EXT_OM_DISABLE -DVX_CFG_EXT_OM_SRGB_DISABLE -DVX_CFG_EXT_GEOM_DISABLE -DWGMMA_NRC=16 -DUSE_DXA=1 -DB_BLOCKMAJOR=1",
+    "driver": "rtlsim"
+  },
+  "sim_variants:lmem-rows:rtlsim": {
+    "64": {
+      "config_hash": "93984af6632217ac",
+      "cycles": 401305,
+      "instrs": 457814
+    },
+    "app": "lmem_access",
+    "args": "-n16 -s",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1 -DLMEM_ROW_ORDER",
+    "driver": "rtlsim"
+  },
   "sim_variants:r256-sgemm:rtlsim": {
     "64": {
       "config_hash": "d1d2e4769a5fd2f4",

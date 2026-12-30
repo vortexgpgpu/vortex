@@ -131,13 +131,20 @@ PARITY_DRIVERS = VALID_DRIVERS | {"foldsim"}
 # Per-case wall times (seconds, per xlen) measured by a CI run, recorded by
 # ci/record_runtimes.py from the run's junit reports. A cell whose recorded total
 # is split into shards balanced on them, under two budgets. SHARD_BUDGET_S
-# holds a shard's cases with each sim build at its cold cost, so no shard runs
-# into the 170-minute interrupt of its pytest (ci.yml): the same cases run up to
-# 1.8x slower on one runner than on another, so a shard is planned 1.8x under
-# it. SHARD_RUN_BUDGET_S holds the cases' own time, the job's length once the
-# class store is warm, as it is on every run after the first: the longest job
-# bounds a run's wall time.
+# holds a shard's cases with each sim build at what the run will pay for it
+# (PLAN_BUILDS), so no shard runs into the 170-minute interrupt of its pytest
+# (ci.yml): the same cases run up to 1.8x slower on one runner than on another,
+# so a shard is planned 1.8x under it. SHARD_RUN_BUDGET_S holds the cases' own
+# time, the job's length once the class store is warm, as it is on every run
+# after the first: the longest job bounds a run's wall time.
 RUNTIMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtimes.json")
+# The sim builds a plan weighs: "warm", a run whose cells restore a class store
+# saved on its fsim tools (the table's `build`), or "cold", one whose cells find
+# none and compile every class (`build_cold`, else `build`). ci.yml plans both
+# and runs the one its stores call for; a shard reads it from VX_PLAN_BUILDS,
+# so it splits its cell as the plan did.
+PLAN_BUILDS = os.environ.get("VX_PLAN_BUILDS") or "warm"
+PLAN_BUILD_KINDS = ("warm", "cold")
 SHARD_BUDGET_S = 90 * 60
 SHARD_RUN_BUDGET_S = 60 * 60
 # Weight of a case with no recorded time (new, or not yet run on that xlen).
@@ -766,17 +773,38 @@ HARNESS_PATHS = ("ci/testcase.py", "ci/conftest.py", "ci/test_runner.py", "ci/bl
                  "ci/sim_baseline.py", "ci/gate_report.py")
 
 
+_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_RUN_SCRIPT = re.compile(r"[\w./-]+\.(?:py|sh)\b")
+
+
+def own_paths(case):
+    """The repository paths a case is built or run from, whatever its
+    touches: its catalog file, the directory whose Makefile builds it (an
+    app's, a make-run case's; ending in /) and the scripts its run names."""
+    own = [getattr(case, "source", None)]
+    if getattr(case, "via", "script") != "script":
+        d = _app_dir(case, _ROOT)
+        rel = os.path.relpath(d, _ROOT) if d else "."
+        if rel != ".":
+            own.append(rel + "/")
+    own += [t for t in _RUN_SCRIPT.findall(getattr(case, "run", "") or "")
+            if os.path.isfile(os.path.join(_ROOT, t))]
+    return [p for p in own if p]
+
+
 def path_selected(case, changed):
     """Path-scaling: whether the diff `changed` (None: indeterminate) keeps
     `case`. Only a case that declares `touches` is subject to it; one with
     none has no path opinion and always runs, as does every case when the diff
-    is indeterminate or reaches the harness. A case whose own catalog file
-    changed counts as touched."""
+    is indeterminate or reaches the harness. A change to the case's own
+    sources (own_paths) counts as touched."""
     if changed is None or not case.touches:
         return True
     if any(f in HARNESS_PATHS for f in changed):
         return True
-    return _touched(case, changed) or getattr(case, "source", None) in changed
+    own = own_paths(case)
+    return _touched(case, changed) or any(f == p or (p.endswith("/") and f.startswith(p))
+                                          for p in own for f in changed)
 
 
 def _driver_ok(case, drivers):
@@ -1029,7 +1057,7 @@ def _case_index():
 
 
 def shard_budget(case_ids):
-    """The per-shard budget, cold builds included, of the cell `case_ids` make up."""
+    """The per-shard budget, sim builds included, of the cell `case_ids` make up."""
     return SHARD_BUDGET_S
 
 
@@ -1045,12 +1073,17 @@ def sim_group(case_id, xlen):
 
 def load_builds(xlen):
     """{case id: seconds}: the sim build a case paid in its recorded run, which
-    ci/record_runtimes.py holds apart from the case's own time."""
+    ci/record_runtimes.py holds apart from the case's own time; on a cold plan
+    (PLAN_BUILDS) the one it paid in its last cold run, where there was one."""
     try:
         with open(RUNTIMES_FILE) as fh:
-            return json.load(fh).get("build", {}).get(str(xlen), {})
+            table = json.load(fh)
     except OSError:
         return {}
+    builds = dict(table.get("build", {}).get(str(xlen), {}))
+    if PLAN_BUILDS == "cold":
+        builds.update(table.get("build_cold", {}).get(str(xlen), {}))
+    return builds
 
 
 _RECORDED = {}
@@ -1065,7 +1098,7 @@ def _recorded_costs(xlen):
     in its run: a group of such cases weighs right as one piece. A piece cut
     from it is charged the group's top-decile time over its median, since the
     cases that paid the build, one per shard the group ran in, are its longest."""
-    key = (RUNTIMES_FILE, int(xlen))
+    key = (RUNTIMES_FILE, int(xlen), PLAN_BUILDS)
     if key not in _RECORDED:
         times, paid = load_runtimes(xlen), load_builds(xlen)
         groups = {}
@@ -1158,8 +1191,9 @@ def shard_plan(case_ids, xlen, shards=None):
             piece = [i for i in ids if where[i] == k]
             if piece:
                 pieces[piece[0]], cost[piece[0]], runs[piece[0]] = piece, b + load[k], load[k]
-    n = shards or max(1, math.ceil(sum(cost.values()) / budget),
-                      math.ceil(sum(runs.values()) / run_budget))
+    # A piece does not split further, so no more shards than pieces.
+    n = shards or min(len(cost), max(1, math.ceil(sum(cost.values()) / budget),
+                                     math.ceil(sum(runs.values()) / run_budget)))
     while True:
         where, load = _lpt(cost, n)
         run_load = [sum(runs[k] for k in where if where[k] == s) for s in range(n)]
@@ -1261,6 +1295,11 @@ def cmd_matrix(args):
     # its category, driver and xlen at the tiers the cell is planned for (its
     # `tier`, cell_expr). The small cells of one driver and xlen then share
     # jobs (_pack).
+    #
+    # --builds=cold weighs each sim build at its cold cost (PLAN_BUILDS), and
+    # each job carries `builds` so its shard splits the cell the same way.
+    global PLAN_BUILDS
+    PLAN_BUILDS = getattr(args, "builds", None) or PLAN_BUILDS
     xfilter = {int(x) for x in args.xlen.split(",")} if getattr(args, "xlen", None) else None
     tier = getattr(args, "tier", None) or ""
     tiers = _tiers(tier)
@@ -1316,6 +1355,9 @@ def cmd_matrix(args):
     # up, so a long job queued last would end the run alone.
     out.sort(key=lambda c: (c["category"], c["driver"], c["xlen"], c.get("shard", 0)))
     out.sort(key=lambda c: -job_cost(c, members))
+    if PLAN_BUILDS != "warm":
+        for cell in out:
+            cell["builds"] = PLAN_BUILDS
     print(json.dumps(out))
     return 0
 
@@ -1588,10 +1630,29 @@ def sim_gate_image(case):
 
 
 # The knobs a variant may set over the image: one side of an exclusive choice,
-# and what that side requires (UMMA has no WGMMA swizzling), or an opt-in mode
-# the image leaves off (the scoped barrier drain).
-_VARIANT_KNOBS = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_TYPE_UMMA",
-                  "VX_CFG_TCU_SWIZZLE_DISABLE", "VX_CFG_BAR_DRAIN_SCOPE"}
+# a memory mechanism the image leaves off, or an opt-in mode it leaves off (the
+# scoped barrier drain) (_VARIANT_CHOICES), and what a choice requires
+# (_VARIANT_NEEDS). A needed knob is set only beside a choice that needs it, so
+# no variant changes it alone: UMMA has no WGMMA swizzling; row engines need
+# VX_CFG_LMEM_STORE_MERGE_UNIT=1 when store merging is on; two DXA ports need
+# two socket memory ports (D-cache banks); SM groups exclude the cluster's
+# graphics caches; slice binding needs one L2 slice per memory channel.
+_VARIANT_CHOICES = {"VX_CFG_TCU_TYPE_WMMA", "VX_CFG_TCU_TYPE_WGMMA", "VX_CFG_TCU_TYPE_UMMA",
+                    "VX_CFG_LMEM_WR_ROW_ENABLE", "VX_CFG_LMEM_RD_ROW_ENABLE",
+                    "VX_CFG_DXA_MEM_PORTS", "VX_CFG_DXA_LMEM_ROW",
+                    "VX_CFG_NOC_GROUP_SIZE", "VX_CFG_L2_SLICE_BIND", "VX_CFG_BAR_DRAIN_SCOPE"}
+_NOC_GROUPS = {"VX_CFG_NOC_GROUP_SIZE"}
+_VARIANT_NEEDS = {
+    "VX_CFG_TCU_SWIZZLE_DISABLE": {"VX_CFG_TCU_TYPE_UMMA"},
+    "VX_CFG_LMEM_STORE_MERGE_UNIT": {"VX_CFG_LMEM_WR_ROW_ENABLE"},
+    "VX_CFG_DCACHE_NUM_BANKS": {"VX_CFG_DXA_MEM_PORTS"},
+    "VX_CFG_NOC_UPLINK_PORTS": _NOC_GROUPS,
+    "VX_CFG_EXT_RASTER_DISABLE": _NOC_GROUPS, "VX_CFG_RASTER_EARLYZ_DISABLE": _NOC_GROUPS,
+    "VX_CFG_EXT_OM_DISABLE": _NOC_GROUPS, "VX_CFG_EXT_OM_SRGB_DISABLE": _NOC_GROUPS,
+    "VX_CFG_EXT_GEOM_DISABLE": _NOC_GROUPS,
+    "VX_CFG_L2_NUM_BANKS": {"VX_CFG_L2_SLICE_BIND"},
+}
+_VARIANT_KNOBS = _VARIANT_CHOICES | set(_VARIANT_NEEDS)
 
 
 # A UMMA variant at the DSP FEDP: the FEDP type and what it requires (the zero
@@ -1604,12 +1665,14 @@ _VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
 # them. Above 128 registers the scoreboard keeps a sectored in-flight table,
 # and fewer rows than a full set per warp pack the sets by the kernel's count
 # and bound the resident warps; the image, at 64 registers, builds neither.
+_VARIANT_CHOICES |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 _VARIANT_KNOBS |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 
 
 # The front end without C, the default build: an 8-byte fetch word, where a
 # window write fuses with the instruction after it. The image builds C, whose
 # 4-byte word takes every window write alone.
+_VARIANT_CHOICES |= {"VX_CFG_EXT_C_DISABLE"}
 _VARIANT_KNOBS |= {"VX_CFG_EXT_C_DISABLE"}
 
 
@@ -1646,9 +1709,13 @@ def lint_sim_gate(cases):
         if c.category in SIM_GATE_SUITES:
             images.setdefault(sim_gate_image(c), []).append(c.id)
         elif c.category == SIM_GATE_VARIANTS:
-            pick = tuple(t for t in hw if t[2:].split("=")[0] in _VARIANT_KNOBS)
-            if not pick:
+            names = {t[2:].split("=")[0] for t in hw}
+            if not names & _VARIANT_CHOICES:
                 errors.append("{}: a variant case takes an exclusive choice".format(c.id))
+            for k in sorted(names & set(_VARIANT_NEEDS)):
+                if not names & _VARIANT_NEEDS[k]:
+                    errors.append("{}: {} is set only with {}".format(
+                        c.id, k, " or ".join(sorted(_VARIANT_NEEDS[k]))))
             base[c.id] = (profile, xlens, shape,
                           tuple(t for t in hw if t[2:].split("=")[0] not in _VARIANT_KNOBS))
     if len(images) > 1:
@@ -2153,6 +2220,9 @@ def main(argv=None):
                         " with --drivers the drivers planned whatever the diff")
     m.add_argument("--cell-red", dest="cell_red",
                    help="JSON list of the red keys (last_green.py --red): those cells run whole")
+    m.add_argument("--builds", choices=PLAN_BUILD_KINDS,
+                   help="weigh each sim build warm (default) or cold: a run whose cells find no "
+                        "class store saved on their fsim tools")
     m.set_defaults(func=cmd_matrix)
 
     k = sub.add_parser("cell-keys", help="JSON list of every key a plan can read a base for")
