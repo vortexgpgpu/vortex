@@ -545,6 +545,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A push plans each cell from its last pass again** (`ci/last_green.py`). It reads the commit's `JOB_NAMES` with
+  `git show`. *Why:* `git grep` has no `-x`; it rejected the check, so no run counted and every push ran in full.
 - **The simulators' own `.vxbin` loader checks the image's FP register model** (simx, rtlsim, gem5 and SST running an
   image without the runtime). *Why:* only the runtime refused a Zfinx image on a no-FP device or an F/D image on a Zfinx
   one; run directly, such an image decoded against the wrong registers.
