@@ -16,7 +16,9 @@
 // at FLEN=64 the F64 conversions (I32/I64 <-> F64, F32 <-> F64, F64 <-> F16).
 // Checks bit-exact result/fflags against the softfloat (rvfloats) RISC-V golden
 // across all rounding modes. A 32-bit integer result is checked in its low 32
-// bits; a float result in its NaN-boxed XLEN bits. Strict check.
+// bits; a single or half result sign-extended to XLEN, as Zfinx/Zhinxmin hold
+// it in an x register, whose upper bits a single or half source ignores.
+// Strict check.
 
 #include "VVX_fcvt_unit.h"
 #include "vl_simulator.h"
@@ -220,16 +222,16 @@ inline uint32_t flush_sub(uint32_t x){ return (((x>>23)&0xFF)==0 && (x&0x7FFFFF)
 inline uint16_t flush_sub16(uint16_t x){ return (((x>>10)&0x1F)==0 && (x&0x3FF)) ? (x&0x8000u) : x; }
 inline uint64_t flush_sub64(uint64_t x) { return (((x >> 52) & 0x7FF) == 0 && (x & 0xFFFFFFFFFFFFFull)) ? (x & 0x8000000000000000ull) : x; }
 
-uint64_t box32(uint32_t x) { return kX64 ? (0xffffffff00000000ull | x) : x; }
-uint64_t box16(uint16_t x) { return (kX64 ? 0xffffffffffff0000ull : 0xffff0000ull) | x; }
+uint64_t xreg32(uint32_t x) { return kX64 ? uint64_t(int64_t(int32_t(x))) : x; }
+uint64_t xreg16(uint16_t x) { return kX64 ? uint64_t(int64_t(int16_t(x))) : uint32_t(int32_t(int16_t(x))); }
 
 // The source operand register as the core presents it.
 uint64_t source(Fmt f, uint64_t r) {
   switch (f) {
   case F32:
-    return box32(uint32_t(r));
+    return xreg32(uint32_t(r));
   case F16:
-    return (r >> 16 & 1) ? box16(uint16_t(r)) : uint32_t(r); // some unboxed halves
+    return (r >> 16 & 1) ? xreg16(uint16_t(r)) : uint32_t(r); // some with other upper bits
   case I32:
   case U32:
     return uint32_t(r);
@@ -241,19 +243,17 @@ uint64_t source(Fmt f, uint64_t r) {
 uint64_t golden(const Op &op, uint64_t a, uint32_t frm, uint32_t *ff) {
   *ff = 0;
   const uint32_t a32 = uint32_t(a);
-  const bool h_boxed = kX64 ? ((a >> 16) == 0xffffffffffffull) : ((a32 >> 16) == 0xffff);
-  const bool s_boxed = !kD || !kX64 || ((a >> 32) == 0xffffffffull);
   switch (op.src) {
   case I32:
-    return op.dst == F32 ? box32(rv_itof_s(a32, frm, ff)) : rv_itof_d(a32, frm, ff);
+    return op.dst == F32 ? xreg32(rv_itof_s(a32, frm, ff)) : rv_itof_d(a32, frm, ff);
   case U32:
-    return op.dst == F32 ? box32(rv_utof_s(a32, frm, ff)) : rv_utof_d(a32, frm, ff);
+    return op.dst == F32 ? xreg32(rv_utof_s(a32, frm, ff)) : rv_utof_d(a32, frm, ff);
   case I64:
-    return op.dst == F32 ? box32(rv_ltof_s(a, frm, ff)) : rv_ltof_d(a, frm, ff);
+    return op.dst == F32 ? xreg32(rv_ltof_s(a, frm, ff)) : rv_ltof_d(a, frm, ff);
   case U64:
-    return op.dst == F32 ? box32(rv_lutof_s(a, frm, ff)) : rv_lutof_d(a, frm, ff);
+    return op.dst == F32 ? xreg32(rv_lutof_s(a, frm, ff)) : rv_lutof_d(a, frm, ff);
   case F32: {
-    const uint32_t s = s_boxed ? a32 : 0x7fc00000u;
+    const uint32_t s = a32;
     switch (op.dst) {
     case I32:
       return rv_ftoi_s(s, frm, ff);
@@ -264,7 +264,7 @@ uint64_t golden(const Op &op, uint64_t a, uint32_t frm, uint32_t *ff) {
     case U64:
       return rv_ftolu_s(s, frm, ff);
     case F16:
-      return box16(rv_ftoh_s(s, frm, ff));
+      return xreg16(rv_ftoh_s(s, frm, ff));
     default:
       return rv_ftod(s, frm, ff);
     }
@@ -280,15 +280,15 @@ uint64_t golden(const Op &op, uint64_t a, uint32_t frm, uint32_t *ff) {
     case U64:
       return rv_ftolu_d(a, frm, ff);
     case F16:
-      return box16(rv_dtoh(a, frm, ff));
+      return xreg16(rv_dtoh(a, frm, ff));
     default:
-      return box32(rv_dtof(a, frm, ff));
+      return xreg32(rv_dtof(a, frm, ff));
     }
   case F16:
     if (op.dst == F32) {
-      return box32(h_boxed ? rv_htof_s(uint16_t(a), frm, ff) : 0x7fc00000u);
+      return xreg32(rv_htof_s(uint16_t(a), frm, ff));
     }
-    return h_boxed ? rv_htod(uint16_t(a), frm, ff) : 0x7ff8000000000000ull;
+    return rv_htod(uint16_t(a), frm, ff);
   }
   return 0;
 }
@@ -414,13 +414,13 @@ int main(int argc, char** argv) {
             uint64_t ga = t.a;
 #ifdef LEAN
             if (op.src == F32) {
-              ga = box32(flush_sub(uint32_t(t.a))); // DAZ float source
+              ga = xreg32(flush_sub(uint32_t(t.a))); // DAZ float source
             }
             if (op.src == F64) {
               ga = flush_sub64(t.a);
             }
-            if (op.src == F16 && (uint32_t(t.a) >> 16) == 0xffff) {
-              ga = box16(flush_sub16(uint16_t(t.a)));
+            if (op.src == F16) {
+              ga = flush_sub16(uint16_t(t.a));
             }
 #endif
             uint64_t r = golden(op, ga, t.frm, &ff);
@@ -466,7 +466,7 @@ int main(int argc, char** argv) {
             for (uint32_t frm = 0; frm < 5; ++frm) {
                 uint64_t a = magnitude | (sign << 63);
                 uint32_t ff = 0;
-                uint64_t expected = 0xffffffff00000000ull | rv_dtof(a, frm, &ff);
+                uint64_t expected = xreg32(rv_dtof(a, frm, &ff));
 #ifdef LEAN
                 ff = 0;
 #endif
