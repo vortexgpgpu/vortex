@@ -67,8 +67,11 @@ kernel on a Zfinx device traps on its first f-register load. `vxbin.py`
 records the image's model from the ELF's `Tag_RISCV_arch` in the `VXLAYOUT`
 flags ([kernel_entry_and_dispatch.md](kernel_entry_and_dispatch.md)), and the
 loader refuses an image of the other model than the device's
-(`VX_ISA_EXT_ZFINX`, else `misa.F`) with `VX_ERR_KERNEL_ISA`. An image without
-FP code, or written before the record, loads on either.
+(`VX_ISA_EXT_ZFINX`, else `misa.F`) with `VX_ERR_KERNEL_ISA`. The simulators'
+own loader (`RAM::loadVxImage`, which simx, rtlsim, gem5 and SST use to run an
+image without the runtime) applies the same rule (`vx_fp_regs_compatible` in
+`sw/common/vxbin.h`) and stops with an error. An image without FP code, or
+written before the record, loads on either.
 
 `VX_CFG_FLEN` is 64 with D, else 32; an `FLEN = 32` build elaborates no
 64-bit datapath. `XLEN = 64` without D is supported. Half-precision
@@ -742,7 +745,7 @@ the Beacon all-features configuration.
 |---|---|---|
 | leaf units | `hw-fpu` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `make -C hw/unittest run-fpu`) | `fma`, `fdiv`, `fsqrt`, `fcvt`, `fdivsqrt` bit-exact with flags against soft-float, all rounding modes, default and area-reduced configs, F32↔F16; `fdivsqrt` also fails unless every reachable SRT DIV digit-selection cell is hit, and its `sqrt-all` mode sweeps every F32 significand |
 | backends end to end | `fpu-dsp`, `fpu-std`, `fpu-dsp-split`, `dgemm-dsp`, `dgemm-dsp-fma64`, `dgemm-dsp-split`, `dgemm-std` ([`isa/riscv.yaml`](../../ci/testcases/isa/riscv.yaml)); `fpu-fp64l1-std`, `dgemm-fp64l1-std` ([`fp64.yaml`](../../ci/testcases/fp64.yaml)) | rtlsim with the DSP or STD backend: the dogfood FP tests (arithmetic, FMA, divide, square root, special divides, conversions, `fflags` per lane, clamp; `fp-nanbox` checks that an F32 operand's upper word is ignored) at `XLEN` 32 and 64 (`fpu-dsp-split` at 64), and the FP64 GEMM (`sgemm -DTYPE=double`) at `XLEN` 64, on the merged, split and narrow-FP64 datapaths |
-| FP model at load | `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`); `runtime-1` ([`sw/runtime.yaml`](../../ci/testcases/sw/runtime.yaml), `tests/runtime/test_module_kernel.cpp`) | `vxbin.py` reads Zfinx, F/D or no FP from `Tag_RISCV_arch` (else the float ABI) into the `VXLAYOUT` flags; the loader refuses an image of the other model with `VX_ERR_KERNEL_ISA` and loads the device's own, no FP and no record |
+| FP model at load | `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`); `runtime-1` ([`sw/runtime.yaml`](../../ci/testcases/sw/runtime.yaml), `tests/runtime/test_module_kernel.cpp`); `vxbin-load-fp-model` (`unittest.yaml`, `tests/unittest/vxbin_load`: the simulators' loader on a Zfinx and a no-FP device) | `vxbin.py` reads Zfinx, F/D or no FP from `Tag_RISCV_arch` (else the float ABI) into the `VXLAYOUT` flags; the loader refuses an image of the other model with `VX_ERR_KERNEL_ISA` and loads the device's own, no FP and no record |
 | Zfinx conformance | `riscv-1`, `riscv-2`, `zfinx-conformance` (SimX and rtlsim), `-dsp`, `-std`, `-dsp-fma64`, `-dsp-split` ([`isa/riscv.yaml`](../../ci/testcases/isa/riscv.yaml)); `zfinx-conformance-fp64l1-std` ([`fp64.yaml`](../../ci/testcases/fp64.yaml)) | the upstream F and D tests on x registers (`tests/riscv/isa/zfinx`, built by `tests/riscv/common.mk`): values, rounding modes and `fflags`; a single operand (RV64) or half operand arrives with upper bits the operation must ignore, and a narrower result must be sign-extended; the Zhinxmin conversions (`fcvt_h.S`) and `fsgnj.d` (`move_d.S`). D at `XLEN` 64 only |
 | ISA conformance | other `riscv` lanes | decode, front end, writeback |
 | NaN handling | `fp_flags-{1,std,dsp}` ([`isa/fp_flags.yaml`](../../ci/testcases/isa/fp_flags.yaml)) | sign injection, min/max, compare on NaNs, every backend |

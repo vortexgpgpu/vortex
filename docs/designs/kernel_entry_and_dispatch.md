@@ -94,7 +94,8 @@ address inside itself, which a rebase could not fix. The FP register model
 comes from the ELF's `Tag_RISCV_arch` (`zfinx`/`zdinx`: the x registers; `f`,
 `d`, `q`: the f registers; neither: no FP), or, with no attribute, from a
 hard-float ABI in `e_flags`; the loader refuses an image of the other model
-than the device's with `VX_ERR_KERNEL_ISA`
+than the device's with `VX_ERR_KERNEL_ISA`, as the simulators' own `.vxbin`
+loader does
 ([floating_point_unit.md](floating_point_unit.md)).
 
 ### 3.3 ③ Place and rebase
