@@ -33,6 +33,7 @@
 #   [ABC_DRIVER_CELL=<lib_cell>] [ABC_LOAD=<ff>]
 #   [YOSYS_FLATTEN=1]
 #   [YOSYS_SHARE=1]
+#   [STA_SPLIT=1]                        # time a hierarchical netlist per unique unit
 #   [SAIF_FILE=<activity.saif>]
 #   [SAIF_INST=<tb.dut>]
 #   [BB_MODULES="modA,modB"]
@@ -86,6 +87,7 @@ ABC_DRIVER_CELL="${ABC_DRIVER_CELL:-}"
 ABC_LOAD="${ABC_LOAD:-}"
 YOSYS_FLATTEN="${YOSYS_FLATTEN:-1}"
 YOSYS_SHARE="${YOSYS_SHARE:-1}"
+STA_SPLIT="${STA_SPLIT:-1}"
 SAIF_FILE="${SAIF_FILE:-}"
 SAIF_INST="${SAIF_INST:-}"
 BB_MODULES="${BB_MODULES:-}"
@@ -475,6 +477,16 @@ if [[ "$RUN_STA" == "1" ]]; then
   STA_RUN=("$STA" "$STA_SCRIPT")
   if [[ ${#PEAK_TIME[@]} -gt 0 ]]; then
     STA_RUN=("${PEAK_TIME[@]}" "$RPT_DIR/sta_peak_kb.rpt" "${STA_RUN[@]}")
+  fi
+  # A netlist that kept units (more than one module) is timed one unique
+  # unit at a time (sta_split.py), which bounds STA's memory by the largest
+  # unit; a SAIF annotates the whole design's hierarchy, so it is read by the
+  # whole-design STA.
+  n_mod=$(grep -c '^module ' "$NETLIST" || true)
+  if [[ "$STA_SPLIT" == "1" && "$n_mod" -gt 1 && -z "$SAIF_FILE" ]]; then
+    STA_RUN=(python3 "$SCRIPT_DIR/sta_split.py" --netlist "$NETLIST" --top "$TOP"
+             --sta "$STA" --yosys "$YOSYS" --tcl "$STA_SCRIPT" --rpt-dir "$RPT_DIR")
+    if [[ ${#PEAK_TIME[@]} -gt 0 ]]; then STA_RUN+=(--peak-time /usr/bin/time); fi
   fi
   TOP=$TOP NETLIST="$NETLIST" LIB_TGT="$LIB_TGT" LIB_ROOT="$LIB_ROOT" SDC_FILE="$STA_SDC" RPT_DIR="$RPT_DIR" SAIF_FILE="$SAIF_FILE" SAIF_INST="$SAIF_INST" "${STA_RUN[@]}" > "$RPT_DIR/sta.log" 2>&1 || sta_rc=$?
   cat "$RPT_DIR/sta.log"

@@ -9,6 +9,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[Split STA](docs/synthesis_analysis.md#split-sta-sta_split) (`STA_SPLIT`, on).** A Yosys netlist that kept units is timed
+  one unique unit at a time, against its children's interface logic. *Why:* whole-design OpenSTA held 16.7 GB on core_simt.
 - **The nightly legs and the ASIC gate's nightly are dispatched on time from orcas1** (`ci/schedule_dispatch.sh`, every
   15 minutes from the crontab). *Why:* GitHub has created this repository's scheduled runs 6.5-8.5 h late since 12-18,
   past each leg's 60 min starting deadline. `ci_schedule.yml` stays as the fallback, and a slot runs once.
