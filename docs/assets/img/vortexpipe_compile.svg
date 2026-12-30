@@ -58,7 +58,7 @@
   <text x="770" y="104" class="stp">3.</text>
   <text x="796" y="104" class="tb">Compile + link</text>
   <text x="772" y="126" class="ts">clang +xvortex +zicond -O3</text>
-  <text x="772" y="144" class="ts">rv32imaf / rv64imafd</text>
+  <text x="772" y="144" class="ts">rv32ima_zfinx / rv64ima_zdinx</text>
   <text x="772" y="162" class="ts">libvortex2.a [+ gfx_sw_abi]</text>
   <text x="772" y="190" class="tt">vp_compile_vxbin</text>
 

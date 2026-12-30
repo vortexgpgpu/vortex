@@ -733,8 +733,8 @@ tests:
   known_issue: "cvfpu div/sqrt: 0/0 raises DZ with NV (#631)"
   xlen:
   - 32
-# NaN-boxing of single-precision operands on the DSP backend's FMA and
-# div/sqrt inputs, with 64-bit FP registers.
+# The Zfinx register contract of singles at XLEN 64 on the DSP backend's FMA and
+# div/sqrt: inputs ignore the upper word, results come back sign-extended.
 - id: dogfood-nanbox-dsp
   tier: smoke
   via: blackbox
