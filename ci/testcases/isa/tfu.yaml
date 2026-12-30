@@ -10,11 +10,8 @@ defaults:
   tier: nightly
   touches: [hw/rtl/tfu, hw/rtl/libs/VX_fp_interp.sv, hw/rtl/libs/VX_fp_interp_rom.sv, hw/rtl/libs/VX_fp_rcp_reduce.sv, hw/rtl/core/VX_sfu_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tfu_unit.cpp, sim/simx/sfu_unit.cpp, sw/common/tfu.cpp, sw/common/tfu_tables.h, sw/kernel/include/vx_tfu.h, tests/regression/common.mk, tests/regression/tfu]
 tests:
-- id: tfu-1
-  via: blackbox
-  drivers:
-  - simx
-  app: tfu
+# The app at the default build is the regression suite's run
+# (regression:isa-1 on SimX, isa-2 on rtlsim).
 # Wide warp: 16 threads serialized onto 1 TFU lane, 16 issue cycles per warp.
 - id: tfu-nt16
   via: blackbox

@@ -10,7 +10,8 @@ defaults:
   tier: nightly
 tests:
 # The suite cases run make with -k: a failing app does not stop the apps after
-# it, and the case still fails.
+# it, and the case still fails. They run every app of tests/regression with its
+# own options on the default build, so no other case repeats that run.
 - id: isa-1
   via: make-run
   drivers:
@@ -95,19 +96,13 @@ tests:
   app: trap_war
   configs: "-DVX_CFG_EXT_C_ENABLE"
 # A kernel that names x255 (256 registers per thread): it runs on a 256-register
-# device, and on a smaller one the load fails with VX_ERR_KERNEL_REGS. Built by
-# a compiler without the register note, the image loads anywhere and the test
-# stops before the launch on the smaller devices.
-- id: kernel-regs
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: kernel_regs
+# device, and on a smaller one the load fails with VX_ERR_KERNEL_REGS (the suite
+# cases run that one, at the default 64 registers). Built by a compiler without
+# the register note, the image loads anywhere and the test stops before the
+# launch on the smaller devices.
 - id: kernel-regs-256
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: kernel_regs
   configs: "-DVX_CFG_NUM_RV_REGS=256"
@@ -129,7 +124,6 @@ tests:
 - id: kernel-regs-256-fit
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: kernel_regs
   configs: "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
@@ -157,7 +151,6 @@ tests:
 - id: lmem-access-1
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: lmem_access
   shape:
@@ -187,7 +180,6 @@ tests:
 - id: lmem-access-amo-iw2
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: lmem_access
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2
@@ -216,7 +208,6 @@ tests:
 - id: lmem-access-amo-store-merge
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: lmem_access
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_LMEM_STORE_MERGE_ENABLE
@@ -269,7 +260,6 @@ tests:
 - id: ldst-wide-2
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: ldst_wide
   configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_ISSUE_WIDTH=2
@@ -449,14 +439,6 @@ tests:
   configs: -DVX_CFG_NUM_ALU_LANES=16
   shape:
     threads: 64
-# fmaf and __builtin_fmaf compile to an inline fmadd.s (the build fails on a
-# call to libm's fmaf), and the result is rounded once.
-- id: fmaf-1
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: fmaf
 # Matrix fragment loads and stores (vx_ldm, vx_stm): every shape of the
 # geometry, local and global memory, row strides that are not powers of two,
 # zero/positive/negative offsets, aligned and unaligned register bases.
@@ -472,6 +454,12 @@ tests:
   via: blackbox
   drivers:
   - simx
+  app: ldst_matrix
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_SPARSE_ENABLE
+  xlen: [32]
+- id: ldst-matrix-2
+  via: blackbox
+  drivers:
   - rtlsim
   app: ldst_matrix
   configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_SPARSE_ENABLE
@@ -480,6 +468,12 @@ tests:
   via: blackbox
   drivers:
   - simx
+  app: ldst_matrix
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_TYPE_WGMMA
+  xlen: [32]
+- id: ldst-matrix-3
+  via: blackbox
+  drivers:
   - rtlsim
   app: ldst_matrix
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_TYPE_WGMMA
@@ -492,14 +486,14 @@ tests:
   app: ldst_matrix
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_NUM_LSU_LANES=4
 # Without the tensor core: the matrix loads and stores of a core that has
-# only them.
+# only them. At XLEN 32 core:parity-ldst-matrix-notcu is the RTL run.
 - id: ldst-matrix-notcu
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: ldst_matrix
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE
+  xlen: [64]
 # Both load/store extensions in one core: the fragment and the wide macro-ops
 # share the expander, told apart by the uop count decode carries.
 - id: ldst-matrix-wide
@@ -600,13 +594,6 @@ tests:
   configs: -DTYPE=double -DVX_CFG_FMA64_PE_RATIO=2
   xlen:
   - 64
-- id: occupancy-1
-  via: blackbox
-  drivers:
-  - simx
-  app: occupancy
-  shape:
-    threads: 32
 - id: occupancy-2
   via: blackbox
   drivers:
@@ -614,14 +601,6 @@ tests:
   app: occupancy
   shape:
     threads: 32
-- id: occupancy-3
-  via: blackbox
-  drivers:
-  - simx
-  app: occupancy
-  shape:
-    threads: 32
-    cores: 4
 - id: occupancy-4
   via: blackbox
   drivers:
@@ -665,6 +644,7 @@ tests:
   - simx
   app: dogfood
   args: -tbar
+  xlen: [32]
 - id: dogfood-4
   via: blackbox
   drivers:
@@ -1017,7 +997,6 @@ tests:
 - id: bar-vis-multi-arrival
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: bar_vis
   configs: -DBAR_VIS_ARRIVALS=3
@@ -1070,19 +1049,6 @@ tests:
   drivers:
   - simx
   app: probe
-# Degenerate dispatch: one CTA of one thread. The launch/completion path at
-# minimum slack (no following CTA across the handoff); also checks the launch
-# shape (gridDim/blockDim) read back as data and per-CTA store coverage.
-- id: single_cta-1
-  via: blackbox
-  drivers:
-  - simx
-  app: single_cta
-- id: single_cta-2
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: single_cta
 # A host that stops waiting on a kernel that never ends and exits: the CP poll
 # times out on spin's livelocked kernel and the app returns its error. The
 # process must exit with that error, the running launch ended before the
@@ -1196,26 +1162,6 @@ tests:
   - xrt
   app: indirect
   args: -n1024
-- id: module_reload-1
-  via: blackbox
-  drivers:
-  - simx
-  app: module_reload
-# Device memory at the address of the command processor's host memory (the
-# ring) is still device memory: a position-dependent host's heap shares the
-# low addresses device buffers are allocated from.
-- id: cp_host_alias-1
-  via: blackbox
-  drivers:
-  - simx
-  app: cp_host_alias
-# A relocatable image placed away from its link address: a second copy while
-# the first is resident, and a load after buffers took the link range.
-- id: module_reloc-1
-  via: blackbox
-  drivers:
-  - simx
-  app: module_reloc
 # Every image placed away from its link address and rebased: function-pointer
 # tables (dogfood), AMO kernels, multi-entry images with TLS (multikernel), libc
 # (printf) and the legacy upload path (sgemm_v1).
@@ -1257,16 +1203,10 @@ tests:
     VORTEX_MODULE_FORCE_RELOC: 1
 # Kernel-boundary flush coherence: back-to-back launches with host rewrites,
 # rotating line ownership across cores and cross-launch read-modify-writes.
-# The shapes cover a write-back L1, a write-back L2 shared by 4 cores, and a
-# write-back L3 shared by two clusters, where every core flushes at once.
-- id: flush_coherence-1
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: flush_coherence
-# The xrt leg runs the RTL command processor's flush (broadcast write, then
-# per-core reads).
+# The shapes cover a write-back L1 (one core: the suite cases), a write-back
+# L2 shared by 4 cores, and a write-back L3 shared by two clusters, where every
+# core flushes at once. The xrt leg runs the RTL command processor's flush
+# (broadcast write, then per-core reads).
 - id: flush_coherence-2
   via: blackbox
   drivers:
@@ -1290,13 +1230,8 @@ tests:
 # A memory fence carries data from one core to another across the caches they
 # do not share: the producer's token reaches the point of coherence, the
 # consumer's invalidates its copies above it. Two clusters with an L2 each
-# replicate the last level, so the fence must walk both L2s there.
-- id: fence_mp-1
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: fence_mp
+# replicate the last level, so the fence must walk both L2s there. One core
+# is the suite cases' run.
 - id: fence_mp-2
   via: blackbox
   drivers:
@@ -1523,13 +1458,9 @@ tests:
   shape:
     cores: 4
     l2cache: true
-# FlashAttention-2 on SIMT cores. rtlsim runs at XLEN=64 only: RV32 emulates
-# the fp conversions, so the same problem retires 4-8x the instructions there.
-- id: flash_attn-1
-  via: blackbox
-  drivers:
-  - simx
-  app: flash_attn
+# FlashAttention-2 on SIMT cores (the default problem: isa-1). rtlsim runs at
+# XLEN=64 only: RV32 emulates the fp conversions, so the same problem retires
+# 4-8x the instructions there.
 # seq_len is not a multiple of the KV tile: the last block's extra columns
 # must take no part in the softmax.
 - id: flash_attn-ragged
@@ -1582,7 +1513,15 @@ tests:
   est_s: 300
 - id: tex_desc_csr-w48b4
   via: blackbox
-  drivers: [simx, rtlsim]
+  drivers: [simx]
+  app: tex_desc_csr
+  xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
+  touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
+  est_s: 300
+- id: tex_desc_csr-w48b4
+  via: blackbox
+  drivers: [rtlsim]
   app: tex_desc_csr
   xlen: [32, 64]
   configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"

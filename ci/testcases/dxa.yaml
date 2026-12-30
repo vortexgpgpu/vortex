@@ -98,7 +98,25 @@ tests:
   via: blackbox
   drivers:
   - simx
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
+  args: -d2 -t0 8 -t1 4 -m
+- id: dxa_copy-alu16
+  via: blackbox
+  drivers:
   - rtlsim
+  xlen: [32]
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
+  args: -d2 -t0 8 -t1 4 -m
+# RTL at XLEN 64 runs weekly (tier long): its cost is the 32-thread XLEN-64
+# fsim build, and the fault it checks is not XLEN-specific.
+- id: dxa_copy-alu16-rv64
+  tier: long
+  via: blackbox
+  drivers:
+  - rtlsim
+  xlen: [64]
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_ALU_LANES=16
   args: -d2 -t0 8 -t1 4 -m
@@ -110,7 +128,25 @@ tests:
   via: blackbox
   drivers:
   - simx
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
+  args: -d3 -s0 26 -t0 13 -s1 6 -t1 3 -s2 6 -t2 3 -m
+- id: dxa_copy-unaligned
+  via: blackbox
+  drivers:
   - rtlsim
+  xlen: [32]
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
+  args: -d3 -s0 26 -t0 13 -s1 6 -t1 3 -s2 6 -t2 3 -m
+# RTL at XLEN 64 runs weekly (tier long): its cost is the 32-thread XLEN-64
+# fsim build, and the fault it checks is not XLEN-specific.
+- id: dxa_copy-unaligned-rv64
+  tier: long
+  via: blackbox
+  drivers:
+  - rtlsim
+  xlen: [64]
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
   args: -d3 -s0 26 -t0 13 -s1 6 -t1 3 -s2 6 -t2 3 -m
@@ -118,7 +154,25 @@ tests:
   via: blackbox
   drivers:
   - simx
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
+  args: -d5 -s0 10 -t0 5 -s1 4 -t1 2 -s2 4 -t2 2 -s3 4 -t3 2 -s4 6 -t4 3 -m
+- id: dxa_copy-unaligned5
+  via: blackbox
+  drivers:
   - rtlsim
+  xlen: [32]
+  app: dxa_copy
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
+  args: -d5 -s0 10 -t0 5 -s1 4 -t1 2 -s2 4 -t2 2 -s3 4 -t3 2 -s4 6 -t4 3 -m
+# RTL at XLEN 64 runs weekly (tier long): its cost is the 32-thread XLEN-64
+# fsim build, and the fault it checks is not XLEN-specific.
+- id: dxa_copy-unaligned5-rv64
+  tier: long
+  via: blackbox
+  drivers:
+  - rtlsim
+  xlen: [64]
   app: dxa_copy
   configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32
   args: -d5 -s0 10 -t0 5 -s1 4 -t1 2 -s2 4 -t2 2 -s3 4 -t3 2 -s4 6 -t4 3 -m
@@ -1086,7 +1140,24 @@ tests:
 # while warps reuse each buffer and its barrier.
 - id: sgemm2_dxa-ports-group
   driver: rtlsim
-  xlen: [32, 64]
+  xlen: [32]
+  via: blackbox
+  app: sgemm2_dxa
+  args: -n64 -t8 -m2
+  flags: --perf=16
+  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=8
+    -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
+    -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_L2_LINK_LATENCY=20
+    -DVX_CFG_NOC_GROUP_SIZE=2 -DVX_CFG_NOC_UPLINK_PORTS=4
+  shape: {cores: 4, l2cache: true}
+  touches: [hw/rtl/dxa, sim/simx/dxa, hw/rtl/mem/VX_noc_switch.sv, hw/rtl/VX_cluster.sv, sim/simx/cluster.cpp,
+    tests/regression/sgemm2_dxa/]
+# RTL at XLEN 64 runs weekly (tier long): its cost is the 32-thread XLEN-64
+# fsim build, and the fault it checks is not XLEN-specific.
+- id: sgemm2_dxa-ports-group-rv64
+  tier: long
+  driver: rtlsim
+  xlen: [64]
   via: blackbox
   app: sgemm2_dxa
   args: -n64 -t8 -m2

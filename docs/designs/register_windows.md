@@ -405,7 +405,7 @@ that decode alone needs.
   above `x31` would double their schedule, fetch and decode steps.
 - **Mechanism:** ③ fetches 8 bytes and ④ decodes the pair in one step.
 - **Gain:** a fused window write costs no schedule, fetch, decode or issue
-  step of its own. The `rwin` case measures it on both drivers: its fusion
+  step of its own. The `rwin` app measures it on both drivers: its fusion
   probe runs the same `vx_rpfx` + `add` pairs with every write at the lower
   half of its fetch word (fused) and at the upper half (alone), and fails if
   alone costs no cycles. In the default configuration at 256 registers a
@@ -501,7 +501,7 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
 
 | test | covers |
 |---|---|
-| `rwin` ([`isa/rwin.yaml`](../../ci/testcases/isa/rwin.yaml), `tests/regression/rwin`), SimX and rtlsim, 256 registers | hand-written asm: `rs1` and `rs2` in different windows, windows that persist across instructions, field 0 as `x96` in window 3 and as `x0` in window 0, FP operands (`fsgnj.s`) in `x225`, a value in `x200` that compiled code (built with `-riscv-vortex-max-regs=32`) does not touch; fused and alone window writes; an illegal-instruction trap in window 1 whose handler must run in window 0 and whose `MRET` must restore window 1, with the window write fused with the trapping word and alone; a trap under `vx_rpfx` whose `mepc` is the prefix's PC, and a handler that returns to re-execute it under its prefix, fused and alone; the fusion probe (§4.1), which fails if window writes taken alone cost no cycles over fused ones (not checked with C, where none fuses) |
+| `isa-1` (SimX), `isa-2` (rtlsim) ([`regression.yaml`](../../ci/testcases/regression.yaml)): the suite runs the `rwin` app (`tests/regression/rwin`) at 256 registers | hand-written asm: `rs1` and `rs2` in different windows, windows that persist across instructions, field 0 as `x96` in window 3 and as `x0` in window 0, FP operands (`fsgnj.s`) in `x225`, a value in `x200` that compiled code (built with `-riscv-vortex-max-regs=32`) does not touch; fused and alone window writes; an illegal-instruction trap in window 1 whose handler must run in window 0 and whose `MRET` must restore window 1, with the window write fused with the trapping word and alone; a trap under `vx_rpfx` whose `mepc` is the prefix's PC, and a handler that returns to re-execute it under its prefix, fused and alone; the fusion probe (§4.1), which fails if window writes taken alone cost no cycles over fused ones (not checked with C, where none fuses) |
 | `rwin-softmax` (`rp_softmax`) | compiled window code on both drivers |
 | `rwin-rvc`, `rwin-rvc-sgemmx`, `rwin-rvc-probes` (`rp_softmax`, `sgemmx -n64`, `rwin`; C on; XLEN 32 and 64) | compiled code with C and windows: no windowed instruction compressed (§2.3), window writes all taken alone (4-byte fetch word), the hand-written probes and trap handler between compressed compiled code |
 | `rwin-l0` (`rp_keccak`, 128 registers, 4 warps) | the fetch L0 serving most fetches: writes fused in their word and alone at its upper half |
@@ -509,7 +509,7 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
 | `rwin_sweep` ([`rwin_sweep.yaml`](../../ci/testcases/rwin_sweep.yaml), nightly tier, run weekly): `rp_sortnet` (128 keys) at 32, 64, 128 and 256 registers by 1 to 64 warps, XLEN 32 and 64, SimX and rtlsim | every register count at every warp count: spill code below 256, window code above 32, code larger than the I-cache; 32 registers the slowest at every warp count |
 | `rwin-bigmul`, `rwin-fft`, `rwin-epilogue` | IMUL carry chains, FP butterflies, an FP-to-int8 epilogue in windowed registers |
 | the TCU, wide-load and matrix-load cases | compiler-allocated register groups in windowed registers, and the XLEN 64 load/store blocks at `x32` up under `vx_rpfx` (§2.4) |
-| `kernel-regs`, `kernel-regs-256` ([`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs`) | a kernel that names `x255` refused with `VX_ERR_KERNEL_REGS` on 64 registers and run on 256 (§2.6); the occupancy cases `kernel-regs-fit`, `kernel-regs-256-fit` and `kernel-regs-256-b2b` are in [register_file.md](register_file.md) |
+| `isa-1`, `isa-2` (the suite at the default build), `kernel-regs-256` ([`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs`) | a kernel that names `x255` refused with `VX_ERR_KERNEL_REGS` on 64 registers and run on 256 (§2.6); the occupancy cases `kernel-regs-fit`, `kernel-regs-256-fit` and `kernel-regs-256-b2b` are in [register_file.md](register_file.md) |
 | `trap-illegal-32` ([`isa/riscv.yaml`](../../ci/testcases/isa/riscv.yaml), `tests/regression/trap_illegal`), SimX and rtlsim, 32 registers | without windows `vx_rwin` and `vx_rpfx` trap as illegal instructions (§6.3) |
 | `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`) | `vxbin.py` takes the maxima over the notes it finds, skips other owners' notes, writes no record without one |
 
