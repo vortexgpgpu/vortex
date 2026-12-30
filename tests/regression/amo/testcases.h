@@ -54,6 +54,27 @@ public:
   virtual int verify(uint32_t n, uint32_t iters,
                      const uint32_t* shared, const uint32_t* per_hart) = 0;
 
+  // A retry loop on one contended word (an LR/SC or compare-and-swap counter)
+  // has one winner per round, and a round costs an attempt from every hart, so
+  // its work grows as n * n * iters in either model: at 1024 harts and -n32 an
+  // LR/SC counter runs for hundreds of millions of cycles. Such a test holds
+  // the updates of a launch, n * iters, to CONTENDED_UPDATES, with at least one
+  // iteration per hart; the others run -n as given.
+  virtual bool contended() const { return false; }
+
+  // The per-hart iterations the test runs for -n `iters` over `n` harts.
+  uint32_t iters(uint32_t n, uint32_t iters) const {
+    if (!contended() || (uint64_t)n * iters <= CONTENDED_UPDATES) {
+      return iters;
+    }
+    return std::max<uint32_t>(1, CONTENDED_UPDATES / n);
+  }
+
+  // The most updates a contended counter makes in a launch: the largest the
+  // amo suite's configurations reach (256 harts at -n8), and the default
+  // build's 16 harts at the default -n64 and below.
+  static constexpr uint32_t CONTENDED_UPDATES = 2048;
+
 protected:
   TestSuite* suite_;
   const char* const name_;
@@ -210,6 +231,7 @@ public:
 // 7) LR/SC counter (lock-free): final = n * iters.
 class Test_LRSC_COUNTER : public ITestCase {
 public:
+  bool contended() const override { return true; }
   Test_LRSC_COUNTER(TestSuite* s) : ITestCase(s, "lrsc_counter") {}
   void setup(uint32_t n, uint32_t* shared, uint32_t* per_hart) override {
     *shared = 0;
@@ -248,6 +270,7 @@ public:
 //    Validates the .aq / .rl encoding paths.
 class Test_LRSC_COUNTER_AQRL : public ITestCase {
 public:
+  bool contended() const override { return true; }
   Test_LRSC_COUNTER_AQRL(TestSuite* s) : ITestCase(s, "lrsc_counter_aqrl") {}
   void setup(uint32_t /*n*/, uint32_t* shared, uint32_t*) override {
     *shared = 0;
@@ -380,6 +403,7 @@ public:
 //     to n * iters, independent of how the launch was shaped into groups.
 class Test_LRSC_LMEM : public ITestCase {
 public:
+  bool contended() const override { return true; }
   Test_LRSC_LMEM(TestSuite* s) : ITestCase(s, "lrsc_lmem") {}
   void setup(uint32_t n, uint32_t* /*shared*/, uint32_t* per_hart) override {
     for (uint32_t h = 0; h < n; ++h) per_hart[h] = 0;
@@ -670,6 +694,7 @@ private:
 //     base + n * iters only if every swap compared against the word it read.
 class Test_CAS_COUNTER : public ITestCase {
 public:
+  bool contended() const override { return true; }
   Test_CAS_COUNTER(TestSuite* s) : ITestCase(s, "cas_counter") {}
   void setup(uint32_t, uint32_t* shared, uint32_t*) override {
     *shared = CAS_COUNTER_BASE;
@@ -690,6 +715,7 @@ public:
 //     nonzero base; the leaders' published increments sum to n * iters.
 class Test_CAS_COUNTER_LMEM : public ITestCase {
 public:
+  bool contended() const override { return true; }
   Test_CAS_COUNTER_LMEM(TestSuite* s) : ITestCase(s, "cas_counter_lmem") {}
   void setup(uint32_t n, uint32_t* /*shared*/, uint32_t* per_hart) override {
     for (uint32_t h = 0; h < n; ++h) per_hart[h] = 0;
@@ -927,6 +953,7 @@ public:
 #if VX_CFG_EXT_ZACAS_ENABLED
 class Test_AMO64_CAS_COUNTER : public ITestCase {
 public:
+  bool contended() const override { return true; }
   Test_AMO64_CAS_COUNTER(TestSuite* s) : ITestCase(s, "amo64_cas_counter") {}
   void setup(uint32_t, uint32_t* shared, uint32_t*) override {
     set_word64(shared, 0, AMO64_CAS_BASE);
@@ -939,6 +966,7 @@ public:
 
 class Test_AMO64_CAS_COUNTER_LMEM : public ITestCase {
 public:
+  bool contended() const override { return true; }
   Test_AMO64_CAS_COUNTER_LMEM(TestSuite* s) : ITestCase(s, "amo64_cas_counter_lmem") {}
   void setup(uint32_t, uint32_t*, uint32_t*) override {}
   int verify(uint32_t n, uint32_t iters,

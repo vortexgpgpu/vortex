@@ -611,6 +611,15 @@ write-back LLC and (the `LR`/`SC` cases, on SimX) a write-through one, at 8
 threads, and across the 4-core L2 and L2+L3 hierarchies, alongside the
 `rv32ua` / `rv64ua` ISA conformance tests.
 
+A retry loop on one contended word (`lrsc_counter`, `lrsc_counter_aqrl`,
+`lrsc_lmem`, the `cas_counter` and `amo64_cas_counter` cases) has one winner
+per round, and a round costs an attempt from every hart, so its work grows as
+`n² · iters`. Both models make progress, but at 1024 harts (`fullgpu64`, one
+core) and `-n32`, `lrsc_counter_aqrl` alone would run about 330 M cycles. These
+cases hold a launch to 2048 updates (`n · iters`, at least one iteration per
+hart; `CONTENDED_UPDATES` in `testcases.h`), the most any configuration of the
+suite reaches.
+
 Unsigned min/max cases need operands above `0x7fffffff`. With small positive
 values the signed and unsigned compares agree, and a test cannot tell the two
 variants apart.

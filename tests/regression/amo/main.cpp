@@ -170,7 +170,13 @@ int main(int argc, char *argv[]) {
       continue;
     }
 
-    std::cout << "Test" << t << ": " << name << std::endl;
+    const uint32_t test_iters = test->iters(num_harts, iters);
+    std::cout << "Test" << t << ": " << name;
+    if (test_iters != iters) {
+      std::cout << " (" << test_iters << " iters per hart: contended, "
+                << ITestCase::CONTENDED_UPDATES << " updates at most)";
+    }
+    std::cout << std::endl;
 
     // Initialize buffers per the test's setup.
     std::memset(shared_host.data(), 0, shared_bytes);
@@ -181,6 +187,7 @@ int main(int argc, char *argv[]) {
     RT_CHECK(vx_enqueue_write(queue, per_hart_buffer, 0, per_hart_host.data(), per_hart_bytes, 0, nullptr, nullptr));
 
     kernel_arg.testid = (uint32_t)t;
+    kernel_arg.iters  = test_iters;
 
     vx_event_h launch_ev = nullptr, read_ev0 = nullptr, read_ev1 = nullptr;
     {
@@ -208,7 +215,7 @@ int main(int argc, char *argv[]) {
     vx_event_release(read_ev0);
     vx_event_release(launch_ev);
 
-    int err = test->verify(num_harts, iters, shared_host.data(), per_hart_host.data());
+    int err = test->verify(num_harts, test_iters, shared_host.data(), per_hart_host.data());
     if (err != 0) {
       std::cout << "Test" << t << "-" << name << " FAILED (" << err << " errors)" << std::endl;
       errors += err;
