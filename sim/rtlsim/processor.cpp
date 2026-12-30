@@ -138,7 +138,10 @@ using namespace vortex;
 
 // Every cache initializes its tags after reset, one set of each bank per cycle
 // (VX_cache_flush's init state), and takes no request until it is done. The
-// cycles that takes, for the largest cache the configuration builds.
+// cycles that takes, for the largest cache the configuration builds. The L2
+// and L3 bank counts derive from request counts that only the RTL and SimX
+// compute, so their sweep is bounded with one bank: a longer settle moves no
+// cycle count, which starts at the launch.
 static constexpr uint32_t cache_init_sets(uint32_t size, uint32_t line_size, uint32_t ways, uint32_t banks) {
   return size / (line_size * ways * banks);
 }
@@ -151,10 +154,10 @@ static constexpr uint32_t cache_init_cycles() {
   n = std::max(n, cache_init_sets(VX_CFG_DCACHE_SIZE, VX_CFG_DCACHE_LINE_SIZE, VX_CFG_DCACHE_NUM_WAYS, VX_CFG_DCACHE_NUM_BANKS));
 #endif
 #ifdef VX_CFG_L2_ENABLE
-  n = std::max(n, cache_init_sets(VX_CFG_L2_SIZE, VX_CFG_L2_LINE_SIZE, VX_CFG_L2_NUM_WAYS, VX_CFG_L2_NUM_BANKS));
+  n = std::max(n, cache_init_sets(VX_CFG_L2_SIZE, VX_CFG_L2_LINE_SIZE, VX_CFG_L2_NUM_WAYS, 1));
 #endif
 #ifdef VX_CFG_L3_ENABLE
-  n = std::max(n, cache_init_sets(VX_CFG_L3_SIZE, VX_CFG_L3_LINE_SIZE, VX_CFG_L3_NUM_WAYS, VX_CFG_L3_NUM_BANKS));
+  n = std::max(n, cache_init_sets(VX_CFG_L3_SIZE, VX_CFG_L3_LINE_SIZE, VX_CFG_L3_NUM_WAYS, 1));
 #endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
   n = std::max(n, cache_init_sets(VX_CFG_TCACHE_SIZE, VX_CFG_L2_WORD_SIZE, VX_CFG_TCACHE_NUM_WAYS, VX_CFG_TCACHE_NUM_BANKS));
