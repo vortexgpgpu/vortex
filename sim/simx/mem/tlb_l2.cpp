@@ -221,9 +221,11 @@ void L2Tlb::on_tick() {
 
   // 2) The drain: the entry selected last cycle offers its oldest requester's
   // response to that requester's port. The port's arbiter takes it or the
-  // port's ready lookup hit, round-robin, while its buffer has room; until it
-  // is taken, nothing else drains. A selected entry with an empty queue is a
-  // dead cycle.
+  // port's ready lookup hit, round-robin, while its buffer has room; one
+  // requester drains a cycle at most. The selection is re-made every cycle
+  // from the lagging pointer (after step 3), so a drain that is not taken
+  // can lose it to a newer filled entry. A selected entry with an empty
+  // queue is a dead cycle.
   int drain_sel = drain_sel_;
   uint32_t drain_port = NO_PORT;
   if (drain_sel >= 0 && !mshr_[drain_sel].requesters.empty()) {
