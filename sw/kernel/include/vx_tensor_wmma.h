@@ -38,9 +38,10 @@ public:
   static constexpr bool packed = detail::tcu_packed_xlen && !is_sparse;
 
 private:
-  // Packed fragments move with scalar loads and stores: vx_ldm/vx_stm have no
-  // packed shapes.
-  static constexpr bool use_ldm = ldst_matrix && !packed;
+  // Packed fragments move with vx_ldm/vx_stm where the compiler has the RV64
+  // register-group builtins (the shapes then name the packed layout), and
+  // with scalar loads and stores otherwise.
+  static constexpr bool use_ldm = ldst_matrix && (!packed || detail::ldm_packed_available);
 
   template <frag_use_t U, typename T, uint32_t N>
   struct fragment_t {
@@ -318,9 +319,9 @@ private:
     if constexpr (kpair) {
       return 2 * (2 * m + ((n / 2) ^ m)) + (n % 2);
     } else {
-      constexpr uint32_t b2_off[4] = {1, 3, 0, 2};
+      // NT 32/8 (the MX formats): a WG_C chunk's layout, so vx_ldm moves it with that shape
       constexpr uint32_t b1_off[4] = {1, 0, 2, 3};
-      uint32_t off = pk_b2 ? b2_off[n] : b1_off[2 * (m / 2) + n];
+      uint32_t off = pk_b2 ? n : b1_off[2 * (m / 2) + n];
       return 2 * off + (m % 2);
     }
   }
@@ -514,10 +515,23 @@ private:
   // their base-group setup delays; an asymmetric sparse B, one burst of eight
   // uops, stalls the MMA on its operands longer than the scalar loads do (it
   // has no shape).
+  // A packed fragment (XLEN 64) has the dense A, B and C shapes in the packed
+  // layout. The block-scaled formats, whose words pair along M in the K order
+  // their scales follow, have the AM and BM shapes and a WG_C chunk for C where
+  // a B register holds two sub-blocks (NT 32, 8), and none elsewhere (scalar
+  // loads).
   template <typename Frag, mem_layout layout>
   static constexpr int32_t ldm_shape() {
-    if constexpr (NR_ != 8 || DK_ != 0 || (is_sparse && input_is_mx)) {
+    if constexpr (NR_ != 8 || DK_ != 0 || (is_sparse && input_is_mx) || (packed && input_is_mx && !pk_b2)) {
       return detail::LDM_NONE;
+    } else if constexpr (packed && input_is_mx) {
+      if constexpr (Frag::Use == frag_use_t::matrix_a) {
+        return (layout == row_major) ? detail::LDM_AM : detail::LDM_NONE;
+      } else if constexpr (Frag::Use == frag_use_t::matrix_b) {
+        return (layout == col_major) ? detail::LDM_BM : detail::LDM_NONE;
+      } else {
+        return (layout == row_major) ? detail::LDM_WG_C : detail::LDM_NONE;
+      }
     } else if constexpr (Frag::Use == frag_use_t::matrix_a) {
       return (layout == row_major) ? (is_sparse ? detail::LDM_A_SP : detail::LDM_A) : detail::LDM_NONE;
     } else if constexpr (Frag::Use == frag_use_t::matrix_b) {
@@ -584,12 +598,21 @@ private:
     constexpr int32_t off_bytes = k_off * int32_t(sizeof(frag_elem_t<Frag>));
     uintptr_t g[geom::J];
     ldm_group<Frag, off_bytes>(g, src, lane_off, ldm);
-    float v[geom::NR];
-    detail::ldst_matrix_ops<ldst_matrix>::template ldm<geom::FD, geom::NR, geom::J, geom::Q,
-                                                       ldm_imm<Frag, off_bytes, ldm_shape<Frag, src_layout>()>()>(v, g);
-    detail::unroll_for<geom::NR>([&](auto r) {
-      dst.data[ldm_idx<Frag>(r)] = v[r];
-    });
+    constexpr int32_t imm = ldm_imm<Frag, off_bytes, ldm_shape<Frag, src_layout>()>();
+    if constexpr (packed) {
+      // the shape places each word in the packed register the MMA reads it from
+      uint64_t v[geom::NR / 2];
+      detail::ldst_matrix_ops<ldst_matrix>::template ldm_p<geom::NR / 2, geom::J, imm>(v, g);
+      detail::unroll_for<geom::NR / 2>([&](auto r) {
+        dst.data.reg[r] = v[r];
+      });
+    } else {
+      float v[geom::NR];
+      detail::ldst_matrix_ops<ldst_matrix>::template ldm<geom::FD, geom::NR, geom::J, geom::Q, imm>(v, g);
+      detail::unroll_for<geom::NR>([&](auto r) {
+        dst.data[ldm_idx<Frag>(r)] = v[r];
+      });
+    }
   }
 
   // base already points at the calling lane's first element
@@ -783,11 +806,19 @@ public:
       using geom = ldm_geom<Frag>;
       uintptr_t g[geom::J];
       ldm_group<Frag, 0>(g, dst, block_row * ldm + block_col, ldm);
-      float v[8];
-      detail::unroll_for<8>([&](auto r) {
-        v[r] = src.data[rc_idx(r)];
-      });
-      detail::ldst_matrix_ops<ldst_matrix>::template stm<geom::FD, 8, geom::J, geom::Q, detail::LDM_C>(v, g);
+      if constexpr (packed) {
+        uint64_t v[4];
+        detail::unroll_for<4>([&](auto r) {
+          v[r] = src.data.reg[r];
+        });
+        detail::ldst_matrix_ops<ldst_matrix>::template stm_p<4, geom::J, ldm_shape<Frag, dst_layout>()>(v, g);
+      } else {
+        float v[8];
+        detail::unroll_for<8>([&](auto r) {
+          v[r] = src.data[rc_idx(r)];
+        });
+        detail::ldst_matrix_ops<ldst_matrix>::template stm<geom::FD, 8, geom::J, geom::Q, detail::LDM_C>(v, g);
+      }
       return;
     }
     if constexpr (packed) {

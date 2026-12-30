@@ -956,7 +956,11 @@ enum vx_ldm_shape_t : int32_t {
   VX_LDM_B    = 2, // B, col-major
   VX_LDM_B_SP = 3, // symmetric sparse B, col-major
   VX_LDM_C    = 4, // C, row-major
-  VX_LDM_WG_C = 5  // warp-group C, row-major, one 8-register chunk
+  VX_LDM_WG_C = 5, // warp-group C, row-major, one 8-register chunk
+  // XLEN 64, NT 32/8/2 only: the M-paired A and B of the block-scaled (MX)
+  // formats; their C is a WG_C chunk
+  VX_LDM_AM   = 6, // MX A, row-major
+  VX_LDM_BM   = 7  // MX B, col-major
 };
 
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
@@ -1171,6 +1175,90 @@ __attribute__((always_inline)) inline void __vx_stm_group(const float (&v)[NR], 
   }
 }
 #endif // __VX_GROUP_LDST
+
+// vx_ldm/vx_stm on RV64, where a fragment register holds two 32-bit fragment
+// words (the packed tensor-core layout, XB = 8): NR packed registers in J row
+// groups, through the compiler's i64 register-group builtins. A compiler
+// without them leaves __VX_PACKED_LDM undefined, and the tensor contexts move
+// packed fragments with scalar loads and stores.
+#if defined(__cplusplus) && (__riscv_xlen == 64) && defined(__has_builtin)
+#if __has_builtin(__builtin_riscv_vx_ldm4p_j2)
+#define __VX_PACKED_LDM 1
+typedef uint64_t __vx_u64x2 __attribute__((vector_size(16)));
+typedef uint64_t __vx_u64x4 __attribute__((vector_size(32)));
+typedef uint64_t __vx_u64x8 __attribute__((vector_size(64)));
+
+template <uint32_t J>
+__attribute__((always_inline)) inline auto __vx_addr_group_p(const uintptr_t (&g)[J]) {
+  static_assert(J == 2 || J == 4, "a fragment has 2 or 4 row groups");
+  if constexpr (J == 2) {
+    return __vx_u64x2{g[0], g[1]};
+  } else {
+    return __vx_u64x4{g[0], g[1], g[2], g[3]};
+  }
+}
+
+template <uint32_t NR, uint32_t J, int32_t IMM>
+__attribute__((always_inline)) inline void vx_ldm_p(uint64_t (&v)[NR], const uintptr_t (&g)[J]) {
+  static_assert(NR == 2 || NR == 4 || NR == 8, "a packed fragment has 2, 4 or 8 registers");
+  auto a = __vx_addr_group_p<J>(g);
+  if constexpr (NR == 8) {
+    __vx_u64x8 r;
+    if constexpr (J == 2)
+      r = __builtin_riscv_vx_ldm8p_j2(a, IMM);
+    else
+      r = __builtin_riscv_vx_ldm8p_j4(a, IMM);
+    for (uint32_t i = 0; i < 8; ++i)
+      v[i] = r[i];
+  } else if constexpr (NR == 2) {
+    __vx_u64x2 r;
+    if constexpr (J == 2)
+      r = __builtin_riscv_vx_ldm2p_j2(a, IMM);
+    else
+      r = __builtin_riscv_vx_ldm2p_j4(a, IMM);
+    v[0] = r[0];
+    v[1] = r[1];
+  } else {
+    __vx_u64x4 r;
+    if constexpr (J == 2)
+      r = __builtin_riscv_vx_ldm4p_j2(a, IMM);
+    else
+      r = __builtin_riscv_vx_ldm4p_j4(a, IMM);
+    for (uint32_t i = 0; i < 4; ++i)
+      v[i] = r[i];
+  }
+}
+
+template <uint32_t NR, uint32_t J, int32_t IMM>
+__attribute__((always_inline)) inline void vx_stm_p(const uint64_t (&v)[NR], const uintptr_t (&g)[J]) {
+  static_assert(NR == 2 || NR == 4 || NR == 8, "a packed fragment has 2, 4 or 8 registers");
+  auto a = __vx_addr_group_p<J>(g);
+  if constexpr (NR == 8) {
+    __vx_u64x8 r;
+    for (uint32_t i = 0; i < 8; ++i)
+      r[i] = v[i];
+    if constexpr (J == 2)
+      __builtin_riscv_vx_stm8p_j2(r, a, IMM);
+    else
+      __builtin_riscv_vx_stm8p_j4(r, a, IMM);
+  } else if constexpr (NR == 2) {
+    __vx_u64x2 r{v[0], v[1]};
+    if constexpr (J == 2)
+      __builtin_riscv_vx_stm2p_j2(r, a, IMM);
+    else
+      __builtin_riscv_vx_stm2p_j4(r, a, IMM);
+  } else {
+    __vx_u64x4 r;
+    for (uint32_t i = 0; i < 4; ++i)
+      r[i] = v[i];
+    if constexpr (J == 2)
+      __builtin_riscv_vx_stm4p_j2(r, a, IMM);
+    else
+      __builtin_riscv_vx_stm4p_j4(r, a, IMM);
+  }
+}
+#endif // __has_builtin(__builtin_riscv_vx_ldm4p_j2)
+#endif // RV64
 
 template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
 __attribute__((always_inline)) inline void vx_ldm(float (&v)[NR], const uintptr_t (&g)[J]) {

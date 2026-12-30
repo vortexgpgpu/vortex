@@ -388,7 +388,9 @@ enum ldm_shape_t : int32_t {
   LDM_B = VX_LDM_B,
   LDM_B_SP = VX_LDM_B_SP,
   LDM_C = VX_LDM_C,
-  LDM_WG_C = VX_LDM_WG_C
+  LDM_WG_C = VX_LDM_WG_C,
+  LDM_AM = VX_LDM_AM,
+  LDM_BM = VX_LDM_BM
 };
 
 // vx_ldm/vx_stm, reached through a context's ldst_matrix flag: a context
@@ -410,7 +412,29 @@ struct ldst_matrix_ops<true> {
   static __attribute__((always_inline)) void stm(const float (&v)[NR], const uintptr_t (&g)[J]) {
     vx_stm<FD, NR, J, Q, IMM>(v, g);
   }
+
+#ifdef __VX_PACKED_LDM
+  // Packed fragments (XLEN 64): NR registers of two fragment words each.
+  template <uint32_t NR, uint32_t J, int32_t IMM>
+  static __attribute__((always_inline)) void ldm_p(uint64_t (&v)[NR], const uintptr_t (&g)[J]) {
+    vx_ldm_p<NR, J, IMM>(v, g);
+  }
+
+  template <uint32_t NR, uint32_t J, int32_t IMM>
+  static __attribute__((always_inline)) void stm_p(const uint64_t (&v)[NR], const uintptr_t (&g)[J]) {
+    vx_stm_p<NR, J, IMM>(v, g);
+  }
+#endif
 };
+#endif
+
+// Whether vx_ldm/vx_stm can move packed fragments (the compiler has the RV64
+// register-group builtins); otherwise packed fragments move with scalar
+// loads and stores.
+#ifdef __VX_PACKED_LDM
+inline constexpr bool ldm_packed_available = true;
+#else
+inline constexpr bool ldm_packed_available = false;
 #endif
 
 // The immediate of a fragment access at byte offset off from the group: off

@@ -343,8 +343,12 @@ public:
     uint32_t base_row = lane / tcN;
     uint32_t base_col = lane % tcN;
     auto base = reinterpret_cast<output_t *>(dst) + base_row * ldm + base_col;
-    if constexpr (ldst_matrix && !packed && dst_layout == row_major) {
+    // At XLEN 64 the WG_C shape is the packed chunk: an unpacked (sparse)
+    // accumulator there stores with scalar stores.
+    constexpr bool stm_ok = packed ? detail::ldm_packed_available : !detail::tcu_packed_xlen;
+    if constexpr (ldst_matrix && stm_ok && dst_layout == row_major) {
       // one vx_stm per 8-register chunk; chunk q holds columns 4q..4q+3
+      // (packed, 4 registers: register n of the chunk holds its words 2n, 2n + 1)
       constexpr uint32_t chunk_bytes = 4 * tcN * sizeof(output_t);
       static_assert((chunk_bytes % 32) == 0, "a chunk's column offset must fold into the immediate");
       uintptr_t g[2];
@@ -352,12 +356,20 @@ public:
       g[1] = g[0] + tcM * ldm * sizeof(output_t);
       detail::unroll_for<Frag::NR / 8>([&](auto q) {
         constexpr uint32_t chunk = decltype(q)::value;
-        float v[8];
-        detail::unroll_for<8>([&](auto r) {
-          v[r] = src.data[chunk * 8 + r];
-        });
-        detail::ldst_matrix_ops<ldst_matrix>::template stm<chunk * 8, 8, 2, 28,
-                                                           int32_t(chunk * chunk_bytes) | detail::LDM_WG_C>(v, g);
+        if constexpr (packed) {
+          uint64_t v[4];
+          detail::unroll_for<4>([&](auto r) {
+            v[r] = src.data.reg[chunk * 4 + r];
+          });
+          detail::ldst_matrix_ops<ldst_matrix>::template stm_p<4, 2, int32_t(chunk * chunk_bytes) | detail::LDM_WG_C>(v, g);
+        } else {
+          float v[8];
+          detail::unroll_for<8>([&](auto r) {
+            v[r] = src.data[chunk * 8 + r];
+          });
+          detail::ldst_matrix_ops<ldst_matrix>::template stm<chunk * 8, 8, 2, 28,
+                                                             int32_t(chunk * chunk_bytes) | detail::LDM_WG_C>(v, g);
+        }
       });
       return;
     }
