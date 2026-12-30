@@ -163,15 +163,30 @@ jobs:
           submodules: recursive
 
       # No workflow runs more than 3 h: a job that starts late stops here, and
-      # `left` bounds what follows (ci/run_deadline.py).
+      # `left` bounds what follows (ci/run_deadline.py). A shard that queued
+      # past the budget reports its builds as not run, apart from regressions.
       - name: Check the run's 3 h budget
         id: deadline
         env:
           GH_TOKEN: ${{ github.token }}
-        run: left=$(python3 ci/run_deadline.py --reserve 10 --need 20) && echo "left=$left" >> "$GITHUB_OUTPUT"
+        run: |
+          if left=$(python3 ci/run_deadline.py --reserve 10 --need 20); then
+            echo "left=$left" >> "$GITHUB_OUTPUT"
+          else
+            echo "expired=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Record the shard as not run
+        if: steps.deadline.outputs.expired == 'true'
+        env:
+          BUILDS: ${{ matrix.shard.builds }}
+        run: |
+          for b in $BUILDS; do
+            printf '{"builds": [{"id": "%s", "verdict": "NOT-RUN", "not_started": true, "error": "not run: the run spent its 3 h budget before this job started"}]}\n' "$b" > "asic_gate_$b.json"
+          done
       # Restores the prebuilt toolchain cache, which carries yosys (with its
       # slang SystemVerilog frontend) and OpenSTA.
       - name: Setup Vortex
+        if: steps.deadline.outputs.expired != 'true'
         uses: ./.github/actions/setup-vortex
         with:
           toolchain: ${{ needs.plan.outputs.toolchain }}
@@ -182,6 +197,7 @@ jobs:
       # it on a miss (hw/syn/yosys/Makefile's `asap7` target) -- about a minute.
       # A shard may hold builds of both widths, each in its own tree.
       - name: Cache ASAP7 PDK
+        if: steps.deadline.outputs.expired != 'true'
         uses: actions/cache@v4
         with:
           path: |
@@ -193,6 +209,7 @@ jobs:
       # single `run:` case), narrowed to one build at a time, so what CI runs
       # and what the catalog says cannot drift apart.
       - name: Gate ${{ matrix.shard.id }}
+        if: steps.deadline.outputs.expired != 'true'
         id: run
         env:
           BUILDS: ${{ matrix.shard.builds }}
@@ -219,11 +236,10 @@ jobs:
             for t in "${T[@]:$(( i + 1 ))}"; do LATER=$(( LATER + t )); done
             BOUND=$(( REMAIN - LATER > 10 ? REMAIN - LATER : 10 ))
             if [ "$REMAIN" -lt 10 ]; then
-              # A report of its own, so the joined report counts it as a build
-              # error and the nightly re-arms.
-              echo "::error::asic_gate $b not started: the shard's time ran out"
-              printf '{"builds": [{"id": "%s", "verdict": "BUILD-FAIL", "not_started": true, "error": "not started: its shard ran out of time"}]}\n' "$b" > "asic_gate_$b.json"
-              rc=2
+              # A report of its own, so the joined report lists it as not run
+              # and the nightly re-arms.
+              echo "::warning::asic_gate $b not run: the shard's time ran out"
+              printf '{"builds": [{"id": "%s", "verdict": "NOT-RUN", "not_started": true, "error": "not run: its shard ran out of time"}]}\n' "$b" > "asic_gate_$b.json"
               continue
             fi
             r=0
@@ -247,6 +263,10 @@ jobs:
 
       - name: Verdict
         run: |
+          if [ "${{ steps.deadline.outputs.expired }}" = "true" ]; then
+            echo "::warning::asic_gate ${{ matrix.shard.id }} not run: the run's 3 h budget expired while it queued (${{ matrix.shard.builds }})"
+            exit 0
+          fi
           case "${{ steps.run.outputs.rc }}" in
             0) echo "asic_gate ${{ matrix.shard.id }} passed: ${{ matrix.shard.builds }}" ;;
             1) echo "::error::asic_gate ${{ matrix.shard.id }} FAILED — Fmax/area moved beyond threshold vs baseline (see the report)"; exit 1 ;;

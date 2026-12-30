@@ -65,3 +65,21 @@ def test_a_build_that_errored_last_run_runs_alone(tmp_path):
     out = synth_gate.shards([build(b) for b in ("hung", "a", "b")], 2, TOOL, times)
     assert out[0]["builds"] == "hung"
     assert out[1]["builds"] == "a b" and out[1]["times"] == "10 10"
+
+
+def _report(tmp_path, builds):
+    import synth_report
+    for b in builds:
+        (tmp_path / ("asic_gate_%s.json" % b["id"])).write_text(json.dumps({"builds": [b]}))
+    return synth_report.main([str(tmp_path)])
+
+
+def test_a_build_that_did_not_run_is_neither_a_pass_nor_a_regression(tmp_path):
+    # 2 leaves the commit ungated and re-arms the nightly; 1 would blame the RTL.
+    assert _report(tmp_path, [{"id": "om", "verdict": "PASS"},
+                              {"id": "x", "verdict": "NOT-RUN", "error": "not run"}]) == 2
+
+
+def test_a_regression_still_reads_as_one(tmp_path):
+    assert _report(tmp_path, [{"id": "om", "verdict": "PASS"},
+                              {"id": "y", "verdict": "FAIL"}]) == 1
