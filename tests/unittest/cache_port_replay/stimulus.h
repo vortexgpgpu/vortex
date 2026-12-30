@@ -11,8 +11,10 @@
 // share its tag. A batch is unpacked into per-port queues of two entries, as
 // the LSU's D-cache adapter does (VX_stream_unpack): each port takes its part
 // when its queue has room, and the next batch waits until every part of the
-// current one is queued. Memory answers each read a fixed latency after the
-// request, one response per port and cycle.
+// current one is queued. A batch can also be a fence's flush token on every
+// port of a group. Memory answers each read, and each token the cache
+// forwards, a fixed latency after the request, one response per port and
+// cycle.
 
 #include <cstdint>
 #include <cstdio>
@@ -38,8 +40,12 @@ constexpr uint64_t base_addr = 0x10000000;
 
 struct Req {
   unsigned port;
-  uint64_t addr;  // byte address of the word
+  uint64_t addr;      // byte address of the word
+  unsigned fence = 0; // a flush token's fence operation (VX_FENCE_*), 0 for a load
 };
+
+constexpr unsigned fence_acq = 1;
+constexpr unsigned fence_rel = 2;
 
 // What one cycle of the cache model reports back to the driver.
 struct Events {
@@ -102,6 +108,30 @@ public:
               reqs.push_back({g * group_size + i, line + (i / 2) * word_bytes});
             }
             add(0, g, reqs);
+          }
+        }
+      }
+    } else if (pattern == "fence") {
+      // The stream traffic with fences: every fourth step, groups 0 and 2 send
+      // a flush token on all eight ports, as a producer warp's acquire-release
+      // fence does, group 2 two steps after group 0. A token closes every
+      // input until its round is answered.
+      for (unsigned s = 0; s < 32; ++s) {
+        for (unsigned g = 0; g < num_groups; ++g) {
+          for (unsigned a = 0; a < 2; ++a) {
+            uint64_t line = base_addr + a * 0x100000 + (s * num_groups + g) * line_bytes;
+            std::vector<Req> reqs;
+            for (unsigned i = 0; i < group_size; ++i) {
+              reqs.push_back({g * group_size + i, line + (i / 2) * word_bytes});
+            }
+            add(0, g, reqs);
+          }
+          if ((g == 0 && s % 4 == 1) || (g == 2 && s % 4 == 3)) {
+            std::vector<Req> token;
+            for (unsigned i = 0; i < group_size; ++i) {
+              token.push_back({g * group_size + i, 0, fence_acq | fence_rel});
+            }
+            add(0, g, token);
           }
         }
       }
@@ -343,7 +373,7 @@ int run(Model& model, const std::string& pattern) {
       Req req;
       unsigned tag;
       if (driver.head(p, req, tag)) {
-        model.request(p, req.addr, tag);
+        model.request(p, req, tag);
       } else {
         model.idle(p);
       }

@@ -3,7 +3,7 @@ include $(ROOT_DIR)/config.mk
 
 PROJECT := cache_port_replay
 SRC_DIR := $(VORTEX_HOME)/tests/unittest/$(PROJECT)
-PATTERNS := single merge lines stream sgemm
+PATTERNS := single merge lines stream sgemm fence
 
 include ../cache_simx.mk
 

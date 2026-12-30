@@ -38,12 +38,16 @@ public:
     }
   }
 
-  void request(unsigned port, uint64_t addr, unsigned tag) {
+  void request(unsigned port, const Req &r, unsigned tag) {
     if (sent_[port]) {
       return;
     }
-    cache_->core_req_in.at(port).send(
-        MemReq(MemOp::LD, addr, nullptr, (uint64_t(1) << word_bytes) - 1, tag), 0);
+    MemReq req(MemOp::LD, r.addr, nullptr, (uint64_t(1) << word_bytes) - 1, tag);
+    if (r.fence != 0) {
+      req.flags.flush = 1;
+      req.flags.fence_op = r.fence;
+    }
+    cache_->core_req_in.at(port).send(req, 0);
     sent_[port] = true;
   }
   void idle(unsigned) {}

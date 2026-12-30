@@ -588,6 +588,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX times a fence's flush-token round at the L1 data cache as the RTL does** (`cache.cpp`). *Why:* SimX started the round
+  a cycle before the registered hold, saw the arbiters drain and the banks quiesce early, and answered the forward and the tokens
+  early. `cache_port_replay`'s new `fence` pattern now matches the RTL cycle for cycle (#967).
 - **The RTL load counters leave out fence tokens** (`VX_lsu_mem_path.sv`, `PERF_ENABLE` only). *Why:* a fence's flush
   token goes out as a read on every lane, so rtlsim counted 32 loads per fence and their round trip in `load_lat`; SimX
   counts neither (#967).

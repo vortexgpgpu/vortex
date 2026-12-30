@@ -30,12 +30,14 @@ public:
   }
   ~Model() { dut_.final(); }
 
-  void request(unsigned port, uint64_t addr, unsigned tag) {
+  void request(unsigned port, const Req &r, unsigned tag) {
     dut_.core_req_valid[port] = 1;
     dut_.core_req_rw[port] = 0;
-    dut_.core_req_addr[port] = addr / word_bytes;
+    dut_.core_req_addr[port] = r.addr / word_bytes;
     dut_.core_req_byteen[port] = 0xffffffffu;
-    dut_.core_req_attr[port] = 0;
+    // a flush token: is_flush, and its fence operation in the atomic's
+    // operation field above amo_valid (mem_flush_attr)
+    dut_.core_req_attr[port] = (r.fence != 0) ? (1u | (r.fence << 5)) : 0;
     dut_.core_req_tag[port] = tag;
   }
   void idle(unsigned port) { dut_.core_req_valid[port] = 0; }
