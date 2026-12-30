@@ -242,6 +242,15 @@ tests:
     via: script
     run: "make -C tests/unittest/memory_reset run"
     touches: [sim/simx/mem, sim/common/dram_sim.cpp, tests/unittest/memory_reset]
+  # The simulators' own .vxbin loader (simx, rtlsim, gem5 and SST running an
+  # image without the runtime) refuses an image of another FP register model
+  # than the device's, as the runtime's loader does: Zfinx and F/D share
+  # encodings. Images of every model on a Zfinx device and on one without F.
+  - id: vxbin-load-fp-model
+    via: script
+    tier: nightly
+    run: "make -C tests/unittest/vxbin_load run"
+    touches: [sim/common/mem.cpp, sw/common/vxbin.h, tests/unittest/vxbin_load]
   # A full flush of a write-back last-level cache writes back each dirty line
   # once and leaves no line valid, as the RTL flush does: a read after it
   # misses. Every host write after a flush goes through the cache it would

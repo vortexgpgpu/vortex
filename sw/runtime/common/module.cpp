@@ -76,19 +76,6 @@ vx_result_t check_kernel_regs(Device *dev, const vortex::VxImage &img) {
   return VX_SUCCESS;
 }
 
-const char *fp_regs_name(vortex::VxFpRegs m) {
-  switch (m) {
-  case vortex::VxFpRegs::F:
-    return "F/D (f registers)";
-  case vortex::VxFpRegs::X:
-    return "Zfinx (x registers)";
-  case vortex::VxFpRegs::None:
-    return "no FP";
-  default:
-    return "unknown";
-  }
-}
-
 // Zfinx shares its encodings with F/D: an image of one model on a device of
 // the other decodes its FP instructions against the wrong registers and
 // computes wrong results, or traps on an f-register load. An image that
@@ -107,9 +94,9 @@ vx_result_t check_kernel_fp_regs(Device *dev, const vortex::VxImage &img) {
   const auto dev_fp = (isa & VX_ISA_EXT_ZFINX) ? vortex::VxFpRegs::X
                       : (isa & VX_ISA_STD_F)   ? vortex::VxFpRegs::F
                                                : vortex::VxFpRegs::None;
-  if (img.fp_regs != dev_fp) {
+  if (!vortex::vx_fp_regs_compatible(img.fp_regs, dev_fp)) {
     fprintf(stderr, "vortex: kernel was built for %s floating point, device has %s\n",
-            fp_regs_name(img.fp_regs), fp_regs_name(dev_fp));
+            vortex::vx_fp_regs_name(img.fp_regs), vortex::vx_fp_regs_name(dev_fp));
     return VX_ERR_KERNEL_ISA;
   }
   return VX_SUCCESS;
