@@ -8,7 +8,7 @@ VX_CFG_NUM_CORES = 1
 # Cores per socket; the socket's cores share its L1 instruction and data caches, one of each per four cores.
 VX_CFG_SOCKET_SIZE = 1
 
-# Cycles the platform wrappers hold the GPU in reset after a host reset; rtlsim also holds and settles reset for this many cycles.
+# Cycles the platform wrappers hold the GPU in reset after a host reset; rtlsim also holds reset for this many cycles, then runs as many more and its caches' post-reset initialization before the host may start it.
 VX_CFG_RESET_DELAY = 8
 
 # lowercase = private helper, not emitted as a VX_CFG_ macro
