@@ -1048,7 +1048,9 @@ API cost is bounded; a key no run in that window passed is indeterminate.
 The same diff path-scales the cases (`testcase.py path_selected`). A pull
 request diffs from its base (`matrix --changed-from`), a push cell from its
 own last pass. A case that declares `touches` runs when the diff reaches one
-of them or its own catalog file; a case without `touches` always runs. An
+of them or its own sources (`own_paths`: its catalog file, the app or make
+directory that builds it, the scripts its `run` names); a case without
+`touches` always runs. An
 indeterminate diff, or one that reaches the harness every case runs through
 (`HARNESS_PATHS`: `testcase.py`, `conftest.py`, `test_runner.py` and the
 modules and scripts it runs cases through), runs every case. A narrowed cell's job names its cases (matrix `cases`,
