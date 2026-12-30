@@ -36,7 +36,7 @@ no tools identity (blank).
       --xlen 64 --max 2.5G new/*/*.tar
   ci/cache_store.py entries --ref refs/heads/master --family fsim-store-Linux- \\
       --current fsim-store-Linux-T- --keep fsim-store-Linux-T-x86-64-v3-64- \\
-      --tag -x86-64-v3-64- --drop fsim-classes-
+      --tag=-x86-64-v3-64- --drop fsim-classes-
 """
 
 import argparse

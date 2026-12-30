@@ -275,6 +275,39 @@ def test_a_leg_without_its_tag_deletes_the_other_xlens_base():
     assert 2 in got
 
 
+def _workflow_entries_argv(env):
+    """The stores job's `cache_store.py entries` command line, as bash
+    expands it under `env`."""
+    import shlex
+    import yaml
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "ci.yml")
+    with open(path) as fh:
+        steps = yaml.safe_load(fh)["jobs"]["stores"]["steps"]
+    run = next(s["run"] for s in steps if "cache_store.py entries" in s.get("run", ""))
+    line = run.replace("\\\n", " ").split("cache_store.py", 1)[1]
+    for k, v in env.items():
+        line = line.replace("$" + k, v)
+    return shlex.split(line)
+
+
+def test_the_workflow_passes_a_leg_its_tag(monkeypatch):
+    """The fsim tag starts with a dash: passed as a separate word, argparse
+    reads it as an option and the step fails before it deletes anything."""
+    seen = {}
+    monkeypatch.setattr(cs, "listed", lambda a: BEFORE_SAVE)
+    monkeypatch.setattr(cs, "delete", lambda a, picked: seen.setdefault("ids", {e["id"] for e, _ in picked}) and 0)
+    argv = _workflow_entries_argv({"REF": MASTER, "FAMILY": FAM, "CURRENT": CUR, "PREFIX": KEEP,
+                                   "TAG": "-x86-64-v3-64-"})
+    cs.main(argv + ["--dry-run"])
+    assert seen["ids"] == {1}
+
+
+def test_must_fail_a_dash_tag_as_its_own_word():
+    with pytest.raises(SystemExit):
+        cs.main(["entries", "--ref", MASTER, "--family", FAM, "--current", CUR, "--keep", KEEP,
+                 "--tag", "-x86-64-v3-64-", "--dry-run"])
+
+
 def test_the_tools_id_follows_the_files_alone(tmp_path, capsys):
     def tid(d):
         assert cs.main(["tools-id", str(d)]) == 0
