@@ -279,6 +279,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **`tmem::lane_coords()` gives a TMEM fragment's lane -> (row, col) map** (`vx_umma.h`), and `sgemm_tcu_umma` uses it in
+  place of its hand-written maps. *Why:* hand-moved fragments then follow a layout change (#1098's XLEN 64 packing)
+  without kernel edits. Every CI kernel binary is unchanged but the TMEM-A ones, where independent instructions swap.
 - **The guidelines name the ASIC flow as the one that decides Fmax and area** ([principles](docs/guidelines/principles.md),
   V-TA-1, V-LIB-4, X-EV-4, X-EV-8, review policy); FPGA numbers are secondary. *Why:* the FPGA is a test platform, and a
   second RAM port is free there but not on an ASIC.
