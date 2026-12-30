@@ -2,11 +2,11 @@
 
 ### V-TA-1 · SHOULD · Moderate logic depth
 - Keep combinational depth moderate, balancing latency with synthesis portability.
-- The timing-closure baseline is the U55C prototyping board at 300 MHz; paths must stay short enough to meet it.
+- Fmax is estimated on the ASIC flow first (the `asic` platform of `ci/testcases/logic_gate.yaml`). The U55C test board at 300 MHz is the secondary bar: a path must still close there for the design to be tested.
 - When a cross-module path fails timing, the register goes in the module that owns the interface ([V-IF-2](interfaces.md)).
 
 Why: the deepest path anyone adds sets Fmax for every configuration.
-Check: Beacon ([X-EV-4](../shared/evidence.md)); `fpga_gate` nightly.
+Check: Beacon ([X-EV-4](../shared/evidence.md)); `asic_gate` and `fpga_gate` nightly.
 
 ### V-TA-2 · SHOULD · FPU IP latency moves as one
 - On `FPU_TYPE_DSP`, a Vivado floating-point IP's `C_Latency` (`hw/scripts/xilinx_ip_gen.tcl`), the matching `VX_CFG_*_LATENCY` and the SimX timing change together; the `STATIC_ASSERT`s in `hw/rtl/fpu/VX_f*_unit.sv` check the first two.
@@ -51,3 +51,9 @@ Check: review; the RAM-fold report; Beacon's memory placement in `beacon_area.tx
 
 Why: a library module is instantiated across the whole design; a local improvement can break a distant user.
 Check: review; Beacon on the DUTs that instantiate it.
+
+### V-LIB-4 · SHOULD · One RAM port where one access a cycle is enough
+Use `VX_sp_ram` unless the design needs a read and a write in the same cycle.
+
+Why: a second port is free in an FPGA block RAM, but nearly doubles the macro on an ASIC (`hw/syn/yosys/sram_cost.py`).
+Check: `sram_area_um2` of `ci/logic_gate.py --tool beacon_asic`.

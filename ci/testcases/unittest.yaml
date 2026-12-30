@@ -339,6 +339,14 @@ tests:
     xlen: [32]
     run: TOOLDIR="$(sed -n 's/^TOOLDIR ?= //p' config.mk)" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_blackbox.py"
     touches: [hw/syn/yosys, ci/test_yosys_blackbox.py]
+  # One price for a RAM and its second port in the Yosys, Beacon and Synopsys
+  # area estimates (hw/syn/yosys/sram_cost.py, hw/syn/synopsys/sram_area.tcl).
+  - id: ci-sram-cost
+    via: script
+    tier: nightly
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_sram_cost.py"
+    touches: [hw/syn/yosys/sram_cost.py, hw/syn/yosys/run_synth.sh, hw/syn/synopsys/sram_area.tcl, ci/synth_gate.py, ci/test_sram_cost.py]
   # hw/syn/yosys/sta_split.py times a hierarchical netlist one unique unit at a
   # time and matches whole-design OpenSTA's worst slack and TNS (toy Liberty).
   - id: ci-sta-split

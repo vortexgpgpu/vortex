@@ -713,15 +713,19 @@ Use the gate-level SAIF for power. An RTL SAIF through `normalize-saif` matches 
 
 ### SRAM Area Estimation
 
-Yosys uses blackbox modules (`VX_dp_ram_asic`, `VX_sp_ram_asic`) for SRAM. The `sram_cost.py` script estimates SRAM area from the Yosys JSON netlist by inferring width and depth from port connectivity:
+Yosys uses blackbox modules (`VX_dp_ram_asic`, `VX_sp_ram_asic`) for SRAM. The `sram_cost.py` script estimates SRAM area from the netlist, reading each RAM's width, depth and ports from its connections and parameters:
 
 ```
-Area = (width x depth x SRAM_BIT_AREA) + SRAM_OVERHEAD
+Area = (width x depth x SRAM_BIT_AREA + SRAM_OVERHEAD) x (1 + SRAM_PORT_AREA x (ports - 1))
 ```
 
-Defaults: `SRAM_BIT_AREA=0.1` um^2/bit, `SRAM_OVERHEAD=100.0` um^2. These can be overridden via environment variables. This total is the `sram_area_um2` that `synth_summary.csv` and the gates read.
+Defaults: `SRAM_BIT_AREA=0.1` um^2/bit, `SRAM_OVERHEAD=100.0` um^2, `SRAM_PORT_AREA=0.9`. Environment variables override them in the Yosys flow only. The depth is the RAM's `SIZE`, not the power of two its address reaches. This total is the `sram_area_um2` that `synth_summary.csv` and the gates read.
 
-The report also tiles every macro on the banks of the ASAP7 SRAM generator (`ASAP7_SRAM_0p0`: 256, 512 or 1,024 words of 16 to 80 bits, each bank's area from its Liberty file): the fewest words that hold the array's `SIZE` and the cheapest set of bank widths that covers its width. Each macro gets a line with both figures and its bank grid, and `TOTAL SRAM TILED AREA` sums them. The tiled figure is the one to compare with flip-flops: below 256 words a bank is partly empty, which the per-bit estimate does not see.
+`ports` counts the address ports: `VX_sp_ram_asic` has one, `VX_dp_ram_asic` (one read, one write) two, so it costs 1.9 times the single-port RAM of its shape. The factor comes from two public sources: the compiled macros of the open IHP SG13G2 PDK (two ports over one: 1.88 to 2.05 times from 256 x 16 to 1,024 x 32 bits) and CACTI 7 at 22 nm (one read and one write port over one shared port: 1.98 to 2.10 times from 8 KB x 64 to 32 KB x 256 bits). A foundry's 8T one-read, one-write cell can land lower, so read it as a planning number.
+
+The three ASIC flows price RAMs by this one formula: Yosys from its JSON netlist, Beacon (`beacon` target, `sram_area.rpt`; `ci/logic_gate.py --tool beacon_asic`) from the netlist it reads, and Synopsys `synthesis-estsram` through `hw/syn/synopsys/sram_area.tcl`. `ci/test_sram_cost.py` holds them together.
+
+The report also tiles every macro on the banks of the ASAP7 SRAM generator (`ASAP7_SRAM_0p0`: 256, 512 or 1,024 words of 16 to 80 bits, each bank's area from its Liberty file): the fewest words that hold the array's `SIZE` and the cheapest set of bank widths that covers its width. The banks are single-port; a two-port RAM's tiled area carries the same port factor. Each RAM shape gets a line with its count, both figures and its bank grid, and `TOTAL SRAM TILED AREA` sums them. The tiled figure is the one to compare with flip-flops: below 256 words a bank is partly empty, which the per-bit estimate does not see.
 
 Which arrays become macros is the RTL's decision, not the estimator's: on ASIC, `VX_dp_ram` and `VX_sp_ram` instantiate the black box for every synchronously read array of at least 32 words and 2 Kb (`ASIC_SRAM` in `hw/rtl/VX_platform.vh`), whatever their FPGA `LUTRAM` hint; `VX_fifo_queue` and the RAM fold give such arrays a synchronous read where the original read is combinational, cycle for cycle the same. From 32 words a 256-word bank is about the size of the flip-flops and read multiplexer it replaces (a flip-flop is 0.29 um^2, `DFFHQNx1_ASAP7_75t_R`); a 16-word array would need a bank 16 times its depth and stays in flip-flops. See [Block RAM and asynchronous reads](hardware_library.md#block-ram-and-asynchronous-reads).
 
@@ -814,7 +818,7 @@ Build directory: `<PREFIX>_<TOP_LEVEL_ENTITY>/` (e.g., `test_Vortex/`).
 
 - **`synthesis`**: Full synthesis with generated SRAM wrappers from the technology library's SRAM `.db` files. Requires the library to provide SRAM models.
 - **`synthesis-nosram`**: Synthesis without any SRAM logic. RAM modules are inferred by DC.
-- **`synthesis-estsram`**: Blackboxes `VX_dp_ram_asic` and `VX_sp_ram_asic`, then estimates their area from port dimensions (same approach as Yosys).
+- **`synthesis-estsram`**: Blackboxes `VX_dp_ram_asic` and `VX_sp_ram_asic`, then estimates their area with the formula [Yosys uses](#sram-area-estimation).
 
 ### Where to Find Reports
 
