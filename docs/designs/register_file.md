@@ -307,7 +307,7 @@ default configurations have full files, so occupancy never drops there.
 
 | case | where | covers |
 |---|---|---|
-| `kernel-regs`, `kernel-regs-256` | [`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs` | the load check (`VX_ERR_KERNEL_REGS` at 64 registers, runs at 256) |
+| `isa-1`, `isa-2` (the suite at the default build), `kernel-regs-256` | [`regression.yaml`](../../ci/testcases/regression.yaml), `tests/regression/kernel_regs` | the load check (`VX_ERR_KERNEL_REGS` at 64 registers, runs at 256) |
 | `kernel-regs-fit`, `kernel-regs-256-fit` | `regression.yaml` (16 warps, half a full file) | the hardware's resident count (`VX_CSR_RESIDENT_WARPS`) equals the runtime's, for a 32-register kernel and for one naming `x255` |
 | `kernel-regs-256-b2b` | `regression.yaml` | launches alternating 64 registers (16 warps fit) and every register (8 fit), separately and in one command batch; each launch's results and resident count are its own, and neither drain assertion fires |
 | `parity-gpr-rows` | [`core.yaml`](../../ci/testcases/core.yaml) (`GPR_ROWS=64`, 16 warps) | `conv3`'s one-warp CTAs fill only the fitting slots |
