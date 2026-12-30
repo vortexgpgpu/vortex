@@ -83,6 +83,7 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_REG_FILE_ROWS 0x18        // registers per register-file partition (one per warp-register); 0 if unknown
 #define VX_CAPS_REG_FILE_PARTS 0x19       // register-file partitions per core; warps are spread round-robin; 0 if unknown
 #define VX_CAPS_REG_FILE_ALIGN 0x1A       // a warp's register count is rounded up to a multiple of this (4 or the bank count)
+#define VX_CAPS_TEX_FEATURES 0x1B         // the TEX unit's optional decoder features (VX_TEX_FEATURE_*); 0 without TEX
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)
@@ -173,6 +174,21 @@ typedef struct vx_kernel* vx_kernel_h;
 // device without register windows, and on devices built before the field
 // existed); VX_CAPS_NUM_RV_REGS decodes it.
 #define VX_ISA_RV_REGS(flags) (32ull << (((flags) >> (32 + 30)) & 0x3))
+
+// ============================================================================
+// TEX unit features  (decode a VX_CAPS_TEX_FEATURES query result)
+// ============================================================================
+
+// The TEX unit's optional features, beyond VX_ISA_EXT_TEX_FMT: bit i is
+// feature i. The query reads 0 without TEX and on devices built before it
+// existed, so a driver takes the software path there.
+// With VX_ISA_EXT_TEX_FMT: the unit decodes RGB10A2 and RGBA16 unorm too
+// (VX_CFG_TEX_FMT_UNORM_ENABLE), as wide four-channel formats.
+#define VX_TEX_FEATURE_FMT_UNORM (1ull << 0)
+// Reserved: the exact F32 filter. No device reports it yet.
+#define VX_TEX_FEATURE_FMT_F32 (1ull << 1)
+// Reserved: four-result (f4) sampling. No device reports it yet.
+#define VX_TEX_FEATURE_F4 (1ull << 2)
 
 // ============================================================================
 // Device memory access flags  (vx_buffer_create / vx_buffer_access)
