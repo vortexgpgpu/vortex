@@ -1668,7 +1668,28 @@ tests:
 # port after the barrier releases. Sixteen ports build both.
 - id: bar-vis-warp-scope-port-stage
   via: blackbox
-  drivers: [simx, rtlsim]
+  drivers: [simx]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_THREADS=32
+    -DVX_CFG_DCACHE_CHANNELS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+    -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m5 -w4 -g2 -r8 -l32
+- id: bar-vis-warp-scope-port-stage
+  via: blackbox
+  drivers: [rtlsim]
+  xlen: [32]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_THREADS=32
+    -DVX_CFG_DCACHE_CHANNELS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+    -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m5 -w4 -g2 -r8 -l32
+# RTL at XLEN 64 runs weekly (tier long): its cost is the 32-thread XLEN-64
+# fsim build, and the stale reads it checks show at both XLENs.
+- id: bar-vis-warp-scope-port-stage-rv64
+  tier: long
+  via: blackbox
+  drivers: [rtlsim]
+  xlen: [64]
   app: bar_vis
   configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_THREADS=32
     -DVX_CFG_DCACHE_CHANNELS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
