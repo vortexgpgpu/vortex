@@ -458,7 +458,12 @@ if [[ "$RUN_STA" == "1" ]]; then
   # dynamic-loader error above all, which prints nothing on the terminal and
   # only sets exit 127 -- would leave the build with no diagnosis at all.
   sta_rc=0
-  TOP=$TOP NETLIST="$NETLIST" LIB_TGT="$LIB_TGT" LIB_ROOT="$LIB_ROOT" SDC_FILE="$STA_SDC" RPT_DIR="$RPT_DIR" SAIF_FILE="$SAIF_FILE" SAIF_INST="$SAIF_INST" "$STA" "$STA_SCRIPT" > "$RPT_DIR/sta.log" 2>&1 || sta_rc=$?
+  # GNU time, where installed, records OpenSTA's peak memory for the summary.
+  STA_RUN=("$STA" "$STA_SCRIPT")
+  if [[ -x /usr/bin/time ]]; then
+    STA_RUN=(/usr/bin/time -f %M -o "$RPT_DIR/sta_peak_kb.rpt" "${STA_RUN[@]}")
+  fi
+  TOP=$TOP NETLIST="$NETLIST" LIB_TGT="$LIB_TGT" LIB_ROOT="$LIB_ROOT" SDC_FILE="$STA_SDC" RPT_DIR="$RPT_DIR" SAIF_FILE="$SAIF_FILE" SAIF_INST="$SAIF_INST" "${STA_RUN[@]}" > "$RPT_DIR/sta.log" 2>&1 || sta_rc=$?
   cat "$RPT_DIR/sta.log"
   if [[ $sta_rc -ne 0 ]]; then
     die "OpenSTA ('$STA') exited $sta_rc; see $RPT_DIR/sta.log"

@@ -539,6 +539,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The TFU returns subnormal results instead of zero.** rcp of |x| > 2^126 and ex2 of x in [−150, −126) were flushed to zero;
   they now round at 2^−149 (subnormal inputs still read as zero). Case: `isa:tfu-nt16` (simx, rtlsim).
 
+- **The ASIC gate reports Yosys and OpenSTA peak memory** (`yosys_peak_mb`, `sta_peak_mb`) for every design. *Why:* a
+  hosted runner has 16 GB and an over-budget build is killed with no report; the margin is now on every run.
+
 ### Removed
 
 - **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
