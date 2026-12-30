@@ -70,20 +70,10 @@ def power(path):
     return round(float(m.group(1)) * 1000.0, 6) if m else None
 
 
-def yosys_peak(path):
-    """Yosys's own peak memory (MB), from the `MEM: ... MB peak` of the last
-    `End of script` line in its log."""
-    peak = None
-    for line in (read(path) or "").splitlines():
-        m = re.search(r"MEM: ([0-9.]+) MB peak", line)
-        if m:
-            peak = round(float(m.group(1)))
-    return peak
-
-
-def sta_peak(path):
-    """OpenSTA's maximum resident set (MB), from the KB value GNU time writes
-    as the last line of its -o file."""
+def peak_mb(path):
+    """A tool's peak memory (MB): the largest resident set among it and its
+    children, from the KB value GNU time writes as the last line of its -o
+    file."""
     lines = (read(path) or "").split()
     return round(int(lines[-1]) / 1024) if lines and lines[-1].isdigit() else None
 
@@ -116,8 +106,9 @@ def main(argv=None):
     # fixed period; with them, worst_slack.rpt is the target clock's alone.
     row["aux_wns_ns"] = slack(os.path.join(rpt, "aux_slack.rpt"))
     # What decides whether a build fits its runner (16 GB on a hosted one).
-    row["yosys_peak_mb"] = yosys_peak(os.path.join(rpt, "yosys.log"))
-    row["sta_peak_mb"] = sta_peak(os.path.join(rpt, "sta_peak_kb.rpt"))
+    # Yosys stays resident while ABC runs, so their sum can exceed the larger.
+    row["yosys_peak_mb"] = peak_mb(os.path.join(rpt, "yosys_peak_kb.rpt"))
+    row["sta_peak_mb"] = peak_mb(os.path.join(rpt, "sta_peak_kb.rpt"))
 
     # Achieved frequency from the constrained period and its worst slack. A
     # positive WNS means the design closed with margin, so Fmax is above target;
