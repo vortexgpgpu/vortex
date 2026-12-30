@@ -38,15 +38,22 @@ VXBIN_VERSION = 2
 VXBIN_VERSION_REGS = 3
 
 # The registers a kernel needs, from the compiler's ELF note: owner "Vortex",
-# type NT_VORTEX_REGS, desc [version : u32][named : u32][built_for : u32]. named
-# is 32 x (highest register window the code names + 1), built_for the
-# -riscv-vortex-max-regs the code was compiled for. ld.lld writes one note,
-# counted from the linked code after relocations and gc-sections; a link that
-# keeps one note per object gives several, and the maxima over them are taken.
-# No note means 32.
+# type NT_VORTEX_REGS, desc [version : u32][named : u32][built_for : u32].
+# built_for is the -riscv-vortex-max-regs the code was compiled for. named is
+# at least the registers per thread the code names, never fewer: version 1
+# counts whole windows, 32 x (highest register window the code names + 1);
+# version 2 counts the highest register the compiler emits + 1 exactly (any
+# count from 32 up), and whole windows only for the window writes it cannot
+# account for (inline asm, .insn, data). The layout is the same. ld.lld writes
+# one note, counted from the linked code after relocations and gc-sections; a
+# link that keeps one note per object gives several, and the maxima over them
+# are taken. No note means 32.
 VORTEX_NOTE_OWNER = b'Vortex'
 NT_VORTEX_REGS = 1
-VORTEX_NOTE_VERSION = 1
+VORTEX_NOTE_VERSIONS = (1, 2)
+# The VXREGS trailer has its own version (sw/common/vxbin.h kRegsVersion): its
+# counts mean the same whichever note version they come from.
+VXREGS_TRAILER_VERSION = 1
 SHT_NOTE = 7
 SHT_RISCV_ATTRIBUTES = 0x70000003
 TAG_RISCV_ARCH = 5
@@ -316,9 +323,14 @@ def read_vortex_regs(elf_file):
                 print("Error: {} has a truncated Vortex register note".format(elf_file))
                 sys.exit(-1)
             version, n, b = struct.unpack_from(end + 'III', elf, desc)
-            if version != VORTEX_NOTE_VERSION:
-                print("Error: {} has a Vortex register note of version {}, expected {}"
-                      .format(elf_file, version, VORTEX_NOTE_VERSION))
+            if version not in VORTEX_NOTE_VERSIONS:
+                print("Error: {} has a Vortex register note of version {}, expected one of {}"
+                      .format(elf_file, version, VORTEX_NOTE_VERSIONS))
+                sys.exit(-1)
+            # x0-x31 always exist; the loader refuses a count below them
+            if n < 32 or b < 32:
+                print("Error: {} has a Vortex register note of {} named / {} built-for "
+                      "registers, below 32".format(elf_file, n, b))
                 sys.exit(-1)
             named = n if named is None else max(named, n)
             built_for = b if built_for is None else max(built_for, b)
@@ -332,7 +344,7 @@ def build_regs_trailer(named, built_for):
     #   [built_for : u32  registers per thread it was compiled for]
     #   [version   : u32  1]
     #   [magic     : 8 bytes 'VXREGS\0\0']
-    return struct.pack('<III', named, built_for, VORTEX_NOTE_VERSION) + b'VXREGS\0\0'
+    return struct.pack('<III', named, built_for, VXREGS_TRAILER_VERSION) + b'VXREGS\0\0'
 
 def symtab_regs_field(regs):
     # A VXSYMTAB entry's regs field, {Rx:6} in units of 4 registers: the

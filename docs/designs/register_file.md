@@ -46,7 +46,7 @@ the warps whose register sets fit at the running kernel's count.
 
 | term | meaning |
 |---|---|
-| register count, R | the x registers per thread a launch's kernel uses: the `named` count of its image's register note, 32 × (highest window + 1) ([register_windows.md §2.6](register_windows.md)); 0 or no note means the whole set, `NUM_RV_REGS` |
+| register count, R | the x registers per thread a launch's kernel uses: the `named` count of its image's register note: 32 × (highest window + 1) from a version-1 note, the exact count from a version-2 one ([register_windows.md §2.6](register_windows.md)); 0 or no note means the whole set, `NUM_RV_REGS` |
 | collector | an operand collector; the core has NC = `ISSUE_WIDTH × NUM_OPCS`, each with `GPR_ROWS` warp-register rows in 4 banks |
 | set slot | warp `w` uses collector `w mod NC` and its set slot `w / NC`: rows `[slot·R, slot·R + R)` |
 | fit | warp `w` fits when `(w / NC + 1) · R ≤ GPR_ROWS` |
@@ -83,7 +83,8 @@ The last column is the part's occupancy at the same registers per thread
 256-register units; CUDA Occupancy Calculator, compute capability 8.0 and
 9.0). A Vortex register is XLEN bits, 64 on those profiles, but the count of
 registers, not their width, sets occupancy. The register-count step is 32
-because the note counts whole windows.
+because a version-1 note counts whole windows; a version-2 note's exact count
+is charged in GPR_ALIGN steps.
 
 ![Occupancy on the h100 and a100 profiles](../assets/img/register_file_occupancy.svg)
 

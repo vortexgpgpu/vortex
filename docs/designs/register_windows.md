@@ -195,10 +195,15 @@ graphics front end) are built once and serve every count.
 ### 2.6 Loading a kernel on a device with fewer registers
 
 The toolchain records the registers a kernel needs in an ELF note: section
-`.note.vortex`, owner `Vortex`, type 1, desc `[version 1][named][built_for]`.
-`named` is 32 × (the highest window that any register operand or window
-write of the code names + 1); `built_for` is the `-riscv-vortex-max-regs`
-value. No note means 32.
+`.note.vortex`, owner `Vortex`, type 1, desc `[version][named][built_for]`.
+`named` is at least the registers per thread the code names, never fewer.
+In version 1 it is 32 × (the highest window that any register operand or
+window write of the code names + 1). In version 2, from a toolchain that
+counts exactly, it is the highest register the compiler emits + 1 (any count
+from 32 up). Window writes the compiler cannot account for (inline asm,
+`.insn`, data) still count up to the end of their window. `built_for` is the
+`-riscv-vortex-max-regs` value. No note means 32. `vxbin.py` reads both
+versions; the `VXREGS` trailer it writes keeps its own version 1.
 
 | tool | writes |
 |---|---|
