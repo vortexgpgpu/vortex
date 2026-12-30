@@ -1035,6 +1035,21 @@ after its cron is therefore not dispatched: the dispatch step warns and the next
 deadline is at most the shortest gap between two legs (`ci/wall_budget.py`). A late leg capped at the 4 slots a master
 run leaves free would take 5-6 h on the model, past the run budget.
 
+GitHub has created every scheduled run of this repository 6.5-8.5 h late since 2026-12-18, so the legs are dispatched
+on time from orcas1, the way the FPGA gate is (§4.4). `ci/schedule_dispatch.sh` runs `schedules.py --dispatch` from the
+user's crontab every 15 minutes, from a clone of master it pulls first:
+
+```
+*/15 * * * * cd $HOME/dev/vortex_schedule_dispatch && git pull -q --ff-only && ci/schedule_dispatch.sh >> $HOME/.cache/vortex/schedule_dispatch.log 2>&1
+```
+
+It reads the slots in UTC, whatever the host's time zone. It dispatches each leg whose slot is within the deadline
+and has no run yet, and the ASIC gate's nightly (04:00) while that workflow is armed. A leg's run is named
+`CI leg <name>` (the dispatch input `leg`, ci.yml's `run-name`). A slot with a `workflow_dispatch` run of that name
+since its time is done, whichever path dispatched it. `ci_schedule.yml`'s crons stay as the fallback and dispatch the
+same way, so a slot runs once. Two paths checking within seconds of each other could both dispatch; the second run
+then waits behind the first in their shared concurrency group.
+
 #### Escalations
 
 The event policy is a floor. Two conditions raise it:
@@ -1189,14 +1204,13 @@ after it, so a hung build cannot starve them. A build its shard has no time
 left to start is reported as a build error, and a build that errored weighs
 a whole shard the next night.
 
-It pins master. A hosted runner has no host to run a dispatcher from, so the
-nightly **arms and disarms itself**. The workflow stays disabled between
+It pins master. The nightly **arms and disarms itself**. The workflow stays disabled between
 qualifying pushes, and a disabled workflow's schedule never fires:
 
 | step | where |
 |---|---|
 | arm | `ci.yml`'s `plan` job enables it on a push to master that touches `hw/`, `profiles/`, the configuration TOMLs, `VERSION`, `ci/gen_config.py`, the gate's scripts, `logic_gate.yaml`, `asic_gate.yaml` or baselines, or the workflow; an indeterminate diff arms it too. The diff runs from the newest earlier master push whose run reached the arming step: a push whose run a newer one replaced while waiting (§4.1) never armed, so its changes stay in the diff. It does not run from the last green commit: a red master would re-arm the same inputs on every push |
-| disarm | the scheduled run disables it as its first step, so a push that lands while it synthesizes re-arms the next night |
+| disarm | the nightly run disables it as its first step, so a push that lands while it synthesizes re-arms the next night. The nightly is the 04:00 dispatch with `nightly=true` from `ci/schedule_dispatch.sh` (§4.1; GitHub delivers the schedule hours late), or the schedule as the fallback; a hand dispatch, without the input, leaves it armed |
 | retry | a build error, or a build that did not run (`NOT-RUN`: the run's 3 h budget expired while its shard queued), re-enables it; a pass or a regression is a verdict, and its run is the record. A build that did not run is reported apart, as a warning, never as a regression; a run in which no build ran fails its report job |
 
 A quiet night creates no run. A manual run needs the workflow enabled first

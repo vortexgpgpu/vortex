@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **The nightly legs and the ASIC gate's nightly are dispatched on time from orcas1** (`ci/schedule_dispatch.sh`, every
+  15 minutes from the crontab). *Why:* GitHub has created this repository's scheduled runs 6.5-8.5 h late since 12-18,
+  past each leg's 60 min starting deadline. `ci_schedule.yml` stays as the fallback, and a slot runs once.
 - **TEX features query (`VX_CAPS_TEX_FEATURES`, 0x1B; `VX_TEX_FEATURE_*` bits).** The TEX unit's optional decoders get a caps
   query of their own; every device answers 0 until one ships. *Why:* the Zfinx vortexpipe (mesa #13) reads this id to route
   RGB10A2/RGBA16 unorm, so master reserves it before a prebuilt depends on it.
