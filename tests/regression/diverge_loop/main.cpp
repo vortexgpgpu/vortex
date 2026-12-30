@@ -5,7 +5,8 @@
 // You may obtain a copy of the License at
 // http://www.apache.org/licenses/LICENSE-2.0
 
-// diverge_loop — divergent continue + inner loop reconverging on one accumulator.
+// diverge_loop — divergent continue + inner loop reconverging on one accumulator,
+// then a loop with two exits that leave different values.
 //
 // Async pattern: uploads are fire-and-forget; the launch produces an event;
 // the dst readback gates on that event; the host waits once at the end.
@@ -14,6 +15,7 @@
 #include <vortex2.h>
 #include "common.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -76,6 +78,10 @@ int main(int argc, char** argv) {
     CHECK(vx_buffer_create(dev, buf_size, VX_MEM_READ,  &src0_buf));
     CHECK(vx_buffer_create(dev, buf_size, VX_MEM_READ,  &src1_buf));
     CHECK(vx_buffer_create(dev, buf_size, VX_MEM_WRITE, &dst_buf));
+    const uint64_t keys_size = num_points * MAX_KEYS * sizeof(int32_t);
+    vx_buffer_h keys_buf=nullptr, sorted_buf=nullptr;
+    CHECK(vx_buffer_create(dev, keys_size, VX_MEM_READ,  &keys_buf));
+    CHECK(vx_buffer_create(dev, keys_size, VX_MEM_WRITE, &sorted_buf));
 
     vx_module_h mod = nullptr;
     vx_kernel_h kern = nullptr;
@@ -90,6 +96,8 @@ int main(int argc, char** argv) {
     CHECK(vx_buffer_address(src0_buf, &kernel_arg.color_addr));
     CHECK(vx_buffer_address(src1_buf, &kernel_arg.occl_addr));
     CHECK(vx_buffer_address(dst_buf,  &kernel_arg.dst_addr));
+    CHECK(vx_buffer_address(keys_buf, &kernel_arg.keys_addr));
+    CHECK(vx_buffer_address(sorted_buf, &kernel_arg.sorted_addr));
 
     // Every divergence pattern within a warp: a lane's samples miss or hit
     // independently, and a hit lane is occluded or not.
@@ -101,12 +109,18 @@ int main(int argc, char** argv) {
         h_src0[i] = 1.0f + static_cast<TYPE>(std::rand()) / RAND_MAX;
         h_src1[i] = ((i >> 2) & 1) ? 1.0f + static_cast<TYPE>(std::rand()) / RAND_MAX : 0.0f;
     }
+    // Lane i sorts 1 + i % MAX_KEYS keys; random keys make the lanes of a warp
+    // leave the inner loop by both exits, in different iterations.
+    std::vector<int32_t> h_keys(num_points * MAX_KEYS), h_sorted(num_points * MAX_KEYS, -1);
+    for (auto& key : h_keys)
+        key = std::rand() % 100;
 
-    // ----- Async chain: 2 writes → launch → read → 1 wait -----
+    // ----- Async chain: 4 writes → launch → 2 reads → 1 wait -----
     // The kernel-args block is passed as a host blob — no args device buffer needed.
     CHECK(vx_enqueue_write(q, t_buf, 0, h_t.data(), buf_size * num_samples, 0,nullptr,nullptr));
     CHECK(vx_enqueue_write(q, src0_buf, 0, h_src0.data(), buf_size, 0,nullptr,nullptr));
     CHECK(vx_enqueue_write(q, src1_buf, 0, h_src1.data(), buf_size, 0,nullptr,nullptr));
+    CHECK(vx_enqueue_write(q, keys_buf, 0, h_keys.data(), keys_size, 0,nullptr,nullptr));
 
     uint32_t grid[1], block[1];
     CHECK(vx_kernel_max_occupancy_grid(kern, 1, &num_points, 0, grid, block));
@@ -122,6 +136,8 @@ int main(int argc, char** argv) {
 
     vx_event_h launch_ev=nullptr, read_ev=nullptr;
     CHECK(vx_enqueue_launch(q, &li, 0, nullptr, &launch_ev));
+    CHECK(vx_enqueue_read(q, h_sorted.data(), sorted_buf, 0, keys_size,
+                          1, &launch_ev, nullptr));
     CHECK(vx_enqueue_read(q, h_dst.data(), dst_buf, 0, buf_size,
                           1, &launch_ev, &read_ev));
     CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
@@ -145,10 +161,24 @@ int main(int argc, char** argv) {
                 std::printf("*** [%u] expected=%f actual=%f\n", i, ref, h_dst[i]);
             ++errors;
         }
+        uint32_t n = 1 + i % MAX_KEYS;
+        std::vector<int32_t> ref_keys(h_keys.begin() + i * MAX_KEYS,
+                                      h_keys.begin() + i * MAX_KEYS + n);
+        std::sort(ref_keys.begin(), ref_keys.end());
+        for (uint32_t k = 0; k < n; ++k) {
+            if (h_sorted[i * MAX_KEYS + k] != ref_keys[k]) {
+                if (errors < 16)
+                    std::printf("*** [%u][%u] expected=%d actual=%d\n", i, k,
+                                ref_keys[k], h_sorted[i * MAX_KEYS + k]);
+                ++errors;
+            }
+        }
     }
 
     vx_event_release(read_ev);
     vx_event_release(launch_ev);
+    vx_buffer_release(sorted_buf);
+    vx_buffer_release(keys_buf);
     vx_buffer_release(dst_buf);
     vx_buffer_release(src1_buf);
     vx_buffer_release(src0_buf);

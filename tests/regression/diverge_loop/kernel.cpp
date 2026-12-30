@@ -10,6 +10,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto color_ptr = reinterpret_cast<const float*>(arg->color_addr);
   auto occl_ptr  = reinterpret_cast<const float*>(arg->occl_addr);
   auto dst_ptr   = reinterpret_cast<float*>(arg->dst_addr);
+  auto keys_ptr  = reinterpret_cast<const int32_t*>(arg->keys_addr);
+  auto sort_ptr  = reinterpret_cast<int32_t*>(arg->sorted_addr);
   uint32_t idx = blockIdx.x * blockDim.x + threadIdx.x;
   if (idx >= arg->num_points)
     return;
@@ -32,4 +34,20 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     acc += h;
   }
   dst_ptr[idx] = acc;
+
+  int32_t s[MAX_KEYS];
+  uint32_t n = 1 + idx % MAX_KEYS;
+  for (uint32_t i = 0; i < n; ++i)
+    s[i] = keys_ptr[idx * MAX_KEYS + i];
+  for (uint32_t i = 1; i < n; ++i) {
+    int32_t v = s[i];
+    uint32_t j = i;
+    while (j > 0 && s[j - 1] > v) {
+      s[j] = s[j - 1];
+      --j;
+    }
+    s[j] = v;
+  }
+  for (uint32_t i = 0; i < n; ++i)
+    sort_ptr[idx * MAX_KEYS + i] = s[i];
 }
