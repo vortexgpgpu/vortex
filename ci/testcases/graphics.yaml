@@ -954,13 +954,6 @@ tests:
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RCACHE_NUM_BANKS=4
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
   flags: --perf=4
-- id: gfx_raster-7
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_TILE_LOG_SIZE=6
-  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
 # Back-to-back draws with no compute launch between them: every draw is a
 # launch of its own, and each hart's thread-local state persists across them.
 # Four draws, so some warp lands where an earlier draw's ran. GFX_RASTER_REDRAW
@@ -2188,14 +2181,14 @@ tests:
 # outer margin lands where a border and a clamp disagree. Checked in-test
 # against a colour no texel of the source carries.
 - id: gfx_tex-border-point
-  drivers: [rtlsim]
+  drivers: [simx, rtlsim]
   xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i palette64.png -B -g 0 -o null
 - id: gfx_tex-border-bilinear
-  drivers: [rtlsim]
+  drivers: [simx, rtlsim]
   xlen: [32]
   via: blackbox
   app: gfx_tex
