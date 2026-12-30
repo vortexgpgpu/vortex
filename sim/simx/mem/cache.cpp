@@ -4112,6 +4112,8 @@ protected:
 private:
   uint32_t delay_;
   uint32_t answer_delay_; // the memory response queue the answer leaves first
+  // the cycle the answer leaves that queue; flush_step reads it every cycle
+  // of the round's Forward state (busy() holds), so a stamp is exact
   uint64_t answer_cycle_ = 0;
   bool armed_ = false;
   bool answered_ = false;
@@ -4908,6 +4910,14 @@ private:
   uint32_t core_rsp_delay_ = 0;
   enum class FlushState { Idle, Drain, Begin, Walk, Forward, Respond };
   FlushState flush_state_ = FlushState::Idle;
+  // The RTL's one-cycle registers here (HOLD_REG's registered hold and the
+  // crossbar's in-flight fire/count/empty registers) are kept as the cycle
+  // their input last showed, compared with now. The cache sleeps through
+  // cycles with no input while busy() is false, and a register stepped per
+  // tick would keep a stale value across them. From the cycle a token reaches
+  // a port head until its round ends busy() holds, so flush_step runs every
+  // cycle these stamps are read in and "stamp + n == now" is the register's
+  // value n cycles on.
   uint64_t token_cycle_ = ~uint64_t(0);          // the last cycle a token showed
   uint64_t xbar_busy_cycle_ = 0;                 // the last cycle the arbiters held a request
   static constexpr uint64_t XBAR_DRAIN_SEEN = 3; // VX_cache_init's g_xbar_inflight registers
