@@ -283,3 +283,26 @@ def test_every_sim_parts_job_in_one_night_fails_the_check():
     lint_only = tc.parts_plan(cases, False, datetime.date(2026, 12, 29))
     with pytest.raises(AssertionError):
         parts_night_fits({"cases": [], "lint_cells": lint_only["lint_cells"] * 2})
+
+
+def catalog_checked_first(plan):
+    """Whether the plan job runs the smoke budget once, before it restores
+    the times a master run recorded: a cold run's builds must not fail every
+    plan after it."""
+    steps = plan["steps"]
+    budget = [i for i, s in enumerate(steps) if "smoke_budget.py" in s.get("run", "")]
+    restore = [i for i, s in enumerate(steps) if s.get("id") == "runtimes"]
+    return len(budget) == 1 and len(restore) == 1 and budget[0] < restore[0]
+
+
+def test_the_plan_checks_the_smoke_budget_on_the_committed_runtimes():
+    assert catalog_checked_first(workflow("ci.yml")["jobs"]["plan"])
+
+
+def test_a_budget_check_after_the_restore_fails_the_check():
+    plan = workflow("ci.yml")["jobs"]["plan"]
+    steps = plan["steps"]
+    check = next(s for s in steps if "smoke_budget.py" in s.get("run", ""))
+    steps.remove(check)
+    steps.append(check)
+    assert not catalog_checked_first(plan)

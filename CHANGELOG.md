@@ -531,6 +531,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A CI plan checks the smoke budget on the committed runtimes** (`ci.yml`, step "Lint the catalog"). *Why:* the
+  times a cold-store master run recorded failed `smoke_budget.py` in every plan after it, so no push could run.
 - **An L1 line under 8 bytes builds with register windows.** The fetch word is one line at most: with a 4-byte line it
   stays 4 bytes and every window write is consumed alone, as with C. *Why:* the 8-byte fused word gave the L1 icache a
   word wider than its line, and 4-byte-line configs (`mstress-2`, `io_addr-1/2`, `sgemm-5`) failed to build at XLEN 32.

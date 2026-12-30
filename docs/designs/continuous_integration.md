@@ -162,14 +162,16 @@ check's cell gathers cases from every category.
 
 #### Lint rules
 
-`ci/testcase.py lint` runs in every plan, and `ci/smoke_budget.py` beside it.
+`ci/testcase.py lint` runs in every plan, and `ci/smoke_budget.py` beside it,
+both before the plan restores the times a master run recorded, on the committed
+table.
 Three of their rules exist because of a specific failure:
 
 | rule | what it prevents |
 |---|---|
 | a file's name equals its `category:` | a renamed file silently changing which cell a case lands in |
 | a file may not be named after a check | the planner once emitted the check's cell as a side effect of a category *named* after it; renaming that category deleted the cell and every `check:` case with it, and the gate went away **green** |
-| each driver's smoke tier fits its runner-hours in `ci/smoke_budget.py` (about 20 runner-h in all), weighed as the planner weighs cells (the run's `ci/runtimes.json`); its docstring says which cases the tier holds, and every other case is nightly | the smoke tier growing with every case; recorded times that grow count too |
+| each driver's smoke tier fits its runner-hours in `ci/smoke_budget.py` (about 20 runner-h in all), weighed as the planner weighs cells, on the committed `ci/runtimes.json`; its docstring says which cases the tier holds, and every other case is nightly | the smoke tier growing with every case; recorded times that grow count too, when a re-record commits them. The times one run recorded never fail the plans after it: a cold class store's builds once failed every plan |
 
 ### 3.2 The harness
 
