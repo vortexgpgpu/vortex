@@ -306,12 +306,15 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     const uint32_t t = vx_thread_id();
     tm::load<tm::LANE_PER_THREAD>(fragC, tm::make_taddr(lane, col));
     // Index from the thread's register 0, so each register's offset folds
-    // to a constant.
+    // to a constant. The offsets are signed: a layout may put a register
+    // before register 0.
     const auto at0 = tm::lane_coords<tm::LANE_PER_THREAD>(0, t);
     auto pRowC = reinterpret_cast<float*>(pChunkC + at0.row * N + at0.col);
     for (uint32_t r = 0; r < ctx::fragment_acc::NR; ++r) {
       const auto at = tm::lane_coords<tm::LANE_PER_THREAD>(r, t);
-      pRowC[(at.row - at0.row) * N + (at.col - at0.col)] = fragC.data[r];
+      const int32_t drow = int32_t(at.row) - int32_t(at0.row);
+      const int32_t dcol = int32_t(at.col) - int32_t(at0.col);
+      pRowC[drow * int32_t(N) + dcol] = fragC.data[r];
     }
   #else
     // The WGMMA accumulator layout: the WGMMA context stores it.
