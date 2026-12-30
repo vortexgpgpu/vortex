@@ -412,6 +412,9 @@ budget. The Vulkan software rasterizer scenarios in `ci/testcases/vulkan_long.ya
 take 2.6–10.2 h each on SimX. `ci/testcases/h200.yaml` runs a GEMM fed by
 DXA copies and a UMMA GEMM on RTL on one `h200s` core, with no SimX
 comparison, and the DXA GEMM across both `h200g2` groups on SimX.
+The tier also takes the XLEN-64 RTL leg of a case whose cost there is a
+wide-lane fsim build and whose fault is not XLEN-specific, as the case's
+`-rv64` entry; its XLEN-32 RTL leg and its SimX legs stay nightly.
 The profile smoke tests separately run vecadd and sgemm.
 `.github/workflows/long_tier.yml` runs one job per case, with the case's
 profile set before configure and its own timeout, every case each Saturday
