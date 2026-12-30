@@ -121,6 +121,16 @@ def test_a_group_with_a_long_case_does_not_split_into_singletons(monkeypatch):
     assert n == 3
 
 
+def test_a_single_case_over_the_budget_plans_one_shard(monkeypatch):
+    """A cell of one case whose build and run exceed the budget: the case does
+    not split, so a second shard would run nothing."""
+    run, group = {"v/one": 50 * 60}, {"v/one": "img"}
+    monkeypatch.setattr(tc, "case_costs", lambda i, x: (run, group, {"img": 80 * 60}, {"img": 80 * 60}))
+    monkeypatch.setattr(tc, "shard_budget", lambda i: tc.SHARD_BUDGET_S)
+    n, where = tc.shard_plan(["v/one"], 64)
+    assert (n, where) == (1, {"v/one": 0})
+
+
 @pytest.mark.parametrize("budget", [tc.SHARD_RUN_BUDGET_S])
 def test_no_shard_holds_more_than_an_hour_of_cases(budget):
     """The cases of each shard the planner splits, a warm job's length."""
