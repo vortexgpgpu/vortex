@@ -8,6 +8,7 @@ cells of one driver and xlen share jobs.
   python3 -m pytest -p no:xdist ci/test_cell_plan.py
 """
 
+import collections
 import json
 import os
 import sys
@@ -209,6 +210,45 @@ def test_lint_from_one_diff_matches_lint_scope():
     """A pull request's plan: one scope for every key, every shard when full."""
     assert len(tc.lint_plan(lambda k: "full", lambda k: "b")) == len(tc.LINT_XLENS) * tc.LINT_SHARDS
     assert {j["from"] for j in tc.lint_plan(lambda k: "changed", lambda k: "b")} == {"b"}
+
+
+def test_lint_of_new_builds_that_has_none_is_not_planned():
+    scope = {"rtl-lint/32": "changed", "rtl-lint/64": "changed"}
+    jobs = tc.lint_plan(lambda k: scope.get(k, "none"), lambda k: "b", lambda x, base: x == 64)
+    assert jobs == [{"xlen": 64, "shard": 1, "shards": 1, "from": "b"}]
+
+
+def _lint_world(monkeypatch, changed, drop=None):
+    """lint_adds_builds against a base whose catalog is HEAD's without the
+    case `drop`, after a diff of `changed`."""
+    real = tc.load_all
+    monkeypatch.setattr(tc, "_changed_files", lambda ref: changed)
+    monkeypatch.setattr(tc, "_testcases_at", lambda ref, dest: "base")
+    monkeypatch.setattr(tc, "load_all", lambda d=None: [c for c in real() if d != "base" or c.id != drop])
+
+
+def _hosted_lint_case(xlen):
+    """A hosted-lint case whose unresolved build no other case shares."""
+    hosted = [c for c in tc.load_all() if tc.lint_runner(c) == "hosted"]
+    sigs = {c.id: {t[1:] for t in tc._lint_builds([c], xlen, tc._ROOT)} for c in hosted}
+    count = collections.Counter(s for ss in sigs.values() for s in ss)
+    return next(c for c in hosted if sigs[c.id] and any(count[s] == 1 for s in sigs[c.id]))
+
+
+def test_a_catalog_edit_that_adds_no_build_adds_no_lint(monkeypatch):
+    _lint_world(monkeypatch, ["ci/testcases/profiles.yaml"])
+    assert not tc.lint_adds_builds("b", 32)
+    assert tc.lint_adds_builds("", 32)
+
+
+def test_must_fail_a_new_build_or_a_changed_makefile_adds_lint(monkeypatch):
+    """Must-fail: a case the base did not have, or a test Makefile that can
+    change every CONFIGS under it, keeps the lint of new builds."""
+    new = _hosted_lint_case(32)
+    _lint_world(monkeypatch, ["ci/testcases/x.yaml"], drop=new.id)
+    assert tc.lint_adds_builds("b", 32)
+    _lint_world(monkeypatch, ["tests/regression/sgemm/Makefile"])
+    assert tc.lint_adds_builds("b", 32)
 
 
 def _git_world(monkeypatch, changed, revs):
