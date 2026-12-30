@@ -288,6 +288,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Graphics drops 40 SimX runs whose SimX coverage other runs hold, and `gfx_raster-7`** (no code reads its tile-size
   knob; `gfx_raster-msaa-1` keeps its build): 8 entries go, 30 narrow; protections as in the coverage entry below
   (measured at 8c3112268). *Why:* a night saves 0.22 runner-h of runs and builds.
+- **Vulkan drops `ff-raster-tex`, `ff-raster-om` and the XLEN-64 legs of four `shader-sparse-vm-*` cases**: kept runs hold
+  their SimX and Mesa lines and branches (measured at 8c3112268). *Why:* each repeats a kept pipeline (`swom_draw3d`,
+  `stage-notex`, `shader-sparse-vm-image` at XLEN 64); a night saves about 0.06 runner-h.
 - **CI runs other than a pull request's start at most 16 test cells at a time** (`ci.yml`, `ci/wall_budget.py`). *Why:* a
   master run or nightly leg held all 20 hosted slots, and pull requests queued behind it. The measured runs keep their wall
   time, because cells start longest first.
