@@ -29,6 +29,11 @@ The scan reads the jobs of at most --max-reads counted runs, so a key that no
 recent run passed (one whose cells only a weekly leg plans) costs a bounded
 number of API calls; it stays indeterminate.
 
+A key is red when the newest counted run that carried it did not pass it:
+`--red FILE` writes those keys, and a red cell runs whole, whatever its
+diff reaches (testcase.py matrix --cell-red), so a failure is run again
+until it passes.
+
 Prints a JSON object {key: commit}. A key with no pass among the runs read is
 left out, and any API failure stops the scan: the caller treats a missing key
 as an indeterminate diff and plans that cell as one.
@@ -125,12 +130,13 @@ def counted(run):
             and _git_ok("grep", "-qxF", JOB_NAMES_LINE, sha, "--", POLICY_FILE))
 
 
-def cell_bases(runs, jobs_of, want=None, max_reads=None):
+def cell_bases(runs, jobs_of, want=None, max_reads=None, red=None):
     """{key: head commit of the newest counted run that passed it}, newest run
     first, until every key in `want` has one or `max_reads` runs' jobs were
     read. `jobs_of(run)` is the run's jobs, or None when they cannot be read,
-    which ends the scan."""
-    bases, reads = {}, 0
+    which ends the scan. `red`, a set, gets the keys whose newest counted run
+    that carried them did not pass them."""
+    bases, reads, seen = {}, 0, set()
     for run in sorted(runs, key=lambda r: r["created_at"], reverse=True):
         if want is not None and want <= bases.keys():
             break
@@ -142,8 +148,13 @@ def cell_bases(runs, jobs_of, want=None, max_reads=None):
         jobs = jobs_of(run)
         if jobs is None:
             break
-        for key in passed_keys(jobs):
+        passed = passed_keys(jobs)
+        for key in passed:
             bases.setdefault(key, run["head_sha"])
+        carried = {k for j in jobs for k in job_keys(j.get("name", ""))}
+        if red is not None:
+            red.update(carried - passed - seen)
+        seen |= carried
     return bases
 
 
@@ -156,6 +167,7 @@ def main(argv=None):
     p.add_argument("--limit", type=int, default=100, help="runs read per branch (at most 100)")
     p.add_argument("--want", help="JSON list of keys (testcase.py cell-keys): stop once each has a base")
     p.add_argument("--max-reads", type=int, default=40, help="counted runs whose jobs are read, at most")
+    p.add_argument("--red", help="write the red keys here, a JSON list")
     args = p.parse_args(argv)
 
     want = None
@@ -169,7 +181,11 @@ def main(argv=None):
             print("{}")
             return 0
         runs.update((r["id"], r) for r in got)
-    bases = cell_bases(runs.values(), lambda r: _jobs(args.repo, r["id"]), want, args.max_reads)
+    red = set()
+    bases = cell_bases(runs.values(), lambda r: _jobs(args.repo, r["id"]), want, args.max_reads, red)
+    if args.red:
+        with open(args.red, "w") as fh:
+            json.dump(sorted(red), fh)
     print(json.dumps(bases, indent=1, sort_keys=True))
     return 0
 

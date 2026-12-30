@@ -39,6 +39,9 @@ def pytest_addoption(parser):
     parser.addoption("--update-baselines", action="store_true", default=False,
                      help="sim_gate: record measured cycles into "
                           "ci/baselines/sim_gate/ instead of comparing")
+    parser.addoption("--cases", default=None, metavar="IDS",
+                     help="run only these case ids (space separated) of the selection: "
+                          "a path-scaled CI cell's (testcase.py matrix)")
     parser.addoption("--shard", default=None, metavar="K/N",
                      help="run only shard K of N of the selected cases, split "
                           "on their recorded runtimes (ci/runtimes.json)")
@@ -46,9 +49,10 @@ def pytest_addoption(parser):
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    """Keep this --shard's slice of the selection, then run cases that compile
-    the same sim back to back. trylast: both act on what -m selected, which is
-    the set the planner sized the cell from."""
+    """Keep the --cases of the selection and this --shard's slice of them,
+    then run cases that compile the same sim back to back. trylast: all act
+    on what -m selected, which is the set the planner sized the cell from."""
+    _select_cases(config, items)
     _select_shard(config, items)
     _group_by_sim(items)
 
@@ -70,6 +74,20 @@ def _group_by_sim(items):
         keys.append((first[key], pos))
     order = sorted(range(len(items)), key=lambda i: keys[i])
     items[:] = [items[i] for i in order]
+
+
+def _select_cases(config, items):
+    spec = config.getoption("--cases")
+    if spec is None:
+        return
+    want = set(spec.split())
+    keep, drop = [], []
+    for item in items:
+        cid = item.callspec.id if hasattr(item, "callspec") else None
+        (keep if cid in want else drop).append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
 
 
 def _select_shard(config, items):

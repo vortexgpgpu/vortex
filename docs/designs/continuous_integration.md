@@ -1035,9 +1035,18 @@ named a leg's cells without their tiers). The scan reads at most 40 counted
 runs' jobs, and only the keys of the push's tier (`cell-keys --tier`), so its
 API cost is bounded; a key no run in that window passed is indeterminate.
 
-`touches` supports path-scaled selection of cases as well
-(`matrix --changed-from`, `select`). `ci.yml` applies the diff to driver
-escalation only; every category of the selected tier still runs.
+The same diff path-scales the cases (`testcase.py path_selected`). A pull
+request diffs from its base (`matrix --changed-from`), a push cell from its
+own last pass. A case that declares `touches` runs when the diff reaches one
+of them or its own catalog file; a case without `touches` always runs. An
+indeterminate diff, or one that reaches the harness every case runs through
+(`HARNESS_PATHS`: `testcase.py`, `conftest.py`, `test_runner.py` and the
+modules and scripts it runs cases through), runs every case. A narrowed cell's job names its cases (matrix `cases`,
+pytest `--cases`) and is sized and sharded on them. A `sim_gate` suite's
+cell runs whole, as the gate ledger selects it. A red cell runs whole too
+(`last_green.py --red`, `matrix --cell-red`): its failing case may declare
+no `touches` the next diff reaches, and scaling it away would read green
+over a failure that never re-ran.
 
 ### 4.2 `setup-vortex`
 
