@@ -859,13 +859,23 @@ units bound through ports:
   seen from the cycle after its fill, as in the L1), then the
   set-associative array (with `L2_TLB_MEGA_IN_SET`, its 4 KB set and its
   2 MB set in the same tick); an MSHR with up to four requesters per entry,
-  one allocation per tick granted round-robin over the ports; fills fan out
-  one response per tick per port.
+  one allocation per tick granted round-robin over the ports, a new entry
+  issuing its walk from the next cycle (its valid bit is registered); fills
+  fan out one response per tick per port.
 - **`Ptw`** ([`ptw.cpp`](../../sim/simx/mem/ptw.cpp)) — `PTW_NUM_WALKERS`
   walkers with the `W_IDLE/W_REQ/W_WAIT/W_FILL` machine, the same structural
   fault rules, the same walk cache (tag = `vpn >> LEVEL_BITS`, written on the
-  1 → 0 step), PTE fetches on a dedicated `MemReqOut` port demuxed by
-  walker index in the tag, and the first-fault latch.
+  1 → 0 step, seen by the next cycle's dispatch), PTE fetches on a dedicated
+  `MemReqOut` port demuxed by walker index in the tag, one a cycle
+  round-robin, and the first-fault latch. It keeps the RTL's walker cycles
+  (§7): with several walkers a PTE response reaches its walker through the
+  PTE port arbiter's response register, the walker's next state is
+  registered, and its result leaves through the result arbiter's output
+  register, one a cycle round-robin; the walker takes a new walk the cycle
+  after its result leaves. With one walker both registers are wires. The
+  clusters' walker links meet in `PtwMux`, registered both ways as the RTL's
+  device arbiter; with one cluster that arbiter is a wire and the cluster's
+  link binds to the walker directly.
 
 Wiring ([`cluster.cpp`](../../sim/simx/cluster.cpp)): every socket's dMMU and
 iMMU ([`socket.cpp`](../../sim/simx/socket.cpp)), created after its L1 caches

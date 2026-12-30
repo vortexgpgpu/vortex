@@ -588,6 +588,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX's page-table walker keeps the RTL's walker cycles.** A PTE response, the walker's next state and its result
+  are registered as in `VX_ptw`, a freed walker takes a walk a cycle later, one cluster skips the device mux. *Why:* walks
+  ran 3 cycles short per level; vm tlb-concurrent −12.69 % → −0.16 % from rtlsim.
 - **SimX's L1 MMU drain waits for the lane, as the RTL's `drain_ready`.** A replay pops when the lane's output stage takes
   it, a kill when its 2-entry kill buffer has room; until then the pointer holds, and one token drains a cycle. *Why:* the
   unbounded replay and kill queues freed entries early; sim_gate r256-sgemm −1.61 % → −1.21 % from rtlsim, wgmma-dxa-mcast −1.65 % → −1.37 %.

@@ -40,6 +40,16 @@
 // A shared-TLB superpage fill lands in the megapage array: a later lookup of
 // another page inside it hits without a walk.
 //
+// The walker complex times a walk as the RTL's does (VX_ptw, VX_ptw_walker).
+// With several walkers, a PTE response reaches its walker through the PTE port
+// arbiter's response register; the walker's next state is registered; its
+// result leaves through the result arbiter's output register, and the walker
+// takes a new walk the cycle after the arbiter takes its result. So a fill
+// reaches the TLB three cycles after its PTE response reaches the walker
+// complex, and the PTE fetch of a walk queued behind two busy walkers reaches
+// the memory port five cycles after it. With one walker both registers are
+// wires: one cycle and four.
+//
 // Both TLBs keep their translations across a kernel launch, as the RTL's do,
 // and a satp commit flushes them, the same root included: the runtime commits
 // satp again after every page-table change, and that commit is what drops the
@@ -47,17 +57,19 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <set>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include <VX_types.h>
-#include <vm_types.h>
 #include "mem/mmu.h"
+#include "mem/ptw.h"
 #include "mem/tlb_l2.h"
 #include "simobject.h"
+#include <VX_types.h>
+#include <vm_types.h>
 
 using namespace vortex;
 
@@ -656,6 +668,100 @@ void test_l2_launch_keep(L2Bench &b) {
 
 } // namespace
 
+// Records the cycle each fill reaches the TLB side of the walker complex.
+class FillRecorder : public SimObject<FillRecorder> {
+public:
+  SimPortIn<TlbRsp> in{this, 4, &FillRecorder::take};
+  using SimObject<FillRecorder>::SimObject;
+  bool take(TlbRsp &rsp) {
+    slots.push_back(rsp.slot);
+    cycles.push_back(SimPlatform::instance().cycles());
+    return true;
+  }
+  std::vector<uint32_t> slots;
+  std::vector<uint64_t> cycles;
+};
+
+// The walker complex, its TLB link and its PTE port held by the test.
+struct PtwBench {
+  Ptw::Ptr ptw = Ptw::Create("ptw");
+  Stub<TlbReq, TlbRsp>::Ptr l2 = Stub<TlbReq, TlbRsp>::Create("l2tlb");
+  FillRecorder::Ptr fills = FillRecorder::Create("fills");
+  Stub<MemReq, MemRsp>::Ptr mem = Stub<MemReq, MemRsp>::Create("mem");
+
+  PtwBench() {
+    l2->req_out.bind(&ptw->ReqIn);
+    ptw->RspOut.bind(&fills->in);
+    ptw->MemReqOut.bind(&mem->held);
+    mem->rsp_out.bind(&ptw->MemRspIn);
+  }
+};
+
+// A leaf PTE for physical page 0, at the fetched address: page 0 is aligned
+// at every level, so each walk is one fetch.
+MemRsp leaf_pte_for(const MemReq &req) {
+  auto data = std::make_shared<mem_block_t>();
+  data->fill(0);
+  uint64_t pte = PTE_FLAGS;
+  uint32_t off = (uint32_t)(req.addr & (VX_CFG_MEM_BLOCK_SIZE - 1));
+  std::memcpy(data->data() + off, &pte, VX_VM_PTE_SIZE);
+  return MemRsp(req.tag, 0, 0, data);
+}
+
+void test_ptw_walk_timing(PtwBench &b) {
+  constexpr uint64_t RSP_BUF = (VX_CFG_PTW_NUM_WALKERS > 1) ? 1 : 0;
+  b.ptw->set_satp(SATP_t(uint64_t(1) << VX_VM_PAGE_LOG2_SIZE, 0).get_satp());
+  const uint32_t walks = VX_CFG_PTW_NUM_WALKERS + 1;
+  for (uint32_t i = 0; i < walks; ++i) {
+    while (b.l2->req_out.full()) {
+      tick();
+    }
+    TlbReq walk;
+    walk.vpn = FIRST_VPN + i;
+    walk.slot = i;
+    b.l2->req_out.send(walk);
+    tick();
+  }
+  // Every walker fetches; the last walk waits for one of them.
+  std::vector<MemReq> fetches;
+  for (uint32_t i = 0; i < VX_CFG_PTW_NUM_WALKERS; ++i) {
+    fetches.push_back(wait_issue(b.mem->held, "walker"));
+  }
+  tick(8);
+  if (!b.mem->held.empty() || !b.fills->cycles.empty()) {
+    fail("walker: a walk fetched or filled with every walker busy");
+  }
+  // The first walker's PTE response reaches the walker complex next cycle.
+  const uint64_t arrive = SimPlatform::instance().cycles() + 1;
+  b.mem->rsp_out.send(leaf_pte_for(fetches.front()));
+  uint64_t fetch_at = 0;
+  for (uint32_t i = 0; i < 16 && (fetch_at == 0 || b.fills->cycles.empty()); ++i) {
+    tick();
+    if (fetch_at == 0 && !b.mem->held.empty()) {
+      b.mem->held.pop();
+      fetch_at = SimPlatform::instance().cycles();
+    }
+  }
+  if (b.fills->cycles.empty() || fetch_at == 0) {
+    fail("walker: no fill, or the waiting walk never fetched");
+  }
+  const uint64_t fill_delay = b.fills->cycles.front() - arrive;
+  const uint64_t fetch_delay = fetch_at - arrive;
+  // The fill crosses the response register, the walker's result state and
+  // the result arbiter's register; the freed walker takes the waiting walk
+  // the cycle after the arbiter takes its result, and its fetch is seen by
+  // the port a cycle after it leaves.
+  const uint64_t want_fill = 1 + 2 * RSP_BUF;
+  const uint64_t want_fetch = 4 + RSP_BUF;
+  if (fill_delay != want_fill || fetch_delay != want_fetch) {
+    fail("walker: fill " + std::to_string(fill_delay) + " cycles after its PTE response (want " +
+         std::to_string(want_fill) + "), waiting walk fetched after " + std::to_string(fetch_delay) +
+         " (want " + std::to_string(want_fetch) + ")");
+  }
+  std::cout << "Walker: fill " << fill_delay << " cycles after its PTE response, the waiting walk fetches "
+            << fetch_delay << " cycles after it" << std::endl;
+}
+
 int main() {
   L1Bench l1;
   L1RateBench l1_rate;
@@ -666,6 +772,7 @@ int main() {
   L2Bench l2_mega;
   L1Bench l1_launch;
   L2Bench l2_launch;
+  PtwBench ptw;
   SimPlatform::instance().reset();
   test_l1_miss_issue(l1);
   test_l1_hit_rate(l1_rate);
@@ -674,6 +781,7 @@ int main() {
   test_l1_drain_hold_kill(l1_hold_kill);
   test_l2_walk_issue(l2);
   test_l2_mega_fill(l2_mega);
+  test_ptw_walk_timing(ptw);
   // A launch resets every unit, so these run last.
   test_l1_launch_keep(l1_launch);
   test_l2_launch_keep(l2_launch);

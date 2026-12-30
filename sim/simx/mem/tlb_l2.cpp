@@ -212,6 +212,7 @@ void L2Tlb::on_tick() {
   // per tick may allocate, granted round-robin over the ports, and a head
   // that is not granted or finds neither stalls.
   bool miss_granted = false;
+  int allocated = -1;
   for (uint32_t n = 0; n < VX_CFG_L2_TLB_NUM_PORTS; ++n) {
     uint32_t p = (rr_miss_ + n) % VX_CFG_L2_TLB_NUM_PORTS;
     auto &pipe = pipe_[p];
@@ -259,6 +260,7 @@ void L2Tlb::on_tick() {
         for (size_t i = 0; i < mshr_.size(); ++i) {
           if (!mshr_[i].valid) {
             id = (int)i;
+            allocated = id;
             mshr_[i].valid = true;
             mshr_[i].issued = false;
             mshr_[i].vpn = req.vpn;
@@ -279,10 +281,12 @@ void L2Tlb::on_tick() {
 
   // 4) Issue one pending walk request, round-robin from the entry after the
   // last issued one so a pending entry cannot be passed over indefinitely.
+  // An entry is pending from the cycle after its allocation (its valid bit
+  // is registered); the send's cycle is the miss station's issue register.
   for (size_t n = 0; n < mshr_.size(); ++n) {
     size_t i = (rr_walk_ + n) % mshr_.size();
     auto& e = mshr_[i];
-    if (!e.valid || e.issued) {
+    if (!e.valid || e.issued || (int)i == allocated) {
       continue;
     }
     if (PtwReqOut.full()) {
