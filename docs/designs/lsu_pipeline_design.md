@@ -354,15 +354,32 @@ each lane's accesses reach the banks in program order. A conflict-free
 request takes one cycle at the banks. Each response carries all lanes
 served in that pass.
 
-The default banks are single-ported. With several blocks sharing one engine,
+The banks are single-ported. With several blocks sharing one engine,
 the arbiter chooses the block a cycle ahead, so the ready a block sees comes
 from a register. Its round-robin order moves only when the engine takes a
 request. If the order also moved in the cycles the engine is busy, an engine
 busy for a multiple of the block count would find the same blocks chosen each
 time it frees, and the others would starve.
 
+**Why one port.** The banks are most of the unit's RAM area, and a second
+port nearly doubles an ASIC macro (`hw/syn/yosys/sram_cost.py`). A separate
+tensor read port, which let WGMMA read while the DXA or the LSU writes, was
+built, measured and removed (2026-12-30):
+
+| `h200s`, port built vs not | Not built | Built | Change |
+|---|---:|---:|---:|
+| RAM macros, 228 KB in 16 banks (µm², estimate) | 188,378 | 357,917 | +90% |
+| Cells / flip-flops (Beacon ASIC) | 1,361,198 / 205,590 | 1,362,237 / 205,591 | +0.1% / 0% |
+| Fmax (Beacon ASIC) | 1318 MHz | 1277 MHz | -3.1% |
+| `sgemm_tcu_umma -m64 -n16 -k128` (RTL cycles) | 7,072 | 7,072 | 0.0% |
+| `sgemm_tcu_umma -m128 -n128 -k256` (RTL cycles) | 29,122 | 23,428 | -19.6% |
+
+An FPGA hides this cost, since its block RAM has two ports anyway. If the
+overlap is needed again, split each bank into two single-ported halves, so
+a read and a write to different halves proceed together.
+
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
-whole bank rows. On single-ported banks, a DMA request seen in one cycle
+whole bank rows. A DMA request seen in one cycle
 stops the passes and gets the banks the next.
 
 A DMA client reaches the banks around the block queues. A tensor read could
@@ -486,10 +503,10 @@ transposes), against 8.9% and 7.9% for this design in that comparison.
 A single engine can leave banks idle while another block has work for
 them. With `VX_CFG_LMEM_WR_ROW_ENABLE`, each LSU block has its own pass engine,
 input queue and response credits. The engines share the banks. The row
-and tensor switches default to off. They exclude multi-request and
+switches default to off. They exclude multi-request and
 four-byte store merging. A single LSU block keeps the shared engine.
 
-![Row engines, parallel bank claims and tensor reads during writes](../assets/img/lsu_lmem_row_engines.svg)
+![Row engines and parallel bank claims](../assets/img/lsu_lmem_row_engines.svg)
 
 **① One engine per block.** Each engine selects lanes for its next pass
 and presents its bank mask when it has room for the response. A pass
@@ -515,15 +532,6 @@ bank 1 even though B did not win. This can leave a bank idle, but each
 grant depends only on the masks and priorities, so the grants can be
 computed in parallel. The SimX [local memory](../../sim/simx/mem/local_mem.cpp)
 uses the same priority rule.
-
-**③ Tensor reads during writes.** With WGMMA enabled, `VX_CFG_LMEM_TCU_RDPORT_ENABLE` allows a
-tensor read to share a bank with an LSU store or DXA write to a different
-row. Each bank checks its own tensor address, since a swizzled operand
-can read different rows across banks. A collision delays the tensor read
-to let the write complete. Once the response buffer has room, the
-arbiter reserves the next read slot for that request. The LSU cannot
-issue another load into the reserved slot, so alternating loads and
-stores cannot postpone the read indefinitely.
 
 **Byte merging.** With `VX_CFG_LMEM_STORE_MERGE_ENABLE`, set
 `VX_CFG_LMEM_STORE_MERGE_UNIT` to 1 instead of the default 4 to compare
@@ -551,10 +559,7 @@ requests, while row engines can issue up to four independent passes.
 | Independent loads | WR_ROW_ENABLE | 11,382 | 11,406 |
 | Independent loads | MULTI_REQ_ENABLE | 8,790 | 8,816 |
 | Independent loads | WR_ROW_ENABLE + RD_ROW_ENABLE | 8,790 | 8,816 |
-| Double-buffered WGMMA | Default | 22,263 | 22,299 |
-| Double-buffered WGMMA | TCU_RDPORT_ENABLE | 20,597 | 20,615 |
 
-The WGMMA kernel is `sgemm_tcu_wg_dxa` with K-major B and shape 64 × 64 × 128.
 For the store merger, both columns below enable merging. Kernel 13
 pairs two 32-bit stores in a 64-bit word. Its RV32 variant writes
 distinct bytes in a 32-bit word and verifies them after the loop.
@@ -578,20 +583,18 @@ named option. Both unit-size comparisons keep store merging enabled.
 | RD_ROW_ENABLE (+WR_ROW_ENABLE) | 12 / 52,698 / 46,446 | 12 / 52,698 / 46,446 | 20 / 352,702 / 64,878 | 20 / 352,698 / 64,878 |
 | STORE_MERGE_ENABLE (4 B) | 12 / 25,701 / 24,073 | 12 / 26,067 / 24,073 | 18 / 159,061 / 29,833 | 18 / 160,775 / 29,833 |
 | STORE_MERGE_UNIT (4 B → 1 B) | 12 / 26,067 / 24,073 | 12 / 26,932 / 24,073 | 18 / 160,775 / 29,833 | 18 / 165,707 / 29,833 |
-| TCU_RDPORT_ENABLE | 12 / 25,701 / 24,073 | 12 / 25,860 / 24,074 | 18 / 159,061 / 29,833 | 18 / 160,201 / 29,834 |
 | RV32 STORE_MERGE_UNIT (4 B → 1 B) | 11 / 16,892 / 17,956 | 11 / 17,258 / 17,956 | 16 / 108,194 / 21,732 | 16 / 109,420 / 21,732 |
 
 For these independent stores and loads, the shared multi-request engine
 achieves the same throughput with fewer LUTs and flip-flops. The per-block
 design replicates request queues and response state, but its longest ASIC
 path is two stages shorter. Concurrent loads reuse the store engines.
-The tensor read port keeps the FPGA memory count at 32 BRAMs.
 
 **Regression kernels, shared engine against row engines (2026-12-23; the H200 column 2026-12-25, after master's UMMA changes of #878).**
 The table compares `MULTI_REQ_ENABLE` (shared) with `WR_ROW_ENABLE` +
 `RD_ROW_ENABLE` (row) on existing regression apps. All runs use RV64 RTL
 (fsim), one core, four issue slots, four eight-lane LSU blocks and 16 banks,
-with store merging and the tensor read port off in both columns. The H200
+with store merging off in both columns. The H200
 core is the `h200s` profile reduced to one core: 64 warps of 32 threads,
 with `VX_CFG_DXA_PREFER_IDLE=0`. The small core has no profile: eight warps
 of eight threads, with DXA and the TCU enabled. Each count covers the
@@ -630,9 +633,10 @@ off by default and enabled in the `h200s` profile, which `h200g2` extends.
 These are LMEM-unit costs only: whole-core area and placed Fmax were not
 measured.
 
-**Byte merging and the tensor read port on the H200 core (2026-12-25, after master's UMMA changes of #878).**
-The `h200s` core above, with row engines, byte merging and the tensor read
-port as the profile sets them, turns one off at a time. Byte merging off
+**Byte merging on the H200 core (2026-12-25, after master's UMMA changes of #878).**
+The `h200s` core above, with row engines and byte merging as the profile
+sets them, turns byte merging off. Both sides had the tensor read port,
+which has since been removed. Byte merging off
 means no store merging, since row engines exclude four-byte merging. Cycles
 are whole-kernel RTL (fsim) counts, built / not built, with the same
 instructions; Beacon measures the LMEM unit with the `logic_gate` lmem
@@ -645,12 +649,9 @@ this tree keeps.
 | Byte merging | `sgemm2 -n64 -t4` | 61,430 / 63,312 (-3.0%) | 12 / 57,525 / 45,524 vs 12 / 52,796 / 45,524 | 21 / 373,372 vs 21 / 347,588 |
 | | `sgemm2 -n64 -t8` | 37,810 / 40,212 (-6.0%) | | |
 | | `lmem_access -n16 -s`, `LMEM_ROW_ORDER` | 967,380 / 1,004,693 (-3.7%) | | |
-| Tensor read port | `sgemm_tcu_umma -m64 -n16 -k128` | 7,072 / 7,072 (0.0%) | 12 / 57,525 / 45,524 vs 12 / 57,281 / 45,523 | 21 / 373,372 vs 20 / 372,585 |
-| | `sgemm_tcu_umma -m128 -n128 -k256` | 23,428 / 29,122 (-19.6%) | | |
 
 Byte merging adds 9.0% LUTs and 7.4% cells to the unit for 3.0% to 6.0%
-fewer cycles. The tensor read port adds 244 LUTs and one ASIC stage; it
-saves nothing on the small GEMM and 19.6% of the cycles on the larger one.
+fewer cycles.
 
 ### 5.3 Global path
 
@@ -740,7 +741,7 @@ must fit a word (`FLEN ≤ XLEN`, which holds because Zdinx needs `XLEN = 64`).
 
 The [local path](#per-block-row-engines) uses WR_ROW_ENABLE and
 RD_ROW_ENABLE to control concurrent passes. STORE_MERGE_UNIT selects
-the store granularity and TCU_RDPORT_ENABLE adds a read port for WGMMA.
+the store granularity.
 
 ---
 
@@ -753,12 +754,6 @@ the input from the fence's entry into the request queue until its token is
 answered (§3.3), and `LsuUopGen` for the packed-load micro-ops. The memory side
 follows the RTL module for module — `local_mem_switch`, `mem_coalescer`,
 `lsu_mem_adapter` ([`sim/simx/mem/`](../../sim/simx/mem/)).
-
-With the dedicated tensor read port, SimX tracks a refill at the
-granularity of one port. For example, eight RV32 banks hold a 32-byte
-row. A DXA write to the upper half of a 64-byte block can overlap a
-tensor read from the lower half. The tile buffer assembles both halves
-when both are requested.
 
 Perf: MPM class `MEM` — `MEM_READS` (0xB03), `MEM_WRITES` (0xB04), `MEM_LT`
 (0xB05, accumulated latency), `MEM_BANK_ST` (0xB06, bank conflicts),

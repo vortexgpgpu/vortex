@@ -552,7 +552,7 @@ Atomics with `.aq`/`.rl` get these steps around them. All of it is skipped when 
 - On RV64, `VX_CFG_LMEM_STORE_MERGE_ENABLE` (off by default) lets store lanes writing the two halves of one bank word share a pass ([LSU pipeline](lsu_pipeline_design.md#52-local-path)).
 - By default, one engine serves every LSU block and retires each request before starting the next. [Per-block row engines](lsu_pipeline_design.md#per-block-row-engines) can issue passes to disjoint banks in parallel.
 - Each block's response leaves from its own register; the response queue is bypassed when it is empty, so no latency is added.
-- Two DMA ports, one for row writes (DXA) and one for row reads (TCU), take whole bank rows, in the cycle after the request is seen. By default, the two alternate on single-ported banks (`VX_sp_ram`). An optional TCU read port lets a read proceed alongside a write to another row.
+- Two DMA ports, one for row writes (DXA) and one for row reads (TCU), take whole bank rows, in the cycle after the request is seen. The two alternate on single-ported banks (`VX_sp_ram`).
 - SimX (`LocalMem`) models the same passes, engine and response registers.
 
 **Gain:**
