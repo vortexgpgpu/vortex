@@ -1552,11 +1552,13 @@ def _lint_job(xlen, shard=1, shards=LINT_SHARDS, base=""):
     return {"xlen": xlen, "shard": shard, "shards": shards, "from": base}
 
 
-def lint_plan(scope_of, base_of):
+def lint_plan(scope_of, base_of, adds=lambda xlen, base: True):
     """The rtl-lint jobs of a run: [{xlen, shard, shards, from}], one per
     shard of a full lint, or one per XLEN that lints only the builds new since
     `from`. `scope_of(key)` is lint_scope of a key's diff, `base_of(key)` its
-    base.
+    base, and `adds(xlen, base)` whether that XLEN can have a build new since
+    the base (lint_adds_builds): a lint of the new builds that has none is
+    not planned.
 
     An XLEN's lint is planned from the base of `rtl-lint/<xlen>`, the newest
     commit where all of its lint passed: a full lint, or the builds new since
@@ -1570,7 +1572,7 @@ def lint_plan(scope_of, base_of):
         if scope == "full":
             jobs += [_lint_job(x, i) for i in range(1, LINT_SHARDS + 1)
                      if scope_of(lint_key(x, i, LINT_SHARDS)) != "none"]
-        elif scope == "changed":
+        elif scope == "changed" and adds(x, base_of(lint_key(x))):
             jobs.append(_lint_job(x, 1, 1, base_of(lint_key(x))))
     return jobs
 
@@ -1583,12 +1585,13 @@ def cmd_lint_plan(args):
         jobs = lint_plan(lambda k: "full", lambda k: "")
     elif args.cell_bases:
         bases = CellBases.load(args.cell_bases)
-        jobs = lint_plan(lambda k: lint_scope(bases.changes(k)), lambda k: bases.base(k) or "")
+        jobs = lint_plan(lambda k: lint_scope(bases.changes(k)), lambda k: bases.base(k) or "",
+                         lambda x, base: lint_adds_builds(base, x))
     else:
         ref = args.changed_from
         changed = None if not ref or set(ref) <= set("0") else _changed_files(ref)
         scope = lint_scope(changed)
-        jobs = lint_plan(lambda k: scope, lambda k: ref)
+        jobs = lint_plan(lambda k: scope, lambda k: ref, lambda x, base: lint_adds_builds(base, x))
     print(json.dumps(jobs))
     return 0
 
@@ -1870,6 +1873,28 @@ def rtl_lint_set(cases, xlen, root=None):
     working directory). A Makefile that cannot be read keeps the case's own."""
     from concurrent.futures import ThreadPoolExecutor
     root = root or os.getcwd()
+    todo = _lint_builds(cases, xlen, root)
+    jobs = min(16, len(os.sched_getaffinity(0)) * 2)
+    with ThreadPoolExecutor(max_workers=jobs) as pool:
+        resolved = list(pool.map(
+            lambda t: _resolved_configs(t[2], t[3], t[4], t[5]) if t[2] else None, todo))
+    points = {}
+    for (cid, drv, _, defs, _, env), r in zip(todo, resolved):
+        configs, perf = r if r else (defs, "")
+        toks = list(dict.fromkeys(configs.split()))
+        if perf and "-DPERF_ENABLE" not in toks:
+            toks.append("-DPERF_ENABLE")
+        menv = dict(env)
+        if toks:
+            menv["CONFIGS"] = " ".join(toks)
+        key = ("sim/" + _DRIVER_TO_SIMDIR[drv], tuple(sorted(menv.items())))
+        points.setdefault(key, cid)
+    return points
+
+
+def _lint_builds(cases, xlen, root):
+    """rtl_lint_set's builds before the app Makefiles resolve their CONFIGS:
+    [(case id, driver, app dir, defines, make vars, environment)]."""
     todo = []
     for c in cases:
         if not c.applies_to_xlen(xlen) or c.via == "script":
@@ -1891,22 +1916,7 @@ def rtl_lint_set(cases, xlen, root=None):
                 make_vars = tuple("{}={}".format(k, v) for k, v in c.vars.items())
             env = tuple(sorted((k, v) for k, v in c.env.items() if k not in _MAKE_ENV))
             todo.append((c.id, drv, _app_dir(c, root), " ".join(dict.fromkeys(defs)), make_vars, env))
-    jobs = min(16, len(os.sched_getaffinity(0)) * 2)
-    with ThreadPoolExecutor(max_workers=jobs) as pool:
-        resolved = list(pool.map(
-            lambda t: _resolved_configs(t[2], t[3], t[4], t[5]) if t[2] else None, todo))
-    points = {}
-    for (cid, drv, _, defs, _, env), r in zip(todo, resolved):
-        configs, perf = r if r else (defs, "")
-        toks = list(dict.fromkeys(configs.split()))
-        if perf and "-DPERF_ENABLE" not in toks:
-            toks.append("-DPERF_ENABLE")
-        menv = dict(env)
-        if toks:
-            menv["CONFIGS"] = " ".join(toks)
-        key = ("sim/" + _DRIVER_TO_SIMDIR[drv], tuple(sorted(menv.items())))
-        points.setdefault(key, cid)
-    return points
+    return todo
 
 
 def lint_runner(case):
@@ -1927,6 +1937,35 @@ def rtl_lint_plan(cases, xlen, runner, root=None):
         return hosted
     own = rtl_lint_set([c for c in cases if lint_runner(c) == runner], xlen, root)
     return {k: v for k, v in own.items() if k not in hosted}
+
+
+def lint_adds_builds(ref, xlen):
+    """Whether the hosted rtl-lint of HEAD's test cases can have a build that
+    the one at `ref` (from its merge base) did not, judged before the app
+    Makefiles resolve CONFIGS: false only when no test Makefile changed, every
+    unresolved hosted build was already one, and no self-hosted build left
+    (its builds would move to the hosted lint). A planned `changed` lint that
+    cannot add a build would lint none."""
+    import tempfile
+    changed = None if not ref or set(ref) <= set("0") else _changed_files(ref)
+    if changed is None or any(_test_makefile(f) for f in changed):
+        return True
+
+    def builds(cases):
+        def unresolved(sel):
+            return {t[1:] for t in _lint_builds([c for c in cases if sel(c)], xlen, _ROOT)}
+        return unresolved(lambda c: lint_runner(c) == "hosted"), unresolved(lambda c: c.lint_self_hosted)
+
+    with tempfile.TemporaryDirectory() as tmp:
+        base_dir = _testcases_at(ref, tmp)
+        try:
+            base = builds(load_all(base_dir)) if base_dir else None
+        except Exception:  # a catalog this planner no longer reads
+            base = None
+    if base is None:
+        return True
+    hosted, heavy = builds(load_all())
+    return not (hosted <= base[0] and heavy >= base[1])
 
 
 def _mem_available_kb():
