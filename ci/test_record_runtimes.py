@@ -33,7 +33,7 @@ def table(tmp_path, monkeypatch):
         path.write_text(json.dumps(start))
         # the catalog: every case the test names, but those it removed
         named = {i for x, t in start.items() if x.isdigit() for i in t}
-        named |= {i for x in start.get("build", {}).values() for i in x}
+        named |= {i for k in ("build", "build_cold") for x in start.get(k, {}).values() for i in x}
         named |= {c[0] for cases in reports for c in cases}
         monkeypatch.setattr(rr, "catalog_ids", lambda xlen: named - set(removed))
         junit = tmp_path / "junit"
@@ -144,9 +144,29 @@ def test_a_case_that_built_nothing_records_no_build(table):
     assert t["build"]["64"] == {}
 
 
-def test_a_cold_run_does_not_reshard_a_warm_table(table, monkeypatch):
+def test_a_cold_build_is_held_as_the_cold_cost(table):
+    t = table({"64": {"a/x": 100}, "build": {"64": {"a/x": 30}}}, [[("a/x", 2100, True, 2000, 0)]])
+    assert t["build_cold"]["64"] == {"a/x": 2000}
+
+
+def test_the_last_cold_build_is_the_cold_cost(table):
+    # must-fail of a ratchet: a faster cold build lowers the cold cost
+    t = table({"64": {"a/x": 100}, "build": {"64": {"a/x": 30}}, "build_cold": {"64": {"a/x": 2000}}},
+              [[("a/x", 1600, True, 1500, 0)]])
+    assert t["build_cold"]["64"]["a/x"] == 1500
+
+
+def test_a_warm_build_keeps_the_cold_cost(table):
+    t = table({"64": {"a/x": 100}, "build": {"64": {"a/x": 30}}, "build_cold": {"64": {"a/x": 2000}}},
+              [[("a/x", 120, True, 20, 1)]])
+    assert t["build"]["64"]["a/x"] == 20
+    assert t["build_cold"]["64"]["a/x"] == 2000
+
+
+def test_a_cold_run_reshards_only_a_cold_plan(table, monkeypatch):
     # three one-case groups, each a 30 s warm build and a 100 s run: a cold run
-    # (2000 s builds) must not split the cell the warm costs keep whole
+    # (2000 s builds) must not split the cell the warm costs keep whole, and a
+    # plan for cold stores splits it on the cold builds
     ids = ["a/x", "b/x", "c/x"]
     warm = table({}, [[(i, 130, True, 30, 1)] for i in ids])
     cold = table(warm, [[(i, 2100, True, 2000, 0) for i in ids]])
@@ -154,8 +174,9 @@ def test_a_cold_run_does_not_reshard_a_warm_table(table, monkeypatch):
     monkeypatch.setattr(tc, "_RECORDED", {})
     monkeypatch.setattr(tc, "_case_index", lambda: dict.fromkeys(ids))
     monkeypatch.setattr(tc, "shard_budget", lambda ids: 90 * 60)
-    n, _ = tc.shard_plan(ids, 64)
-    assert n == 1
+    assert tc.shard_plan(ids, 64)[0] == 1
+    monkeypatch.setattr(tc, "PLAN_BUILDS", "cold")
+    assert tc.shard_plan(ids, 64)[0] == 2
 
 
 def test_an_unmeasured_case_runs_to_the_jobs_interrupt(tmp_path, monkeypatch):
@@ -173,7 +194,9 @@ def test_an_unmeasured_case_runs_to_the_jobs_interrupt(tmp_path, monkeypatch):
 
 
 def test_a_case_the_catalog_dropped_loses_its_entries(table):
-    t = table({"64": {"a/x": 1800, "b/y": 60}, "build": {"64": {"b/y": 300}}},
+    t = table({"64": {"a/x": 1800, "b/y": 60}, "build": {"64": {"b/y": 300}},
+               "build_cold": {"64": {"b/y": 900}}},
               [[("a/x", 1700, True)]], removed={"b/y"})
     assert t["64"] == {"a/x": 1700}
     assert t["build"]["64"] == {}
+    assert t["build_cold"]["64"] == {}

@@ -13,6 +13,11 @@ JOB_OVERHEAD_S around its cases. A plan is checked at its largest: a push or
 pull request whose diff is indeterminate plans every driver, so that plan is
 the one checked. The scheduled legs (ci/schedules.py) are checked as planned.
 
+Each plan is checked twice: on warm sim builds, and on the cold ones a run
+pays when its cells find no class store saved on their fsim tools, which
+ci.yml plans for instead (testcase.PLAN_BUILDS); and no job of either may
+outlast JOB_LIMIT_S.
+
 A cell's cases must end CASE_RESERVE_S before the budget: its deadline step
 holds back 15 minutes of what the run has left, and its pytest stops 5 minutes
 before that (ci.yml, ci/run_deadline.py). ci/test_workflow_budget.py checks
@@ -51,11 +56,13 @@ JOB_OVERHEAD_S = 3 * 60
 # an rtl-lint shard of a full lint, at the slowest seen (32-bit: 48-66 min,
 # 64-bit: 27-49 min); the builds new since a base take a fraction of it
 LINT_SHARD_S = {32: 66 * 60, 64: 50 * 60}
+# a cell's pytest interrupt: ci.yml's Run cell stops it at 130 min at most
+JOB_LIMIT_S = 130 * 60
 
 
-def _matrix(drivers, tier, xlen=None):
+def _matrix(drivers, tier, xlen=None, builds="warm"):
     argv = [sys.executable, os.path.join(ROOT, "ci", "testcase.py"), "matrix",
-            "--drivers=" + (drivers or ""), "--tier=" + (tier or "")]
+            "--drivers=" + (drivers or ""), "--tier=" + (tier or ""), "--builds=" + builds]
     if xlen:
         argv.append("--xlen=" + xlen)
     out = subprocess.run(argv, capture_output=True, text=True, check=True, cwd=ROOT)
@@ -171,13 +178,21 @@ def main(argv=None):
         errors.append("ci.yml tests max-parallel outside a pull request is {}, not CELL_SLOTS ({})".format(
             workflow_cell_slots(), CELL_SLOTS))
     errors += ["cron in only one of ci_schedule.yml and ci/schedules.py: " + c for c in schedule_mismatch()]
-    for name, drivers, tier, xlen, lint, weekly, cell_slots in plans():
-        cells = _matrix(drivers, tier, xlen)
+    for (name, drivers, tier, xlen, lint, weekly, cell_slots), builds in (
+            (p, b) for p in plans() for b in tc.PLAN_BUILD_KINDS):
+        cells = _matrix(drivers, tier, xlen, builds)
+        name += "" if builds == "warm" else ", " + builds
         # ci.yml lists rtl-lint before the tests; both wait on the build
-        jobs = lint_costs(lint) + job_costs(cells, tier)
+        held, tc.PLAN_BUILDS = tc.PLAN_BUILDS, builds
+        try:
+            jobs = lint_costs(lint) + job_costs(cells, tier)
+        finally:
+            tc.PLAN_BUILDS = held
+        errors += ["{}: job {} planned at {:.0f} min (at most {})".format(
+            name, j, s / 60, JOB_LIMIT_S // 60) for j, s in jobs if s > JOB_LIMIT_S]
         w = wall(jobs, cell_slots)
         top = max(jobs, key=lambda j: j[1]) if jobs else ("-", 0)
-        print("{:34s} {:3d} jobs {:5.1f} runner-h  longest {:3.0f} min ({})  wall {:3.0f} min{}".format(
+        print("{:40s} {:3d} jobs {:5.1f} runner-h  longest {:3.0f} min ({})  wall {:3.0f} min{}".format(
             name, len(jobs), sum(s for _, s in jobs) / 3600, top[1] / 60, top[0], w / 60,
             " (weekly: no run budget)" if weekly else ""))
         if args.verbose:
