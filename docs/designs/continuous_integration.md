@@ -773,7 +773,8 @@ timeout.
 jobs and the recorded runtimes: plan, setup and build (20 min), then the jobs in matrix order on the 20 hosted slots,
 each paying 3 min around its cases; a cell's cases end 20 min before the budget (its deadline step's reserve and the
 pytest margin). It checks a push and a pull request at their largest (an indeterminate diff: every driver at the
-event's tiers) and each scheduled leg, and that no escalation plans every tier; it fails on any plan over 160 min.
+event's tiers) and each nightly leg, and that no escalation plans every tier; it fails on any plan over 160 min. A
+weekly leg is reported, not failed: a weekly run has no run budget, only its jobs' 3 h each.
 The planner lists the jobs longest first, as GitHub starts them in matrix order.
 
 ![ci.yml](../assets/img/ci_workflow.svg)
@@ -979,7 +980,9 @@ driver at every tier is 115 runner-hours, which no run fits in three hours on
 hours apart, clear of `asic_gate` (04:00) and `sim_parts` (05:00). Together
 they plan every case the single weekly run did (`ci/test_wall_budget.py`). A
 dispatch's `xlen` input narrows it to one build tree; its concurrency group carries its inputs, so two legs on one commit
-never replace each other.
+never replace each other. A weekly leg (a cron on one day of the week) dispatches with `weekly=true`, which sets
+`VX_CI_WEEKLY`: its deadline steps stop no job for the run's age (`ci/run_deadline.py`), and each job keeps its own
+timeout.
 
 #### Escalations
 

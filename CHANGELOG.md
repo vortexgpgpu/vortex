@@ -256,6 +256,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **CI's weekly legs have no run budget** (`ci.yml` input `weekly`, `ci/schedules.py`). Their jobs keep 3 h each, and
+  `ci/wall_budget.py` reports them without failing. *Why:* the 3 h rule now covers PR, master and daily runs only.
 - **Only a new toolchain forces every CI driver** (`testcase.py`, `ci.yml`). A `TOOLCHAIN_REV` that differs from the
   base's is an indeterminate diff; a cache miss alone rebuilds the cache and plans as usual. *Why:* GitHub evicts the
   cache after 7 idle days, and each eviction escalated a push to every driver though the same release was rebuilt.

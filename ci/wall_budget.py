@@ -98,17 +98,17 @@ def wall(jobs):
 
 
 def plans():
-    """[(name, drivers, tier, xlen, lint)]: the largest plan of each event,
-    and each scheduled leg."""
+    """[(name, drivers, tier, xlen, lint, weekly)]: the largest plan of each
+    event, and each scheduled leg; a weekly leg has no run budget."""
     policy = event_policy()
     out = []
     for event in ("push", "pull_request"):
         drivers, tier = policy[event]
         # an indeterminate diff plans every driver at the event's tiers
-        out.append((event + " (every driver)", "", tier, "", "full"))
+        out.append((event + " (every driver)", "", tier, "", "full", False))
     for leg in schedules.LEGS:
         out.append(("schedule " + leg["name"], leg["drivers"], leg["tier"], leg["xlen"],
-                    "full" if not leg["tier"] else None))
+                    "full" if not leg["tier"] else None, schedules.weekly(leg) == "true"))
     return out
 
 
@@ -147,18 +147,19 @@ def main(argv=None):
     args = p.parse_args(argv)
     errors = ["ci.yml plans every tier: " + l for l in forced_every_tier()]
     errors += ["cron in only one of ci_schedule.yml and ci/schedules.py: " + c for c in schedule_mismatch()]
-    for name, drivers, tier, xlen, lint in plans():
+    for name, drivers, tier, xlen, lint, weekly in plans():
         cells = _matrix(drivers, tier, xlen)
         # ci.yml lists rtl-lint before the tests; both wait on the build
         jobs = lint_costs(lint) + job_costs(cells, tier)
         w = wall(jobs)
         top = max(jobs, key=lambda j: j[1]) if jobs else ("-", 0)
-        print("{:34s} {:3d} jobs {:5.1f} runner-h  longest {:3.0f} min ({})  wall {:3.0f} min".format(
-            name, len(jobs), sum(s for _, s in jobs) / 3600, top[1] / 60, top[0], w / 60))
+        print("{:34s} {:3d} jobs {:5.1f} runner-h  longest {:3.0f} min ({})  wall {:3.0f} min{}".format(
+            name, len(jobs), sum(s for _, s in jobs) / 3600, top[1] / 60, top[0], w / 60,
+            " (weekly: no run budget)" if weekly else ""))
         if args.verbose:
             for j, s in jobs:
                 print("    {:6.0f} min  {}".format(s / 60, j))
-        if w > WALL_BUDGET_S - CASE_RESERVE_S:
+        if not weekly and w > WALL_BUDGET_S - CASE_RESERVE_S:
             errors.append("{}: estimated wall {:.0f} min (at most {})".format(
                 name, w / 60, (WALL_BUDGET_S - CASE_RESERVE_S) // 60))
     for e in errors:

@@ -34,6 +34,14 @@ on:
       sim_tool:
         description: "RTL engine of the rtlsim, xrtsim and opaesim cases: fsim or verilator (blank = the repository variable VX_SIM_TOOL, else fsim)"
         default: ""
+      weekly:
+        description: "true for a weekly leg (ci/schedules.py): no 3 h run budget, each job keeps its own"
+        default: "false"
+
+# A weekly leg has no run budget, only its jobs' 3 h each: the deadline steps
+# stop no job for the run's age (ci/run_deadline.py). Every other run keeps it.
+env:
+  VX_CI_WEEKLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}
 
 # ccache stays on, with one store the cells share across runs (the stores job
 # below): it keys an object on its compiler, its flags and the contents of
