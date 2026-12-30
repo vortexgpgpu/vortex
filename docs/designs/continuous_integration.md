@@ -862,13 +862,13 @@ cache entry, written once per default-branch run:
 | restore | every cell | the newest `fsim-store-<os>-<tools>-x86-64-v3-<xlen>-*` and `ccache-<os>-*`, where `<tools>` is the digest of fsim's install, `tools/foldsim` (`cache_store.py tools-id`, in `setup`); without an fsim store on these tools, the newest `fsim-store-<os>-<toolchain>-x86-64-v3-<xlen>-*` |
 | pack | every default-branch cell | the files the cell wrote into each store after its restore (what it compiled, and the entries it used), as a tar in a 1-day artifact, which counts against no cache budget (`cache_store.py pack`) |
 | merge | `stores` | the tars into the restored store; a tar of other tools or another XLEN is skipped. A file is replaced by a newer one, but an fsim entry is taken whole from one build: its objects carry the unit index that build gave it, which its `meta.json` records. An entry the store lacks comes from the tar with its newest `meta.json`; one it holds keeps its files, and a newer `meta.json` (a hit) only refreshes its last use; a `meta.json` without its files is dropped (`cache_store.py merge`) |
-| trim | `stores` | fsim's store to 3 GB (xlen 32) or 3.5 GB (xlen 64), over one run's classes (2.5 GB, 3.4 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 3 GB, over one run's SimX objects (`ccache --cleanup`). A store left over its limit is not saved |
+| trim | `stores` | fsim's store to 3 GB (xlen 32) or 4 GB (xlen 64), over one run's classes (2.5 GB, 3.7 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 3 GB, over one run's SimX objects (`ccache --cleanup`). A store left over its limit is not saved |
 | save | `stores` | the store under a new key; the entries it superseded, those of other tools or another branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`) |
 
 - one store per XLEN, not per cell: per-cell entries of about 480 MB, one per
   cell per run, would overflow the repository's 10 GB cache budget within a
   run, so a cell would mostly restore another cell's store and compile cold. Three
-  entries (3 GB + 3.5 GB + 3 GB, about 4.6 GB compressed: ccache's objects are
+  entries (3 GB + 4 GB + 3 GB, about 4.8 GB compressed: ccache's objects are
   compressed already) leave the toolchain
   (1.4 GB), third_party and the runtimes their share;
 - fsim checks every entry against the tools that read it, so a store
@@ -879,8 +879,8 @@ cache entry, written once per default-branch run:
   OS (SimX builds with the runner's compiler). A release that leaves fsim as
   it was keeps both warm;
 - every class compiles for `x86-64-v3` (`FOLDSIM_CPU_MARCH`), so runners of
-  different CPUs share entries. A cell's `FOLDSIM_CPU_CACHE_MAX` (3 GB) is over
-  the merged store's limit, so a cell never trims what it restored;
+  different CPUs share entries. A cell's `FOLDSIM_CPU_CACHE_MAX` (4.5 GB) is over
+  the merged store's limit by one cell's classes, so a cell never trims what it restored;
 - the trim is by size alone: a model taken whole from the store does not touch
   the classes it was built from, so a trim by last use would drop the classes
   the next RTL change needs;
