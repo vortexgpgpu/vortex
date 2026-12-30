@@ -499,13 +499,16 @@ jobs:
     # engine than fsim names it: ci/last_green.py counts a passing cell as one
     # that ran the smoke cases at least, on fsim.
     name: tests (${{ matrix.category }}, ${{ matrix.driver }}, ${{ matrix.xlen }}${{ matrix.shards && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }}${{ (matrix.tier && !contains(format(',{0},', matrix.tier), ',smoke,')) && format(', {0}', matrix.tier) || '' }}${{ (github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim') != 'fsim' && format(', {0}', github.event.inputs.sim_tool || vars.VX_SIM_TOOL) || '' }})
-    # A pull request's run can be held to CI_PR_MAX_PARALLEL (repository
-    # variable) of the org's 20 hosted job slots, so one large pull request
-    # cannot hold the default branch's runs in the queue. Unset, no cap: a
-    # static cap also idles slots while no default-branch run waits.
+    # Any other run starts at most 16 cells of the org's 20 hosted job slots
+    # (ci/wall_budget.py CELL_SLOTS), so a pull request finds slots free; its
+    # cells start longest first, so no measured run waited longer for it. A
+    # pull request's run can be held to CI_PR_MAX_PARALLEL (repository
+    # variable), so one large pull request cannot hold the default branch's
+    # runs in the queue. Unset, no cap: a static cap also idles slots while no
+    # default-branch run waits.
     strategy:
       fail-fast: false
-      max-parallel: ${{ github.event_name == 'pull_request' && fromJSON(vars.CI_PR_MAX_PARALLEL || '256') || 256 }}
+      max-parallel: ${{ github.event_name == 'pull_request' && fromJSON(vars.CI_PR_MAX_PARALLEL || '256') || 16 }}
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cells) }}
     runs-on: ubuntu-22.04
