@@ -588,6 +588,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A Xilinx image keeps the memory bank count its profile sets** (`gen_platform.py`). *Why:* the card's count was
+  appended too, and the tools disagreed on which one won. `u55c_gate`, at 2 banks, failed elaboration with 8 AXI ports
+  against the GPU's 2.
 - **The ASIC gate's late schedule run stops on a night the 04:00 dispatch gated** (`asic_gate.yml`). *Why:* GitHub
   decides the schedule run while the workflow is still armed and creates it 6-8 h later. Every armed night it
   synthesized the same master again on 6 hosted slots, and could disarm a workflow that a later push had re-armed.
