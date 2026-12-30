@@ -593,10 +593,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **The ASIC flows charge a RAM for its second port** (`hw/syn/yosys/sram_cost.py`, `hw/syn/synopsys/sram_area.tcl`). A
-  one-read, one-write RAM costs 1.9× the single-port RAM of its shape, in Yosys, Synopsys and Beacon alike; Beacon's ASIC
-  run now reports `sram_area_um2`, and an 800-word RAM is no longer priced as 1,024. *Why:* both kinds had one price, so
-  a change from one to the other read as free. On the `lmem` DUT, the tensor read port reads 83,520 → 158,688 µm².
+- **The ASIC area estimates charge a RAM for its second port** (`sram_cost.py`, `sram_area.tcl`): 1.9× the single-port RAM, in
+  Yosys, Synopsys and Beacon, whose ASIC run now reports `sram_area_um2`. *Why:* both kinds had one price, so the tensor
+  read port of the `lmem` DUT read as free; its macros go 83,520 → 158,688 µm².
 - **A Xilinx image keeps the memory bank count its profile sets** (`gen_platform.py`). *Why:* the card's count was
   appended too, and the tools disagreed on which one won. `u55c_gate`, at 2 banks, failed elaboration with 8 AXI ports
   against the GPU's 2.

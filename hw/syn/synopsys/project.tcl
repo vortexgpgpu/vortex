@@ -769,14 +769,12 @@ if {$use_mem_libs} {
           }
 
           if {$w ne "" && $d ne ""} {
-            # Instances of one shape share a design: price one, count them all.
-            set insts [get_cells -hier -filter "ref_name==$d_name" -quiet]
-            set n_insts [sizeof_collection $insts]
-            set pins [get_attribute [get_pins -of_objects [index_collection $insts 0]] name]
-            set ports [sram_port_count $pins $SRAM_A_PORTS]
+            # uniquify gave every instance a design of its own.
+            set inst [get_cells -hier -filter "ref_name==$d_name" -quiet]
+            set ports [sram_port_count [get_attribute [get_pins -of_objects $inst] name] $SRAM_A_PORTS]
             if {$ports == 0} { DIE "no address port on $d_name: cannot estimate its area" }
             set est_area [sram_macro_area $w $d $ports]
-            set total_sram_area [expr {$total_sram_area + $n_insts * $est_area}]
+            set total_sram_area [expr $total_sram_area + $est_area]
 
             if {[catch { set_attribute $des area $est_area } err]} {
               set saved_design [current_design]
@@ -784,7 +782,7 @@ if {$use_mem_libs} {
               catch { set_attribute [current_design] area $est_area }
               current_design $saved_design
             }
-            puts "      > Estimated Area for $d_name ($w x $d, $ports port(s)): $est_area x $n_insts instance(s)"
+            puts "      > Estimated Area for $d_name ($w x $d, $ports port(s)): $est_area"
           } else {
             puts "      > WARN: Could not derive DATAW/SIZE for $d_name. Area will be 0."
           }
