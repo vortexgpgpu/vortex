@@ -170,11 +170,20 @@ int main(int argc, char *argv[]) {
       continue;
     }
 
-    const uint32_t test_iters = test->iters(num_harts, iters);
+    // The lmem tests use at most 8 words plus one per hart of a block.
+    const uint32_t lmem_size = (8 + (uint32_t)(num_warps * num_threads)) * sizeof(uint32_t);
+    uint32_t grid_dim[1], block_dim[1];
+    {
+      uint32_t n = num_harts;
+      RT_CHECK(vx_kernel_max_occupancy_grid(kernel, 1, &n, lmem_size, grid_dim, block_dim));
+    }
+
+    const uint32_t test_iters = test->iters(num_harts, block_dim[0], iters);
     std::cout << "Test" << t << ": " << name;
     if (test_iters != iters) {
-      std::cout << " (" << test_iters << " iters per hart: contended, "
-                << ITestCase::CONTENDED_UPDATES << " updates at most)";
+      const uint32_t contenders = test->contenders(num_harts, block_dim[0]);
+      std::cout << " (" << test_iters << " iters per hart: " << contenders << " harts contend, "
+                << (uint64_t)contenders * test_iters << " updates per word)";
     }
     std::cout << std::endl;
 
@@ -191,11 +200,6 @@ int main(int argc, char *argv[]) {
 
     vx_event_h launch_ev = nullptr, read_ev0 = nullptr, read_ev1 = nullptr;
     {
-      uint32_t n = num_harts;
-      // The lmem tests use at most 8 words plus one per hart of a block.
-      const uint32_t lmem_size = (8 + (uint32_t)(num_warps * num_threads)) * sizeof(uint32_t);
-      uint32_t grid_dim[1], block_dim[1];
-      RT_CHECK(vx_kernel_max_occupancy_grid(kernel, 1, &n, lmem_size, grid_dim, block_dim));
       vx_launch_info_t li = {};
       li.struct_size  = sizeof(li);
       li.kernel       = kernel;

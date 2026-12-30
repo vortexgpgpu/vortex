@@ -613,12 +613,14 @@ threads, and across the 4-core L2 and L2+L3 hierarchies, alongside the
 
 A retry loop on one contended word (`lrsc_counter`, `lrsc_counter_aqrl`,
 `lrsc_lmem`, the `cas_counter` and `amo64_cas_counter` cases) has one winner
-per round, and a round costs an attempt from every hart, so its work grows as
-`n² · iters`. Both models make progress, but at 1024 harts (`fullgpu64`, one
-core) and `-n32`, `lrsc_counter_aqrl` alone would run about 330 M cycles. These
-cases hold a launch to 2048 updates (`n · iters`, at least one iteration per
-hart; `CONTENDED_UPDATES` in `testcases.h`), the most any configuration of the
-suite reaches.
+per round, and a round costs an attempt from every hart that contends for the
+word, so its work grows as `c² · iters` for `c` contenders: every hart of the
+launch for a global counter, the block for a local-memory one. Both models make
+progress, but at 1024 harts (`fullgpu64`, one core) and the Makefile's `-n32`,
+`lrsc_counter_aqrl` alone would run about 330 M cycles. These cases hold a word
+to 2048 updates (`c · iters`, at least one iteration per hart;
+`CONTENDED_UPDATES` in `testcases.h`), the most any configuration of the suite
+reaches.
 
 Unsigned min/max cases need operands above `0x7fffffff`. With small positive
 values the signed and unsigned compares agree, and a test cannot tell the two

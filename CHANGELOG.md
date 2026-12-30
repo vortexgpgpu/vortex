@@ -588,9 +588,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **`amo`'s contended counters hold a launch to 2048 updates** (`tests/regression/amo`). *Why:* an LR/SC or CAS retry loop
-  costs a round of every hart per update (n² · iters); at 1024 harts and the default `-n32`, `lrsc_counter_aqrl` ran
-  ~330 M cycles and looked hung on SimX (#1081). Both models make progress; every CI configuration is unchanged.
+- **`amo`'s contended counters hold a word to 2048 updates** (`tests/regression/amo`). *Why:* an LR/SC or CAS retry loop
+  costs a round of every contending hart per update (c² · iters); at 1024 harts and the Makefile's `-n32`,
+  `lrsc_counter_aqrl` ran ~330 M cycles and looked hung on SimX (#1081). Both models progress; no CI case changes.
 - **The ASIC gate's late schedule run stops on a night the 04:00 dispatch gated** (`asic_gate.yml`). *Why:* GitHub
   decides the schedule run while the workflow is still armed and creates it 6-8 h later. Every armed night it
   synthesized the same master again on 6 hosted slots, and could disarm a workflow that a later push had re-armed.

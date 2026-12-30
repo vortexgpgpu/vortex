@@ -263,11 +263,11 @@ tests:
     drivers: [simx, rtlsim]
     shape: {threads: 8}
     args: "-n1"
-  # The default arguments (-n32) at 1024 harts: fullgpu64 on one core, the L2
-  # the point of coherence, so .aq/.rl atomics fence. Each contended counter
-  # costs a round of every hart per update; the suite holds them to 2048
-  # updates a launch, and the run takes 94 M cycles. Without that bound
-  # lrsc_counter_aqrl alone ran about 330 M cycles and the case timed out.
+  # The Makefile's default arguments (-n32) at 1024 harts: fullgpu64 on one
+  # core, the L2 the point of coherence, so .aq/.rl atomics fence. Each
+  # contended counter costs a round of every contending hart per update; the
+  # suite holds a word to 2048 updates. Without that bound lrsc_counter_aqrl
+  # alone ran about 330 M cycles and the case timed out.
   - id: defaults-1024harts
     app: amo
     drivers: [simx]
