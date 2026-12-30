@@ -325,7 +325,7 @@ def read_vortex_regs(elf_file):
             version, n, b = struct.unpack_from(end + 'III', elf, desc)
             if version not in VORTEX_NOTE_VERSIONS:
                 print("Error: {} has a Vortex register note of version {}, expected one of {}"
-                      .format(elf_file, version, VORTEX_NOTE_VERSIONS))
+                      .format(elf_file, version, ', '.join(map(str, VORTEX_NOTE_VERSIONS))))
                 sys.exit(-1)
             # x0-x31 always exist; the loader refuses a count below them
             if n < 32 or b < 32:

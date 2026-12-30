@@ -48,7 +48,7 @@ the warps whose register sets fit at the running kernel's count.
 |---|---|
 | register count, R | the x registers per thread a launch's kernel uses: the `named` count of its image's register note: 32 × (highest window + 1) from a version-1 note, the exact count from a version-2 one ([register_windows.md §2.6](register_windows.md)); 0 or no note means the whole set, `NUM_RV_REGS` |
 | collector | an operand collector; the core has NC = `ISSUE_WIDTH × NUM_OPCS`, each with `GPR_ROWS` warp-register rows in 4 banks |
-| set slot | warp `w` uses collector `w mod NC` and its set slot `w / NC`: rows `[slot·R, slot·R + R)` |
+| set slot | warp `w` uses collector `w mod NC` and its set slot `w / NC`: rows `[slot·R, slot·R + R)`, R rounded up to `GPR_ALIGN` |
 | fit | warp `w` fits when `(w / NC + 1) · R ≤ GPR_ROWS` |
 | resident warps | the fitting slots, a prefix: `min(NUM_WARPS, (GPR_ROWS / R) · NC)` |
 | full file | `GPR_ROWS ≥ NUM_RV_REGS × warps per collector` (the default): every warp fits at every count |
@@ -93,7 +93,7 @@ is charged in GPR_ALIGN steps.
 | interface | defined in | meaning |
 |---|---|---|
 | `-mllvm -riscv-vortex-max-regs=N` | compiler | the register budget; every kernel flow passes the device's count ([register_windows.md §2.8](register_windows.md)). A smaller budget raises occupancy on a smaller file |
-| VXSYMTAB `regs` field | [`vxbin.h`](../../sw/common/vxbin.h), [`vxbin.py`](../../sw/kernel/scripts/vxbin.py) | per kernel, `named / 4` (6 bits); 0 for an image without a note or one naming more than 252 registers (the whole set) |
+| VXSYMTAB `regs` field | [`vxbin.h`](../../sw/common/vxbin.h), [`vxbin.py`](../../sw/kernel/scripts/vxbin.py) | per kernel, ⌈`named` / 4⌉ (6 bits; rounded up, so the rows are never fewer than the code names); 0 for an image without a note or one naming more than 252 registers (the whole set) |
 | `VX_CAPS_REG_FILE_ROWS`, `VX_CAPS_REG_FILE_PARTS`, `VX_CAPS_REG_FILE_ALIGN` | [`vortex2.h`](../../sw/runtime/include/vortex2.h) | `GPR_ROWS`, NC and `GPR_ALIGN`, from the command processor's `GPU_RF_CAPS` register (`0x038`: `GPR_ROWS / 4` in bits 10:0, collectors in bits 17:11, `log2(GPR_ALIGN / 4)` in bits 21:18); 0 if the device does not report them (4 for the alignment) |
 | `VX_CAPS_NUM_RV_REGS` | `vortex2.h` | registers per thread of the device |
 | `vx_kernel_get_max_block_size`, `vx_kernel_max_active_ctas`, `vx_kernel_max_occupancy_grid` | `vortex2.h` | the largest block, the resident CTAs, and the grid with the most resident warps, for the kernel's count (`vx::gpr_fit_warps`) |
@@ -117,7 +117,7 @@ register read; the subsections walk its steps.
 The compiler allocates up to the `-riscv-vortex-max-regs` budget. The
 assembler and `ld.lld` record `named` in the image's `.note.vortex`, counted
 from the linked code ([register_windows.md §2.6](register_windows.md)).
-`vxbin.py` copies `named / 4` into every kernel's VXSYMTAB `regs` field: the
+`vxbin.py` copies ⌈`named` / 4⌉ into every kernel's VXSYMTAB `regs` field: the
 count is the image's, the same for every kernel in it, because the note is
 per image.
 

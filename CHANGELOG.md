@@ -10,8 +10,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Added
 
 - **`vxbin.py` reads version-2 register notes:** exact counts from 32 up, not whole windows; `VXREGS` stays version 1.
-  *Why:* a 40-register kernel is charged 64 rows today (32 of 48 warps on the rtx5080 256-register profile); the exact
-  count keeps all 48. It lands before the toolchain that writes version 2.
+  *Why:* computed occupancy: a 40-register kernel is charged 64 rows today, 32 of 48 warps on rtx5080 at 256 registers (a
+  `CONFIGS` override, `GPR_ROWS=512`); the exact count keeps all 48. It lands before the toolchain that writes version 2.
 - **[Split STA](docs/synthesis_analysis.md#split-sta-sta_split) (`STA_SPLIT`, on).** A Yosys netlist that kept units is timed
   one unique unit at a time, against its children's interface logic. *Why:* whole-design OpenSTA held 16.7 GB on core_simt.
 - **The nightly legs and the ASIC gate's nightly are dispatched on time from orcas1** (`ci/schedule_dispatch.sh`, every
