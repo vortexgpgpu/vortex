@@ -201,6 +201,11 @@ rule = "expr: not $VX_CFG_TCU_ZERO_GATE_ENABLE or $VX_CFG_TCU_FEDP_TYPE_TFR"
 error = "VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_FEDP_TYPE=TFR"
 
 [[check]]
+# The scale factors enter the DPI and TFR FEDPs only.
+rule = "expr: not $VX_CFG_TCU_MX_ENABLE or $VX_CFG_TCU_FEDP_TYPE_DPI or $VX_CFG_TCU_FEDP_TYPE_TFR"
+error = "VX_CFG_TCU_MX_ENABLE requires VX_CFG_TCU_FEDP_TYPE=DPI or TFR"
+
+[[check]]
 rule = "expr: $VX_CFG_TCU_WMMA_ENABLE or $VX_CFG_TCU_TYPE_UMMA"
 error = "Disabling warp MMA requires VX_CFG_TCU_TYPE=UMMA"
 

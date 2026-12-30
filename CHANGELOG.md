@@ -392,9 +392,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Toolchain v3.0.15](docs/building_toolchain.md#toolchain-v3015) (`TOOLCHAIN_REV`).** LLVM with register windows,
   register groups, the register note and an issue-slot scheduling model; frontends for Zfinx. *Why:* SimX geomean cycles vs
   master at 64 registers: -4.6 % (x32) and -3.1 % (x64) on the regression suite, -8.7 % and -5.5 % on OpenCL.
-- **MX formats need the DPI or TFR FEDP in the RTL.** `VX_tcu_pe` refuses MX with the DSP or FPNEW FEDP at elaboration.
-  *Why:* those FEDPs take no scale factors; Verilator stopped on the unused registers. SimX still builds the pair (its
-  `umma_contract` unit test uses the DSP FEDP for its latency).
+- **MX formats need the DPI or TFR FEDP.** `VX_config.toml` refuses MX with the DSP or FPNEW FEDP, for the RTL and SimX.
+  *Why:* those FEDPs take no scale factors; the RTL stopped at elaboration and SimX modelled a build the RTL cannot make.
 - **`WG_COMMIT` counts arrivals up to the local barrier's limit (1 to 2^`BAR_SIZE_W`), on both models.** *Why:* a warp may
   arrive, or commit a group again, in one generation; the count was held to the core's warps.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`

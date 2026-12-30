@@ -426,7 +426,7 @@ tests:
     tier: full
     via: script
     run: "make -C tests/unittest/umma_contract run"
-    touches: [sim/simx/tcu, tests/unittest/umma_contract, hw/rtl/tcu/VX_tcu_umma.sv]
+    touches: [sim/simx/tcu, tests/unittest/umma_contract, hw/rtl/tcu/VX_tcu_umma.sv, VX_config.toml]
   # vx_wgmma legality under register windows from vx_rwin and vx_rpfx.
   - id: simx-wgmma-decode
     tier: smoke

@@ -482,6 +482,16 @@ def test_the_zero_gate_requires_the_tfr_fedp(engine):
     gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_TFR", xlen=32)
 
 
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_mx_requires_a_fedp_that_takes_scale_factors(xlen):
+    flags = "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE"
+    for engine in ("DSP", "FPNEW"):
+        with pytest.raises(ValueError, match="VX_CFG_TCU_MX_ENABLE requires VX_CFG_TCU_FEDP_TYPE=DPI or TFR"):
+            gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_{engine}", xlen=xlen)
+    for engine in ("DPI", "TFR"):
+        gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_{engine}", xlen=xlen)
+
+
 
 def _csr_config(tmp_path, body):
     path = tmp_path / "VX_types.toml"
