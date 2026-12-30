@@ -529,13 +529,36 @@ void test_l2_walk_issue(L2Bench &b) {
     b.l1->req_out.send(req);
   };
 
+  // A new entry is pending from the cycle after its allocation (VX_tlb_mshr's
+  // valid_r), so the first walk is sent in the cycle after its miss allocates,
+  // and its one-cycle link is the issue register: the walker sees it two
+  // cycles after the allocation.
+  const uint64_t misses0 = b.l2->perf_stats().misses;
+  uint64_t alloc_at = 0, issue_at = 0;
+  auto watch = [&]() {
+    tick();
+    uint64_t now = SimPlatform::instance().cycles();
+    if (alloc_at == 0 && b.l2->perf_stats().misses != misses0) {
+      alloc_at = now;
+    }
+    if (issue_at == 0 && !b.ptw->held.empty()) {
+      issue_at = now;
+    }
+  };
+
   // Every entry takes a walk, the first fills the walker's input, and two
   // more misses wait at the lookup head for an entry to free.
   for (uint32_t i = 0; i < size + 2; ++i) {
     lookup();
-    tick();
+    watch();
   }
-  tick(VX_CFG_L2_TLB_LATENCY + 4);
+  for (uint32_t i = 0; i < VX_CFG_L2_TLB_LATENCY + 4; ++i) {
+    watch();
+  }
+  if (alloc_at == 0 || issue_at == 0 || issue_at - alloc_at != 1) {
+    fail("L2 TLB walk issue: the first walk was sent " + std::to_string(issue_at - alloc_at) +
+         " cycles after its miss allocated (want 1)");
+  }
 
   // Each round answers the walk on the link and sends one more miss, so a
   // waiting miss takes the entry just freed: every entry stays pending.
