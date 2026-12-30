@@ -551,6 +551,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A change to a test's own app runs its cases under path-scaling** (`ci/testcase.py own_paths`). *Why:* 408 cases
+  declared `touches` without their app or make directory: an edit to `tests/regression/dxa_copy/` alone, say, planned
+  none of the 24 cases that build it.
 - **A push plans each cell from its last pass again** (`ci/last_green.py`). It reads the commit's `JOB_NAMES` with
   `git show`. *Why:* `git grep` has no `-x`; it rejected the check, so no run counted and every push ran in full.
 - **A CI fsim stores leg deletes only its own XLEN's entries of other tools** (`cache_store.py entries --tag`). *Why:*
