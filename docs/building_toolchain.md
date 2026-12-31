@@ -29,13 +29,14 @@ The components covered here are:
 15. [Foldsim](#15-foldsim) — FAME-5 simulator compiler of `hw/syn/foldsim`, built on CIRCT (optional)
 16. [Beacon](#16-beacon) — logic-level and area screen of `ci/logic_gate.py` and the `<dut>-beacon` targets, built on CIRCT (optional)
 
-## Toolchain v3.0.15
+## Toolchain v3.0.17
 
-`TOOLCHAIN_REV=v3.0.15` (see [VERSION](../VERSION)) is the toolchain this tree's kernels need:
+`TOOLCHAIN_REV=v3.0.17` (see [VERSION](../VERSION)) is the toolchain this tree's kernels need:
 
 | component | what it carries |
 |---|---|
-| LLVM (`vortex_3.x`, [§3](#3-llvm-for-vortex)) | register windows up to 256 registers, the TCU and wide/matrix register groups, the `.note.vortex` register count, and a scheduling model in issue slots with the structured-CFG TailDuplicator and fetch-parity fixes |
+| LLVM (`vortex_3.x` `25ebd4d80ee7`, [§3](#3-llvm-for-vortex)) | register windows up to 256 registers, the TCU and wide/matrix register groups, the `.note.vortex` register count, and a scheduling model in issue slots with the structured-CFG TailDuplicator and fetch-parity fixes; since v3.0.15: window registers cost as much per use as x16-x31 with C, so a kernel built for 128 or 256 registers names only what it uses; packed tensor-core fragments at XLEN 64 (#1098); `vx_wmma` below 64 registers stops with a message; constant-register copies removed late; loop-exit unification once per function; register-group widening through PHIs; TP-relative accesses unrelaxed in outlined functions; bitcast lanes of illegal register-group types extracted alone |
+| libc, compiler-rt | rebuilt by this clang, same targets and ABIs |
 | musl, compiler-rt ([§4](#4-compiler-rt-for-vortex), [§5](#5-musl-libc-for-vortex)) | Zfinx (ilp32) and Zdinx (lp64) builds, without a register count, so they serve every count |
 | PoCL, chipStar, Mesa ([§6](#6-pocl-for-vortex), [§7](#7-chipstar-hip-host-runtime), [§9](#9-mesa-for-vortex-vulkan)) | the Zfinx ABI (ilp32/lp64) and the device's register count, passed to the compiler and kept in the kernel cache key |
 
@@ -173,7 +174,7 @@ make -j$(nproc) build-qemu
 > **enable `lld`** so the host link step has a working `ld.lld`.
 
 > **v3.0 pin:** branch `vortex_3.x` (LLVM 20.1.8, commit
-> `af63d77436f9` or later, which prebuilt v3.0.15 builds). The
+> `25ebd4d80ee7` or later, which prebuilt v3.0.17 builds). The
 > Vortex-specific `+xvortex` / `+zicond` target-feature flags require this
 > branch — upstream LLVM does not recognize them — and so do `+xvortextfu`,
 > the TFU extension the kernel makefiles add with `VX_CFG_EXT_TFU_ENABLE`,
@@ -451,7 +452,7 @@ target. POCL ingests OpenCL-C (and, with SPIR-V enabled,
 SPIR-V via `clCreateProgramWithIL`) and dispatches to the
 Vortex runtime.
 
-> **Branch:** `vortex-v3013-zfinx-max-regs` (`5e1edf49d`), which prebuilts v3.0.14 and v3.0.15 bundle: v3.0.13's PoCL
+> **Branch:** `vortex-v3013-zfinx-max-regs` (`5e1edf49d`), which prebuilts v3.0.14 to v3.0.17 bundle: v3.0.13's PoCL
 > (`7ce9eaadd`) plus the Zfinx kernel library (`rv32ima_zfinx`/`ilp32`, `rv64ima_zdinx`/`lp64`) and the device's
 > register count (`VX_CAPS_NUM_RV_REGS` → `-mllvm -riscv-vortex-max-regs`, ahead of `POCL_VORTEX_CFLAGS`, and part of
 > the program build hash). A PoCL without it builds F-extension kernels, whose FP loads, stores and moves trap on the
@@ -708,10 +709,11 @@ Vulkan driver is built on. The `vortexpipe` Gallium driver
 > `ci/toolchain_prebuilt.sh --mesa`. This section documents the
 > manual build for maintainers.
 
-> **Branch:** `vortexpipe-v3013-zfinx-only` of `github.com/vortexgpgpu/mesa` (`d43e187`), which
-> prebuilts v3.0.14 and v3.0.15 bundle: the v3.0.13 Mesa (`530f10e`) plus the Zfinx ABI and the device's
-> register count (`-march=rv32ima_zfinx`/`rv64ima_zdinx`, `ilp32`/`lp64`, `-riscv-vortex-max-regs` from
-> `VX_CAPS_NUM_RV_REGS`, the count in the shader cache key), and the RTU ray operands in `a0`–`a7`.
+> **Branch:** `vortex_3.1` of `github.com/vortexgpgpu/mesa` (`13d7880eba7`, vortexgpgpu/mesa#13 and #15), which
+> prebuilts v3.0.16 and v3.0.17 bundle. v3.0.14 and v3.0.15 bundle `vortexpipe-v3013-zfinx-only` (`d43e187`): the
+> v3.0.13 Mesa (`530f10e`) plus the Zfinx ABI and the device's register count (`-march=rv32ima_zfinx`/`rv64ima_zdinx`,
+> `ilp32`/`lp64`, `-riscv-vortex-max-regs` from `VX_CAPS_NUM_RV_REGS`, the count in the shader cache key), and the RTU
+> ray operands in `a0`–`a7`.
 >
 > **v3.0 baseline:** `github.com/vortexgpgpu/mesa` — a fork of upstream Mesa at tag
 > `mesa-25.1.0`, carrying the `vortexpipe` Gallium driver. Built
