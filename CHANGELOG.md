@@ -627,13 +627,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **The NVIDIA and AMD part profiles hold their part's register-file bytes** (`profiles/`). NUM_RV_REGS=256 (64 on
-  gtx480, Fermi's 63) and GPR_ROWS = the part's register bytes per SM / (threads x XLEN/8) / collectors: 256 rows at
-  ISSUE_WIDTH 4 (v100, rtx2060, rtx5080, gtx1080, gtx980, keplertitan, mi300x and their children), 512 on p100, 256 on
-  gtx480. *Why:* they held a full 64-register set for every warp (v100: 4,096 warp registers against the part's 2,048 of
-  32 bits). A kernel of R registers is now resident as a 2R-register kernel on the part (sources: whitepapers, CUDA
-  compute-capability table, occupancy calculator; CDNA3 ISA guide and ROCm specifications). a100, h100 and the h200
-  profiles stay count-matched (512 rows) until #1098 packs tensor fragments, so tensor kernels keep the part's occupancy.
+- **The NVIDIA and AMD part profiles hold their part's register-file bytes** (`profiles/`): NUM_RV_REGS=256 (64 on gtx480),
+  GPR_ROWS = register bytes per SM / (threads x XLEN/8) / collectors; a100, h100, h200 stay count-matched until #1098. *Why:*
+  every warp held a full 64-register set, twice the part's bytes (v100: 4,096 warp registers against 2,048).
 - **fullgpu64 and fullgpu32 run kernels at 256 registers per thread** in the 512 rows they had, so occupancy is per kernel
   and the register file does not grow.
 - **The planner sizes rtlsim shards for the 130-minute cell interrupt** (`SHARD_BUDGET_S` 72 min, was 90 for 170), weighs an
