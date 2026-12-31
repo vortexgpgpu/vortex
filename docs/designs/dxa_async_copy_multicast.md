@@ -144,8 +144,9 @@ one that filled every free part. Each part carries its own destination row
 address. A beat completing a transfer goes alone, so a bank write releases
 at most one barrier. Each worker puts its beats in a two-entry registered
 buffer first ([VX_dxa_row_buf](../../hw/rtl/dxa/VX_dxa_row_buf.sv)), so the
-choice starts at registers and no ready runs from the arbiter back into a
-worker; a beat reaches the LMEM one cycle later than without packing. The idle-first dispatch gives the first concurrent copies
+choice starts at registers and the arbiter's ready reaches back into a
+worker only to pop its buffer's head; a beat reaches the LMEM one cycle
+later than without packing. The idle-first dispatch gives the first concurrent copies
 to the lowest workers, which share a group. The DXA write counter counts
 worker beats before packing. The LMEM counter counts the resulting
 bank-row writes.
@@ -164,23 +165,35 @@ newest beat's row-end flag:
 A lone head goes at once when its row ends, when a newer entry queues behind
 it (the worker has moved on to other rows), when it fills the row (seen a
 cycle later), or when it completes a transfer. Otherwise it waits up to
-`DXA_ROW_HOLD` (64) cycles for the rest of its row. The entries stay in
-place, so a merge is the input under byte enables.
+`DXA_ROW_HOLD` (64) cycles for the rest of its row. A held head can still
+leave early, as the partner of a lead beat from another worker in its group
+that writes other parts of a row of the same core: the arbiter sees each
+buffer's head, going or held. A beat that merges into a head as it leaves
+stays in the head's slot as a new entry, so the arbiter's ready does not
+reach the merge. The entries stay in place, so a merge is the input under
+byte enables.
 
 A narrow tile row then costs a fraction of a bank cycle instead of a whole
-one (SimX, one SM):
+one (SimX cycles, one SM; "row end" releases a head by its row-end flag and
+the hold, "partner" also lets a held head go as a partner):
 
-| Case | Without assembly | With | Bank-row writes |
-|---|---:|---:|---:|
-| h200s `sgemm_tcu_umma` 128x128x256, K-tile 16 fp16 (32-byte tile rows) | 28,370 | 25,658 | 14,602 → 11,785 |
-| h200s `sgemm_tcu_umma` 256x256x256 | 99,666 | 88,784 | |
-| h200s `sgemm_tcu_umma` 128x128x1024 | 83,210 | 77,109 | |
-| fullgpu64 `sgemm_tcu_wg` 128x128x64, two DXA workers (`dxa-ports-noc`) | 19,769 | 19,451 | |
+| Case | Without assembly | Row end | Partner | Bank-row writes |
+|---|---:|---:|---:|---:|
+| h200s `sgemm_tcu_umma` 128x128x256, K-tile 16 fp16 (32-byte tile rows) | 28,370 | 25,658 | 24,314 | 14,602 → 11,785 → 10,955 |
+| h200s `sgemm_tcu_umma` 256x256x256 | 99,666 | 88,784 | 88,057 | |
+| h200s `sgemm_tcu_umma` 128x128x1024 | 83,210 | 77,109 | 74,514 | |
+| h200s `sgemm_tcu_umma` 128x128x256, `KB=4` | 34,992 | 35,733 | 35,026 | |
+| h200s `sgemm_tcu_umma` 256x256x256, `KB=2` | 89,788 | 85,622 | 87,432 | |
+| h200s `sgemm2_dxa -n64 -t8 -m2` | 82,293 | 73,675 | 75,227 | |
+| fullgpu64 `sgemm_tcu_wg` 128x128x64, two DXA workers (`dxa-ports-noc`) | 19,769 | 19,451 | 19,615 | |
 
 Without the row-end flag, a 64-cycle hold kept every lone head waiting.
-That made the WGMMA case 8.7% slower than without assembly. Beacon (the
-`logic_gate` dxa entry with `DXA_LMEM_ROW=1`, 4 workers) measures +2,143
-LUTs and no more flip-flops, with the worker buffer at 11 logic levels.
+That made the WGMMA case 8.7% slower than without assembly. With partners,
+`sgemm2_dxa` and `KB=2` write fewer bank rows than with the row end alone
+(3,314 → 3,156 and 28,879 → 27,520) but take 2% more cycles, still fewer
+than without assembly. Beacon (the `logic_gate` dxa
+entry with `DXA_LMEM_ROW=1`, 4 workers) measures +2,127 LUTs and no more
+flip-flops, with the worker buffer at 11 logic levels.
 
 On one h200s SM (RV64, 16 workers, 128-byte rows, two read ports,
 `VX_CFG_DXA_PREFER_IDLE=0`) the copy bandwidth benchmark `dxa_copy -d2`

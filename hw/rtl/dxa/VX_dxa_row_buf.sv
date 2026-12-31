@@ -23,11 +23,15 @@
 // when a newer entry queues behind it (the worker moved on to other rows),
 // when it fills the row (seen a cycle later), when it completes a transfer,
 // when its newest beat says no more of the row follows (row_end_in), or when
-// it has waited HOLD cycles.
+// it has waited HOLD cycles. A held head may also leave with a beat of
+// another worker that writes the rest of its row (VX_dxa_lmem_arb):
+// head_out flags it, and a ready takes the head whether it goes or is held.
+// A beat that merges into a held head as it leaves stays as a new entry in
+// its place, so the arbiter's ready does not reach the merge.
 //
 // The entries stay in place (read and write pointers), so a write is the
-// input under byte enables; ready_in is the free-slot flag and valid_out a
-// function of registers only.
+// input under byte enables; ready_in is the free-slot flag, and valid_out
+// and head_out functions of registers only.
 
 `include "VX_define.vh"
 
@@ -53,7 +57,8 @@ module VX_dxa_row_buf #(
     input  wire                     row_end_in, // the worker writes no more of this row
 
     output wire                     valid_out,
-    input  wire                     ready_out,
+    output wire                     head_out,   // a head, going or held
+    input  wire                     ready_out,  // takes the head (only with head_out)
     output wire [ADDR_WIDTH-1:0]    addr_out,
     output wire [WORD_SIZE*8-1:0]   data_out,
     output wire [WORD_SIZE-1:0]     byteen_out,
@@ -95,9 +100,10 @@ module VX_dxa_row_buf #(
     wire head_go   = ~alone || head_last || head_end || full_r || (age_r == AGE_W'(HOLD));
 
     assign valid_out = ~empty && head_go;
+    assign head_out  = ~empty;
     assign ready_in  = ~filled_r;
 
-    wire pop    = valid_out && ready_out;
+    wire take   = ~empty && ready_out;
     wire accept = valid_in && ready_in;
 
     // merge into the newest entry, unless it is the head and may leave
@@ -107,9 +113,14 @@ module VX_dxa_row_buf #(
 
     wire push = accept && ~merge;
 
-    // a new entry becomes the head: the next one on a pop, or the pushed one
-    // when the buffer is empty or its only entry leaves
-    wire new_head = (pop && ~alone) || (push && (empty || (pop && alone)));
+    // a held head taken as a beat merges into it: the head's bytes leave, and
+    // its slot stays, holding the beat alone (a lone head is the newest entry)
+    wire refill = take && alone && merge;
+    wire pop    = take && ~refill;
+
+    // a new entry becomes the head: the next one on a pop, the pushed one
+    // when the buffer is empty or its only entry leaves, or a refilled one
+    wire new_head = (pop && ~alone) || (push && (empty || (pop && alone))) || refill;
 
     always @(posedge clk) begin
         if (reset) begin
@@ -146,19 +157,21 @@ module VX_dxa_row_buf #(
         always @(posedge clk) begin
             if (load_i) begin
                 addr_r[i] <= addr_in;
+            end
+            if (load_i || (merge_i && refill)) begin
                 meta_r[i] <= meta_in;
             end
             // the newest beat says whether more of the row follows
             if (load_i || merge_i) begin
                 row_end_r[i] <= row_end_in;
             end
-            if (load_i) begin
+            if (load_i || (merge_i && refill)) begin
                 byteen_r[i] <= byteen_in;
             end else if (merge_i) begin
                 byteen_r[i] <= byteen_r[i] | byteen_in;
             end
             // a merging beat that completes the transfer brings its completion
-            if (load_i || (merge_i && done_in[DONE_WIDTH-1])) begin
+            if (load_i || (merge_i && (refill || done_in[DONE_WIDTH-1]))) begin
                 done_r[i] <= done_in;
             end
         end

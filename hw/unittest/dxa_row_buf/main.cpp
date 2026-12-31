@@ -15,12 +15,15 @@
 // lone head waits up to HOLD cycles unless it fills the row (seen a cycle
 // late), completes a transfer or its newest beat ends the row; a beat to the same row and core merges into
 // the newest entry, its bytes replacing the entry's, unless that entry is a
-// lone head that may leave. Beats come as tile-row pieces of a few rows, so most rows can fill,
+// lone head that may leave or is taken this cycle. A held head is taken now
+// and then, as the arbiter takes it to pair with another worker's beat; the
+// ready comes only with a head. Beats come as tile-row pieces of a few rows, so most rows can fill,
 // with random gaps, completions and output stalls. Every cycle the model's
 // ready, valid and write must equal the RTL's. At the end the rows written
 // must equal the beats applied in order, a completion must leave only after
 // every beat accepted before it, and merges, hold expiries, row ends and full
-// rows must all have happened.
+// rows, held heads taken, and beats that a taken head turns away from merging
+// must all have happened.
 
 #include "VVX_dxa_row_buf_top.h"
 #include "vl_simulator.h"
@@ -102,6 +105,7 @@ int main(int argc, char **argv) {
   bool full_r = false;  // the head filled its row, a cycle late
   uint8_t ref[kRows][8] = {}, got[kRows][8] = {};
   uint64_t accepted = 0, written = 0, merges = 0, expiries = 0, fulls = 0, row_ends = 0;
+  uint64_t takes = 0, turned = 0; // held heads taken; beats a taken head turned away
   uint64_t out_seq_max = 0;
   bool any_out = false;
   uint32_t errors = 0, gap = 0;
@@ -114,7 +118,13 @@ int main(int argc, char **argv) {
       gap = kHold + (rng() % 4);
     }
     bool in_valid = !todo.empty() && !gap && chance(70);
-    bool out_ready = chance(75);
+    // the model, from the state at the start of the cycle
+    bool head_go = !q.empty() && (q.size() >= 2 || q.front().last() || q.front().row_end || full_r || age == kHold);
+    bool m_valid = !q.empty() && head_go;
+    bool m_head = !q.empty();
+    // a going head is taken most cycles, a held one now and then (as a
+    // partner); no ready without a head
+    bool out_ready = m_head && (m_valid ? chance(75) : chance(10));
     Beat in = in_valid ? todo.front() : Beat();
     sim->in_valid = in_valid;
     sim->in_addr = in.addr;
@@ -126,16 +136,13 @@ int main(int argc, char **argv) {
     sim->out_ready = out_ready;
     sim->eval();
 
-    // the model, from the state at the start of the cycle
-    bool head_go = !q.empty() && (q.size() >= 2 || q.front().last() || q.front().row_end || full_r || age == kHold);
-    bool m_valid = !q.empty() && head_go;
     bool m_ready = q.size() < kDepth;
-    if (sim->in_ready != m_ready || sim->out_valid != m_valid) {
-      std::printf("cycle %lu: ready %d/%d valid %d/%d (rtl/model)\n", (unsigned long)cycle,
-                  sim->in_ready, m_ready, sim->out_valid, m_valid);
+    if (sim->in_ready != m_ready || sim->out_valid != m_valid || sim->out_head != m_head) {
+      std::printf("cycle %lu: ready %d/%d valid %d/%d head %d/%d (rtl/model)\n", (unsigned long)cycle,
+                  sim->in_ready, m_ready, sim->out_valid, m_valid, sim->out_head, m_head);
       if (++errors > 10) break;
     }
-    if (m_valid) {
+    if (out_ready) {
       const Beat &h = q.front();
       if (sim->out_addr != h.addr || sim->out_byteen != h.byteen || sim->out_done != h.done
           || sim->out_meta != h.meta || ((sim->out_data ^ h.data) & [&] {
@@ -150,10 +157,12 @@ int main(int argc, char **argv) {
         if (++errors > 10) break;
       }
     }
-    bool pop = m_valid && out_ready;
+    bool pop = out_ready;
     bool accept = in_valid && m_ready;
-    bool merge = accept && !q.empty() && !(q.size() == 1 && head_go) && q.back().addr == in.addr
-             && (q.back().meta & 3) == (in.meta & 3);
+    bool same_row = !q.empty() && q.back().addr == in.addr && (q.back().meta & 3) == (in.meta & 3);
+    bool merge = accept && !(q.size() == 1 && (head_go || pop)) && same_row;
+    if (pop && !m_valid) ++takes;
+    if (accept && same_row && q.size() == 1 && !head_go && pop) ++turned;
 
     const size_t pre_size = q.size();
     const uint32_t pre_head_be = head_be;
@@ -225,14 +234,21 @@ int main(int argc, char **argv) {
     std::printf("%lu of %u beats taken, %zu left\n", (unsigned long)accepted, kBeats, q.size());
     ++errors;
   }
+  if (takes == 0 || turned == 0) {
+    std::printf("no held head taken (%lu) or beat turned away by one (%lu): the stimulus misses a case\n",
+                (unsigned long)takes, (unsigned long)turned);
+    ++errors;
+  }
   if (merges == 0 || expiries == 0 || fulls == 0 || row_ends == 0) {
     std::printf("no merge (%lu), hold expiry (%lu), full row (%lu) or early row end (%lu): the stimulus misses a case\n",
                 (unsigned long)merges, (unsigned long)expiries, (unsigned long)fulls, (unsigned long)row_ends);
     ++errors;
   }
-  std::printf("%lu beats, %lu writes, %lu merges, %lu hold expiries, %lu row ends, %lu full rows\n",
+  std::printf("%lu beats, %lu writes, %lu merges, %lu hold expiries, %lu row ends, %lu full rows, "
+              "%lu held heads taken, %lu beats turned away\n",
               (unsigned long)accepted, (unsigned long)written, (unsigned long)merges,
-              (unsigned long)expiries, (unsigned long)row_ends, (unsigned long)fulls);
+              (unsigned long)expiries, (unsigned long)row_ends, (unsigned long)fulls,
+              (unsigned long)takes, (unsigned long)turned);
   if (errors) {
     std::printf("FAILED: %u errors\n", errors);
     return 1;

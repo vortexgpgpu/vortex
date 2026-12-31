@@ -1180,7 +1180,9 @@ private:
   // Workers form groups of kRowGroup. A round-robin picks a group with a
   // buffered beat; in it a round-robin lead goes with the first beat after
   // it that writes other parts of rows of the same core, when neither
-  // completes a transfer.
+  // completes a transfer. The partner may be a head still held for its
+  // row: it leaves with the lead, and a beat that would have merged into
+  // it starts a new entry (VX_dxa_lmem_arb, VX_dxa_row_buf).
   // A worker's head entry goes to the arbiter when a newer beat queues
   // behind it, when it fills every part, when it completes a transfer, when
   // no more of its row follows from the worker, or when it has been the head
@@ -1235,7 +1237,7 @@ private:
       for (uint32_t d = 1; d < size; ++d) {
         auto &pw = workers_[base + (lead + d) % size];
         auto &q = pw.row_out;
-        if (row_go(pw) && row_share(lq.front(), q.front())) {
+        if (!q.empty() && row_share(lq.front(), q.front())) {
           pq = &q;
           pwk = &pw;
           break;

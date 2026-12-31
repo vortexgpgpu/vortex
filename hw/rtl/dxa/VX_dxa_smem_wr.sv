@@ -71,6 +71,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // SMEM bus interface (writes only).
     VX_mem_bus_if.master               smem_bus_if,
+    // the row buffer holds a head, going or held (DXA_LMEM_ROW)
+    output wire                        smem_head,
 
     // Completion.
     output wire                        transfer_done,
@@ -892,6 +894,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             // rows apart: theirs do not wait.
             .row_end_in (scatter || is_multicast || has_full_word),
             .valid_out  (smem_bus_if.req_valid),
+            .head_out   (smem_head),
             .ready_out  (smem_bus_if.req_ready),
             .addr_out   (smem_bus_if.req_data.addr),
             .data_out   (smem_bus_if.req_data.data),
@@ -902,6 +905,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign smem_bus_if.req_data.attr = DXA_LMEM_ATTR_W'(row_done_out);
         `UNUSED_PARAM (OUT_BUF)
     end else begin : g_out_buf
+        assign smem_head = smem_bus_if.req_valid;
         VX_elastic_buffer #(
             .DATAW   (SMEM_REQ_DATAW),
             .SIZE    (`TO_OUT_BUF_SIZE(OUT_BUF)),

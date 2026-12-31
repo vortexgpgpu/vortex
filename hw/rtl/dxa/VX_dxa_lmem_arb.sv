@@ -16,7 +16,8 @@
 // A worker's beat covers one or more line-wide parts of a bank row. Workers
 // form fixed groups of GROUP neighbours. In each group a round-robin picks a
 // lead beat, and the first beat after it in the group that covers other
-// parts and targets the same core goes with it, unless either completes a
+// parts and targets the same core goes with it, even a beat its worker still
+// holds for the rest of its row (head_in), unless either completes a
 // transfer (a beat carrying the completion goes alone, so a write carries at
 // most one completion). A round-robin over the groups picks the write. The parts are
 // written at their own rows: part 0 at the request address, part p at the
@@ -24,7 +25,8 @@
 // written at most once per cycle.
 //
 // Every input must come from a registered output buffer: the choice then
-// starts at registers, and no ready reaches back into a worker.
+// starts at registers. A ready reaches back only into a worker's row buffer,
+// where it pops the head; it does not reach the buffer's merge.
 
 `include "VX_define.vh"
 
@@ -46,6 +48,9 @@ module VX_dxa_lmem_arb import VX_gpu_pkg::*; #(
     input wire reset,
 
     VX_mem_bus_if.slave  bus_in_if [NUM_INPUTS],
+    // an input holds a beat, ready to go (req_valid) or held for more of its
+    // row; a held beat goes only as a partner
+    input wire [NUM_INPUTS-1:0] head_in,
     VX_mem_bus_if.master bus_out_if [1]
 );
     `STATIC_ASSERT ((PARTS > 1) && `IS_DIVISBLE(DATA_SIZE, PARTS), ("invalid parameter"))
@@ -111,7 +116,8 @@ module VX_dxa_lmem_arb import VX_gpu_pkg::*; #(
                 if (a == b) begin : g_self
                     assign can[a][b] = 1'b0;
                 end else begin : g_other
-                    assign can[a][b] = valid_in[BASE + a] && valid_in[BASE + b]
+                    // the lead (a) goes; the partner may be held
+                    assign can[a][b] = valid_in[BASE + a] && head_in[BASE + b]
                                     && ((part_mask[BASE + a] & part_mask[BASE + b]) == '0)
                                     && (tag_value_in[BASE + a] == tag_value_in[BASE + b])
                                     && ~last_in[BASE + a] && ~last_in[BASE + b];
