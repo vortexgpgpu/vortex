@@ -66,7 +66,7 @@
   <text x="40" y="336" class="tb">ci/synth_gate.py</text>
   <text x="40" y="360" class="ts">everything that is</text>
   <text x="40" y="376" class="ts">not tool-specific</text>
-  <text x="40" y="400" class="ts">fpga_gate.py and</text>
+  <text x="40" y="400" class="ts">logic_gate.py and</text>
   <text x="40" y="416" class="ts">asic_gate.py are</text>
   <text x="40" y="432" class="ts">entry points that pin</text>
   <text x="40" y="448" class="ts">the tool</text>

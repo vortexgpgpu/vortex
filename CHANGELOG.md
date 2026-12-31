@@ -279,6 +279,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[XRT](docs/synthesis_analysis.md#xrt-full-platform-flow) platform IP comes from a per-card cache (`IP_CACHE_DIR`),**
   the kernel synthesizes at 4 threads, and the interface check runs beside v++, which it still fails. *Why:* image B
   reached implementation in 70 min, now 54; the 155 IP runs were the long pole, and the check held packaging 4-6 min.
+- **FPGA image builds default to v++ `--report_level 1`** (`VPP_REPORT_LEVEL`, xrt and foldsim flows). *Why:* level 2's
+  per-step reports run before each step's checkpoint; Vivado 2024.2 segfaulted in the placed timing summary and lost a
+  4 h placement.
 - **The nightly legs alternate rtlsim and simx** (20:07 rtlsim-64, 22:07 simx-64, 00:07 rtlsim-32, 02:07 simx-32), and
   `ci/wall_budget.py` plans each leg beside the previous one's tail. *Why:* rtlsim-64's 154 min ran into rtlsim-32.
 - **A PR and a push plan their simulators from the diff alone, with no simx/rtlsim floor**
@@ -328,6 +331,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A CI pull request, and each push cell, run only the cases their diff reaches** (`path_selected`, pytest `--cases`).
   Cases without `touches`, red cells and `sim_gate` suites run whole. *Why:* `touches` went unused; over the last 15
   merges a PR planned 144 runner-h instead of 176, and a push 47 instead of 59.
+- **[fpga_gate builds two whole U55C images and runs them on the card](docs/designs/continuous_integration.md#44-fpga_gateyml)**:
+  `fold` (fullgpu64, 4 cores, Foldsim, 250 MHz), `flat` (`u55c_gate`, XRT, 300 MHz), dispatched nightly on an RTL change
+  or an unfinished build, which the next run resumes; a finished image is rebuilt when its RTL changes. *Why:* a unit
+  synthesized out of context says little about a whole GPU closing on the card; Yosys and Beacon measure units.
 - **Only a new toolchain forces every CI driver** (`testcase.py`, `ci.yml`). A `TOOLCHAIN_REV` that differs from the
   base's is an indeterminate diff; a cache miss alone rebuilds the cache and plans as usual. *Why:* GitHub evicts the
   cache after 7 idle days, and each eviction escalated a push to every driver though the same release was rebuilt.
@@ -607,6 +614,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The local memory's tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`, added earlier in this release).** No replacement.
   *Why:* its two-port banks add an estimated 90% to the `h200s` RAM macros. *Cost:* `h200s` UMMA GEMMs take 19% to 25% more
   cycles, WGMMA with A in registers 8.5% to 8.9%; see [LMEM](docs/designs/lsu_pipeline_design.md#52-local-path).
+- **Vivado component synthesis (`ci/fpga_gate.py`, the `vivado` platform of `logic_gate.yaml`, its baselines in
+  `ci/baselines/synthesis/xilinx`) and the `u55c` profile, replaced by `u55c_gate`.** *Why:* the fpga_gate is the two
+  images; the component builds stay measured by `asic_gate` (Yosys) and `logic_gate` (Beacon).
 - **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
   illegal instruction; Zfinx and Zdinx replace them: `LW`/`SW` move FP values. *Why:* One register file for integer and FP
   values, so register windows extend a single file; the F/D ISA tests run on x registers.

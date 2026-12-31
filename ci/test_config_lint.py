@@ -102,10 +102,10 @@ def test_excluded_feature_turned_on(tree):
 
 
 def test_stale_pin(tree):
-    # u55c at 32 warps derives issue width 2, and fetch width follows it.
-    edit_profile(tree, "u55c", lambda d: d["core"].update(VX_CFG_FETCH_WIDTH=2))
+    # u55c_gate inherits fullgpu32's issue width 4: pinning it again changes nothing.
+    edit_profile(tree, "u55c_gate", lambda d: d["core"].update(VX_CFG_ISSUE_WIDTH=4))
     errors = config_lint.errors(str(tree))
-    assert any("u55c.json: pins VX_CFG_FETCH_WIDTH" in e for e in errors)
+    assert any("u55c_gate.json: pins VX_CFG_ISSUE_WIDTH" in e for e in errors)
 
 
 def test_inherited_pin_is_not_stale(tree, monkeypatch):
@@ -117,9 +117,9 @@ def test_inherited_pin_is_not_stale(tree, monkeypatch):
 
 
 def test_shape_sets_feature(tree):
-    edit_spec(tree, lambda d: d["platforms"]["vivado"].update(shape="-DVX_CFG_EXT_TEX_DISABLE"))
+    edit_spec(tree, lambda d: d["platforms"]["yosys"].update(shape="-DVX_CFG_EXT_TEX_DISABLE"))
     errors = config_lint.errors(str(tree))
-    assert any("platform vivado: shape sets VX_CFG_EXT_TEX_ENABLE" in e for e in errors)
+    assert any("platform yosys: shape sets VX_CFG_EXT_TEX_ENABLE" in e for e in errors)
 
 
 def test_variant_sets_more_than_its_choice(tree):
@@ -137,11 +137,14 @@ def test_variant_without_choice(tree):
 
 
 def test_split_unit_unmeasured(tree):
-    # Without tfu on vivado, core_simt's TFU is measured nowhere there.
-    edit_spec(tree, lambda d: build(d, "tfu")["platforms"].remove("vivado"))
+    # Without tfu on yosys, core_simt's TFU is measured nowhere there.
+    assert not any("turns VX_CFG_EXT_TFU_ENABLE off" in e for e in config_lint.errors(str(tree)))
+    def drop_yosys(d):
+        build(d, "tfu")["platforms"].remove("yosys")
+        build(d, "tfu").pop("yosys")
+    edit_spec(tree, drop_yosys)
     errors = config_lint.errors(str(tree))
-    assert any("core_simt on vivado: turns VX_CFG_EXT_TFU_ENABLE off" in e for e in errors)
-    assert not any("on yosys: turns VX_CFG_EXT_TFU_ENABLE off" in e for e in errors)
+    assert any("core_simt on yosys: turns VX_CFG_EXT_TFU_ENABLE off" in e for e in errors)
 
 
 def test_split_lanes_unmeasured(tree):
@@ -167,7 +170,7 @@ def test_rejected_configuration(tree):
         configs=build(d, "tcu_umma")["configs"].replace("ISSUE_WIDTH=2", "ISSUE_WIDTH=1")
         + " -DVX_CFG_NUM_TCU_BLOCKS=2"))
     errors = config_lint.errors(str(tree))
-    assert any("build tcu_umma on vivado:" in e for e in errors)
+    assert any("build tcu_umma on yosys:" in e for e in errors)
 
 
 def test_target_knob(tree):

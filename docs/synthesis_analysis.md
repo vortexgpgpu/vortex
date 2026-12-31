@@ -225,43 +225,35 @@ make tcu-power SAIF_FILE=/path/to/trace.saif SAIF_INST=*.tensor_unit
 
 Each target creates its build under `<target>/<BUILD_DIR>/` (e.g., `tcu/build/`).
 
-#### Synthesis gates (`fpga_gate`, `asic_gate`)
+#### Component gates (`asic_gate`, `logic_gate`)
 
-The gates do not keep their own build lists. `ci/testcases/logic_gate.yaml` is the one component list: each build names the platforms it is measured on, `vivado` (this flow, U55C, 300 MHz, read by `ci/fpga_gate.py`), `yosys` (ASAP7, 1 GHz, `ci/asic_gate.py`), and Beacon's `fpga` and `asic` (`ci/logic_gate.py`). A build's configuration resolves in one order, lowest first: its profile, the flow's `<dut>_CFG` from `dut/catalog.mk` (the defines that enable the DUT's unit), the platform's `shape`, the build's variant, its `configs`. The Yosys flow puts the profile over its catalog entry instead, since that catalog also carries shapes for builds without a profile. Print what a build resolves to, layer by layer:
+The gates do not keep their own build lists. `ci/testcases/logic_gate.yaml` is the one component list: each build names the platforms it is measured on, `yosys` (ASAP7, 1 GHz, `ci/asic_gate.py`) and Beacon's `fpga` (this flow, U55C, 300 MHz) and `asic` (`ci/logic_gate.py`). No gate runs Vivado on a component: the U55C gate, `fpga_gate`, builds whole images (see [Image gate](#image-gate)). A build's configuration resolves in one order, lowest first: its profile, the flow's `<dut>_CFG` from `dut/catalog.mk` (the defines that enable the DUT's unit), the platform's `shape`, the build's variant, its `configs`. The Yosys flow puts the profile over its catalog entry instead, since that catalog also carries shapes for builds without a profile. Print what a build resolves to, layer by layer:
 
 ```bash
-ci/fpga_gate.py --show-config core_simt              # platform vivado
+ci/logic_gate.py --show-config core_simt              # platform fpga
 ci/logic_gate.py --show-config core_simt --platform yosys
 ```
 
 The gates write the same resolved flags next to their results, and `config_hash` covers them, so any layer that changes a flag makes the baseline STALE. The DUT flows merge the layers with `ci/gen_config.py --merge-configs`: one flag per knob, the last wins, so a `_DISABLE` overrides an earlier `_ENABLE`.
 
-The whole core does not fit the U55C at `fullgpu64` (Beacon estimates 810 % of the device), so the synthesis platforms measure it split (group `split`):
+The whole core does not fit the U55C at `fullgpu64` (Beacon estimates 810 % of the device), so the platforms measure it split (group `split`):
 
 | Build | DUT | What it measures |
 |-------|-----|------------------|
 | `core_simt` | `core` | the SIMT pipeline at `fullgpu64`, issue width 2, TCU, TFU, LMEM, DXA and M off, 4 FPU lanes per block |
-| `fpu_block` | `fpu_unit` | one FPU block at 32 lanes, the platform's own FPU type (DSP on Vivado, STD on ASIC) |
+| `fpu_block` | `fpu_unit` | one FPU block at 32 lanes, the platform's own FPU type (DSP on `fpga`, STD on ASIC) |
 | `lmem_multi` | `lmem` | the multi-request local memory, which excludes the row engines the `lmem` build measures |
 | `tcu_arch_wmma`, `tcu_arch_wgmma` | `tcu` | the tensor unit, one block, FP16 |
 | `tcu_umma` | `tcu_umma` | the UMMA control and tensor memory (`VX_tcu_umma_top`) |
-| `tcu_umma_tbuf`, `tcu_umma_tbuf_opts` | `tcu_umma_tbuf` | the UMMA engine with its A and B tile buffers and their ready signals, tile-buffer options off and on (`VX_tcu_umma_tbuf_top`); `tcu_umma_tbuf_opts` on Vivado and Beacon only |
+| `tcu_umma_tbuf`, `tcu_umma_tbuf_opts` | `tcu_umma_tbuf` | the UMMA engine with its A and B tile buffers and their ready signals, tile-buffer options off and on (`VX_tcu_umma_tbuf_top`); `tcu_umma_tbuf_opts` on Beacon only |
 | `tcu_fedp` | `tcu_fedp` | the FEDP datapath, every format, at `TCU_PE_RATIO=4` (`VX_tcu_core_top`) |
-| `gpu_shell` | `gpu_shell` | `Vortex_gpu` at `fullgpu64` with the units black-boxed (Vivado and Beacon only) |
+| `gpu_shell` | `gpu_shell` | `Vortex_gpu` at `fullgpu64` with the units black-boxed (Beacon only) |
 
-The unit DUTs (`cache`, `kmu`, `lmem`, `dxa`, `tfu`, `rtu`, `raster`, `om`, `tex`, `geom`, `cp`, `display`, and opt-in `llc` and `vm`) run on both synthesis platforms at the same configuration. `ci/config_lint.py`, run by `ci/testcase.py lint`, checks that every feature is on in `fullgpu64` or listed as an exclusion with its reason, that a feature a split build turns off is measured by another build, that each layer sets only what it may, and that `u55c` pins no knob to its derived value.
+The unit DUTs (`cache`, `kmu`, `lmem`, `dxa`, `tfu`, `rtu`, `raster`, `om`, `tex`, `geom`, `cp`, `display`, and opt-in `llc` and `vm`) run on every platform at the same configuration. `ci/config_lint.py`, run by `ci/testcase.py lint`, checks that every feature is on in `fullgpu64` or listed as an exclusion with its reason, that a feature a split build turns off is measured by another build, that each layer sets only what it may, and that the image profile `u55c_gate` pins no knob to its derived value.
 
 A black-boxed module is named in the catalog's `<dut>_BLACKBOX`: the flow marks its declaration `(* black_box = "yes" *)` in the generated sources (`hw/scripts/black_box_modules.py`), and `pre_opt_hook.tcl` lowers the INBB-3 check to a warning. The build lists the modules in `interfaces:`, so their port lists are part of what the build measures.
 
-```bash
-ci/fpga_gate.py --list                    # the vivado builds and their baselines
-ci/fpga_gate.py -b split -j 2             # the split builds
-ci/fpga_gate.py --update-baseline         # re-record (human-reviewed, never in CI)
-```
-
-A build fails with `NO BUDGET` until its `lut_budget` (Vivado) or `area_budget_um2` (Yosys) is set in `logic_gate.yaml`, a reviewed edit made from its first measurement.
-
-The card half of `fpga_gate` builds the `u55c` profile as the native XRT image and runs it on the card; see [Direct-mode image gate](#direct-mode-image-gate).
+A Yosys build fails with `NO BUDGET` until its `area_budget_um2` is set in `logic_gate.yaml`, a reviewed edit made from its first measurement.
 
 
 #### Netlist-Level SAIF
@@ -425,20 +417,21 @@ Key variables:
 
 The module interface check (every module boundary registered, `MODULE_INTERFACE_CHECK=error|warn|off`) elaborates the kernel beside v++ and logs to `<build dir>/interface_check.log`; a failure stops v++ and fails the build.
 
-#### Direct-mode image gate
+#### Image gate
 
-`ci/fpga_image_gate.py` builds the `u55c` profile through this flow (`TARGET=hw`, U55C, `KERNEL_FREQ=300`, `FREQ_SCALING=0`), checks the kernel clock with `hw/scripts/xilinx_check_kernel_clock.py --no-scaling`, runs the workloads in the `image:` block of `ci/testcases/fpga_gate.yaml` on the card, and compares their cycles with `ci/baselines/fpga_image/u55c.json`. The build tree is `build64_fpga_image`, configured at the profile.
+`ci/fpga_image_gate.py`, the `fpga_gate`, builds the two images in the `images:` block of `ci/testcases/fpga_gate.yaml` in parallel: `flat`, the `u55c_gate` profile through this flow (`TARGET=hw`, U55C, `KERNEL_FREQ=300`, `FREQ_SCALING=0`), and `fold`, `fullgpu64` with the image's `configs` through Foldsim (`hw/syn/foldsim`, `FOLDSIM_FREQ=250`). It checks each kernel clock with `hw/scripts/xilinx_check_kernel_clock.py --no-scaling`, runs the `workloads:` on the card one image after the other, and compares their cycles with `ci/baselines/fpga_image/<image>.json`. Each build tree is `~/.cache/vortex/fpga_image/<image>`, configured at its profile (its `configs` passed as `CONFIGS`), outside the checkout so that a clean keeps its checkpoints.
 
 ```bash
 source ~/dev/xilinx_setup.sh
-ci/fpga_image_gate.py --list                               # the resolved image and its workloads
-ci/fpga_image_gate.py                                      # build, check the clock, run
-ci/fpga_image_gate.py --resume-from vpl.impl.route_design  # continue an interrupted build
+ci/fpga_image_gate.py --list                                  # the resolved images and their workloads
+ci/fpga_image_gate.py                                         # build both, check the clocks, run
+ci/fpga_image_gate.py --image flat                            # one image
+ci/fpga_image_gate.py --resume flat=vpl.impl.route_design     # continue an interrupted build
 ci/fpga_image_gate.py --run-only                           # rerun the workloads on the built image
 ci/fpga_image_gate.py --update-baseline                    # record card cycles (human-reviewed)
 ```
 
-It refuses to start while another `blackbox.sh --driver=xrt` run holds the card. It never restarts or deletes a build tree: a tree of another configuration is reported, and an interrupted build is resumed with `--from_step` after its `prj.runs` is copied aside.
+It refuses to start while another `blackbox.sh` run (`--driver=xrt` or `--driver=foldsim`) holds the card. It never restarts or deletes a build tree: a tree of another configuration is reported, and an interrupted build is resumed with `--from_step` after its `prj.runs` is copied aside.
 
 #### Power Analysis
 
@@ -664,7 +657,7 @@ make -C build/hw/syn/yosys/dut om CLOCK_FREQ=500    # override the target clock
 
 #### Synthesis-regression gate (`asic_gate`)
 
-`ci/asic_gate.py` synthesizes the builds that list platform `yosys` in `ci/testcases/logic_gate.yaml` through that catalog, against checked-in goldens in `ci/baselines/synthesis/yosys/`, and fails when Fmax falls more than 2% below the build's target clock or cell area grows more than 5% over its `area_budget_um2`; both limits live in `logic_gate.yaml`. It is the ASIC sibling of `ci/fpga_gate.py`, measures the same builds at the same resolved configuration, and shares its implementation (`ci/synth_gate.py`); see [Synthesis gates](#synthesis-gates-fpga_gate-asic_gate).
+`ci/asic_gate.py` synthesizes the builds that list platform `yosys` in `ci/testcases/logic_gate.yaml` through that catalog, against checked-in goldens in `ci/baselines/synthesis/yosys/`, and fails when Fmax falls more than 2% below the build's target clock or cell area grows more than 5% over its `area_budget_um2`; both limits live in `logic_gate.yaml`. It measures the same builds as Beacon at the same resolved configuration, and shares its implementation with `ci/logic_gate.py` (`ci/synth_gate.py`); see [Component gates](#component-gates-asic_gate-logic_gate).
 
 ```bash
 ci/asic_gate.py --list             # builds and their recorded baselines
