@@ -634,8 +634,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Fixed
 
 - **Beacon ASIC builds `gpu_full32/64` and `gpu_rtx5080` again**: hw/syn/yosys keeps modports (`gen_sources.sh -K`) under
-  `YOSYS_HIER=1` only. *Why:* since #1132 the beacon recipe read modport-qualified copies, on which CIRCT left `llhd.sig` ops
-  (BUILD-FAIL). Nightly case `unittest: ci-yosys-gen-sources`.
+  `YOSYS_HIER=1` only, and regenerates its copies when that changes. *Why:* since #1132 the beacon recipe read modport-qualified
+  copies, on which CIRCT left `llhd.sig` ops (BUILD-FAIL). Nightly case `unittest: ci-yosys-gen-sources`.
 - **A U55C image build that fails with implementation checkpoints resumes from its last Vivado step**, at most twice; a
   third failure moves `prj.runs` to `<tree>.failed.<date>`. Only a finished image's tree is deleted. *Why:* a failed build
   read as done, so the next run rebuilt it from scratch and the one after deleted its 4 h placed checkpoint.

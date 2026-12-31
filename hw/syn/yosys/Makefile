@@ -196,7 +196,7 @@ CFLAGS += $(RTL_INCLUDE)
 # Build targets
 all: timing
 
-.PHONY: all synthesis techmap timing beacon gate-pdk normalize-saif asap7 asap7-models clean
+.PHONY: all synthesis techmap timing beacon gate-pdk normalize-saif asap7 asap7-models clean force-gen-sources
 
 asap7:
 	$(ASAP7_INSTALL) --install-dir=$(ASAP7_DIR) --vt=$(ASAP7_VT)
@@ -211,14 +211,19 @@ $(BUILD_DIR):
 # synthesis tool, and elaborates them itself with its slang frontend
 # (read_slang, run_synth.sh). Under YOSYS_HIER the copies keep their modport
 # qualifiers (-K), which lets slang keep an interface-ported module a module.
-# Otherwise they drop them, because the beacon recipe reads the same copies
-# and CIRCT leaves an llhd.sig on some modport-qualified interface ports: with
-# -K the whole-GPU tops (gpu_full*, gpu_rtx5080) stop on "CIRCT left LLHD ops"
-# (VX_mem_bus_switch, VX_mem_bus_slice, VX_mem_unit, ...).
-GEN_SOURCES_KEEP_MODPORTS := $(if $(filter 1,$(YOSYS_HIER)),-K)
+# The flat flow and the beacon recipe read them without: CIRCT does not lower
+# some modport-qualified interface ports (gen_sources.sh).
+GEN_SOURCES_FLAGS := $(strip $(if $(filter 1,$(YOSYS_HIER)),-K) -P -F -T$(TOP_LEVEL_ENTITY))
 gen-sources: $(BUILD_DIR)/sources.txt
-$(BUILD_DIR)/sources.txt: | $(BUILD_DIR)
-	$(SCRIPT_DIR)/gen_sources.sh $(GEN_SOURCES_KEEP_MODPORTS) -P -F -T$(TOP_LEVEL_ENTITY) $(CFLAGS) -C$(BUILD_DIR)/src -O$(BUILD_DIR)/sources.txt
+# Rewritten only when the flags change, so a directory reused with another
+# YOSYS_HIER regenerates its copies.
+$(BUILD_DIR)/gen_sources.stamp: force-gen-sources | $(BUILD_DIR)
+	@if [ "$$(cat $@ 2>/dev/null)" != "$(GEN_SOURCES_FLAGS)" ]; then echo "$(GEN_SOURCES_FLAGS)" > $@; fi
+force-gen-sources:
+# gen_sources.sh adds to its copy directory without clearing it.
+$(BUILD_DIR)/sources.txt: $(BUILD_DIR)/gen_sources.stamp | $(BUILD_DIR)
+	rm -rf $(BUILD_DIR)/src
+	$(SCRIPT_DIR)/gen_sources.sh $(GEN_SOURCES_FLAGS) $(CFLAGS) -C$(BUILD_DIR)/src -O$(BUILD_DIR)/sources.txt
 
 ifneq ($(strip $(DUT_FILELIST)),)
 SYN_SRC_FILE := $(abspath $(DUT_FILELIST))

@@ -21,14 +21,16 @@ import pytest
 YOSYS_DIR = os.path.join("hw", "syn", "yosys")
 
 
+def _make(*args):
+    assert os.path.isfile(os.path.join(YOSYS_DIR, "Makefile")), "run from a configured build directory"
+    return subprocess.run(["make", "-s", "-C", YOSYS_DIR, "TOP_LEVEL_ENTITY=Vortex"] + list(args),
+                          capture_output=True, text=True, check=True).stdout
+
+
 def _gen_sources_cmd(*make_vars):
-    if not os.path.isfile(os.path.join(YOSYS_DIR, "Makefile")):
-        pytest.skip("run from a configured build directory")
+    """The gen_sources.sh command of the beacon recipe on a fresh directory."""
     with tempfile.TemporaryDirectory() as tmp:
-        out = subprocess.run(
-            ["make", "-n", "-s", "-C", YOSYS_DIR, "gen-sources",
-             "BUILD_DIR=" + os.path.join(tmp, "b"), "TOP_LEVEL_ENTITY=Vortex"] + list(make_vars),
-            capture_output=True, text=True, check=True).stdout
+        out = _make("-n", "beacon", "BUILD_DIR=" + os.path.join(tmp, "b"), *make_vars)
     lines = [ln for ln in out.splitlines() if "gen_sources.sh" in ln]
     assert len(lines) == 1, out
     return lines[0].split()
@@ -43,3 +45,22 @@ def test_flat_and_beacon_copies_drop_modports(make_vars):
 
 def test_hier_copies_keep_modports():
     assert "-K" in _gen_sources_cmd("YOSYS_HIER=1")
+
+
+def test_flag_change_regenerates_the_copies():
+    """The copies are keyed on their flags (gen_sources.stamp): a directory
+    reused with another YOSYS_HIER regenerates them, the same flags do not."""
+    with tempfile.TemporaryDirectory() as tmp:
+        bdir = os.path.join(tmp, "b")
+        stamp = os.path.join(bdir, "gen_sources.stamp")
+        sources = os.path.join(bdir, "sources.txt")
+        _make(stamp, "BUILD_DIR=" + bdir, "YOSYS_HIER=0")
+        with open(sources, "w"):
+            pass
+        os.utime(stamp, (1, 1))
+        _make(stamp, "BUILD_DIR=" + bdir, "YOSYS_HIER=0")
+        assert os.path.getmtime(stamp) < os.path.getmtime(sources), "same flags rewrote the stamp"
+        _make(stamp, "BUILD_DIR=" + bdir, "YOSYS_HIER=1")
+        assert os.path.getmtime(stamp) > os.path.getmtime(sources), "a YOSYS_HIER change kept the stamp"
+        with open(stamp) as fh:
+            assert "-K" in fh.read().split()
