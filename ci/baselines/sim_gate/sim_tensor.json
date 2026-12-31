@@ -67,8 +67,8 @@
   },
   "sim_tensor:wmma-fp16:rtlsim": {
     "64": {
-      "config_hash": "8589fe72b3878f2a",
-      "cycles": 13346,
+      "config_hash": "97a45594aa6a8d9a",
+      "cycles": 12535,
       "instrs": 24320
     },
     "app": "sgemm_tcu",
@@ -78,8 +78,8 @@
   },
   "sim_tensor:wmma-mxfp8:rtlsim": {
     "64": {
-      "config_hash": "178a516306022400",
-      "cycles": 12652,
+      "config_hash": "690865c6d7db5018",
+      "cycles": 10712,
       "instrs": 16000
     },
     "app": "sgemm_tcu",
@@ -89,8 +89,8 @@
   },
   "sim_tensor:wmma-sparse:rtlsim": {
     "64": {
-      "config_hash": "83cbe6023598665b",
-      "cycles": 13647,
+      "config_hash": "a2ef96978d155052",
+      "cycles": 11038,
       "instrs": 19328
     },
     "app": "sgemm_tcu",

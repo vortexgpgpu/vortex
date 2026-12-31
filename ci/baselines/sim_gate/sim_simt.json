@@ -100,8 +100,8 @@
   },
   "sim_simt:sgemmx:rtlsim": {
     "64": {
-      "config_hash": "2395d91b23d79de4",
-      "cycles": 31382,
+      "config_hash": "ebb109d3c3bd035c",
+      "cycles": 32350,
       "instrs": 83968
     },
     "app": "sgemmx",
