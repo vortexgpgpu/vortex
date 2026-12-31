@@ -120,9 +120,10 @@ jobs:
           prepare: true
 
       # The loader, glslc and spirv-tools the Vulkan tests build with, as the
-      # hosted vulkan cells install them; the runner's user needs sudo for it.
+      # hosted vulkan cells install them. The self-hosted machine has them
+      # installed (setup-vortex).
       - name: Vulkan deps
-        if: matrix.profile == ''
+        if: matrix.profile == '' && runner.environment == 'github-hosted'
         run: sudo bash ./ci/install_dependencies.sh --vulkan
 
       - name: Configure + build software/tests
