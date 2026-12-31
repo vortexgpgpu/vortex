@@ -93,8 +93,10 @@ package VX_tcu_pkg;
     localparam TCU_WG_TILE_K = 2 * TCU_TC_K;
 `ifdef VX_CFG_TCU_FEDP2K
     localparam TCU_WG_FEDP_K = 2 * TCU_TC_K;
+    localparam TCU_FEDP2K_EN = 1;
 `else
     localparam TCU_WG_FEDP_K = TCU_TC_K;
+    localparam TCU_FEDP2K_EN = 0;
 `endif
     localparam TCU_WG_TILE_N = (TCU_WG_NR * TCU_NT) / TCU_WG_TILE_M;
 
@@ -381,6 +383,16 @@ package VX_tcu_pkg;
             default:
                 return 1'b0;
         endcase
+    endfunction
+
+    // A packed WMMA's pairing (XLEN 64, #1098): its two passes pair along K
+    // where a B register holds two B sub-blocks, along M elsewhere and for
+    // the block-scaled formats, whose scales follow the k-step. The pairing
+    // is the fragments' register layout, so every block-scaled format pairs
+    // along M whether or not this build computes it.
+    function automatic logic tcu_wmma_kpair(input logic [TCU_FMT_WIDTH-1:0] fmt);
+        return 1'(MTX_PACKED && MTX_KPAIR_OK)
+            && !((fmt >= TCU_FMT_WIDTH'(TCU_MXFP8_ID)) && (fmt <= TCU_FMT_WIDTH'(TCU_LNSF4_ID)));
     endfunction
 
     function automatic int unsigned mx_scale_block_size(input logic [TCU_FMT_WIDTH-1:0] fmt);

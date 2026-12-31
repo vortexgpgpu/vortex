@@ -38,6 +38,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     localparam LG_N = $clog2(TCU_N_STEPS);
     localparam LG_M = $clog2(TCU_M_STEPS);
     localparam LG_K = $clog2(TCU_K_STEPS);
+    localparam FEDP2K = TCU_FEDP2K_EN;
 
     // Index extractions below assume eff_ctr is at least
     // LG_N + LG_M + LG_K bits wide (k_index slice covers the top end).
@@ -104,14 +105,20 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     wire wg_is_sparse = (ibuf_in.op_type == INST_TCU_WGMMA_SP);
 `endif
     wire wg_a_from_smem = ibuf_in.op_args.tcu.a_from_smem;
-    wire wg_needs_setup =
-        `ifdef VX_CFG_TCU_FEDP2K
-            !wg_a_from_smem
+    // A dense WGMMA at XLEN 64 packs its two m-steps in each register: one
+    // uop covers both, in two FEDP passes (#1098).
+    wire wg_packed =
+        `ifdef VX_CFG_TCU_SPARSE_ENABLE
+            1'(MTX_PACKED) && !wg_is_sparse;
+        `else
+            1'(MTX_PACKED);
+        `endif
+    // A dense uop with A in registers reads A from both rs1 and rs2 with
+    // FEDP2K (the two K halves), and packed A is one register per K half
+    // read as two words: either way the B descriptor takes a setup uop.
+    wire wg_needs_setup = (1'(FEDP2K) || 1'(MTX_PACKED)) && !wg_a_from_smem
         `ifdef VX_CFG_TCU_SPARSE_ENABLE
             && !wg_is_sparse
-        `endif
-        `else
-            1'b0
         `endif
             ;
 
@@ -154,6 +161,9 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             2'd1: wg_compute_uop_cnt = UOP_CTR_W'(WG_UOPS_NR16);
             default: wg_compute_uop_cnt = UOP_CTR_W'(WG_UOPS_NR32);
         endcase
+        if (wg_packed) begin
+            wg_compute_uop_cnt = wg_compute_uop_cnt >> LG_M_WG;
+        end
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         if (wg_is_sparse) begin
             case (ibuf_in.op_args.tcu.cd_nregs)
@@ -177,7 +187,11 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         ? (is_wg_setup_uop ? '0 : (ctr - `UP(CTR_W)'(1)))
         : ctr;
     wire is_wg_first_compute_uop = !is_wg_setup_uop && (wg_idx_ctr == '0);
-    wire [`UP(LG_M_WG)-1:0] wg_m_index = wg_idx_ctr[0 +: `UP(LG_M_WG)];
+    // A packed uop has no m field: its index is {k, n}, read as the unpacked
+    // {k, n, m} with m = 0.
+    wire [`UP(CTR_W):0] wg_pos = wg_packed ? ((`UP(CTR_W)+1)'(wg_idx_ctr) << LG_M_WG) : (`UP(CTR_W)+1)'(wg_idx_ctr);
+    `UNUSED_VAR (wg_pos[`UP(CTR_W)])
+    wire [`UP(LG_M_WG)-1:0] wg_m_index = wg_pos[0 +: `UP(LG_M_WG)];
     reg [`UP(LG_K_WG)-1:0] wg_k_index;
     reg [`UP(LG_N_WG_MAX)-1:0] wg_n_index;
     always_comb begin
@@ -185,7 +199,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         if (wg_is_sparse) begin
             // Sparse: k always 0, n right after m
             wg_k_index = '0;
-            wg_n_index = `UP(LG_N_WG_MAX)'(wg_idx_ctr[LG_M_WG +: `UP(LG_N_WG_MAX)]);
+            wg_n_index = `UP(LG_N_WG_MAX)'(wg_pos[LG_M_WG +: `UP(LG_N_WG_MAX)]);
         end else
     `endif
         begin
@@ -193,16 +207,16 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             // n width varies by cd_nregs; k bit shifts accordingly.
             case (ibuf_in.op_args.tcu.cd_nregs)
                 2'd0: begin // nrc=8, n_steps=4, LG_N=2
-                    wg_n_index = `UP(LG_N_WG_MAX)'(wg_idx_ctr[LG_M_WG +: 2]);
-                    wg_k_index = `UP(LG_K_WG)'(wg_idx_ctr[LG_M_WG + 2 +: `UP(LG_K_WG)]);
+                    wg_n_index = `UP(LG_N_WG_MAX)'(wg_pos[LG_M_WG +: 2]);
+                    wg_k_index = `UP(LG_K_WG)'(wg_pos[LG_M_WG + 2 +: `UP(LG_K_WG)]);
                 end
                 2'd1: begin // nrc=16, n_steps=8, LG_N=3
-                    wg_n_index = `UP(LG_N_WG_MAX)'(wg_idx_ctr[LG_M_WG +: 3]);
-                    wg_k_index = `UP(LG_K_WG)'(wg_idx_ctr[LG_M_WG + 3 +: `UP(LG_K_WG)]);
+                    wg_n_index = `UP(LG_N_WG_MAX)'(wg_pos[LG_M_WG +: 3]);
+                    wg_k_index = `UP(LG_K_WG)'(wg_pos[LG_M_WG + 3 +: `UP(LG_K_WG)]);
                 end
                 default: begin // nrc=32, n_steps=16, LG_N=4
-                    wg_n_index = `UP(LG_N_WG_MAX)'(wg_idx_ctr[LG_M_WG +: LG_N_WG_MAX]);
-                    wg_k_index = `UP(LG_K_WG)'(wg_idx_ctr[LG_M_WG + LG_N_WG_MAX +: `UP(LG_K_WG)]);
+                    wg_n_index = `UP(LG_N_WG_MAX)'(wg_pos[LG_M_WG +: LG_N_WG_MAX]);
+                    wg_k_index = `UP(LG_K_WG)'(wg_pos[LG_M_WG + LG_N_WG_MAX +: `UP(LG_K_WG)]);
                 end
             endcase
         end
@@ -210,7 +224,9 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
 
     // Accumulator register index: n * m_steps + m  (n-major layout), in the
     // C/D group, which decode aligns to its size
-    wire [4:0] wg_rs3_off = (5'(wg_n_index) << LG_M_WG) | 5'(wg_m_index);
+    // A packed uop's register is the pair's: n (decode aligns the group to
+    // its packed size).
+    wire [4:0] wg_rs3_off = wg_packed ? 5'(wg_n_index) : ((5'(wg_n_index) << LG_M_WG) | 5'(wg_m_index));
     wire [RV_REGS_BITS-1:0] wg_rc = {rc_base[RV_REGS_BITS-1:5], rc_base[4:0] | wg_rs3_off};
     // Fixed A register base for RS mode: x56..x59
     localparam [RV_REGS_BITS-1:0] wg_ra_base = RV_REGS_BITS'(TCU_WG_RA);
@@ -218,7 +234,10 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     // Register offsets for from-reg mode
     // Dense A: rs1_off = m * 2 + k  (NRA=4 regs at ra_base: x56..x59)
     // Sparse A: rs1_off = m  (NRA compressed to 2 regs x56,x57; x58,x59 hold metadata)
-    wire [`UP(CTR_W)-1:0] wg_rs1_reg_off_dense = (`UP(CTR_W)'(wg_m_index) << 1) | `UP(CTR_W)'(wg_k_index);
+    // Packed A: register k holds both m-steps of K half k; with FEDP2K a uop
+    // reads both halves, x56 and x57 (k is 0).
+    wire [`UP(CTR_W)-1:0] wg_rs1_reg_off_dense = wg_packed ? `UP(CTR_W)'(wg_k_index)
+        : ((`UP(CTR_W)'(wg_m_index) << 1) | `UP(CTR_W)'(wg_k_index));
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
     wire [`UP(CTR_W)-1:0] wg_rs1_reg_off = (wg_is_sparse && !wg_a_from_smem)
         ? `UP(CTR_W)'(wg_m_index)
@@ -251,8 +270,8 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         ("%t: TMEM transfer of %0d registers from window register %0d", $time, 32'(ibuf_in.op_args.tcu.fmt_s) + 1, tmem_reg0))
 `endif
 
-    // Dense FEDP2K RS adds one descriptor setup uop. Other WGMMA modes fuse
-    // descriptor transport into their first compute uop.
+    // Dense RS with FEDP2K or packed registers adds one descriptor setup uop.
+    // Other WGMMA modes fuse descriptor transport into their first compute uop.
     assign uop_count =
 `ifdef VX_CFG_TCU_UMMA_ENABLE
         is_tmem ? (UOP_CTR_W'(ibuf_in.op_args.tcu.fmt_s) + UOP_CTR_W'(1)) :
@@ -263,6 +282,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
 `ifdef VX_CFG_TCU_SPARSE_ENABLE
         is_sparse ? (SYM_SPARSE ? UOP_CTR_W'(TCU_UOPS) : UOP_CTR_W'(TCU_UOPS / 2)) :
 `endif
+        pk_wmma ? pk_uop_cnt :
         UOP_CTR_W'(TCU_UOPS);
 
     wire [`UP(CTR_W)-1:0] eff_ctr = ctr;
@@ -349,9 +369,60 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         `UNUSED_VAR (rs3_offset[`UP(CTR_W)-1 : 5])
     end
 
-    wire [RV_REGS_BITS-1:0] rs1 = group_reg(ra_base, 5'(rs1_offset));
-    wire [RV_REGS_BITS-1:0] rs2 = group_reg(rb_base, 5'(rs2_offset));
-    wire [RV_REGS_BITS-1:0] rs3 = group_reg(rc_base, 5'(rs3_offset));
+    // -----------------------------------------------------------------------
+    // Packed WMMA (XLEN 64, #1098): a register holds two 32-bit words, and a
+    // uop runs one FEDP pass per word of its result.
+    //   M pairing, index {k, n, m'}: pass p is m-step 2m'+p; step_m = 2m'.
+    //   K pairing, index {k, n', m}, or {k', n', m} with FEDP2K, whose passes
+    //   each take both k-steps: pass s is n-step 2n'+s; step_n = 2n'.
+    // The tensor core adds the pass to the step it pairs.
+    // -----------------------------------------------------------------------
+    wire pk_wmma;
+    wire [UOP_CTR_W-1:0] pk_uop_cnt;
+    wire [2:0] pk_ra_off, pk_rb_off, pk_rc_off;
+    wire [3:0] pk_step_m, pk_step_n, pk_step_k;
+    if (MTX_PACKED) begin : g_pk
+        localparam LG_MP = LG_M - 1;
+        localparam LG_NP = LG_N - 1;
+        `STATIC_ASSERT (MTX_KPAIR_OK ? (LG_M == 1 && LG_N == 2 && LG_K == 2)
+                                     : (LG_M == 2 && LG_N == 1 && LG_K == 1),
+            ("packed fragments cover the 8-register tile shapes"))
+        wire kpair = tcu_wmma_kpair(ibuf_in.op_args.tcu.fmt_s);
+        wire [31:0] c = 32'(ctr);
+        // M pairing: {k, n, m'}
+        wire [1:0] m_mp = 2'(c & ((1 << LG_MP) - 1));
+        wire [1:0] m_n  = 2'((c >> LG_MP) & ((1 << LG_N) - 1));
+        wire [1:0] m_k  = 2'((c >> (LG_MP + LG_N)) & ((1 << LG_K) - 1));
+        // K pairing: {k, n', m}; with FEDP2K the uop count halves, so the k
+        // field is k' (its top bit reads zero)
+        wire [1:0] k_m  = 2'(c & ((1 << LG_M) - 1));
+        wire [1:0] k_np = 2'((c >> LG_M) & ((1 << LG_NP) - 1));
+        wire [1:0] k_k  = 2'((c >> (LG_M + LG_NP)) & ((1 << LG_K) - 1));
+        wire [1:0] k_kp = FEDP2K ? k_k : (k_k >> 1);
+        `UNUSED_VAR (c)
+        assign pk_wmma    = (ibuf_in.op_type == INST_TCU_WMMA);
+        assign pk_uop_cnt = (kpair && (FEDP2K != 0)) ? UOP_CTR_W'(TCU_UOPS / 4) : UOP_CTR_W'(TCU_UOPS / 2);
+        assign pk_step_m  = kpair ? 4'(k_m) : 4'({m_mp, 1'b0});
+        assign pk_step_n  = kpair ? 4'({k_np, 1'b0}) : 4'(m_n);
+        assign pk_step_k  = kpair ? 4'(k_k) : 4'(m_k);
+        assign pk_ra_off  = kpair ? mtx_pa_off_k(k_m, k_kp) : mtx_pa_off_m(m_mp, m_k);
+        assign pk_rb_off  = kpair ? mtx_pb_off_k(k_np, k_kp) : mtx_pb_off_m(2'(m_n >> TCU_LG_B_SB), 2'(m_k >> 1));
+        assign pk_rc_off  = kpair ? mtx_pc_off_k(k_m, k_np) : mtx_pc_off_m(m_mp, m_n);
+    end else begin : g_no_pk
+        assign pk_wmma    = 1'b0;
+        assign pk_uop_cnt = '0;
+        assign pk_step_m  = '0;
+        assign pk_step_n  = '0;
+        assign pk_step_k  = '0;
+        assign pk_ra_off  = '0;
+        assign pk_rb_off  = '0;
+        assign pk_rc_off  = '0;
+        `UNUSED_VAR ({pk_uop_cnt, pk_step_m, pk_step_n, pk_step_k, pk_ra_off, pk_rb_off, pk_rc_off})
+    end
+
+    wire [RV_REGS_BITS-1:0] rs1 = group_reg(ra_base, pk_wmma ? 5'(pk_ra_off) : 5'(rs1_offset));
+    wire [RV_REGS_BITS-1:0] rs2 = group_reg(rb_base, pk_wmma ? 5'(pk_rb_off) : 5'(rs2_offset));
+    wire [RV_REGS_BITS-1:0] rs3 = group_reg(rc_base, pk_wmma ? 5'(pk_rc_off) : 5'(rs3_offset));
 
     // -----------------------------------------------------------------------
     // Output uop assembly.
@@ -401,11 +472,12 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
                 ibuf_r.used_rs[0] = 1'b1;
             end
             // Dense FEDP2K RS reserves rs2 for upper A and transports the B
-            // descriptor in its setup uop. Other modes read x11 on first compute.
+            // descriptor in its setup uop, as does packed RS, whose A takes
+            // rs2 with FEDP2K only. Other modes read x11 on first compute.
             ibuf_r.rs2 = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(11));
             if (is_wg_setup_uop || (!wg_needs_setup && is_wg_first_compute_uop)) begin
                 ibuf_r.used_rs[1] = 1'b1;
-            end else if (wg_needs_setup) begin
+            end else if (wg_needs_setup && 1'(FEDP2K)) begin
                 ibuf_r.rs2 = make_reg_num(REG_TYPE_I, wg_ra_base + RV_REGS_BITS'(5'(wg_rs1_reg_off)) + RV_REGS_BITS'(1));
                 ibuf_r.used_rs[1] = 1'b1;
             end else begin
@@ -423,9 +495,9 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
             m_sp_s = 4'(eff_ctr[(LG_N + LG_K) +: LG_M]);
         end
 
-        ibuf_r.op_args.tcu.step_m = SYM_SPARSE && is_sparse ? 4'(m_sp_s) : 4'(m_index);
-        ibuf_r.op_args.tcu.step_n = SYM_SPARSE && is_sparse ? 4'(n_sp_s >> LG_K) : 4'(n_index);
-        ibuf_r.op_args.tcu.step_k = SYM_SPARSE && is_sparse ? 4'(0)      : 4'(k_index);
+        ibuf_r.op_args.tcu.step_m = SYM_SPARSE && is_sparse ? 4'(m_sp_s) : (pk_wmma ? pk_step_m : 4'(m_index));
+        ibuf_r.op_args.tcu.step_n = SYM_SPARSE && is_sparse ? 4'(n_sp_s >> LG_K) : (pk_wmma ? pk_step_n : 4'(n_index));
+        ibuf_r.op_args.tcu.step_k = SYM_SPARSE && is_sparse ? 4'(0)      : (pk_wmma ? pk_step_k : 4'(k_index));
         ibuf_r.wb = 1'b1;
         ibuf_r.rd = make_reg_num(REG_TYPE_I, rs3);
         ibuf_r.rs1 = make_reg_num(REG_TYPE_I, rs1);
@@ -435,9 +507,9 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         ibuf_r.used_rs[1] = 1'b1;
         ibuf_r.used_rs[2] = 1'b1;
     `else
-        ibuf_r.op_args.tcu.step_m = 4'(m_index);
-        ibuf_r.op_args.tcu.step_n = 4'(n_index);
-        ibuf_r.op_args.tcu.step_k = 4'(k_index);
+        ibuf_r.op_args.tcu.step_m = pk_wmma ? pk_step_m : 4'(m_index);
+        ibuf_r.op_args.tcu.step_n = pk_wmma ? pk_step_n : 4'(n_index);
+        ibuf_r.op_args.tcu.step_k = pk_wmma ? pk_step_k : 4'(k_index);
         ibuf_r.wb  = 1'b1;
         ibuf_r.rd  = make_reg_num(REG_TYPE_I, rs3);
         ibuf_r.rs1 = make_reg_num(REG_TYPE_I, rs1);

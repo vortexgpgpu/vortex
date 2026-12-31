@@ -134,6 +134,30 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [SLICE_M_W-1:0] slice_m = SLICE_M_W'(32'(slice_idx) / PE_RATIO_N);
     wire [SLICE_N_W-1:0] slice_n = SLICE_N_W'(32'(slice_idx) % PE_RATIO_N);
 
+    // At XLEN 64 a dense MMA's fragment registers hold two 32-bit words
+    // (#1098): a packed micro-op runs two passes of its PE_RATIO slices, one
+    // per word of its result, and writes the two words at once. Pass p reads
+    // word p of C and pairs either the m-steps (a WGMMA, and a WMMA along M:
+    // word p of A, B's word k[0]) or, for a WMMA along K, the n-steps (B
+    // sub-block p; A and B's word k[0], or with FEDP2K word q in K half q).
+    localparam FEDP2K = TCU_FEDP2K_EN;
+    wire packed_in = 1'(MTX_PACKED) && ((execute_if.data.op_type == INST_TCU_WMMA)
+                `ifdef TCU_WARP_WGMMA_ENABLE
+                    || (execute_if.data.op_type == INST_TCU_WGMMA)
+                `endif
+                    );
+    wire pass_in;                 // the pass entering the array
+    wire [PE_M-1:0] pass_row;     // its copy for each FEDP array row
+    // a packed WMMA's pairing: along K, else along M
+    wire kpair_in = 1'(MTX_PACKED) && (execute_if.data.op_type == INST_TCU_WMMA)
+                 && tcu_wmma_kpair(execute_if.data.op_args.tcu.fmt_s);
+    `UNUSED_VAR ({packed_in, pass_in, pass_row, kpair_in})
+
+    // Word w of a register lane (word 0 at XLEN 32).
+    function automatic logic [31:0] lane_word(input logic [`VX_CFG_XLEN-1:0] v, input logic w);
+        return 32'(v >> (w ? 32 : 0));
+    endfunction
+
     // -----------------------------------------------------------------------
     // WGMMA / WMMA abstraction layer
     // -----------------------------------------------------------------------
@@ -558,9 +582,13 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         (MX_K_IDX_W+1)'(FEDP_K) * (MX_K_IDX_W+1)'(mx_elems_per_word)
         * (MX_K_IDX_W+1)'(mx_is_sparse ? 2 : 1));
     wire [MX_K_IDX_W-1:0] mx_k_base_idx = MX_K_IDX_W'(step_k * mx_uop_k_elems);
+    // a pass along M is m-step step_m + pass (step_m even); a block-scaled
+    // format never pairs along K
+    wire [3:0] mx_step_m = step_m | 4'(pass_in && !kpair_in);
+    `UNUSED_VAR (mx_step_m)
 
     for (genvar i = 0; i < TCU_TC_M; ++i) begin : g_mx_sf_a_i
-        wire [MX_IDX_W-1:0] mx_a_idx = MX_IDX_W'(step_m) * MX_IDX_W'(TCU_TC_M) + MX_IDX_W'(i);
+        wire [MX_IDX_W-1:0] mx_a_idx = MX_IDX_W'(mx_step_m) * MX_IDX_W'(TCU_TC_M) + MX_IDX_W'(i);
         for (genvar s = 0; s < FEDP_SF; ++s) begin : g_s
             wire [MX_K_IDX_W-1:0] mx_k_idx = mx_k_base_idx + MX_K_IDX_W'((s * mx_fedp_k_elems) / FEDP_SF);
         `ifdef VX_CFG_TCU_UMMA_ENABLE
@@ -646,9 +674,12 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // memory: the row's A selects read the tile buffer directly
         wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] r_rs1_data = tbuf_rs1_data;
         wire [OFF_W-1:0] r_a_off = (OFF_W'(r_step_m) & OFF_W'(TCU_A_SUB_BLOCKS-1)) << LG_A_BS;
+        wire [3:0] r_step_k = r_op_args.tcu.step_k;
         `RUNTIME_ASSERT (~execute_if.valid || (pe_ctrl[i] == {execute_if.data.op_type, execute_if.data.op_args}),
             ("%t: *** %s FEDP row %0d control copy differs from the micro-op's", $time, INSTANCE_ID, i))
     `else
+        wire [INST_OP_BITS-1:0] r_op_type = execute_if.data.op_type;
+        wire [3:0] r_step_k = step_k;
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         wire r_is_wgmma  = is_wgmma;
         wire r_wg_a_smem = wg_a_smem;
@@ -663,6 +694,18 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] r_rs1_data = rs1_data;
         wire [OFF_W-1:0] r_a_off    = a_off;
     `endif
+        // The row's packed word selects (XLEN 64; all zero at XLEN 32): pass
+        // r_pass reads C word r_pass; a WGMMA's A word r_pass; a WMMA along M
+        // A word r_pass and B word k[0]; a WMMA along K B sub-block r_pass and
+        // A and B word k[0], or with FEDP2K word q in K half q.
+        wire r_pass  = pass_row[i];
+        wire r_wm_pk = 1'(MTX_PACKED) && (r_op_type == INST_TCU_WMMA);
+        wire r_kpair = r_wm_pk && tcu_wmma_kpair(r_fmt_s);
+        wire r_kp2k  = r_kpair && (FEDP2K != 0);
+        wire r_a_w   = r_kpair ? (r_step_k[0] && (FEDP2K == 0)) : r_pass;
+        wire r_b_w   = r_wm_pk && !r_kp2k && r_step_k[0];
+        wire [OFF_W-1:0] r_b_off_wm = b_off_wm | (OFF_W'(r_kpair && r_pass) << LG_B_BS);
+        `UNUSED_VAR ({r_step_k, r_kp2k})
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         // The row's candidate selects, shared by its FEDPs (all columns).
         wire [TCU_TC_K-1:0][7:0][5:0] sp_sel, sp_sel_hi;
@@ -716,36 +759,39 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             `endif
                 if (k_idx < TCU_TC_K) begin : g_lo
                 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                    wire [31:0] a_wgmma_smem = 32'(r_rs1_data[row_i * TCU_WG_FEDP_K + k_idx]);
-                    wire [31:0] a_wgmma_reg  = 32'(execute_if.data.rs1_data[row_i * TCU_TC_K + k_idx]);
+                    wire [31:0] a_wgmma_smem = lane_word(r_rs1_data[row_i * TCU_WG_FEDP_K + k_idx], r_pass);
+                    wire [31:0] a_wgmma_reg  = lane_word(execute_if.data.rs1_data[row_i * TCU_TC_K + k_idx], r_pass);
                     assign a_row[k_idx] = r_is_wgmma
                         ? (r_wg_a_smem ? a_wgmma_smem : a_wgmma_reg)
-                        : 32'(execute_if.data.rs1_data[r_a_off + row_i * TCU_TC_K + k_idx]);
+                        : lane_word(execute_if.data.rs1_data[r_a_off + row_i * TCU_TC_K + k_idx], r_a_w);
                 `else
-                    assign a_row[k_idx] = 32'(r_rs1_data[r_a_off + row_i * TCU_TC_K + k_idx]);
+                    assign a_row[k_idx] = lane_word(r_rs1_data[r_a_off + row_i * TCU_TC_K + k_idx], r_a_w);
                 `endif
                 `ifdef VX_CFG_TCU_SPARSE_ENABLE
                     assign b_col_dense[k_idx] =
                     `ifdef VX_CFG_TCU_WGMMA_ENABLE
                         is_wgmma ? 32'(rs2_data[int'(b_off_wg) + wg_b_idx]) :
                     `endif
-                        32'(rs2_data[b_off_wm + col_j * TCU_TC_K + k_idx]);
+                        lane_word(rs2_data[r_b_off_wm + col_j * TCU_TC_K + k_idx], r_b_w);
                 `else
                     assign b_col[k_idx] =
                     `ifdef VX_CFG_TCU_WGMMA_ENABLE
                         is_wgmma ? 32'(rs2_data[int'(b_off_wg) + wg_b_idx]) :
                     `endif
-                        32'(rs2_data[b_off_wm + col_j * TCU_TC_K + k_idx]);
+                        lane_word(rs2_data[r_b_off_wm + col_j * TCU_TC_K + k_idx], r_b_w);
                 `endif
                 end else begin : g_hi
+                    // a WMMA along K with FEDP2K: k-step 2k'+1 from word 1
+                    wire [31:0] a_wmma_hi = r_kp2k ? lane_word(execute_if.data.rs1_data[r_a_off + row_i * TCU_TC_K + (k_idx - TCU_TC_K)], 1'b1) : 32'b0;
+                    wire [31:0] b_wmma_hi = r_kp2k ? lane_word(rs2_data[r_b_off_wm + col_j * TCU_TC_K + (k_idx - TCU_TC_K)], 1'b1) : 32'b0;
                 `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                    wire [31:0] a_wgmma_smem = 32'(r_rs1_data[row_i * TCU_WG_FEDP_K + k_idx]);
+                    wire [31:0] a_wgmma_smem = lane_word(r_rs1_data[row_i * TCU_WG_FEDP_K + k_idx], r_pass);
                     wire [31:0] a_wgmma_reg =
                     `ifdef VX_CFG_TCU_FEDP2K
                         `ifdef VX_CFG_TCU_SPARSE_ENABLE
                             r_is_sparse ? 32'b0 :
                         `endif
-                        32'(execute_if.data.rs2_data[row_i * TCU_TC_K + (k_idx - TCU_TC_K)]);
+                        lane_word(execute_if.data.rs2_data[row_i * TCU_TC_K + (k_idx - TCU_TC_K)], r_pass);
                     `else
                         32'b0;
                     `endif
@@ -753,22 +799,22 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                         `ifdef VX_CFG_TCU_SPARSE_ENABLE
                             && (!r_is_sparse || (TCU_WG_SP_FULLK != 0))
                         `endif
-                        ) ? (r_wg_a_smem ? a_wgmma_smem : a_wgmma_reg) : 32'b0;
+                        ) ? (r_wg_a_smem ? a_wgmma_smem : a_wgmma_reg) : a_wmma_hi;
                 `else
-                    assign a_row[k_idx] = 32'b0;
+                    assign a_row[k_idx] = a_wmma_hi;
                 `endif
                 `ifdef VX_CFG_TCU_SPARSE_ENABLE
                     assign b_col_dense[k_idx] =
                     `ifdef VX_CFG_TCU_WGMMA_ENABLE
                         (is_wgmma && !is_sparse) ? 32'(rs2_data[int'(b_off_wg) + wg_b_idx]) :
                     `endif
-                        32'b0;
+                        b_wmma_hi;
                 `else
                     assign b_col[k_idx] =
                     `ifdef VX_CFG_TCU_WGMMA_ENABLE
                         is_wgmma ? 32'(rs2_data[int'(b_off_wg) + wg_b_idx]) :
                     `endif
-                        32'b0;
+                        b_wmma_hi;
                 `endif
                 end
             end
@@ -797,7 +843,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             end
         `endif
 
-            wire [31:0] c_val = 32'(execute_if.data.rs3_data[row_i * TCU_TC_N + col_j]);
+            wire [31:0] c_val = lane_word(execute_if.data.rs3_data[row_i * TCU_TC_N + col_j], r_pass);
 
         `ifdef TCU_SP_FULLK
             // A full-K sparse step: the upper FEDP half selects its B candidates
@@ -871,7 +917,150 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Output slices
     // -----------------------------------------------------------------------
 
-    if (PE_RATIO > 1) begin : g_slices
+    // a packed result's first word, and whether the completing result is packed
+    wire [TCU_TC_M-1:0][TCU_TC_N-1:0][31:0] d_val0;
+    wire res_packed;
+
+    if (MTX_PACKED) begin : g_passes
+        // A micro-op holds the execute interface while its slices enter the
+        // array, a packed one's two passes of PE_RATIO slices each, pass 0's
+        // first, and fires with the last one, so its result completes with
+        // that slice, PIPE_LATENCY after the fire, as an unsliced micro-op's
+        // does. The earlier slices complete first and wait here: pass 0's in
+        // one register per slice, as the result's first word, and every pass's
+        // in one register per slice but the last, as without passes. The next
+        // micro-op's first slice completes a cycle after this one's result
+        // retires or lands.
+        reg [SLICE_W-1:0] slice_in_r, slice_out_r;
+        reg pass_in_r, pass_out_r;
+        reg [PE_M-1:0] pass_row_r;
+        reg [PIPE_LATENCY-1:0] slice_delay_pipe;
+        reg [PIPE_LATENCY-1:0] slice_pk_pipe;
+        reg [PE_RATIO-1:0][PE_M-1:0][PE_N-1:0][31:0] d_pass0_r;
+        wire pe_last_in, pe_last_out;
+        wire slice_last;
+
+        // As g_slices: a compute micro-op is taken with its last slice.
+        `RUNTIME_ASSERT (~mdata_queue_full || landq_credits_full,
+            ("%t: %s: header queue full with landing credits left", $time, INSTANCE_ID))
+        `RUNTIME_ASSERT (~execute_if.valid || takes_result_slot || is_wgmma_setup,
+            ("%t: %s: a compute micro-op without a writeback", $time, INSTANCE_ID))
+        `RUNTIME_ASSERT (~execute_if.valid || ~is_wgmma_setup || (pass_in_r == 1'b0 && slice_in_r == '0),
+            ("%t: %s: a setup micro-op between the slices of another", $time, INSTANCE_ID))
+        `UNUSED_VAR (admit_ready)
+        wire slice_blocked = landq_credits_full || (fedp_done && ~result_if.ready)
+                          || (takes_result_slot && ~slice_last);
+        assign execute_if.ready = ~slice_blocked && exe_ready_extra && setup_ready;
+    `ifdef TCU_WARP_WGMMA_ENABLE
+        assign commit_unblocked = ~slice_blocked;
+    `endif
+        wire slice_issue = execute_if.valid && ~is_wgmma_setup && ~landq_credits_full
+                        && (~fedp_done || result_if.ready) && exe_ready_extra;
+        wire slice_done  = slice_delay_pipe[0];
+        wire pass_wrap   = slice_issue && pe_last_in;
+        // the pass after this slice: pass 1 follows a packed micro-op's pass 0
+        wire pass_next   = ~pass_in_r && packed_in;
+
+        always @(posedge clk) begin
+            if (reset) begin
+                slice_in_r       <= '0;
+                slice_out_r      <= '0;
+                pass_in_r        <= 1'b0;
+                pass_out_r       <= 1'b0;
+                pass_row_r       <= '0;
+                slice_delay_pipe <= '0;
+                slice_pk_pipe    <= '0;
+            end else begin
+                if (slice_issue) begin
+                    slice_in_r <= slice_in_r + SLICE_W'(1);
+                end
+                if (pass_wrap) begin
+                    pass_in_r  <= pass_next;
+                    pass_row_r <= {PE_M{pass_next}};
+                end
+                if (slice_done) begin
+                    slice_out_r <= slice_out_r + SLICE_W'(1);
+                    if (pe_last_out) begin
+                        // a result completes with its last slice
+                        pass_out_r <= ~pass_out_r && ~fedp_done;
+                    end
+                end
+                slice_delay_pipe <= {slice_issue, slice_delay_pipe[PIPE_LATENCY-1:1]};
+                slice_pk_pipe    <= {slice_issue && packed_in, slice_pk_pipe[PIPE_LATENCY-1:1]};
+            end
+        end
+
+        for (genvar s = 0; s < PE_RATIO; ++s) begin : g_slice
+            localparam ROW_BASE = PE_M * (s / PE_RATIO_N);
+            localparam COL_BASE = PE_N * (s % PE_RATIO_N);
+            always @(posedge clk) begin
+                if (slice_done && slice_pk_pipe[0] && ~pass_out_r && slice_out_r == SLICE_W'(s)) begin
+                    d_pass0_r[s] <= d_pe;
+                end
+            end
+            if (s < PE_RATIO - 1) begin : g_held
+                reg [PE_M-1:0][PE_N-1:0][31:0] d_slice_r;
+                always @(posedge clk) begin
+                    if (slice_done && slice_out_r == SLICE_W'(s)) begin
+                        d_slice_r <= d_pe;
+                    end
+                end
+                for (genvar i = 0; i < PE_M; ++i) begin : g_i
+                    for (genvar j = 0; j < PE_N; ++j) begin : g_j
+                        assign d_val[ROW_BASE + i][COL_BASE + j] = d_slice_r[i][j];
+                    end
+                end
+            end else begin : g_live
+                for (genvar i = 0; i < PE_M; ++i) begin : g_i
+                    for (genvar j = 0; j < PE_N; ++j) begin : g_j
+                        assign d_val[ROW_BASE + i][COL_BASE + j] = d_pe[i][j];
+                    end
+                end
+            end
+            for (genvar i = 0; i < PE_M; ++i) begin : g_i0
+                for (genvar j = 0; j < PE_N; ++j) begin : g_j0
+                    assign d_val0[ROW_BASE + i][COL_BASE + j] = d_pass0_r[s][i][j];
+                end
+            end
+        end
+
+        if (PE_RATIO > 2) begin : g_slice_idx
+            // a pass's last slice as a flag, set as the one before it enters
+            reg pe_last_r;
+            always @(posedge clk) begin
+                if (reset) begin
+                    pe_last_r <= 1'b0;
+                end else if (slice_issue) begin
+                    pe_last_r <= (slice_in_r == SLICE_W'(PE_RATIO - 2));
+                end
+            end
+            assign slice_idx   = slice_in_r;
+            assign pe_last_in  = pe_last_r;
+            assign pe_last_out = (slice_out_r == SLICE_W'(PE_RATIO - 1));
+            `RUNTIME_ASSERT (pe_last_r == (slice_in_r == SLICE_W'(PE_RATIO - 1)),
+                ("%t: %s: last-slice flag out of step with the slice counter", $time, INSTANCE_ID))
+        end else if (PE_RATIO == 2) begin : g_slice_idx2
+            assign slice_idx   = slice_in_r;
+            assign pe_last_in  = slice_in_r[0];
+            assign pe_last_out = slice_out_r[0];
+        end else begin : g_no_slice_idx
+            assign slice_idx   = '0;
+            assign pe_last_in  = 1'b1;
+            assign pe_last_out = 1'b1;
+            `UNUSED_VAR ({slice_in_r, slice_out_r})
+        end
+        assign slice_last  = pe_last_in && (pass_in_r || ~packed_in);
+        assign array_issue = slice_issue;
+        assign pass_in     = pass_in_r;
+        assign pass_row    = pass_row_r;
+        assign res_packed  = slice_pk_pipe[0];
+
+        `RUNTIME_ASSERT (fedp_done == (slice_done && pe_last_out && (pass_out_r || ~slice_pk_pipe[0])),
+            ("%t: %s: output slices out of step with their micro-op: fedp_done=%b, slice_done=%b, slice=%0d, pass=%b", $time, INSTANCE_ID, fedp_done, slice_done, slice_out_r, pass_out_r))
+        `RUNTIME_ASSERT (~slice_done || (slice_pk_pipe[0] || ~pass_out_r),
+            ("%t: %s: an unpacked micro-op's slice in a second pass", $time, INSTANCE_ID))
+
+    end else if (PE_RATIO > 1) begin : g_slices
         // A micro-op holds the execute interface while its slices enter the
         // array and fires with the last one, so its result completes with that
         // slice, PIPE_LATENCY after the fire, as an unsliced micro-op's does.
@@ -961,6 +1150,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
         `RUNTIME_ASSERT (fedp_done == (slice_done && slice_out_r == SLICE_W'(PE_RATIO - 1)),
             ("%t: %s: output slices out of step with their micro-op: fedp_done=%b, slice_done=%b, slice=%0d", $time, INSTANCE_ID, fedp_done, slice_done, slice_out_r))
+        assign pass_in    = 1'b0;
+        assign pass_row   = '0;
+        assign d_val0     = '0;
+        assign res_packed = 1'b0;
 
     end else begin : g_no_slices
         assign execute_if.ready = admit_ready && setup_ready;
@@ -971,6 +1164,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign slice_idx   = '0;
         assign array_issue = fedp_enqueue;
         assign d_val       = d_pe;
+        assign pass_in     = 1'b0;
+        assign pass_row    = '0;
+        assign d_val0      = '0;
+        assign res_packed  = 1'b0;
     end
 
     // -----------------------------------------------------------------------
@@ -980,7 +1177,21 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // at admission), so the FEDP grid never needs a backpressure enable. An
     // unblocked result bypasses the queue and retires with no added latency.
 
-    localparam RESULT_DATAW = TCU_TC_M * TCU_TC_N * 32;
+    // A packed result lands formatted: its two words, or an unpacked word
+    // sign-extended (Zfinx) as at the interface.
+    localparam RESULT_EW    = MTX_PACKED ? 64 : 32;
+    localparam RESULT_DATAW = TCU_TC_M * TCU_TC_N * RESULT_EW;
+    wire [RESULT_DATAW-1:0] d_res;
+    if (MTX_PACKED) begin : g_res_pk
+        wire [TCU_TC_M * TCU_TC_N-1:0][31:0] d_w1 = d_val;
+        wire [TCU_TC_M * TCU_TC_N-1:0][31:0] d_w0 = d_val0;
+        for (genvar e = 0; e < TCU_TC_M * TCU_TC_N; ++e) begin : g_e
+            assign d_res[e * 64 +: 64] = res_packed ? {d_w1[e], d_w0[e]} : 64'(signed'(d_w1[e]));
+        end
+    end else begin : g_res
+        assign d_res = d_val;
+        `UNUSED_VAR ({d_val0, res_packed})
+    end
 
 `ifdef VX_CFG_TCU_WMMA_ENABLE
     wire [RESULT_DATAW-1:0] landq_data;
@@ -1002,7 +1213,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .reset  (reset),
         .push   (landq_push),
         .pop    (landq_pop),
-        .data_in(d_val),
+        .data_in(d_res),
         .data_out(landq_data),
         .empty  (landq_empty),
         `UNUSED_PIN(alm_empty),
@@ -1013,18 +1224,22 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
     assign result_if.valid = setup_valid_r || fedp_done || ~landq_empty;
 
-    wire [RESULT_DATAW-1:0] result_data = landq_empty ? RESULT_DATAW'(d_val) : landq_data;
+    wire [RESULT_DATAW-1:0] result_data = landq_empty ? d_res : landq_data;
 
     `RUNTIME_ASSERT (~(landq_push && landq_full), ("%t: %s: result landing queue overflow", $time, INSTANCE_ID))
 `else
     assign result_if.valid = setup_valid_r || fedp_done;
-    wire [RESULT_DATAW-1:0] result_data = RESULT_DATAW'(d_val);
+    wire [RESULT_DATAW-1:0] result_data = d_res;
     `RUNTIME_ASSERT (~fedp_done || result_if.ready, ("%t: %s: a result stalled with no landing queue", $time, INSTANCE_ID))
 `endif
 
     // Zfinx: a 32-bit result sits in its x register sign-extended to XLEN.
     for (genvar e = 0; e < TCU_TC_M * TCU_TC_N; ++e) begin : g_result
-        assign result_if.data.data[e] = `VX_CFG_XLEN'(signed'(result_data[e * 32 +: 32]));
+        if (MTX_PACKED) begin : g_pk
+            assign result_if.data.data[e] = `VX_CFG_XLEN'(result_data[e * RESULT_EW +: RESULT_EW]);
+        end else begin : g_w
+            assign result_if.data.data[e] = `VX_CFG_XLEN'(signed'(result_data[e * 32 +: 32]));
+        end
     end
 
 endmodule
