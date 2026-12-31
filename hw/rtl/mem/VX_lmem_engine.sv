@@ -403,7 +403,9 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         assign credit_ok = ~has_rsp[0] || (credits != '0);
     end
 
-    wire pass_fire  = s1_valid && s1_ready && pass_en && credit_ok;
+    // a pass ready to go; pass_en lets it go
+    assign pass_wait = s1_valid && s1_ready && credit_ok;
+    wire pass_fire  = pass_wait && pass_en;
     // Only single-context engines participate in bank and DMA arbitration.
     wire pass_ready = PREVIEW && s1_valid && s1_ready && credit_ok;
     assign want_amo = pass_ready && s1_amo;
@@ -889,7 +891,6 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     assign perf_store  = s1_rw;
     assign perf_replay = pass_fire && ~s1_last;
     assign perf_held   = s1_valid && s1_ready && ~pass_en && credit_ok;
-    assign pass_wait   = s1_valid && s1_ready && credit_ok;
 
 `ifdef DBG_TRACE_MEM
     always @(posedge clk) begin

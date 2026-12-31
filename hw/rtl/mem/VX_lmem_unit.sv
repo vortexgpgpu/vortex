@@ -712,19 +712,17 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [BANK_ADDR_WIDTH-1:0]           wide_row;
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] wide_wdata;
 
-    // the stall's count, and whether it is non-zero as its own flop: the
-    // pass enable takes one input for it
     reg [1:0] amo_stall_r;
-    reg       amo_stall;
+    wire amo_stall = (amo_stall_r != 2'd0);
+    // the stall's next count (the DMA arbitration's turn is for a cycle
+    // without a stall)
     wire [1:0] amo_stall_n = a_pass_amo ? 2'd2
                            : (amo_stall && ~wide_pass) ? (amo_stall_r - 2'd1) : amo_stall_r;
     always @(posedge clk) begin
         if (reset) begin
             amo_stall_r <= 2'd0;
-            amo_stall   <= 1'b0;
         end else begin
             amo_stall_r <= amo_stall_n;
-            amo_stall   <= (amo_stall_n != 2'd0);
         end
     end
 
