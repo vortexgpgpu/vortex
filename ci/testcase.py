@@ -2276,10 +2276,10 @@ def cmd_rtl_lint(args):
 
 
 def lint_path_rows(cases):
-    """Warnings for the smoke cases the diff cannot scale: one without
+    """Errors for the smoke cases the diff cannot scale: one without
     `touches`, which every diff that plans its driver runs, and one with an
     own path no _PATH_ROWS row names, a change to which plans every smoke
-    case; and a row of no markers that no case names, which plans nothing."""
+    case."""
     out = []
     for c in cases:
         if c.tier != "smoke":
@@ -2445,7 +2445,8 @@ def cmd_lint(args):
     import config_lint
     errors.extend(config_lint.errors(root))
     errors.extend(lint_profiles(cases, root))
-    for w in lint_path_rows(cases) + lint_case_rows(cases):
+    errors.extend(lint_path_rows(cases))
+    for w in lint_case_rows(cases):
         sys.stderr.write("LINT WARNING: " + w + "\n")
     if errors:
         for e in errors:
