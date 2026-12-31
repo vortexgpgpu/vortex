@@ -41,10 +41,12 @@ registers, and the compiler's register budget sets the trade.
 Vortex gives a thread up to `VX_CFG_NUM_RV_REGS` registers (64 by default;
 256 on the NVIDIA and AMD part profiles and on `fullgpu64`/`fullgpu32`; 64 on
 Fermi's `gtx480`, the part's count). A register file that held that many for
-every warp slot would cost 16 times the part's bytes on the 64K-register
-NVIDIA profiles (4,096 rows per collector against 256; 8 times the
-count-matched 512 rows of `a100` and `h100`), 8 times on `mi300x` and
-`mi300a`, and 6 times on `gtx480`.
+every warp slot would cost, in the part's bytes, 16 times on the 64-warp
+NVIDIA profiles (`v100`, `p100`, Pascal, Maxwell, Kepler: 4,096 rows per
+collector against 256), 12 times on `rtx5080` (48 warps), 8 times on
+`rtx2060`, `rtx2060s` and `t4` (32 warps) and on `mi300x` and `mi300a`, and
+6 times on `gtx480`; on `a100` and `h100` it is 8 times their count-matched
+512 rows.
 `VX_CFG_GPR_ROWS` sizes the file instead, and the core keeps resident only
 the warps whose register sets fit at the running kernel's count.
 
