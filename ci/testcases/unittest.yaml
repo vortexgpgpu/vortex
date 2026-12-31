@@ -460,6 +460,13 @@ tests:
     via: script
     run: "make -C hw/unittest/cache_mshr run"
     touches: [hw/rtl/cache/VX_cache_mshr.sv, hw/unittest/cache_mshr]
+  # The fullgpu64 one-core L1 data cache (RV64 geometry): SimX and the RTL take
+  # the same port traffic and must log the same events cycle for cycle.
+  - id: cache-port-replay
+    via: script
+    xlen: [64]
+    run: "make -C tests/unittest/cache_port_replay run"
+    touches: [hw/rtl/cache, hw/rtl/libs/VX_stream_arb.sv, hw/rtl/libs/VX_stream_buffer.sv, hw/unittest/cache, sim/common/simobject.h, sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_port_replay]
   - id: cache-lazy-fair
     via: script
     run: "make -C tests/unittest/cache_lazy_fair run-simx run-rtl"
