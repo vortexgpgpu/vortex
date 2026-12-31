@@ -431,7 +431,7 @@ ci/fpga_image_gate.py --run-only                           # rerun the workloads
 ci/fpga_image_gate.py --update-baseline                    # record card cycles (human-reviewed)
 ```
 
-It refuses to start while another `blackbox.sh` run (`--driver=xrt` or `--driver=foldsim`) holds the card. It never restarts or deletes a build tree: a tree of another configuration is reported, and an interrupted build is resumed with `--from_step` after its `prj.runs` is copied aside.
+It refuses to start while another `blackbox.sh` run (`--driver=xrt` or `--driver=foldsim`) holds the card. It never restarts a build or deletes a checkpoint: a tree of another configuration is reported; an interrupted build, or one that failed with implementation checkpoints, is resumed with `--from_step` after its `prj.runs` is copied aside. A build that fails a third time with checkpoints has its `prj.runs` moved to `<tree>.failed.<date>` and fails the gate. Only a tree whose image finished is deleted; any other previous tree moves to `<tree>.prev.<date>`.
 
 #### Power Analysis
 
