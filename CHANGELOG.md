@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[Unique-module Yosys flow](docs/synthesis_analysis.md#unique-module-flow-yosys_hier), for the builds too big to fit flat.**
+  Each unique module is elaborated once, and the units that save the most are mapped and timed once. *Why:* core_simt,
+  fpu_block and tcu_fedp ran out of memory or time on a hosted runner flat; now they peak at 10.8 GB or less, area within 0.6 %.
 - **[Split STA](docs/synthesis_analysis.md#split-sta-sta_split) (`STA_SPLIT`, on).** A Yosys netlist that kept units is timed
   one unique unit at a time, against its children's interface logic. *Why:* whole-design OpenSTA held 16.7 GB on core_simt.
 - **The nightly legs and the ASIC gate's nightly are dispatched on time from orcas1** (`ci/schedule_dispatch.sh`, every
@@ -302,6 +305,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A scheduled leg GitHub delivers over 60 min late is not dispatched** (`ci/schedules.py` `LEG_DEADLINE_S`). *Why:* the
   02:07 leg arrived at 09:20 and shared the 20 slots with a master run, which waited for them; the next night's leg runs
   the same cases.
+- **Regression, dxa, tensor_wg and cache drop 47 runs that kept runs hold** (14 entries removed, 15 narrowed): regression on
+  measured SimX and RTL coverage (at 7e34bcd18), the rest as exact duplicates or a sibling's knobs on the same driver and
+  XLEN; ordering, coherence, timing and parity cases stay. *Why:* a night saves 2.3 h on rtlsim-64, 2.9 runner-h in all.
 - **Graphics drops 40 SimX runs whose SimX coverage other runs hold, and `gfx_raster-7`** (no code reads its tile-size
   knob; `gfx_raster-msaa-1` keeps its build): 8 entries go, 30 narrow; protections as in the coverage entry below
   (measured at 8c3112268). *Why:* a night saves 0.22 runner-h of runs and builds.
@@ -631,6 +637,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The NVIDIA and AMD part profiles hold their part's register-file bytes** (`profiles/`): NUM_RV_REGS=256 (64 on gtx480),
   GPR_ROWS = register bytes per SM / (threads x XLEN/8) / collectors; a100, h100, h200 stay count-matched until #1098. *Why:*
   every warp held a full 64-register set, 2 to 6 times the part's bytes (v100: 2x its register count, 4x its bytes).
+- **A U55C image build that fails with implementation checkpoints resumes from its last Vivado step**, at most twice; a
+  third failure moves `prj.runs` to `<tree>.failed.<date>`. Only a finished image's tree is deleted. *Why:* a failed build
+  read as done, so the next run rebuilt it from scratch and the one after deleted its 4 h placed checkpoint.
 - **The planner sizes rtlsim shards for the 130-minute cell interrupt** (`SHARD_BUDGET_S` 72 min, was 90 for 170), weighs an
   unmeasured case's sim build, and records a cold run's builds as cold. *Why:* nightly-rtlsim-64's first run lost 3 cells to
   their interrupt: unrecorded cases planned at 120 s with free 10-57 min builds. Runtimes re-recorded from both rtlsim legs.

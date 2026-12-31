@@ -84,8 +84,14 @@ PREFIX = "fpga_image"
 BASELINES = os.path.join("ci", "baselines", "fpga_image")
 BUILD_ROOT = os.path.join(os.path.expanduser("~"), ".cache", "vortex", "fpga_image")
 STAMP = ".fpga_image_config"
-# Written when make returns: a build without it was interrupted.
+# Written when make returns with the image, or with no implementation
+# checkpoint to resume from: a build without it was interrupted, or failed with
+# its checkpoints kept.
 DONE = ".fpga_image_done"
+# How many times a build failed with checkpoints kept, each failure resumed by
+# the next run; past MAX_FAILED_RESUMES its runs are moved aside and it stands.
+FAILURES = ".fpga_image_failures"
+MAX_FAILED_RESUMES = 2
 # Written once the image has a verdict: a built image without it still owes
 # its workloads (the run that built it stopped before them).
 GATED = ".fpga_image_gated"
@@ -388,14 +394,27 @@ def resume_step(bdir, image):
     return None
 
 
+def has_checkpoints(path):
+    """Whether any design checkpoint lies under `path`."""
+    return any(f.endswith(".dcp") for _, _, files in os.walk(path) for f in files)
+
+
+def finished(bdir, image):
+    """Whether the tree's build is over: DONE, and either its image or no
+    implementation checkpoint to resume from, whatever DONE says."""
+    if not os.path.exists(os.path.join(bdir, DONE)):
+        return False
+    return (os.path.exists(os.path.join(bdir, FLOWS[image["flow"]]["image"]))
+            or not has_checkpoints(os.path.join(bdir, FLOWS[image["flow"]]["runs"])))
+
+
 def unfinished(bdir, image):
-    """Whether the tree holds a build that never returned and left something to
+    """Whether the tree holds a build that did not finish and left something to
     resume: Vivado runs begun, or implementation checkpoints."""
-    if os.path.exists(os.path.join(bdir, DONE)):
+    if finished(bdir, image):
         return False
     runs = os.path.join(bdir, FLOWS[image["flow"]]["runs"])
-    return bool(resume_step(bdir, image)) or (
-        os.path.isdir(runs) and any(f.endswith(".dcp") for f in os.listdir(runs)))
+    return bool(resume_step(bdir, image)) or has_checkpoints(runs)
 
 
 def build_state(bdir, image, image_hash, rtl, tool=""):
@@ -406,7 +425,8 @@ def build_state(bdir, image, image_hash, rtl, tool=""):
     configuration, whatever its RTL), `foreign` (an unfinished build of
     another configuration), `stale` (any other tree: another configuration's
     image, a failed build, or one stopped before a Vivado run began; nothing
-    in it to resume) or `absent`."""
+    in it to resume) or `absent`. A build that failed with checkpoints is
+    `interrupted` until it fails past MAX_FAILED_RESUMES (finish_build)."""
     if not os.path.isdir(bdir):
         return "absent"
     stamp = read_stamp(bdir) or {"config": "", "sha": "", "rtl": "", "tool": ""}
@@ -453,12 +473,26 @@ def build_error(state, resume, run_only, bdir):
     return ""
 
 
-def set_aside(bdir):
+def dated(path):
+    """`path` with the time appended, for something moved aside to keep."""
+    return "%s.%s" % (path, time.strftime("%Y%m%d-%H%M%S"))
+
+
+def remove_tree(path, image):
+    """Delete a build tree whose image finished; move any other aside to a
+    dated directory, so no checkpoint of an unfinished image is deleted."""
+    if os.path.exists(os.path.join(path, FLOWS[image["flow"]]["image"])):
+        shutil.rmtree(path)
+    else:
+        os.rename(path, dated(path))
+
+
+def set_aside(bdir, image):
     """Move a finished tree aside for a new build, as the one previous tree
     (with its log): the RTL or the configuration it was built from changed."""
     for old, new in ((bdir, bdir + PREVIOUS), (bdir + ".log", bdir + PREVIOUS + ".log")):
         if os.path.isdir(new):
-            shutil.rmtree(new)
+            remove_tree(new, image)
         elif os.path.exists(new):
             os.remove(new)
         if os.path.exists(old):
@@ -520,7 +554,7 @@ def start_build(tree, image, xlen, image_hash, source, resume_from, run_only):
     else:
         if state in ("outdated", "stale"):
             # Nothing in it to resume, and not this RTL's or configuration's image.
-            set_aside(bdir)
+            set_aside(bdir, image)
         src = ROOT if rtl.endswith("-dirty") else pin_source(tree, sha)
         configure_tree(tree, image["profile"], xlen, src)
         os.makedirs(bdir, exist_ok=True)
@@ -537,16 +571,39 @@ def start_build(tree, image, xlen, image_hash, source, resume_from, run_only):
 def finish_build(image, bdir, log, proc):
     """Wait for the build; the error, or '' when it left an image. A SIGINT
     while it waits reaches the caller (KeyboardInterrupt) before DONE is
-    written, so the build stays resumable."""
+    written, so the build stays resumable. A build that fails with
+    implementation checkpoints stays resumable too (a tool crash loses the step
+    it ran, not the ones before it), up to MAX_FAILED_RESUMES times; then its
+    runs are moved aside, kept, and the failure stands."""
     rc = proc.wait()
     proc.log_handle.close()
-    with open(os.path.join(bdir, DONE), "w") as fh:
-        fh.write("%d\n" % rc)
     # With the clock held, a kernel clock miss can fail make after the image is
     # written; clock_check() then gives the TIMING verdict.
-    if rc and not os.path.exists(os.path.join(bdir, FLOWS[image["flow"]]["image"])):
-        return "the image build failed (exit %d); see %s" % (rc, log)
-    return ""
+    imaged = os.path.exists(os.path.join(bdir, FLOWS[image["flow"]]["image"]))
+    impl = os.path.join(bdir, FLOWS[image["flow"]]["runs"])
+    error = "" if not rc or imaged else "the image build failed (exit %d); see %s" % (rc, log)
+    if error and has_checkpoints(impl):
+        failures = read_failures(bdir) + 1
+        with open(os.path.join(bdir, FAILURES), "w") as fh:
+            fh.write("%d\n" % failures)
+        if failures <= MAX_FAILED_RESUMES:
+            return error + "; the next run resumes it from %s" % (
+                resume_step(bdir, image) or "the step given with --resume")
+        kept = dated(bdir + ".failed")
+        os.rename(os.path.dirname(impl), kept)
+        error += "; failed %d times with checkpoints, its runs are kept in %s" % (failures, kept)
+    with open(os.path.join(bdir, DONE), "w") as fh:
+        fh.write("%d\n" % rc)
+    return error
+
+
+def read_failures(bdir):
+    """How many times the tree's build failed with its checkpoints kept."""
+    try:
+        with open(os.path.join(bdir, FAILURES)) as fh:
+            return int(fh.read().strip() or 0)
+    except (OSError, ValueError):
+        return 0
 
 
 def stop_builds(running):
