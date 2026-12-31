@@ -73,7 +73,7 @@ uint32_t LsuUopGen::uop_count(const Instr& instr) {
   }
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
   if (args.matrix) {
-    return frag::ldm_count(args.offset & frag::kLdmMask);
+    return frag::ldm_count(frag::ldm_shape(args.offset));
   }
 #endif
 #ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
@@ -206,7 +206,8 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     // a fragment uop reads its base from rs1 | grp, ORs its column into the
     // offset (whose low 3 bits held the shape) and moves register fd/fs2 + reg_off
     bool is_load = (std::get<LsuType>(macro_instr.get_op_type()) == LsuType::LOAD);
-    auto u = frag::ldm_uop(args.offset & frag::kLdmMask, uop_index);
+    uint32_t shape = frag::ldm_shape(args.offset);
+    auto u = frag::ldm_uop(shape, uop_index);
     auto uop_instr = std::allocate_shared<Instr>(pool_, uop_uuid, FUType::LSU);
     uop_instr->set_parent_uuid(parent_uuid);
     uop_instr->set_op_type(macro_instr.get_op_type());
@@ -216,7 +217,17 @@ Instr::Ptr LsuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
     } else {
       uop_instr->set_src_reg(1, frag_reg(macro_instr.get_src_reg(1).idx, u.reg_off), FpRegType);
     }
-    uop_instr->set_args(IntrLsuArgs{/*LW*/ 2, /*stride*/ 0, int32_t((args.offset & ~int32_t(frag::kLdmMask)) | u.col)});
+    // a K-paired packed register moves as a doubleword; a packed word as a
+    // word the bytesel places (load) or the data word selects (store)
+    IntrLsuArgs uop_args{frag::ldm_whole(shape) ? /*LD*/ 3u : /*LW*/ 2u, /*stride*/ 0, int32_t(frag::ldm_offset(args.offset, shape) | u.col)};
+    if (u.word != frag::kLdmWhole) {
+      if (is_load) {
+        uop_instr->set_dst_bytesel(uint8_t(0x0F << (4 * u.word)));
+      } else {
+        uop_args.src_word = uint8_t(u.word);
+      }
+    }
+    uop_instr->set_args(uop_args);
     // every uop but the last continues the sequence unlocked, so several
     // warps' fragment accesses interleave at issue as their scalar loads would
     bool last = (uop_index + 1 == uop_count(macro_instr));
@@ -583,6 +594,7 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 	bool is_write;
 	int64_t  offset;
 	uint32_t stride;
+  uint32_t data_shift = 0; // a store's data word: a packed fragment word
   // A wide load's words are XLEN-bit slots, `slots` to a thread, listed
   // thread-major, then placed in the packet's passes by channel (below).
   uint32_t slots = 1;
@@ -598,7 +610,8 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 		is_write   = (lsu_tag && *lsu_tag == LsuType::STORE);
 		offset     = lsu_args.offset;
 		stride     = lsu_args.stride;
-		if (is_write && lsu_args.width > 3)
+    data_shift = 32 * lsu_args.src_word;
+    if (is_write && lsu_args.width > 3)
 			std::abort();
 #ifdef LSU_WIDE_ENABLE
     if (lsu_args.wide) {
@@ -660,7 +673,10 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 				// (LR encodes rs2 = x0, so the captured value is 0).
 				e.data = rs2_data[t].u64;
 			}
-			if (is_cas) {
+      if (is_write) {
+        e.data >>= data_shift;
+      }
+      if (is_cas) {
 				e.amo_cmp = trace->src_data[2][t].u64;
 			}
 			if (pair) {
@@ -846,9 +862,10 @@ void LsuUnit::process_response_step(uint32_t b) {
   if (is_load) {
     uint32_t data_bytes = 1u << (entry.lsu_args.width & 0x3);
     uint32_t data_width = 8 * data_bytes;
-    uint8_t data_bs = trace->dst_bytesel & 0x0F;
-    uint32_t byte_off = (data_bs == 0 || data_bs == 0x0F) ? 0
-                                                          : (uint32_t)__builtin_ctz(data_bs);
+    // the bytesel's lowest byte places the data (0xF0: a packed fragment's
+    // high word)
+    uint8_t data_bs = trace->dst_bytesel;
+    uint32_t byte_off = (data_bs == 0) ? 0 : (uint32_t)__builtin_ctz(data_bs);
 
     for (uint32_t lane = 0; lane < lsu_rsp.mask.size(); ++lane) {
       if (!lsu_rsp.mask.test(lane))

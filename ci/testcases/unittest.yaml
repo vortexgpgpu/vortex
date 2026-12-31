@@ -431,6 +431,12 @@ tests:
     via: script
     run: "make -C tests/unittest/wmma_decode run"
     touches: [sim/simx/decode.cpp, sim/simx/decode.h, tests/unittest/wmma_decode]
+  # vx_ldm/vx_stm uops against the tensor core's operand layout, packed at XLEN 64.
+  - id: simx-ldm-layout
+    tier: full
+    via: script
+    run: "make -C tests/unittest/ldm_layout run"
+    touches: [sim/simx/fragment_layout.h, tests/unittest/ldm_layout]
   # TCU_LD's metadata load: every lane written once with its own word before
   # the result releases, through responses in order, split and reversed.
   - id: hw-tcu-agu
