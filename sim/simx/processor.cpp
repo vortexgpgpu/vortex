@@ -261,9 +261,18 @@ ProcessorImpl::ProcessorImpl()
     }
   }
 
-  // connect L3 memory interfaces
+  // connect L3 memory interfaces. With the geometry unit and no cache level
+  // to acknowledge its writes, the memory answers them, and the requests reach
+  // it through the register that follows the write hold (VX_mem_wrsp).
   for (uint32_t i = 0; i < VX_CFG_L3_MEM_PORTS; ++i) {
+#if defined(VX_CFG_EXT_GEOM_ENABLE) && !VX_CFG_L2_ENABLED && !VX_CFG_L3_ENABLED
+    snprintf(sname, 100, "mem-wrsp-req%u", i);
+    auto req_reg = DelayBuffer<MemReq>::Create(sname, 1);
+    l3cache_->mem_req_out.at(i)->bind(&req_reg->In);
+    req_reg->Out.bind(memsim_->mem_req_in.at(i));
+#else
     l3cache_->mem_req_out.at(i)->bind(memsim_->mem_req_in.at(i));
+#endif
     memsim_->mem_rsp_out.at(i)->bind(l3cache_->mem_rsp_in.at(i));
   }
 
