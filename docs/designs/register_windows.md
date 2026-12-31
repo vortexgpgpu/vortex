@@ -525,11 +525,10 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
 
 These cases check results on both drivers. Instruction and cycle agreement
 between SimX and rtlsim is gated by `check: sim_gate`. The suites' image runs
-window code at its 64 registers with C, and the `sim_variants` cases
-`r256-sgemm` and `r256-wgmma-int8` run it at 256, in a packed 512-row file.
+window code at 256 registers with C, in fullgpu64's packed 512-row file.
 The fused front end, the default build without C, is gated by the
 `sim_variants` cases `rvc-off-rwin` (the `rwin` probes) and `rvc-off-softmax`
-(`rp_softmax`), at 256 registers in the same file.
+(`rp_softmax`), on the same file.
 
 The `tests/regression/rp_*` kernels are register-pressure workloads whose cost
 is set by how much state fits in registers: `rp_bigmul` (Montgomery
