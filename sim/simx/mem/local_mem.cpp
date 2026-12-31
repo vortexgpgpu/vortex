@@ -100,7 +100,7 @@ protected:
     // leaves lanes pending is followed by a cycle that finds the next ones
     bool        ready = false;
     // the request in S1 made a pass
-    bool        replayed = false;
+    bool replayed = false;
     std::deque<RspEntry> rsp_queue;
     // response slots of the last cycle's pass that it had nothing to answer for
     uint32_t    rsp_empty = 0;
