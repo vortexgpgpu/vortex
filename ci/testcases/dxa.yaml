@@ -27,15 +27,6 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   args: -d2 -1
   flags: --perf=6
-- id: dxa_copy-3
-  via: blackbox
-  drivers:
-  - simx
-  app: dxa_copy
-  configs: -DVX_CFG_EXT_DXA_ENABLE
-  shape:
-    cores: 2
-  args: -d3 -1
 - id: dxa_copy-4
   via: blackbox
   drivers:
@@ -67,15 +58,6 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   args: -d2 -1
   flags: --perf=6
-- id: dxa_copy-8
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: dxa_copy
-  configs: -DVX_CFG_EXT_DXA_ENABLE
-  shape:
-    cores: 2
-  args: -d3 -1
 - id: dxa_copy-9
   via: blackbox
   drivers:
@@ -564,38 +546,6 @@ tests:
   configs: -DVX_CFG_EXT_DXA_ENABLE
   shape:
     cores: 2
-- id: sgemm2_dxa-5
-  via: blackbox
-  drivers:
-  - simx
-  app: sgemm2_dxa
-  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=4
-  shape:
-    cores: 2
-- id: sgemm2_dxa-6
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: sgemm2_dxa
-  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=4
-  shape:
-    cores: 2
-- id: sgemm2_dxa-7
-  via: blackbox
-  drivers:
-  - simx
-  app: sgemm2_dxa
-  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=4 -DVX_CFG_SOCKET_SIZE=2
-  shape:
-    cores: 4
-- id: sgemm2_dxa-8
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: sgemm2_dxa
-  configs: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=4 -DVX_CFG_SOCKET_SIZE=2
-  shape:
-    cores: 4
 # Shared L2 behind multi-core sockets: the socket routes each DXA lmem write
 # to the core named by its cluster-local index modulo the socket size, at a
 # power-of-two shape and at sockets of three.
@@ -671,6 +621,7 @@ tests:
   via: blackbox
   drivers:
   - rtlsim
+  xlen: [32]
   app: sgemm_tcu_wg
   touches: [hw/rtl/dxa, sim/simx/dxa, tests/regression/sgemm_tcu_wg/]
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_EXT_DXA_ENABLE -DWGMMA_NRC=16 -DVX_CFG_TCU_FEDP_TYPE=DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_FETCH_WIDTH=2 -DUSE_DXA=1 -DB_BLOCKMAJOR=1

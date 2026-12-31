@@ -211,7 +211,10 @@ tests:
 #               <id>_<variant>
 #   group       which golden file the results land in
 #   <platform>  per-platform overrides of clock_mhz, known_issue, thresholds,
-#               opt_in, impl_strategy and the area budget
+#               opt_in, impl_strategy and the area budget; on yosys, the
+#               flow is chosen by the design's size unless impl_strategy
+#               names it, `hier` (the unique-module flow) or `flat`
+#               (docs/synthesis_analysis.md)
 #   area_budget_um2
 #               the yosys area budget (under `yosys:`): fixed here, so
 #               re-recording cannot raise it. A
@@ -539,6 +542,7 @@ builds:
   profile: fullgpu64
   xlen: 64
   fpga: {opt_in: true}
+  yosys: {area_budget_um2: 631342}
   interfaces: VX_core
   # Issue width 2, and the fetch width and ALU, FPU, LSU and SFU blocks that
   # follow it, which fullgpu64 pins at 4.

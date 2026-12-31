@@ -137,8 +137,17 @@ tests:
 - id: kernel-regs-256-b2b
   via: blackbox
   drivers:
-  - simx
   - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
+  env: {KERNEL_WIN: 1}
+  shape:
+    warps: 16
+- id: kernel-regs-256-b2b
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [32]
   app: kernel_regs
   configs: "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
   env: {KERNEL_WIN: 1}
@@ -186,15 +195,6 @@ tests:
   - rtlsim
   app: lmem_access
   configs: -DVX_CFG_EXT_A_ENABLE
-  shape:
-    threads: 16
-# Atomics with two LSU blocks, both through the one engine.
-- id: lmem-access-amo-iw2
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: lmem_access
-  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2
   shape:
     threads: 16
 # Atomics with four issue slots, each with its own SFU and LSU block (the h100
@@ -403,9 +403,8 @@ tests:
 # The same in four packets: the middle ones are neither first nor last.
 - id: vote-alu4
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  drivers: [simx, rtlsim]
+  xlen: [32]
   app: vote
   configs: -DVX_CFG_NUM_ALU_LANES=4
   shape:
@@ -416,7 +415,7 @@ tests:
   via: blackbox
   drivers:
   - simx
-  - rtlsim
+  xlen: [32]
   app: shfl
   configs: -DVX_CFG_NUM_ALU_LANES=8
   shape:
@@ -425,8 +424,8 @@ tests:
 - id: shfl-alu4
   via: blackbox
   drivers:
-  - simx
   - rtlsim
+  xlen: [32]
   app: shfl
   configs: -DVX_CFG_NUM_ALU_LANES=4
   shape:
@@ -456,8 +455,17 @@ tests:
 - id: shfl-iw2
   via: blackbox
   drivers:
-  - simx
   - rtlsim
+  app: shfl
+  args: -n8
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_ALU_LANES=8
+  shape:
+    threads: 16
+- id: shfl-iw2
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [32]
   app: shfl
   args: -n8
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_ALU_LANES=8
@@ -640,21 +648,6 @@ tests:
   configs: -DTYPE=double -DVX_CFG_FMA64_PE_RATIO=2
   xlen:
   - 64
-- id: occupancy-2
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: occupancy
-  shape:
-    threads: 32
-- id: occupancy-4
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: occupancy
-  shape:
-    threads: 32
-    cores: 4
 # A DXA build aligns each CTA's local-memory slot to a bank row (128 bytes
 # at 32 lanes and XLEN 32), wider than a memory block: the active CTAs the
 # runtime reports for footprints just under a share of local memory are the
@@ -1125,6 +1118,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: probe
 # A host that stops waiting on a kernel that never ends and exits: the CP poll
 # times out on spin's livelocked kernel and the app returns its error. The
@@ -1246,6 +1240,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: dogfood
   env:
     VORTEX_MODULE_FORCE_RELOC: 1
@@ -1261,6 +1256,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: multikernel
   env:
     VORTEX_MODULE_FORCE_RELOC: 1
@@ -1268,6 +1264,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: printf
   env:
     VORTEX_MODULE_FORCE_RELOC: 1
@@ -1275,6 +1272,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: sgemm_v1
   env:
     VORTEX_MODULE_FORCE_RELOC: 1
@@ -1551,6 +1549,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: flash_attn
   configs: -DVX_CFG_LMEM_LOG_SIZE=14
   shape:

@@ -602,19 +602,44 @@ module Vortex_gpu import VX_gpu_pkg::*; #(
 
     // ---- gpu_if → Vortex DCR (the CP is the sole DCR source) ----
 `ifdef VX_CFG_DISPLAY_ENABLE
-    // The display DCRs go to the display engine and never reach Vortex.
+    // The display DCRs go to the display engine and never reach Vortex. The
+    // address decode is registered, so both destinations see flop outputs.
+    // A write still reaches Vortex at least two cycles ahead of the start
+    // that follows it.
     wire dcr_is_disp = (cp_gpu_if.dcr_req_addr >= VX_DCR_ADDR_WIDTH'(`VX_DCR_DISP_STATE_BEGIN))
                     && (cp_gpu_if.dcr_req_addr <  VX_DCR_ADDR_WIDTH'(`VX_DCR_DISP_STATUS_END));
     wire                         disp_rsp_valid;
     wire [VX_DCR_DATA_WIDTH-1:0] disp_rsp_data;
+    reg                          dcr_req_valid_r;
+    reg                          disp_req_valid_r;
+    reg                          dcr_req_rw_r;
+    reg [VX_DCR_ADDR_WIDTH-1:0]  dcr_req_addr_r;
+    reg [VX_DCR_DATA_WIDTH-1:0]  dcr_req_data_r;
+
+    always @(posedge clk) begin
+        if (subsys_reset) begin
+            dcr_req_valid_r  <= 1'b0;
+            disp_req_valid_r <= 1'b0;
+        end else begin
+            dcr_req_valid_r  <= cp_gpu_if.dcr_req_valid && !dcr_is_disp;
+            disp_req_valid_r <= cp_gpu_if.dcr_req_valid && dcr_is_disp;
+        end
+        dcr_req_rw_r   <= cp_gpu_if.dcr_req_rw;
+        dcr_req_addr_r <= cp_gpu_if.dcr_req_addr;
+        dcr_req_data_r <= cp_gpu_if.dcr_req_data;
+    end
+
+    assign dcr_req_valid = dcr_req_valid_r;
+    assign dcr_req_rw    = dcr_req_rw_r;
+    assign dcr_req_addr  = dcr_req_addr_r;
+    assign dcr_req_data  = dcr_req_data_r;
 `else
-    wire dcr_is_disp = 1'b0;
     `UNUSED_VAR (cp_cycle)
-`endif
-    assign dcr_req_valid = cp_gpu_if.dcr_req_valid && !dcr_is_disp;
+    assign dcr_req_valid = cp_gpu_if.dcr_req_valid;
     assign dcr_req_rw    = cp_gpu_if.dcr_req_rw;
     assign dcr_req_addr  = cp_gpu_if.dcr_req_addr;
     assign dcr_req_data  = cp_gpu_if.dcr_req_data;
+`endif
 
     assign cp_gpu_if.dcr_req_ready = 1'b1;          // Vortex DCR always accepts
 `ifdef VX_CFG_DISPLAY_ENABLE
@@ -680,10 +705,10 @@ module Vortex_gpu import VX_gpu_pkg::*; #(
     ) display (
         .clk            (clk),
         .reset          (reset),
-        .dcr_req_valid  (cp_gpu_if.dcr_req_valid && dcr_is_disp),
-        .dcr_req_rw     (cp_gpu_if.dcr_req_rw),
-        .dcr_req_addr   (cp_gpu_if.dcr_req_addr),
-        .dcr_req_data   (cp_gpu_if.dcr_req_data),
+        .dcr_req_valid  (disp_req_valid_r),
+        .dcr_req_rw     (dcr_req_rw),
+        .dcr_req_addr   (dcr_req_addr),
+        .dcr_req_data   (dcr_req_data),
         .dcr_rsp_valid  (disp_rsp_valid),
         .dcr_rsp_data   (disp_rsp_data),
         .mmio_req_valid (disp_mmio_req_valid),
