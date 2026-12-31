@@ -37,6 +37,16 @@ PARAMS += -GLINE_SIZE=64 -GSECTOR_SIZE=64 -GWORD_SIZE=64 -GLATENCY=2 -GMSHR_SIZE
 PARAMS += -GWRITEBACK=1 -GDIRTY_BYTES=1 -GLAZY_FETCH=1 -GAMO_ENABLE=0 -GREAD_MERGE=0
 endif
 
+ifeq ($(PROJECT),cache_port_replay)
+# The fullgpu64 one-core L1 data cache.
+SRCS := $(VORTEX_HOME)/tests/unittest/cache_port_replay/rtl.cpp
+PARAMS += --Mdir obj_port_replay
+PARAMS += -GNUM_REQS=32 -GNUM_BANKS=16 -GMEM_PORTS=16 -GNUM_WAYS=4 -GCACHE_SIZE=131072
+PARAMS += -GLINE_SIZE=128 -GSECTOR_SIZE=32 -GWORD_SIZE=32 -GLATENCY=6 -GMSHR_SIZE=24 -GMRSQ_SIZE=4
+PARAMS += -GWRITEBACK=0 -GDIRTY_BYTES=0 -GLAZY_FETCH=0 -GAMO_ENABLE=1 -GIS_LLC=0 -GREAD_MERGE=8
+PARAMS += -GBANK_HASH=1 -GSET_HASH=1 -GNC_ENABLE=1
+endif
+
 ifneq (,$(filter cache_bound_2 cache_bound_8,$(PROJECT)))
 CHANNELS := $(lastword $(subst _, ,$(PROJECT)))
 SRCS := $(VORTEX_HOME)/tests/unittest/cache_bound/rtl.cpp
@@ -49,6 +59,10 @@ CXXFLAGS += -DCHANNELS=$(CHANNELS)
 endif
 
 include ../common.mk
+
+ifeq ($(PROJECT),cache_port_replay)
+$(DESTDIR)/$(PROJECT): $(VORTEX_HOME)/tests/unittest/cache_port_replay/stimulus.h
+endif
 
 ifeq ($(PROJECT),cache_lazy_fair)
 $(DESTDIR)/$(PROJECT): $(VORTEX_HOME)/tests/unittest/cache_lazy_fair/stimulus.h $(VORTEX_HOME)/tests/unittest/cache_lazy_fair/stream.h

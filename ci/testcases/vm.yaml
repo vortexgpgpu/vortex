@@ -289,6 +289,10 @@ tests:
 # VM across a two-level cache hierarchy: both app data and walker PTE fetches
 # traverse L1 -> L2 -> L3. Mirrors amo mc-l3's topology.
 - id: mc-l3
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk]
   tier: smoke
   via: make-run
   drivers:
@@ -557,6 +561,10 @@ tests:
   env:
     VORTEX_RANDOMIZE_VA: 1
 - id: cp-dma-walk-megapage
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:

@@ -11,10 +11,10 @@
 #     part's core count. The workloads fill that SM: vecadd -n4096 and sgemm
 #     -n64 (its default) each launch 4096 threads, twice the largest core
 #     (64 warps x 32 threads, 32 x 64).
-#   - trigger: profile. The cells run only when a diff forces `profile` in
-#     (ci/testcase.py _DRIVER_PATHS: profiles/, VX_config.toml, sim/simx/ and
-#     this file), and in the weekly integration leg (ci/schedules.py). Other
-#     pull requests do not run them.
+#   - trigger: profile. The cells run only when a diff plans `profile`
+#     (ci/testcase.py _PATH_ROWS: profiles/, VX_config.toml, VX_types.toml,
+#     sim/simx/) or reaches this file, and in the weekly integration leg
+#     (ci/schedules.py). Other pull requests do not run them.
 #   - xlen: the width each profile models; a 64-bit profile is rejected in a
 #     32-bit tree. tinygpu names none and runs at 32.
 #
@@ -58,14 +58,20 @@ tests:
 - {id: h200s, env: {PROFILE: h200s}}
 - {id: keplertitan, env: {PROFILE: keplertitan}}
 - {id: mi300a, env: {PROFILE: mi300a}}
-- {id: mi300x, tier: smoke, env: {PROFILE: mi300x}}
+- {id: mi300x, tier: smoke, env: {PROFILE: mi300x},
+   touches: [profiles/mi300x.json, tests/regression/vecadd/, tests/regression/sgemm/,
+     tests/regression/common.mk, sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/,
+     sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml]}
 - {id: p100, env: {PROFILE: p100}}
 - {id: qv100, env: {PROFILE: qv100}}
 - {id: rtx2060, env: {PROFILE: rtx2060}}
 - {id: rtx2060s, env: {PROFILE: rtx2060s}}
 - {id: rtx5080, env: {PROFILE: rtx5080}}
 - {id: t4, env: {PROFILE: t4}}
-- {id: tinygpu, tier: smoke, env: {PROFILE: tinygpu}, xlen: [32], est_s: 100}
+- {id: tinygpu, tier: smoke, env: {PROFILE: tinygpu}, xlen: [32], est_s: 100,
+   touches: [profiles/tinygpu.json, tests/regression/vecadd/, tests/regression/sgemm/,
+     tests/regression/common.mk, sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/,
+     sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml]}
 - {id: titanv, env: {PROFILE: titanv}}
 - {id: titanx, env: {PROFILE: titanx}}
 # The U55C card image's machine (fpga_gate direct mode): one core already.

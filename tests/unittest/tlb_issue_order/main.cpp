@@ -32,10 +32,28 @@
 // The L1 TLB's miss station drains one parked request a cycle, from an entry
 // selected a cycle ahead by a round-robin pointer that moves past each drain
 // a cycle late, as the RTL's does: an entry that is selected again before
-// the pointer moves drains twice in a row.
+// the pointer moves drains twice in a row. The drain waits until the
+// request's lane takes it, its output stage for a replay or its two-entry
+// kill-response buffer for a kill, and holds the pointer meanwhile: another
+// lane's entry filled behind it does not drain past it.
 //
 // A shared-TLB superpage fill lands in the megapage array: a later lookup of
 // another page inside it hits without a walk.
+//
+// A shared-TLB fill answers its waiting requesters one a cycle, through the
+// response buffer of each requester's port, as the RTL's miss station drains
+// them; the entry stays live until the last has drained, so a miss on its page
+// meanwhile, a faulted one included, joins it rather than walking again.
+//
+// The walker complex times a walk as the RTL's does (VX_ptw, VX_ptw_walker).
+// With several walkers, a PTE response reaches its walker through the PTE port
+// arbiter's response register; the walker's next state is registered; its
+// result leaves through the result arbiter's output register, and the walker
+// takes a new walk the cycle after the arbiter takes its result. So a fill
+// reaches the TLB three cycles after its PTE response reaches the walker
+// complex, and the PTE fetch of a walk queued behind two busy walkers reaches
+// the memory port five cycles after it. With one walker both registers are
+// wires: one cycle and four.
 //
 // Both TLBs keep their translations across a kernel launch, as the RTL's do,
 // and a satp commit flushes them, the same root included: the runtime commits
@@ -44,16 +62,19 @@
 
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <iostream>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
-#include <VX_types.h>
-#include <vm_types.h>
 #include "mem/mmu.h"
+#include "mem/ptw.h"
 #include "mem/tlb_l2.h"
 #include "simobject.h"
+#include <VX_types.h>
+#include <vm_types.h>
 
 using namespace vortex;
 
@@ -248,6 +269,33 @@ struct L1DrainBench {
   }
 };
 
+// Two L1 TLB lanes: lane 0's request output and response output end in
+// one-entry ports the test drains when it chooses, lane 1's replays are
+// recorded.
+struct L1HoldBench {
+  Mmu::Ptr mmu = Mmu::Create("mmu", 2, VX_CFG_DTLB_SIZE, 0, false);
+  Stub<MemReq, MemRsp>::Ptr core0 = Stub<MemReq, MemRsp>::Create("core0");
+  Stub<MemReq, MemRsp>::Ptr core1 = Stub<MemReq, MemRsp>::Create("core1");
+  Stub<MemReq, MemRsp>::Ptr cache0 = Stub<MemReq, MemRsp>::Create("cache0");
+  Stub<MemRsp, MemRsp>::Ptr rsp0 = Stub<MemRsp, MemRsp>::Create("rsp0");
+  Recorder::Ptr cache1 = Recorder::Create("cache1");
+  Sink<MemRsp>::Ptr rsp1 = Sink<MemRsp>::Create("rsp1");
+  Stub<TlbReq, TlbRsp>::Ptr l2 = Stub<TlbReq, TlbRsp>::Create("l2tlb");
+
+  L1HoldBench() {
+    core0->req_out.bind(&mmu->ReqIn.at(0));
+    core0->rsp_out.bind(&mmu->RspIn.at(0));
+    core1->req_out.bind(&mmu->ReqIn.at(1));
+    core1->rsp_out.bind(&mmu->RspIn.at(1));
+    mmu->ReqOut.at(0).bind(&cache0->held);
+    mmu->RspOut.at(0).bind(&rsp0->held);
+    mmu->ReqOut.at(1).bind(&cache1->in);
+    mmu->RspOut.at(1).bind(&rsp1->in);
+    mmu->TlbMissOut.bind(&l2->held);
+    l2->rsp_out.bind(&mmu->TlbFillIn);
+  }
+};
+
 // The shared TLB's walk station, its link to the walker held by the test.
 struct L2Bench {
   // One client, on lookup port 0.
@@ -367,6 +415,108 @@ void test_l1_drain_order(L1DrainBench &b) {
   std::cout << "L1 TLB drain: an entry selected before the pointer moves drains twice in a row" << std::endl;
 }
 
+// Lane 1's replay waits while the drain is held on lane 0's entry; true when
+// it does, and when it follows once lane 0's output takes a request.
+void check_hold(L1HoldBench &b, SimPortIn<MemReq> *req0, SimPortIn<MemRsp> *rsp0,
+                const char *what) {
+  tick(32);
+  if (!b.cache1->tags.empty()) {
+    fail(std::string(what) + ": lane 1's replay drained past lane 0's held drain");
+  }
+  if (b.mmu->empty()) {
+    fail(std::string(what) + ": the held request left the miss station");
+  }
+  if (req0 != nullptr) {
+    req0->pop();
+  }
+  if (rsp0 != nullptr) {
+    rsp0->pop();
+  }
+  for (uint32_t i = 0; i < 64 && b.cache1->tags.empty(); ++i) {
+    tick();
+  }
+  if (b.cache1->tags.empty()) {
+    fail(std::string(what) + ": lane 1's replay did not follow once lane 0 took its request");
+  }
+}
+
+void test_l1_drain_hold_replay(L1HoldBench &b) {
+  constexpr uint64_t vpn_a = FIRST_VPN;
+  constexpr uint64_t vpn_b = FIRST_VPN + 1;
+
+  // Before translation is on, a bypass fills lane 0's output, which the test
+  // does not drain.
+  b.core0->req_out.send(MemReq(MemOp::LD, 0x1000, nullptr, 0xf, 9));
+  tick(8);
+  if (b.cache0->held.empty()) {
+    fail("L1 TLB drain hold: the bypass did not reach lane 0's output");
+  }
+  b.mmu->set_satp(SATP_t(uint64_t(1) << VX_VM_PAGE_LOG2_SIZE, 0).get_satp());
+
+  // Lane 0 parks a miss on page A (entry 0), lane 1 one on page B (entry 1).
+  b.core0->req_out.send(MemReq(MemOp::LD, vpn_a << VX_VM_PAGE_LOG2_SIZE, nullptr, 0xf, 1));
+  tick(4);
+  b.core1->req_out.send(MemReq(MemOp::LD, vpn_b << VX_VM_PAGE_LOG2_SIZE, nullptr, 0xf, 2));
+  TlbReq walk_a = wait_issue(b.l2->held, "L1 TLB drain hold");
+  TlbReq walk_b = wait_issue(b.l2->held, "L1 TLB drain hold");
+  if (walk_a.vpn != vpn_a) {
+    std::swap(walk_a, walk_b);
+  }
+
+  // A fills first and is selected; its replay cannot enter lane 0's output.
+  b.l2->rsp_out.send(fill_for(walk_a.slot, walk_a.vpn));
+  tick();
+  b.l2->rsp_out.send(fill_for(walk_b.slot, walk_b.vpn));
+  check_hold(b, &b.cache0->held, nullptr, "L1 TLB drain hold (replay)");
+  for (uint32_t i = 0; i < 64 && b.cache0->held.empty(); ++i) {
+    tick();
+  }
+  if (b.cache0->held.empty() || b.cache0->held.pop().tag != 1) {
+    fail("L1 TLB drain hold (replay): lane 0's replay did not follow");
+  }
+  std::cout << "L1 TLB drain hold: a replay waits for its lane's output stage, holding the drain" << std::endl;
+}
+
+void test_l1_drain_hold_kill(L1HoldBench &b) {
+  b.mmu->set_satp(SATP_t(uint64_t(1) << VX_VM_PAGE_LOG2_SIZE, 0).get_satp());
+  auto park = [&](Stub<MemReq, MemRsp> &core, uint64_t vpn, uint32_t tag) {
+    core.req_out.send(MemReq(MemOp::LD, vpn << VX_VM_PAGE_LOG2_SIZE, nullptr, 0xf, tag));
+    tick(4);
+  };
+  auto fault_fill = [&](const TlbReq &walk) {
+    TlbRsp rsp = fill_for(walk.slot, walk.vpn);
+    rsp.fault = true;
+    b.l2->rsp_out.send(rsp);
+  };
+
+  // Three loads of lane 0 fault: the first takes lane 0's response output,
+  // which the test does not drain, the other two fill its kill buffer.
+  park(*b.core0, FIRST_VPN + 0x10, 1);
+  park(*b.core0, FIRST_VPN + 0x10, 2);
+  park(*b.core0, FIRST_VPN + 0x11, 3);
+  fault_fill(wait_issue(b.l2->held, "L1 TLB kill hold"));
+  fault_fill(wait_issue(b.l2->held, "L1 TLB kill hold"));
+  tick(32);
+  if (b.rsp0->held.empty()) {
+    fail("L1 TLB drain hold (kill): no kill response reached lane 0");
+  }
+
+  // A fourth faulting load of lane 0 and a load of lane 1: the kill is
+  // selected first and cannot enter lane 0's full kill buffer.
+  park(*b.core0, FIRST_VPN + 0x12, 4);
+  park(*b.core1, FIRST_VPN + 0x13, 5);
+  TlbReq walk_c = wait_issue(b.l2->held, "L1 TLB kill hold");
+  TlbReq walk_d = wait_issue(b.l2->held, "L1 TLB kill hold");
+  if (walk_c.vpn != FIRST_VPN + 0x12) {
+    std::swap(walk_c, walk_d);
+  }
+  fault_fill(walk_c);
+  tick();
+  b.l2->rsp_out.send(fill_for(walk_d.slot, walk_d.vpn));
+  check_hold(b, nullptr, &b.rsp0->held, "L1 TLB drain hold (kill)");
+  std::cout << "L1 TLB drain hold: a kill waits for its lane's kill buffer, holding the drain" << std::endl;
+}
+
 void test_l2_walk_issue(L2Bench &b) {
   constexpr uint32_t size = VX_CFG_L2_TLB_MSHR_SIZE;
 
@@ -379,13 +529,36 @@ void test_l2_walk_issue(L2Bench &b) {
     b.l1->req_out.send(req);
   };
 
+  // A new entry is pending from the cycle after its allocation (VX_tlb_mshr's
+  // valid_r), so the first walk is sent in the cycle after its miss allocates,
+  // and its one-cycle link is the issue register: the walker sees it two
+  // cycles after the allocation.
+  const uint64_t misses0 = b.l2->perf_stats().misses;
+  uint64_t alloc_at = 0, issue_at = 0;
+  auto watch = [&]() {
+    tick();
+    uint64_t now = SimPlatform::instance().cycles();
+    if (alloc_at == 0 && b.l2->perf_stats().misses != misses0) {
+      alloc_at = now;
+    }
+    if (issue_at == 0 && !b.ptw->held.empty()) {
+      issue_at = now;
+    }
+  };
+
   // Every entry takes a walk, the first fills the walker's input, and two
   // more misses wait at the lookup head for an entry to free.
   for (uint32_t i = 0; i < size + 2; ++i) {
     lookup();
-    tick();
+    watch();
   }
-  tick(VX_CFG_L2_TLB_LATENCY + 4);
+  for (uint32_t i = 0; i < VX_CFG_L2_TLB_LATENCY + 4; ++i) {
+    watch();
+  }
+  if (alloc_at == 0 || issue_at == 0 || issue_at - alloc_at != 1) {
+    fail("L2 TLB walk issue: the first walk was sent " + std::to_string(issue_at - alloc_at) +
+         " cycles after its miss allocated (want 1)");
+  }
 
   // Each round answers the walk on the link and sends one more miss, so a
   // waiting miss takes the entry just freed: every entry stays pending.
@@ -438,6 +611,70 @@ void test_l2_mega_fill(L2Bench &b) {
     fail("L2 TLB megapage: the lookup was not answered");
   }
   std::cout << "L2 TLB megapage: a later page of the superpage hits" << std::endl;
+}
+
+// The shared TLB with its response output held by the test.
+struct L2HoldBench {
+  L2Tlb::Ptr l2 = L2Tlb::Create("l2tlb", std::vector<uint32_t>{0});
+  Stub<TlbReq, TlbRsp>::Ptr l1 = Stub<TlbReq, TlbRsp>::Create("l1tlb");
+  Stub<TlbRsp, TlbRsp>::Ptr fills = Stub<TlbRsp, TlbRsp>::Create("fills");
+  Stub<TlbReq, TlbRsp>::Ptr ptw = Stub<TlbReq, TlbRsp>::Create("ptw");
+
+  L2HoldBench() {
+    l1->req_out.bind(&l2->ReqIn.at(0));
+    l2->RspOut.at(0).bind(&fills->held);
+    l2->PtwReqOut.bind(&ptw->held);
+    ptw->rsp_out.bind(&l2->PtwRspIn);
+  }
+};
+
+void test_l2_drain_join(L2HoldBench &b) {
+  constexpr uint32_t waiting = L2Tlb::MAX_REQUESTERS_PER_ENTRY;
+  auto lookup = [&](uint32_t slot) {
+    TlbReq req;
+    req.vpn = FIRST_VPN;
+    req.client_id = 0;
+    req.slot = slot;
+    b.l1->req_out.send(req);
+    tick();
+  };
+
+  // Every requester the entry holds waits on one walk, which faults.
+  for (uint32_t slot = 0; slot < waiting; ++slot) {
+    lookup(slot);
+  }
+  TlbReq walk = wait_issue(b.ptw->held, "L2 TLB drain");
+  TlbRsp rsp = fill_for(walk.slot, walk.vpn);
+  rsp.fault = true;
+  b.ptw->rsp_out.send(rsp);
+  tick(16);
+
+  // The held output backs the drain up: a requester is still queued, so the
+  // entry is live and a new miss on the page joins it.
+  lookup(waiting);
+  for (uint32_t i = 0; i < 32; ++i) {
+    tick();
+    if (!b.ptw->held.empty()) {
+      fail("L2 TLB drain: a miss on a page whose fill was still draining walked again");
+    }
+  }
+
+  // Every requester, the joined one included, takes the fault.
+  uint32_t answered = 0;
+  for (uint32_t i = 0; i < 64 && answered < waiting + 1; ++i) {
+    if (!b.fills->held.empty()) {
+      if (!b.fills->held.pop().fault) {
+        fail("L2 TLB drain: a requester of the faulted walk took a translation");
+      }
+      ++answered;
+    }
+    tick();
+  }
+  if (answered != waiting + 1 || !b.ptw->held.empty()) {
+    fail("L2 TLB drain: " + std::to_string(answered) + " of " + std::to_string(waiting + 1) +
+         " requesters answered by the one walk");
+  }
+  std::cout << "L2 TLB drain: a miss joins a filled entry until its last requester drains" << std::endl;
 }
 
 // One access to FIRST_VPN through the L1 TLB, its miss filled at once; true
@@ -523,20 +760,122 @@ void test_l2_launch_keep(L2Bench &b) {
 
 } // namespace
 
+// Records the cycle each fill reaches the TLB side of the walker complex.
+class FillRecorder : public SimObject<FillRecorder> {
+public:
+  SimPortIn<TlbRsp> in{this, 4, &FillRecorder::take};
+  using SimObject<FillRecorder>::SimObject;
+  bool take(TlbRsp &rsp) {
+    slots.push_back(rsp.slot);
+    cycles.push_back(SimPlatform::instance().cycles());
+    return true;
+  }
+  std::vector<uint32_t> slots;
+  std::vector<uint64_t> cycles;
+};
+
+// The walker complex, its TLB link and its PTE port held by the test.
+struct PtwBench {
+  Ptw::Ptr ptw = Ptw::Create("ptw");
+  Stub<TlbReq, TlbRsp>::Ptr l2 = Stub<TlbReq, TlbRsp>::Create("l2tlb");
+  FillRecorder::Ptr fills = FillRecorder::Create("fills");
+  Stub<MemReq, MemRsp>::Ptr mem = Stub<MemReq, MemRsp>::Create("mem");
+
+  PtwBench() {
+    l2->req_out.bind(&ptw->ReqIn);
+    ptw->RspOut.bind(&fills->in);
+    ptw->MemReqOut.bind(&mem->held);
+    mem->rsp_out.bind(&ptw->MemRspIn);
+  }
+};
+
+// A leaf PTE for physical page 0, at the fetched address: page 0 is aligned
+// at every level, so each walk is one fetch.
+MemRsp leaf_pte_for(const MemReq &req) {
+  auto data = std::make_shared<mem_block_t>();
+  data->fill(0);
+  uint64_t pte = PTE_FLAGS;
+  uint32_t off = (uint32_t)(req.addr & (VX_CFG_MEM_BLOCK_SIZE - 1));
+  std::memcpy(data->data() + off, &pte, VX_VM_PTE_SIZE);
+  return MemRsp(req.tag, 0, 0, data);
+}
+
+void test_ptw_walk_timing(PtwBench &b) {
+  constexpr uint64_t RSP_BUF = (VX_CFG_PTW_NUM_WALKERS > 1) ? 1 : 0;
+  b.ptw->set_satp(SATP_t(uint64_t(1) << VX_VM_PAGE_LOG2_SIZE, 0).get_satp());
+  const uint32_t walks = VX_CFG_PTW_NUM_WALKERS + 1;
+  for (uint32_t i = 0; i < walks; ++i) {
+    while (b.l2->req_out.full()) {
+      tick();
+    }
+    TlbReq walk;
+    walk.vpn = FIRST_VPN + i;
+    walk.slot = i;
+    b.l2->req_out.send(walk);
+    tick();
+  }
+  // Every walker fetches; the last walk waits for one of them.
+  std::vector<MemReq> fetches;
+  for (uint32_t i = 0; i < VX_CFG_PTW_NUM_WALKERS; ++i) {
+    fetches.push_back(wait_issue(b.mem->held, "walker"));
+  }
+  tick(8);
+  if (!b.mem->held.empty() || !b.fills->cycles.empty()) {
+    fail("walker: a walk fetched or filled with every walker busy");
+  }
+  // The first walker's PTE response reaches the walker complex next cycle.
+  const uint64_t arrive = SimPlatform::instance().cycles() + 1;
+  b.mem->rsp_out.send(leaf_pte_for(fetches.front()));
+  uint64_t fetch_at = 0;
+  for (uint32_t i = 0; i < 16 && (fetch_at == 0 || b.fills->cycles.empty()); ++i) {
+    tick();
+    if (fetch_at == 0 && !b.mem->held.empty()) {
+      b.mem->held.pop();
+      fetch_at = SimPlatform::instance().cycles();
+    }
+  }
+  if (b.fills->cycles.empty() || fetch_at == 0) {
+    fail("walker: no fill, or the waiting walk never fetched");
+  }
+  const uint64_t fill_delay = b.fills->cycles.front() - arrive;
+  const uint64_t fetch_delay = fetch_at - arrive;
+  // The fill crosses the response register, the walker's result state and
+  // the result arbiter's register; the freed walker takes the waiting walk
+  // the cycle after the arbiter takes its result, and its fetch is seen by
+  // the port a cycle after it leaves.
+  const uint64_t want_fill = 1 + 2 * RSP_BUF;
+  const uint64_t want_fetch = 4 + RSP_BUF;
+  if (fill_delay != want_fill || fetch_delay != want_fetch) {
+    fail("walker: fill " + std::to_string(fill_delay) + " cycles after its PTE response (want " +
+         std::to_string(want_fill) + "), waiting walk fetched after " + std::to_string(fetch_delay) +
+         " (want " + std::to_string(want_fetch) + ")");
+  }
+  std::cout << "Walker: fill " << fill_delay << " cycles after its PTE response, the waiting walk fetches "
+            << fetch_delay << " cycles after it" << std::endl;
+}
+
 int main() {
   L1Bench l1;
   L1RateBench l1_rate;
   L1DrainBench l1_drain;
+  L1HoldBench l1_hold_replay;
+  L1HoldBench l1_hold_kill;
   L2Bench l2;
   L2Bench l2_mega;
+  L2HoldBench l2_drain;
   L1Bench l1_launch;
   L2Bench l2_launch;
+  PtwBench ptw;
   SimPlatform::instance().reset();
   test_l1_miss_issue(l1);
   test_l1_hit_rate(l1_rate);
   test_l1_drain_order(l1_drain);
+  test_l1_drain_hold_replay(l1_hold_replay);
+  test_l1_drain_hold_kill(l1_hold_kill);
   test_l2_walk_issue(l2);
   test_l2_mega_fill(l2_mega);
+  test_l2_drain_join(l2_drain);
+  test_ptw_walk_timing(ptw);
   // A launch resets every unit, so these run last.
   test_l1_launch_keep(l1_launch);
   test_l2_launch_keep(l2_launch);

@@ -2,9 +2,10 @@
 # Copyright © 2019-2026
 #
 # Licensed under the Apache License, Version 2.0 (the "License").
-"""ci/wall_budget.py: every CI plan fits three hours of wall time, the
-scheduled legs together run what the single weekly run did, and the checks
-fail on plans that do not fit.
+"""ci/wall_budget.py: every CI plan fits its wall budget (three hours, seven
+for a weekly leg) on the slots the ASIC nightly leaves it, the scheduled legs
+together run what the single weekly run did, and the checks fail on plans that
+do not fit.
 
   python3 -m pytest -p no:xdist ci/test_wall_budget.py
 """
@@ -109,6 +110,30 @@ def test_a_slot_either_path_dispatched_is_not_dispatched_again():
         assert len(schedules.due_legs(now, [other])) == 1
 
 
+def _reorder_night(merged_after_old_22_07):
+    """The legs due on the night of 12-31, after the reorder lands: the night
+    before ran the old order (rtlsim-32 at 22:15, simx-64 at 00:15); a merge
+    after 22:07 of 12-31 also leaves that night's old 22:07 leg run."""
+    runs = [_run("CI leg nightly-rtlsim-32", "2026-12-30T22:15:00Z"),
+            _run("CI leg nightly-simx-64", "2026-12-31T00:15:00Z")]
+    if merged_after_old_22_07:
+        runs.append(_run("CI leg nightly-rtlsim-32", "2026-12-31T22:15:00Z"))
+    at = (_utc(31, 22, 15), datetime.datetime(2027, 1, 1, 0, 15, tzinfo=datetime.timezone.utc))
+    return [[l["name"] for l in schedules.due_legs(now, runs)] for now in at]
+
+
+def test_the_reorder_night_runs_each_leg_once():
+    """Merged before 22:07, the new order runs that night; merged later, the
+    leg moved to 00:07 already ran at 22:07 and is not run again."""
+    assert _reorder_night(False) == [["nightly-simx-64"], ["nightly-rtlsim-32"]]
+    assert _reorder_night(True)[1] == []
+
+
+def test_must_fail_a_dispatcher_without_the_repeat_guard_runs_a_moved_leg_twice(monkeypatch):
+    monkeypatch.setattr(schedules, "LEG_REPEAT_S", 0)
+    assert _reorder_night(True)[1] == ["nightly-rtlsim-32"]
+
+
 def test_must_fail_a_dispatcher_without_the_dedup_dispatches_twice(monkeypatch):
     done = [_run("CI leg nightly-rtlsim-64", "2026-12-30T20:15:04Z")]
     monkeypatch.setattr(schedules, "dispatched", lambda name, since, runs: False)
@@ -168,7 +193,7 @@ def test_must_fail_a_job_over_the_cells_interrupt(monkeypatch, capsys):
     """Must-fail: a plan whose job outlasts the cell's pytest interrupt (as a
     warm plan's one sim_variants job did on cold stores: 131 min) fails the
     check, on warm or cold builds alike."""
-    monkeypatch.setattr(wb, "plans", lambda: [("push", "", "", "", None, False, wb.CELL_SLOTS)])
+    monkeypatch.setattr(wb, "plans", lambda: [("push", "", "", "", None, False, wb.CELL_SLOTS, wb.SLOTS)])
     monkeypatch.setattr(wb, "_matrix", lambda *a: [])
     for builds in tc.PLAN_BUILD_KINDS:
         monkeypatch.setattr(wb, "job_costs", lambda cells, tier, b=builds: [
@@ -307,13 +332,97 @@ def test_a_weekly_leg_is_one_on_one_day_of_the_week(capsys):
     assert capsys.readouterr().out.strip() == "true"
 
 
-def test_a_weekly_leg_over_the_budget_passes_a_nightly_one_fails(monkeypatch):
-    """A weekly run has no run budget; a nightly one keeps it (must-fail)."""
-    plan = ("schedule everything", "", "", "", "full")
-    monkeypatch.setattr(wb, "plans", lambda: [plan + (True, wb.CELL_SLOTS)])
+def test_a_weekly_leg_has_seven_hours_a_nightly_one_three(monkeypatch):
+    """A weekly run has the long budget, a nightly one 3 h (must-fail both)."""
+    plan = ("schedule smoke", "simx", "smoke", "32", None)
+    monkeypatch.setattr(wb, "wall", lambda jobs, cell_slots, slots: 300 * 60)
+    monkeypatch.setattr(wb, "plans", lambda: [plan + (True, wb.CELL_SLOTS, wb.SLOTS)])
     assert wb.main([]) == 0
-    monkeypatch.setattr(wb, "plans", lambda: [plan + (False, wb.CELL_SLOTS)])
+    monkeypatch.setattr(wb, "plans", lambda: [plan + (False, wb.CELL_SLOTS, wb.SLOTS)])
     assert wb.main([]) == 1
+    monkeypatch.setattr(wb, "wall", lambda jobs, cell_slots, slots: 401 * 60)
+    monkeypatch.setattr(wb, "plans", lambda: [plan + (True, wb.CELL_SLOTS, wb.SLOTS)])
+    assert wb.main([]) == 1
+
+
+def test_a_run_that_can_meet_the_asic_nightly_plans_on_the_slots_it_leaves():
+    cron, asic = wb.asic_nightly()
+    assert cron == "0 4 * * *"
+    legs = {name.split()[1]: slots for name, *_, slots in wb.plans() if name.startswith("schedule ")}
+    # a leg started within its starting deadline: nightly-rtlsim-32 runs
+    # until 04:07 at the latest, nightly-simx-32 until 06:07, the weekly legs
+    # on Sunday morning; the 20:07 and 22:07 legs end before 04:00
+    assert legs == {"nightly-rtlsim-64": wb.SLOTS, "nightly-simx-64": wb.SLOTS,
+                    "nightly-rtlsim-32": wb.SLOTS - asic, "nightly-simx-32": wb.SLOTS - asic,
+                    "weekly-integration": wb.SLOTS - asic, "weekly-smoke": wb.SLOTS - asic}
+    assert {slots for name, *_, slots in wb.plans() if not name.startswith("schedule ")} == \
+        {wb.SLOTS - asic}
+    # a leg keeps its cells: the shards take only what the cells leave
+    assert asic <= wb.SLOTS - wb.CELL_SLOTS
+
+
+def test_overlaps_wraps_the_week():
+    # must-fail both ways: a Saturday 23:00 run of 7 h meets Sunday 04:00
+    assert wb.overlaps("0 23 * * 6", wb.LONG_BUDGET_S, "0 4 * * *", wb.LONG_BUDGET_S)
+    assert not wb.overlaps("0 23 * * 6", wb.WALL_BUDGET_S, "0 4 * * *", wb.LONG_BUDGET_S)
+    assert not wb.overlaps("7 22 * * *", wb.WALL_BUDGET_S, "0 4 * * *", wb.LONG_BUDGET_S)
+    # started late within the deadline, the 00:07 leg reaches 04:07
+    assert wb.overlaps("7 0 * * *", wb.WALL_BUDGET_S, "0 4 * * *", wb.LONG_BUDGET_S)
+    assert wb.overlaps("7 2 * * *", wb.WALL_BUDGET_S, "0 4 * * *", wb.LONG_BUDGET_S)
+
+
+def test_the_long_tier_runs_in_a_window_no_leg_asic_or_sim_parts_run_meets():
+    cron, slots = wb.long_weekly()
+    assert cron == schedules.LONG_TIER["cron"] and slots == tc.LONG_HOSTED_SLOTS
+    assert wb.long_errors() == []
+    assert wb.long_wall() <= wb.LONG_BUDGET_S - wb.CASE_RESERVE_S
+    for leg in schedules.LEGS:
+        budget = wb.LONG_BUDGET_S if schedules.weekly(leg) == "true" else wb.WALL_BUDGET_S
+        assert not wb.overlaps(leg["cron"], budget, cron, wb.LONG_BUDGET_S), leg["name"]
+
+
+def test_must_fail_the_long_tier_at_saturday_afternoon_meets_rtlsim_64(monkeypatch):
+    # its slot before the window: Saturday 14:07 runs until 22:07 at the
+    # latest, past nightly-rtlsim-64's 20:07, which then plans on 6 slots
+    monkeypatch.setattr(wb, "long_weekly", lambda path=None: ("7 14 * * 6", tc.LONG_HOSTED_SLOTS))
+    legs = {name.split()[1]: slots for name, *_, slots in wb.plans() if name.startswith("schedule ")}
+    assert legs["nightly-rtlsim-64"] == wb.SLOTS - tc.LONG_HOSTED_SLOTS
+    # and a slot inside the ASIC nightly's window fails the long tier's own check
+    monkeypatch.setattr(wb, "long_weekly", lambda path=None: ("0 10 * * 6", tc.LONG_HOSTED_SLOTS))
+    assert any("asic_gate" in e for e in wb.long_errors())
+
+
+def test_the_long_plan_runs_longest_first():
+    jobs = tc.long_plan(tc.load_all())["hosted"]
+    costs = [tc.long_cost(j) for j in jobs]
+    assert costs == sorted(costs, reverse=True)
+
+
+def test_the_long_tier_slot_is_dispatched_once_within_its_deadline():
+    since = schedules.scheduled_at(schedules.LONG_TIER["cron"], _utc(26, 12, 30))
+    assert since == _utc(26, 12, 0)
+    assert schedules.long_tier_due(_utc(26, 12, 30), [])
+    assert not schedules.long_tier_due(_utc(26, 12, 30), [_run("Long Tier", "2026-12-26T12:01:00Z")])
+    # a schedule run never counts as the dispatch; a late slot is not due
+    assert schedules.long_tier_due(_utc(26, 12, 30), [_run("Long Tier", "2026-12-26T12:01:00Z", "schedule")])
+    assert not schedules.long_tier_due(_utc(26, 13, 30), [])
+    wf = _read(".github", "workflows", "long_tier.yml")
+    assert "schedules.py --long-tier-due" in wf and "inputs.scheduled != 'true'" in wf
+
+
+def test_the_asic_shards_fill_their_matrix_within_a_hosted_job():
+    """The plan packs as many shards as the synth matrix starts at once, each
+    within its job's 6 h, and a build that died last run weighs a whole one."""
+    import re
+    import synth_gate
+    wf = yaml.safe_load(open(wb.ASIC_WORKFLOW))
+    synth = wf["jobs"]["synth"]
+    plan = next(st["run"] for st in wf["jobs"]["plan"]["steps"] if st.get("id") == "q")
+    assert re.search(r"--shards (\d+)", plan)[1] == str(synth["strategy"]["max-parallel"])
+    gate = next(st["run"] for st in synth["steps"] if st.get("id") == "run")
+    cap = int(re.search(r"LEFT - 5 : (\d+) \)\)", gate)[1])
+    assert cap < synth["timeout-minutes"] <= 360
+    assert synth_gate.DIED_WEIGHT == cap * 60
 
 
 def test_ci_yml_lifts_the_run_budget_only_for_a_weekly_dispatch():
@@ -324,3 +433,30 @@ def test_ci_yml_lifts_the_run_budget_only_for_a_weekly_dispatch():
         "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}")
     with open(os.path.join(wb.ROOT, "ci", "schedules.py")) as f:
         assert '"-f", "weekly=" + weekly(l)' in f.read()
+
+
+def _legs(prev_min, next_min, crons=("7 20 * * *", "7 22 * * *", "7 0 * * *")):
+    """Three nightly legs: 20 jobs of `prev_min` minutes, then 16 jobs of
+    `next_min`, then one short leg."""
+    jobs = lambda n, m: [("c%d" % i, m * 60) for i in range(n)]
+    return {"a": (crons[0], jobs(20, prev_min), wb.SLOTS, wb.SLOTS),
+            "b": (crons[1], jobs(16, next_min), wb.CELL_SLOTS, wb.SLOTS),
+            "c": (crons[2], jobs(1, 10), wb.CELL_SLOTS, wb.SLOTS)}
+
+
+def test_a_leg_plans_beside_the_previous_legs_tail():
+    """Must-fail both ways: alone, b fits (20 + 123 min); beside a's tail,
+    which holds every slot until 53 min into b, it does not."""
+    legs = _legs(150, 120)
+    alone = wb.wall(*legs["b"][1:])
+    assert alone <= wb.WALL_BUDGET_S - wb.CASE_RESERVE_S
+    worst, errors = wb.leg_walls(legs)
+    assert worst["b"] == (alone + (wb.HEAD_S + 150 * 60 + wb.JOB_OVERHEAD_S - 120 * 60 - wb.HEAD_S), "a")
+    assert worst["b"][0] > wb.WALL_BUDGET_S - wb.CASE_RESERVE_S and errors == []
+    worst, _ = wb.leg_walls(_legs(90, 120))
+    assert worst["b"] == (alone, None)
+
+
+def test_must_fail_a_tail_past_the_leg_after_next():
+    _, errors = wb.leg_walls(_legs(250, 30))
+    assert errors == ["a: estimated wall 273 min reaches past c's start"]

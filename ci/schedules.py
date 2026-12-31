@@ -25,18 +25,20 @@ import os
 import subprocess
 import sys
 
-# Each nightly leg fits ci/wall_budget.py's budget on the hosted slots; a
-# weekly leg (a cron on one day of the week) has no run budget, only its
-# jobs' 3 h each (ci/run_deadline.py VX_CI_WEEKLY). The legs are staggered so none competes with another, nor with asic_gate (04:00) and
-# sim_parts (05:00). The nightly legs run the simx and rtlsim cases a push or
+# Each leg fits ci/wall_budget.py's budget on the hosted slots: 3 h for a
+# nightly leg, 7 h for a weekly one (a cron on one day of the week;
+# ci/run_deadline.py VX_CI_WEEKLY). The legs are staggered clear of sim_parts
+# (05:00), and each rtlsim leg is followed by a lighter simx one, which plans
+# beside the slots its tail still holds; one that can overlap asic_gate
+# (04:00) is checked on the slots its shards leave. The nightly legs run the simx and rtlsim cases a push or
 # pull request does not (tiers full and nightly), one driver and XLEN each; the
 # weekly legs run every other driver and the host cells at every tier, with
 # all of rtl-lint, and the smoke tier of simx and rtlsim, which takes in the
 # logic gate (trigger rtl). Opt-in tiers have workflows of their own.
 LEGS = [
     {"name": "nightly-rtlsim-64", "cron": "7 20 * * *", "drivers": "rtlsim", "tier": "full,nightly", "xlen": "64"},
-    {"name": "nightly-rtlsim-32", "cron": "7 22 * * *", "drivers": "rtlsim", "tier": "full,nightly", "xlen": "32"},
-    {"name": "nightly-simx-64", "cron": "7 0 * * *", "drivers": "simx", "tier": "full,nightly", "xlen": "64"},
+    {"name": "nightly-simx-64", "cron": "7 22 * * *", "drivers": "simx", "tier": "full,nightly", "xlen": "64"},
+    {"name": "nightly-rtlsim-32", "cron": "7 0 * * *", "drivers": "rtlsim", "tier": "full,nightly", "xlen": "32"},
     {"name": "nightly-simx-32", "cron": "7 2 * * *", "drivers": "simx", "tier": "full,nightly", "xlen": "32"},
     {"name": "weekly-integration", "cron": "7 7 * * 0",
      "drivers": "xrtsim,opaesim,kriasim,host,profile", "tier": "", "xlen": ""},
@@ -50,6 +52,9 @@ LEGS = [
 # stagger keeps it clear of, and the next night's leg runs the same cases. At
 # most the shortest gap between two legs (ci/test_wall_budget.py).
 LEG_DEADLINE_S = 60 * 60
+# A leg dispatched within LEG_REPEAT_S before its slot is not dispatched
+# again: on the night a reorder moves a leg later, it already ran that night.
+LEG_REPEAT_S = 20 * 60 * 60
 
 
 def scheduled_at(cron, now):
@@ -73,6 +78,10 @@ def due(cron, now):
 # (enabled; ci.yml's plan arms it, the nightly disarms it as it starts).
 ASIC_GATE = {"name": "asic-gate", "cron": "0 4 * * *", "workflow": "asic_gate.yml",
              "run_name": "ASIC Gate nightly"}
+# The long tier's weekly slot, in the window ci/wall_budget.py keeps clear of
+# the legs, the ASIC nightly and sim_parts; long_tier.yml's schedule is the
+# fallback, run only within the deadline and when no dispatch ran.
+LONG_TIER = {"name": "long-tier", "cron": "0 12 * * 6", "workflow": "long_tier.yml"}
 REPO = os.environ.get("GITHUB_REPOSITORY", "vortexgpgpu/vortex")
 
 
@@ -95,8 +104,9 @@ def dispatched(name, since, runs):
 def due_legs(now, runs, crons=None):
     """The legs (of `crons`, default every leg) whose slot is due at `now`
     and that ci.yml's `runs` do not already hold."""
+    repeat = datetime.timedelta(seconds=LEG_REPEAT_S)
     return [l for l in LEGS if (crons is None or l["cron"] in crons) and due(l["cron"], now)
-            and not dispatched(l["name"], scheduled_at(l["cron"], now), runs)]
+            and not dispatched(l["name"], scheduled_at(l["cron"], now) - repeat, runs)]
 
 
 def asic_gate_due(now, state, runs):
@@ -116,6 +126,14 @@ def asic_nightly_dispatched(since, runs):
                and _created(r) >= since for r in runs)
 
 
+def long_tier_due(now, runs):
+    """Whether the long tier's weekly slot is due at `now`: within the
+    deadline, and none of its dispatched `runs` since the slot."""
+    since = scheduled_at(LONG_TIER["cron"], now)
+    return due(LONG_TIER["cron"], now) and not any(
+        r["event"] == "workflow_dispatch" and _created(r) >= since for r in runs)
+
+
 def _gh(*args):
     return subprocess.run(["gh"] + list(args), capture_output=True, text=True, check=True).stdout
 
@@ -128,10 +146,11 @@ def _runs_since(workflow, since):
 
 def dispatch(now, crons=None, dry_run=False):
     """Dispatch what is due at `now`: the legs of `crons` (every leg when
-    None), and with every leg the ASIC gate's nightly."""
+    None), and with every leg the ASIC gate's nightly and the long tier."""
     candidates = [l for l in LEGS if (crons is None or l["cron"] in crons) and due(l["cron"], now)]
     if candidates:
-        since = min(scheduled_at(l["cron"], now) for l in candidates)
+        since = min(scheduled_at(l["cron"], now) for l in candidates) - \
+            datetime.timedelta(seconds=LEG_REPEAT_S)
         for l in due_legs(now, _runs_since("ci.yml", since), crons):
             print("dispatch {} (slot {})".format(l["name"], scheduled_at(l["cron"], now).strftime("%FT%RZ")))
             if not dry_run:
@@ -147,6 +166,12 @@ def dispatch(now, crons=None, dry_run=False):
             if not dry_run:
                 _gh("workflow", "run", ASIC_GATE["workflow"], "-R", REPO, "--ref", "master",
                     "-f", "nightly=true")
+    if crons is None and due(LONG_TIER["cron"], now):
+        if long_tier_due(now, _runs_since(LONG_TIER["workflow"], scheduled_at(LONG_TIER["cron"], now))):
+            print("dispatch the long tier")
+            if not dry_run:
+                _gh("workflow", "run", LONG_TIER["workflow"], "-R", REPO, "--ref", "master",
+                    "-f", "scheduled=true")
     return 0
 
 
@@ -168,6 +193,8 @@ def main(argv=None):
     g.add_argument("--due", action="store_true", help="exit 1 when delivered past LEG_DEADLINE_S")
     g.add_argument("--asic-nightly-done", action="store_true",
                    help="exit 0 when the ASIC gate's nightly was dispatched since today's slot")
+    g.add_argument("--long-tier-due", action="store_true",
+                   help="exit 0 when the long tier's slot is due and no dispatch ran since it")
     g.add_argument("--dispatch", action="store_true",
                    help="dispatch each due leg not yet dispatched, and the armed ASIC gate's nightly")
     p.add_argument("--dry-run", action="store_true", help="with --dispatch: print, dispatch nothing")
@@ -175,6 +202,11 @@ def main(argv=None):
     now = datetime.datetime.now(datetime.timezone.utc)
     if args.dispatch:
         return dispatch(now, [args.cron] if args.cron else None, args.dry_run)
+    if args.long_tier_due:
+        since = scheduled_at(LONG_TIER["cron"], now)
+        ok = long_tier_due(now, _runs_since(LONG_TIER["workflow"], since))
+        print("the long tier's slot of {} is {}".format(since.strftime("%FT%RZ"), "due" if ok else "not due"))
+        return 0 if ok else 1
     if args.asic_nightly_done:
         since = scheduled_at(ASIC_GATE["cron"], now)
         done = asic_nightly_dispatched(since, _runs_since(ASIC_GATE["workflow"], since))

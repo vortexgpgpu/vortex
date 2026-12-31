@@ -27,7 +27,7 @@
 # measured. A build that does not fit moves to the self-hosted runner.
 #
 # logic_gate.yaml's `asic` platform (ci/logic_gate.py --tool beacon_asic)
-# screens the unit DUTs with Beacon on every pull request, in minutes.
+# screens the unit DUTs with Beacon on each diff that reaches them, in minutes.
 #
 # See docs/designs/continuous_integration.md §3.5.
 category: asic_gate

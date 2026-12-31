@@ -136,6 +136,44 @@ typedef uint64_t Word;
 
 using namespace vortex;
 
+// Every cache initializes its tags after reset, one set of each bank per cycle
+// (VX_cache_flush's init state), and takes no request until it is done. The
+// cycles that takes, for the largest cache the configuration builds. The L2
+// and L3 bank counts derive from request counts that only the RTL and SimX
+// compute, so their sweep is bounded with one bank: a longer settle moves no
+// cycle count, which starts at the launch.
+static constexpr uint32_t cache_init_sets(uint32_t size, uint32_t line_size, uint32_t ways, uint32_t banks) {
+  return size / (line_size * ways * banks);
+}
+static constexpr uint32_t cache_init_cycles() {
+  uint32_t n = 0;
+#ifdef VX_CFG_ICACHE_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_ICACHE_SIZE, VX_CFG_L1_LINE_SIZE, VX_CFG_ICACHE_NUM_WAYS, VX_CFG_ICACHE_NUM_BANKS));
+#endif
+#ifdef VX_CFG_DCACHE_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_DCACHE_SIZE, VX_CFG_DCACHE_LINE_SIZE, VX_CFG_DCACHE_NUM_WAYS, VX_CFG_DCACHE_NUM_BANKS));
+#endif
+#ifdef VX_CFG_L2_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_L2_SIZE, VX_CFG_L2_LINE_SIZE, VX_CFG_L2_NUM_WAYS, 1));
+#endif
+#ifdef VX_CFG_L3_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_L3_SIZE, VX_CFG_L3_LINE_SIZE, VX_CFG_L3_NUM_WAYS, 1));
+#endif
+#ifdef VX_CFG_EXT_TEX_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_TCACHE_SIZE, VX_CFG_L2_WORD_SIZE, VX_CFG_TCACHE_NUM_WAYS, VX_CFG_TCACHE_NUM_BANKS));
+#endif
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_RCACHE_SIZE, VX_CFG_L2_WORD_SIZE, VX_CFG_RCACHE_NUM_WAYS, VX_CFG_RCACHE_NUM_BANKS));
+#endif
+#ifdef VX_CFG_EXT_OM_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_OCACHE_SIZE, VX_CFG_L2_WORD_SIZE, VX_CFG_OCACHE_NUM_WAYS, VX_CFG_OCACHE_NUM_BANKS));
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_RTCACHE_SIZE, VX_CFG_L2_WORD_SIZE, VX_CFG_RTCACHE_NUM_WAYS, VX_CFG_RTCACHE_NUM_BANKS));
+#endif
+  return n;
+}
+
 #ifndef AXI_BUS
 #if VX_USE_DRAM_ADAPTER
 #if !VX_CFG_L2_SLICE_BIND && !VX_CFG_PLATFORM_MEMORY_INTERLEAVE
@@ -474,21 +512,23 @@ private:
 
     device_->reset = 0;
 
-    // Pump clocks after reset drops to allow internal pipeline states to settle.
-    for (int i = 0; i < VX_CFG_RESET_DELAY; ++i) {
+    // Pump clocks after reset drops to allow internal pipeline states to settle,
+    // and until the caches have initialized: a host opens the device long before
+    // its first launch, so a launch never waits on the caches' reset sweep.
+    for (uint32_t i = 0; i < VX_CFG_RESET_DELAY + cache_init_cycles(); ++i) {
       device_->clk = 0;
       this->eval();
       device_->clk = 1;
       this->eval();
     }
 
-  #ifdef AXI_BUS
+#ifdef AXI_BUS
     this->axi_drive();
-  #else
+#else
     for (int b = 0; b < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++b) {
       device_->mem_req_ready[b] = 1;
     }
-  #endif
+#endif
   }
 
 #ifdef AXI_BUS
