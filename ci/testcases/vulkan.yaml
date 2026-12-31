@@ -33,7 +33,9 @@ tests:
 - {id: isa-1-s19, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 19}, env: {MAKEFLAGS: -k}, est_s: {32: 276, 64: 250}}
 - {id: isa-1-s21, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 21}, env: {MAKEFLAGS: -k}, est_s: {32: 273, 64: 249}}
 - {id: isa-1-s22, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 22}, env: {MAKEFLAGS: -k}, est_s: {32: 281, 64: 253}}
-- {id: isa-1-s23, tier: smoke, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 23}, env: {MAKEFLAGS: -k}, est_s: {32: 269, 64: 244}}
+- {id: isa-1-s23, tier: smoke, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 23}, env: {MAKEFLAGS: -k}, est_s: {32: 269, 64: 244},
+   touches: [sim/simx/, sim/common/, sw/kernel/, sw/common/, VX_config.toml, VX_types.toml, sw/gfx/,
+     sw/runtime/]}
 - {id: isa-1-s26, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 26}, env: {MAKEFLAGS: -k}, est_s: {32: 268, 64: 242}}
 - {id: isa-1-s28, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 28}, env: {MAKEFLAGS: -k}, est_s: {32: 272, 64: 241}}
 - {id: isa-1-s29, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 29}, env: {MAKEFLAGS: -k}, est_s: {32: 270, 64: 239}}
@@ -52,7 +54,11 @@ tests:
 # unit RTL runs on rtlsim and the suite's breadth on simx (isa-1). -k as isa-1.
 # The XLEN-64 leg is nightly: the command processor and AFU it drives are the
 # same at both XLENs, and the XLEN-32 leg runs per pull request and push.
-- {id: isa-4-integ, tier: smoke, via: make-run, drivers: [xrt], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: integ}, env: {MAKEFLAGS: -k}, xlen: [32], est_s: 4100}
+- {id: isa-4-integ, tier: smoke, via: make-run, drivers: [xrt], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: integ}, env: {MAKEFLAGS: -k}, xlen: [32], est_s: 4100,
+   touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+     hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+     sim/xrtsim/, sim/common/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, VX_config.toml,
+     VX_types.toml, sw/gfx/, sw/runtime/, hw/rtl/tex/, hw/rtl/raster/, hw/rtl/geom/, hw/rtl/om/, hw/rtl/rtu/]}
 - {id: isa-4-integ-rv64, via: make-run, drivers: [xrt], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: integ}, env: {MAKEFLAGS: -k}, xlen: [64], est_s: 4300}
 # The whole suite on xrtsim, weekly (tier long, .github/workflows/long_tier.yml),
 # one case per SHARD_<k> list plus the rest (tests no list names): it took

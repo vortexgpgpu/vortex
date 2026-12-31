@@ -231,6 +231,10 @@ tests:
 # a read and a store of different blocks share one, an atomic goes alone, and
 # a store of one block breaks another block's reservation.
 - id: lmem-access-amo-multi-req
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -244,6 +248,10 @@ tests:
 # of 8 lanes, 16 banks of 8 bytes): pairs of requests that each go in one pass
 # but conflict together, merged stores of two blocks, and atomics.
 - id: lmem-access-amo-multi-req-merge
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -718,6 +726,10 @@ tests:
 # The FPnew FPU backend. Its div/sqrt latency depends on the operands, so
 # fdiv-special makes the lanes of a warp finish out of step.
 - id: dogfood-fpnew
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk, third_party/cvfpu/]
   tier: smoke
   via: blackbox
   drivers:
@@ -759,6 +771,10 @@ tests:
 # The Zfinx register contract of singles at XLEN 64 on the DSP backend's FMA and
 # div/sqrt: inputs ignore the upper word, results come back sign-extended.
 - id: dogfood-nanbox-dsp
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -772,6 +788,11 @@ tests:
 # synthesizable backends: the lanes reach the units in batches through the
 # serializer's registered batch select, with their masks and fflags.
 - id: dogfood-divsqrt-pe-std
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -891,6 +912,11 @@ tests:
 # Two cores sharing one socket's instruction and data caches: their requests
 # and responses cross each cache's input arbiter.
 - id: model_parity-async-gbarrier-ss2
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   driver: rtlsim
   xlen: [32]
   via: blackbox
@@ -902,6 +928,10 @@ tests:
 # A warp that arrives at a global barrier without waiting and exits: the core
 # waits for its remaining warps only, and for all of them.
 - id: gbar-retire
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -1065,12 +1095,21 @@ tests:
     warps: 8
     threads: 4
 - id: reopen-1
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:
   - xrt
   app: reopen
 - id: reopen-2
+  touches: [tests/regression/reopen/, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/,
+    hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/,
+    hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/, sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk,
+    sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/, VX_config.toml,
+    VX_types.toml]
   tier: smoke
   via: script
   run: "XRTSIM_WARM_OPEN=1 ./ci/blackbox.sh --driver=xrt --app=reopen"

@@ -58,14 +58,20 @@ tests:
 - {id: h200s, env: {PROFILE: h200s}}
 - {id: keplertitan, env: {PROFILE: keplertitan}}
 - {id: mi300a, env: {PROFILE: mi300a}}
-- {id: mi300x, tier: smoke, env: {PROFILE: mi300x}}
+- {id: mi300x, tier: smoke, env: {PROFILE: mi300x},
+   touches: [profiles/mi300x.json, tests/regression/vecadd/, tests/regression/sgemm/,
+     tests/regression/common.mk, sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/,
+     sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml]}
 - {id: p100, env: {PROFILE: p100}}
 - {id: qv100, env: {PROFILE: qv100}}
 - {id: rtx2060, env: {PROFILE: rtx2060}}
 - {id: rtx2060s, env: {PROFILE: rtx2060s}}
 - {id: rtx5080, env: {PROFILE: rtx5080}}
 - {id: t4, env: {PROFILE: t4}}
-- {id: tinygpu, tier: smoke, env: {PROFILE: tinygpu}, xlen: [32], est_s: 100}
+- {id: tinygpu, tier: smoke, env: {PROFILE: tinygpu}, xlen: [32], est_s: 100,
+   touches: [profiles/tinygpu.json, tests/regression/vecadd/, tests/regression/sgemm/,
+     tests/regression/common.mk, sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/,
+     sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml]}
 - {id: titanv, env: {PROFILE: titanv}}
 - {id: titanx, env: {PROFILE: titanx}}
 # The U55C card image's machine (fpga_gate direct mode): one core already.

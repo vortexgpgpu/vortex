@@ -6,8 +6,8 @@
 # the drivers and tiers of its leg (ci/schedules.py). Everything at once does
 # not fit one run's three hours on the 20 hosted slots, so the nightly and
 # weekly coverage runs as legs that each do (ci/wall_budget.py), staggered so
-# no two compete for the slots, nor with asic_gate (04:00) or sim_parts
-# (05:00).
+# each rtlsim leg's tail meets only a lighter simx leg, clear of sim_parts
+# (05:00) and on the slots asic_gate (04:00) leaves.
 #
 # A leg delivered past its starting deadline (ci/schedules.py LEG_DEADLINE_S)
 # is not dispatched. GitHub delivers these crons hours late, so the legs are
@@ -26,8 +26,8 @@ name: CI schedule
 on:
   schedule:
     - cron: '7 20 * * *'       # nightly-rtlsim-64
-    - cron: '7 22 * * *'       # nightly-rtlsim-32
-    - cron: '7 0 * * *'        # nightly-simx-64
+    - cron: '7 22 * * *'       # nightly-simx-64
+    - cron: '7 0 * * *'        # nightly-rtlsim-32
     - cron: '7 2 * * *'        # nightly-simx-32
     - cron: '7 7 * * 0'        # weekly-integration (Sundays)
     - cron: '7 10 * * 0'       # weekly-smoke (Sundays)

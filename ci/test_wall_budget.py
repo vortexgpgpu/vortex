@@ -110,6 +110,30 @@ def test_a_slot_either_path_dispatched_is_not_dispatched_again():
         assert len(schedules.due_legs(now, [other])) == 1
 
 
+def _reorder_night(merged_after_old_22_07):
+    """The legs due on the night of 12-31, after the reorder lands: the night
+    before ran the old order (rtlsim-32 at 22:15, simx-64 at 00:15); a merge
+    after 22:07 of 12-31 also leaves that night's old 22:07 leg run."""
+    runs = [_run("CI leg nightly-rtlsim-32", "2026-12-30T22:15:00Z"),
+            _run("CI leg nightly-simx-64", "2026-12-31T00:15:00Z")]
+    if merged_after_old_22_07:
+        runs.append(_run("CI leg nightly-rtlsim-32", "2026-12-31T22:15:00Z"))
+    at = (_utc(31, 22, 15), datetime.datetime(2027, 1, 1, 0, 15, tzinfo=datetime.timezone.utc))
+    return [[l["name"] for l in schedules.due_legs(now, runs)] for now in at]
+
+
+def test_the_reorder_night_runs_each_leg_once():
+    """Merged before 22:07, the new order runs that night; merged later, the
+    leg moved to 00:07 already ran at 22:07 and is not run again."""
+    assert _reorder_night(False) == [["nightly-simx-64"], ["nightly-rtlsim-32"]]
+    assert _reorder_night(True)[1] == []
+
+
+def test_must_fail_a_dispatcher_without_the_repeat_guard_runs_a_moved_leg_twice(monkeypatch):
+    monkeypatch.setattr(schedules, "LEG_REPEAT_S", 0)
+    assert _reorder_night(True)[1] == ["nightly-rtlsim-32"]
+
+
 def test_must_fail_a_dispatcher_without_the_dedup_dispatches_twice(monkeypatch):
     done = [_run("CI leg nightly-rtlsim-64", "2026-12-30T20:15:04Z")]
     monkeypatch.setattr(schedules, "dispatched", lambda name, since, runs: False)
@@ -325,11 +349,11 @@ def test_a_run_that_can_meet_the_asic_nightly_plans_on_the_slots_it_leaves():
     cron, asic = wb.asic_nightly()
     assert cron == "0 4 * * *"
     legs = {name.split()[1]: slots for name, *_, slots in wb.plans() if name.startswith("schedule ")}
-    # a leg started within its starting deadline: nightly-simx-64 runs until
-    # 04:07 at the latest, nightly-simx-32 until 06:07, the weekly legs on
-    # Sunday morning; the rtlsim legs end before 04:00 or start after 12:00
-    assert legs == {"nightly-rtlsim-64": wb.SLOTS, "nightly-rtlsim-32": wb.SLOTS,
-                    "nightly-simx-64": wb.SLOTS - asic, "nightly-simx-32": wb.SLOTS - asic,
+    # a leg started within its starting deadline: nightly-rtlsim-32 runs
+    # until 04:07 at the latest, nightly-simx-32 until 06:07, the weekly legs
+    # on Sunday morning; the 20:07 and 22:07 legs end before 04:00
+    assert legs == {"nightly-rtlsim-64": wb.SLOTS, "nightly-simx-64": wb.SLOTS,
+                    "nightly-rtlsim-32": wb.SLOTS - asic, "nightly-simx-32": wb.SLOTS - asic,
                     "weekly-integration": wb.SLOTS - asic, "weekly-smoke": wb.SLOTS - asic}
     assert {slots for name, *_, slots in wb.plans() if not name.startswith("schedule ")} == \
         {wb.SLOTS - asic}
@@ -409,3 +433,30 @@ def test_ci_yml_lifts_the_run_budget_only_for_a_weekly_dispatch():
         "${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}")
     with open(os.path.join(wb.ROOT, "ci", "schedules.py")) as f:
         assert '"-f", "weekly=" + weekly(l)' in f.read()
+
+
+def _legs(prev_min, next_min, crons=("7 20 * * *", "7 22 * * *", "7 0 * * *")):
+    """Three nightly legs: 20 jobs of `prev_min` minutes, then 16 jobs of
+    `next_min`, then one short leg."""
+    jobs = lambda n, m: [("c%d" % i, m * 60) for i in range(n)]
+    return {"a": (crons[0], jobs(20, prev_min), wb.SLOTS, wb.SLOTS),
+            "b": (crons[1], jobs(16, next_min), wb.CELL_SLOTS, wb.SLOTS),
+            "c": (crons[2], jobs(1, 10), wb.CELL_SLOTS, wb.SLOTS)}
+
+
+def test_a_leg_plans_beside_the_previous_legs_tail():
+    """Must-fail both ways: alone, b fits (20 + 123 min); beside a's tail,
+    which holds every slot until 53 min into b, it does not."""
+    legs = _legs(150, 120)
+    alone = wb.wall(*legs["b"][1:])
+    assert alone <= wb.WALL_BUDGET_S - wb.CASE_RESERVE_S
+    worst, errors = wb.leg_walls(legs)
+    assert worst["b"] == (alone + (wb.HEAD_S + 150 * 60 + wb.JOB_OVERHEAD_S - 120 * 60 - wb.HEAD_S), "a")
+    assert worst["b"][0] > wb.WALL_BUDGET_S - wb.CASE_RESERVE_S and errors == []
+    worst, _ = wb.leg_walls(_legs(90, 120))
+    assert worst["b"] == (alone, None)
+
+
+def test_must_fail_a_tail_past_the_leg_after_next():
+    _, errors = wb.leg_walls(_legs(250, 30))
+    assert errors == ["a: estimated wall 273 min reaches past c's start"]

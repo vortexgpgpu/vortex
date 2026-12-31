@@ -8,6 +8,11 @@ defaults:
   configs: -DVERILATOR_RESET_VALUE=1
 tests:
 - id: dogfood-1
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/opae/, hw/rtl/afu/common/, hw/rtl/cp/,
+    hw/rtl/display/, sim/opaesim/, sim/common/, sw/runtime/opae/, vortex_opae.toml, sim/common.mk,
+    sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/, VX_config.toml,
+    VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -32,6 +37,10 @@ tests:
 # response pool that lets the AFU's write path race its own refills;
 # stencil3d's eviction/refill pattern is the trigger.
 - id: axi-store-order
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:

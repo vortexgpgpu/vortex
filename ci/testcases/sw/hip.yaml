@@ -9,6 +9,8 @@ tests:
 # The suite cases run make with -k: a failing app does not stop the apps after
 # it, and the case still fails.
 - id: hip-1
+  touches: [sim/simx/, sim/common/, sw/kernel/, sw/common/, VX_config.toml, VX_types.toml,
+    tests/hip/common.mk, sw/runtime/]
   tier: smoke
   via: make-run
   drivers:
@@ -17,6 +19,10 @@ tests:
   target: run-{driver}
   env: {MAKEFLAGS: -k}
 - id: hip-4
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, VX_config.toml,
+    VX_types.toml, tests/hip/common.mk, sw/runtime/]
   tier: smoke
   via: make-run
   drivers:

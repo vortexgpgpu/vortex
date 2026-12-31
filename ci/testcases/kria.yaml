@@ -17,6 +17,11 @@ tests:
   - kria
   app: demo
 - id: vecadd
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/kria/, hw/rtl/afu/common/, hw/rtl/cp/,
+    hw/rtl/display/, sim/kriasim/, sim/xrtsim/, sim/common/, sw/runtime/kria/, sim/common.mk, sim/engine.mk,
+    sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml,
+    tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -35,6 +40,10 @@ tests:
 # display interrupt (status at vblank, line only while unmasked,
 # write-1-to-clear).
 - id: display_mmio
+  touches: [sim/kriasim/, sim/xrtsim/, sim/common/video_sink, hw/rtl/afu/kria/, hw/rtl/afu/common/,
+    hw/rtl/display/, hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/common.mk, sim/engine.mk, VX_config.toml,
+    VX_types.toml]
   tier: smoke
   via: script
   configs: -DVX_CFG_DISPLAY_ENABLE
@@ -66,6 +75,11 @@ tests:
 # The tcu demo image's workload: a tensor-core GEMM, built without the wide
 # and matrix loads and stores, which that image does not have.
 - id: sgemm_tcu
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/kria/, hw/rtl/afu/common/, hw/rtl/cp/,
+    hw/rtl/display/, sim/kriasim/, sim/xrtsim/, sim/common/, sw/runtime/kria/, sim/common.mk, sim/engine.mk,
+    sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml,
+    tests/regression/common.mk, hw/rtl/tcu/]
   tier: smoke
   via: blackbox
   drivers:
@@ -90,6 +104,11 @@ tests:
   configs: -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   vars: {NO_TEX: 1, OPTS: "-w 128 -h 128 -t box.cgltrace -d -n 3"}
 - id: gfx_draw3d-display-tex
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/kria/, hw/rtl/afu/common/, hw/rtl/cp/,
+    hw/rtl/display/, sim/kriasim/, sim/xrtsim/, sim/common/, sw/runtime/kria/, sim/common.mk, sim/engine.mk,
+    sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, sw/gfx/,
+    tests/graphics/common.mk, tests/graphics/common/, hw/rtl/tex/, hw/rtl/raster/, hw/rtl/geom/, hw/rtl/om/]
   tier: smoke
   via: blackbox
   drivers:
