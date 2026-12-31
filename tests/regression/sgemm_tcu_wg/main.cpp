@@ -658,14 +658,16 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
   RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
   {
-    // The CTA's warps must fit the register file at the kernel's register
-    // count, which the Makefile's launch bounds keep low enough.
+    // The warps of a launch cluster's kMcast co-resident CTAs must fit the
+    // register file at the kernel's register count, which the Makefile's
+    // launch bounds keep low enough.
     uint32_t max_bx = 0, max_by = 0, max_bz = 0;
     RT_CHECK(vx_kernel_get_max_block_size(kernel, &max_bx, &max_by, &max_bz));
     const uint32_t max_warps = max_bx * max_by * max_bz / NT;
-    std::cout << "resident warps: " << max_warps << " at the kernel's register count, CTA " << warps << std::endl;
-    if (block_dim[0] * block_dim[1] > max_bx * max_by * max_bz) {
-      std::cout << "Error: the CTA's " << warps << " warps exceed the " << max_warps
+    std::cout << "resident warps: " << max_warps << " at the kernel's register count, CTA " << warps
+              << " x " << kMcast << std::endl;
+    if (kMcast * block_dim[0] * block_dim[1] > max_bx * max_by * max_bz) {
+      std::cout << "Error: the cluster's " << kMcast << " x " << warps << " warps exceed the " << max_warps
                 << " the register file holds at the kernel's register count" << std::endl;
       cleanup();
       return -1;
