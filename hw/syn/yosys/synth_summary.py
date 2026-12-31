@@ -45,8 +45,12 @@ def slack(path):
 def area(path):
     """Total and sequential cell area, plus cell count, from `stat -liberty`."""
     text = read(path)
+    # A netlist that kept units reports each module, then the design's totals
+    # (each unit once per instance) under "design hierarchy".
+    if "=== design hierarchy ===" in text:
+        text = text.split("=== design hierarchy ===", 1)[1]
     out = {}
-    m = re.search(r"Chip area for module\s+'\\?[^']*':\s*([\d.]+)", text)
+    m = re.search(r"Chip area for (?:top )?module\s+'\\?[^']*':\s*([\d.]+)", text)
     if m:
         out["cell_area_um2"] = round(float(m.group(1)), 3)
     m = re.search(r"used for sequential elements:\s*([\d.]+)", text)
