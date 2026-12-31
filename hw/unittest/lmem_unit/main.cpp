@@ -27,6 +27,7 @@
 #include "vl_simulator.h"
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <deque>
 #include <type_traits>
 #include <vector>
@@ -160,8 +161,14 @@ static void step() {
   ++cycle;
 }
 
+// Run until the requests are taken and 64 cycles more; a unit that stops
+// taking them for 10,000 cycles fails the test.
 static void drain() {
   for (uint32_t n = 0; n < 64 || !todo.empty(); ++n) {
+    if (n == 10000) {
+      std::printf("FAILED: a request not taken in %u cycles\n", n);
+      std::exit(1);
+    }
     step();
   }
 }
