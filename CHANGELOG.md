@@ -79,9 +79,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **LMEM byte merging (`VX_CFG_LMEM_STORE_MERGE_UNIT`).** *Why:* lanes writing separate bytes of one word can share a pass.
   RV32 byte stores took 82.2% fewer RTL cycles with 1-byte units than with 4-byte units.
   See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
-- **Tensor reads during LMEM writes (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** *Why:* WGMMA can fetch one tile while DXA writes
-  the next. A double-buffered GEMM took 7.6% fewer RTL cycles.
-  See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
 - **Grouped L2 links (`VX_CFG_NOC_GROUP_SIZE`, `VX_CFG_NOC_UPLINK_PORTS`).** Sockets share a fixed number of links.
   *Why:* Add sockets without requiring another L2 input for every socket port.
 - **[Dedicated L2 channels](docs/designs/cache_subsystem.md#13-grouped-uplinks-and-bound-l2-slices)
@@ -588,6 +585,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Removed
 
+- **The local memory's tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`, added earlier in this release).** No replacement.
+  *Why:* its two-port banks add an estimated 90% to the `h200s` RAM macros for 0% to 19.6% fewer GEMM cycles; see
+  [LMEM](docs/designs/lsu_pipeline_design.md#52-local-path).
 - **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
   illegal instruction; Zfinx and Zdinx replace them: `LW`/`SW` move FP values. *Why:* One register file for integer and FP
   values, so register windows extend a single file; the F/D ISA tests run on x registers.
@@ -816,9 +816,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   exponent; it now contributes exactly zero. Gated by the `fedp_f8` unit test, built with `-fsanitize=undefined`.
 - **SimX reads WGMMA B from B's tile buffer when A and B share an address.** It told them apart by descriptor base, so B was
   read from A's buffer. Gated as `sgemm_tcu_wg-ab-alias`.
-- **SimX `tc.cp` copies every row with the tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** It asks for the rows the port
-  returns. *Why:* With 32-byte bank rows it asked for whole 64-byte blocks, so half the rows stayed zero (case:
-  `umma_ops-cp-rdport`).
 - **DSP and FPNEW tensor cores start with `VX_CFG_TCU_FEDP2K`.** Their latencies count the doubled dot-product width.
   *Why:* One adder level short, they stopped at the latency check at time 0 (8 threads: 42 and 28 cycles for 53 and 35).
 - **Tree PLRU fills a free way first and picks real leaves (RTL and SimX).** With a hole in the set, policy 2 could evict a

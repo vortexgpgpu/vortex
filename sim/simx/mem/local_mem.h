@@ -29,10 +29,6 @@ public:
   static constexpr uint32_t DMA_PORTS =
       (DMA_ROW_SIZE > VX_CFG_MEM_BLOCK_SIZE) ? (DMA_ROW_SIZE / VX_CFG_MEM_BLOCK_SIZE) : 1;
   static constexpr uint32_t DMA_PORT_BYTES = DMA_ROW_SIZE / DMA_PORTS;
-  // A dedicated read port arbitrates one bank row at a time, even when
-  // multiple rows share a memory block.
-  static constexpr uint32_t TCU_READ_BYTES = VX_CFG_LMEM_TCU_RDPORT_ENABLED && VX_CFG_TCU_WGMMA_ENABLED
-                                           ? DMA_PORT_BYTES : VX_CFG_MEM_BLOCK_SIZE;
   // The DMA ports (TCU reads, DXA writes) and independent row engines reach
   // the banks around a block's request queue: each store or atomic then
   // reports its last pass, and the LSU block counts it until then.

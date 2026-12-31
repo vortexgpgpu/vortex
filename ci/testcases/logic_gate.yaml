@@ -328,8 +328,8 @@ builds:
   interfaces: VX_core
 
 # Warp-wide local memory: the one pass engine's block arbitration, the
-# single-ported banks, and the atomic logic, with the row engines, the tensor
-# read port and word-granular store merging the sim_gate image leaves off.
+# single-ported banks, and the atomic logic, with the row engines
+# and byte store merging the sim_gate image leaves off.
 - id: lmem
   platforms: [fpga, asic, vivado, yosys]
   group: core
@@ -339,7 +339,7 @@ builds:
   yosys: {area_budget_um2: 147014}
   configs: >-
     -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE
-    -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1
+    -DVX_CFG_LMEM_STORE_MERGE_UNIT=1
 
 # The core's FPU unit at the STD FPU: lane dispatch, the FPU blocks (4 x 32
 # lanes; FP registers stay 32-bit at XLEN 64), lane gather. Its own build, so an
@@ -558,7 +558,6 @@ builds:
     -DVX_CFG_TCU_SPARSE_DISABLE -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_ZERO_GATE_DISABLE
     -DVX_CFG_EXT_TFU_DISABLE
     -DVX_CFG_LMEM_DISABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE
-    -DVX_CFG_LMEM_TCU_RDPORT_DISABLE
     -DVX_CFG_EXT_DXA_DISABLE -DVX_CFG_BAR_ARRIVE_TX_DISABLE
     -DVX_CFG_EXT_M_DISABLE
     -DVX_CFG_NUM_FPU_LANES=4
@@ -578,8 +577,8 @@ builds:
   configs: -DVX_CFG_NUM_FPU_BLOCKS=1
 
 # The local memory with its multi-request engine, the other side of the
-# toml's exclusive choice the lmem build takes the other way (the row engines,
-# the tensor read port and byte merging; ci/config_lint.py EXCLUDED).
+# toml's exclusive choice the lmem build takes the other way (the row engines
+# and byte merging; ci/config_lint.py EXCLUDED).
 - id: lmem_multi
   platforms: [vivado, yosys, fpga]
   group: split
@@ -590,7 +589,7 @@ builds:
   yosys: {area_budget_um2: 83477}
   configs: >-
     -DVX_CFG_LMEM_MULTI_REQ_ENABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE
-    -DVX_CFG_LMEM_TCU_RDPORT_DISABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=4
+    -DVX_CFG_LMEM_STORE_MERGE_UNIT=4
 
 # The tensor unit's architectures at FP16, one block on one issue slot, the
 # formats left to tcu_fedp. Like tcu, the wrapper's shape without a profile:
@@ -778,7 +777,7 @@ builds:
     -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_FMT_BPTC_ENABLE
 
 # The H200 profiles' memory system: DXA with two memory ports and row packing,
-# the LMEM row engines, byte merging and tensor read port (h200s), the SM
+# the LMEM row engines and byte merging (h200s), the SM
 # groups with their uplinks and the slice-bound L2 (h200g2). h200s at one SM
 # behind the AFU top. h200g2 at four SMs, two groups of two with two uplinks
 # each. The AFU tops refuse slice binding, so gpu_h200g2 builds the Vortex

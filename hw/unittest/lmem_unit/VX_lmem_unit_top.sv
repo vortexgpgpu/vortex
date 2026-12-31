@@ -216,8 +216,7 @@ module VX_lmem_unit_top import VX_gpu_pkg::*; #(
         .MULTI_REQ   (`VX_CFG_LMEM_MULTI_REQ_ENABLED),
         .WR_ROW      (`VX_CFG_LMEM_WR_ROW_ENABLED),
         .RD_ROW      (`VX_CFG_LMEM_RD_ROW_ENABLED),
-        .MERGE_UNIT    (`VX_CFG_LMEM_STORE_MERGE_UNIT),
-        .TCU_RDPORT  (`VX_CFG_LMEM_TCU_RDPORT_ENABLED)
+        .MERGE_UNIT    (`VX_CFG_LMEM_STORE_MERGE_UNIT)
     ) lmem_unit (
         .clk        (clk),
         .reset      (reset),

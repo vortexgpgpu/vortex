@@ -28,7 +28,6 @@
     "VX_CFG_TCU_UMMA_A_BANKROW": 1,
     "VX_CFG_LMEM_WR_ROW_ENABLE": true,
     "VX_CFG_LMEM_RD_ROW_ENABLE": true,
-    "VX_CFG_LMEM_TCU_RDPORT_ENABLE": true,
     "VX_CFG_TCU_TYPE": "UMMA",
     "VX_CFG_LMEM_STORE_MERGE_UNIT": 1
   },
@@ -74,7 +73,6 @@
     "TCU_TYPE, TCU_SWIZZLE_ENABLE, TCU_FEDP2K": "Modelling choice: UMMA with a linear operand layout and the doubled reduction width. Hopper issues wgmma; UMMA is not a Hopper instruction",
     "TCU_TMEM_COLS, TCU_UMMA_B_AHEAD, TCU_UMMA_A_BANKROW": "Modelling choice: 1024 tensor-memory columns, two B prefetch slots and bank-row reads for A. Hopper has no tensor memory",
     "LMEM_MULTI_REQ_ENABLE, LMEM_WR_ROW_ENABLE, LMEM_RD_ROW_ENABLE": "Modelling choice: one LMEM engine per LSU block for loads and stores in place of the shared multi-request engine",
-    "LMEM_STORE_MERGE_ENABLE, LMEM_STORE_MERGE_UNIT": "Modelling choice: merge disjoint byte writes to one bank word",
-    "LMEM_TCU_RDPORT_ENABLE": "Modelling choice: a tensor read may run during a write to another row of the same bank"
+    "LMEM_STORE_MERGE_ENABLE, LMEM_STORE_MERGE_UNIT": "Modelling choice: merge disjoint byte writes to one bank word"
   }
 }
