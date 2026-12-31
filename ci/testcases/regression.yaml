@@ -359,19 +359,21 @@ tests:
     warps: 16
 # The same order on one fullgpu64 core: eight D-cache channels of four lanes,
 # 32 warps. Without the channel layout ldst_wide reads old words here on both
-# SimX and the RTL.
+# SimX and the RTL. The block is the whole core (1024 threads), so the kernel
+# is built for the 64 registers at which 32 warps fit 512 rows (launch bounds,
+# as __launch_bounds__(1024) caps nvcc's).
 - id: ldst-wide-order-fullgpu64
   via: blackbox
   driver: simx
   xlen: [64]
-  env: {PROFILE: fullgpu64}
+  env: {PROFILE: fullgpu64, KERNEL_MAX_REGS: 64}
   app: ldst_wide
   configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
 - id: ldst-wide-order-fullgpu64
   via: blackbox
   driver: rtlsim
   xlen: [64]
-  env: {PROFILE: fullgpu64}
+  env: {PROFILE: fullgpu64, KERNEL_MAX_REGS: 64}
   app: ldst_wide
   configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
   lint_self_hosted: its Verilator lint peaks over 64 GB (84.6 GB of data, killed under a 64 GB cap, 2026-12-29), over a hosted runner's 16 GB
