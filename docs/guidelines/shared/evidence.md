@@ -34,7 +34,7 @@ Check: the `simx-rtl-lockstep` evidence check; the `sim_gate` check.
 - Beacon does not see wires, placement or congestion; a change that moves those still needs synthesis.
 
 Why: Beacon finds a deeper path in minutes, where the nightly `fpga_gate` finds it hours later.
-Check: the `logic_gate` CI cell, which runs whenever `sim_gate`'s rtlsim cells run.
+Check: the `logic_gate` CI cell, which runs on every diff that reaches the RTL, the configuration or its flow.
 
 ### X-EV-5 · MUST · A red `logic_gate` is fixed or justified
 - A unit that got deeper, or a design whose area grew past 5 %, is a regression: it is fixed or proven inherent per [B-3](../../bug_fixes.md#6-performance-and-area-regressions), and only then re-recorded per X-EV-1.

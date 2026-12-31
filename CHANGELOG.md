@@ -276,6 +276,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **A PR and a push plan their simulators from the diff alone, with no simx/rtlsim floor**
+  ([CI §4.1](docs/designs/continuous_integration.md#selection-by-path)): docs run no test cell, software both engines on what
+  it reaches, a build file every smoke case. *Why:* a docs-only PR built and ran about 95 sim cases.
 - **The ASIC and FPGA gates and every weekly run fail at 7 h of run wall** ([CI §4](docs/designs/continuous_integration.md));
   PR, push, nightly legs keep 3 h. ASIC: 4 shards of 345 min beside a leg's 16 cells. An interrupted image build resumes
   from its last Vivado step, reported against the commit it began. *Why:* core_simt timed out at the 130 min shard cap.
