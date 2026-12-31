@@ -247,7 +247,7 @@ tests:
     touches: [ci/testcase.py, ci/test_, ci/testcases/, .github/workflows/, ci/runtimes.json,
       ci/wall_budget.py, ci/schedules.py, ci/schedule_dispatch.sh, ci/cache_store.py, ci/run_deadline.py,
       ci/last_green.py, ci/last_report.py, ci/record_runtimes.py, ci/smoke_budget.py, ci/change_impact.py,
-      ci/gate_ledger.py, ci/fpga_gate.py, ci/asic_gate.py, ci/fpga_image_gate.py, ci/fpga_gate_dispatch.sh,
+      ci/gate_ledger.py, ci/asic_gate.py, ci/fpga_image_gate.py, ci/fpga_gate_dispatch.sh,
       ci/decl_before_use.py, ci/config_lint.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
