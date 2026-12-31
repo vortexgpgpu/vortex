@@ -52,25 +52,19 @@ LDFLAGS += $(SOFTFLOAT_LIB)
 
 KERNEL_LIB := vortex2
 
-# The kernel's launch bounds: it is built for at most the registers at which
-# its CTA's warps fit the register file, as __launch_bounds__ caps nvcc's
-# register count, so a profile whose file holds fewer full sets still runs the
-# CTA. The CTA is a producer and WG_CONS consumer warpgroups of ISSUE_WIDTH
-# warps (common.h), and the MCAST CTAs of a launch cluster are co-resident on
-# one core; warp w takes set w / NC of collector w mod NC, so the cluster
-# needs ceil(MCAST x warps / NC) sets of each collector's GPR_ROWS. The count is 32,
-# 64, 128 or 256 (the counts -riscv-vortex-max-regs takes), at most
-# NUM_RV_REGS, which a full file leaves it at. KERNEL_MAX_REGS on the command
-# line or in the environment wins.
-cfg_value = $(patsubst -D$(1)=%,%,$(filter -D$(1)=%,$(XCONFIGS)))
-KERNEL_MAX_REGS ?= $(shell \
-  nw=$(call cfg_value,VX_CFG_NUM_WARPS); iw=$(call cfg_value,VX_CFG_ISSUE_WIDTH); \
-  nc=$$(( iw * $(call cfg_value,VX_CFG_NUM_OPCS) )); nwg=$$(( nw / iw )); \
+# The kernel's launch bounds (kernel_regs_for_warps, common.mk): the MCAST
+# CTAs of a launch cluster are co-resident on one core, so their warps fit, as
+# __launch_bounds__ caps nvcc's register count. A CTA is WG_CONS consumer and
+# kProdWG producer warpgroups of ISSUE_WIDTH warps. At XLEN 64 the kernel
+# compiles at 64 registers or more, so a file that holds the cluster only below
+# 64 stops the build.
+# Mirrors: common.h's WG_CONS default and kProdWG.
+CTA_CLUSTER_WARPS = $(shell \
+  nw=$(call vx_cfg_value,VX_CFG_NUM_WARPS); iw=$(call vx_cfg_value,VX_CFG_ISSUE_WIDTH); nwg=$$(( nw / iw )); \
   c=$(patsubst -DWG_CONS=%,%,$(filter -DWG_CONS=%,$(CONFIGS))); \
   [ -n "$$c" ] || { [ $$nwg -ge 3 ] && c=2 || c=1; }; \
   if [ -n "$(findstring -DUSE_DXA=1,$(CONFIGS))" ]; then p=1; else p=$$(( nwg - c < c ? nwg - c : c )); fi; \
-  g=$(patsubst -DMCAST=%,%,$(filter -DMCAST=%,$(CONFIGS))); g=$${g:-1}; \
-  sets=$$(( (g * iw * (c + p) + nc - 1) / nc )); r=$$(( $(call cfg_value,VX_CFG_GPR_ROWS) / sets / 32 * 32 )); \
-  for m in 256 128 64 32; do [ $$m -le $$r ] && [ $$m -le $(NUM_RV_REGS) ] && break; done; echo $$m)
+  g=$(patsubst -DMCAST=%,%,$(filter -DMCAST=%,$(CONFIGS))); echo $$(( $${g:-1} * iw * (c + p) )))
+KERNEL_MAX_REGS ?= $(call kernel_regs_for_warps,$(CTA_CLUSTER_WARPS),$(if $(filter 64,$(XLEN)),64))
 
 include ../common.mk
