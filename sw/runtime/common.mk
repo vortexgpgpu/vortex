@@ -1,6 +1,14 @@
 ROOT_DIR := $(realpath ../../..)
 include $(ROOT_DIR)/config.mk
 
+# The runtime compiles, and keys its config stamp on, the flags it can read
+# (vx_sim_configs, config.mk), as the simulator it loads does (sim/common.mk).
+ifneq ($(filter command line override,$(origin CONFIGS)),)
+override CONFIGS := $(call vx_sim_configs,$(CONFIGS))
+else
+CONFIGS := $(call vx_sim_configs,$(CONFIGS))
+endif
+
 SIM_DIR := $(VORTEX_HOME)/sim
 HW_DIR := $(VORTEX_HOME)/hw
 

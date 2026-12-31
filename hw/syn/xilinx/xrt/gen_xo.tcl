@@ -14,7 +14,7 @@
 if { $::argc != 4 } {
     puts "ERROR: Program \"$::argv0\" requires 4 arguments!\n"
     puts "Usage: $::argv0 <xoname> <krnl_name> <vcs_file> <build_dir>\n"
-    exit
+    exit 1
 }
 
 set xoname    [lindex $::argv 0]
@@ -33,11 +33,8 @@ set argv [list ${build_dir}/ip]
 set argc 1
 source ${tool_dir}/xilinx_ip_gen.tcl
 
-# Always-on module-interface registration gate: elaborate the kernel and abort
-# (with full broken-path debug) if any module boundary is not registered on
-# both directions of an SLR-crossable interface. Runs before packaging so a
-# violation stops the build in minutes, not after hours of implementation.
-source ${tool_dir}/xilinx_elab_check.tcl
+# The module interface check runs beside v++ (interface_check.tcl), not here:
+# it elaborates the whole kernel for minutes that packaging need not wait for.
 
 set argv [list ${krnl_name} ${vcs_file} ${build_dir}]
 set argc 3

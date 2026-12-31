@@ -276,6 +276,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **[XRT](docs/synthesis_analysis.md#xrt-full-platform-flow) platform IP comes from a per-card cache (`IP_CACHE_DIR`),**
+  the kernel synthesizes at 4 threads, and the interface check runs beside v++, which it still fails. *Why:* image B
+  reached implementation in 70 min, now 54; the 155 IP runs were the long pole, and the check held packaging 4-6 min.
 - **The nightly legs alternate rtlsim and simx** (20:07 rtlsim-64, 22:07 simx-64, 00:07 rtlsim-32, 02:07 simx-32), and
   `ci/wall_budget.py` plans each leg beside the previous one's tail. *Why:* rtlsim-64's 154 min ran into rtlsim-32.
 - **A PR and a push plan their simulators from the diff alone, with no simx/rtlsim floor**
@@ -319,6 +322,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A weekly run has no wall budget; the long tier runs hosted; sim_parts takes a night's share** (`VX_CI_WEEKLY`,
   `long-plan`, `parts-plan`). *Why:* the long tier ran on one self-hosted runner, and sim_parts' night ran up to 15 h
   of jobs in series; jobs stay ≤ 3 h, and daily runs ≤ 3 h too.
+- **A simulator build drops the defines only kernels read** (`ci/sim_defines.py`): its stamps, `cfg/<digest>` and the
+  planner's build count use one sorted flag set. *Why:* `-DITYPE`-style kernel defines rebuilt identical RTL; `tensor_wg`
+  built 71 rtlsim-64 models for 52 configurations, about 0.9 runner-h a night.
 - **A CI pull request, and each push cell, run only the cases their diff reaches** (`path_selected`, pytest `--cases`).
   Cases without `touches`, red cells and `sim_gate` suites run whole. *Why:* `touches` went unused; over the last 15
   merges a PR planned 144 runner-h instead of 176, and a push 47 instead of 59.
@@ -652,6 +658,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX's cache request crossbar offers a freed tree-buffer slot one cycle later, as the RTL's stream buffers do**
   (`cache.cpp`). *Why:* SimX refilled a slot the cycle it drained and took core requests a cycle early under bank
   conflicts. `cache_port_replay` now matches the RTL L1 data cache cycle for cycle (#1085).
+- **`tests/regression/wsync` no longer fails on code layout** (#1087). *Why:* a cold instruction-cache line between the loads
+  and the first CSRR let the loads finish first, so pass 0 saw no drain; an untimed warm-up pass, a per-pass baseline and
+  load values hidden until after the WSYNC keep the check on WSYNC alone, whatever the compiler's order or layout.
+- **`lmem_access`, `ldst_wide` and `lazy_fetch` run on register files too small for a whole-core block** (#1088). *Why:*
+  they stopped with `VX_ERR_OUT_OF_RESOURCES`; they now size the block with `vx_kernel_get_max_block_size` only then and
+  print it, and the default runs are unchanged. One `*-regfit` catalog cell each (16 warps, 512 rows).
 - **The ASIC gate's late schedule run stops on a night the 04:00 dispatch gated** (`asic_gate.yml`). *Why:* GitHub
   decides the schedule run while the workflow is still armed and creates it 6-8 h later. Every armed night it
   synthesized the same master again on 6 hosted slots, and could disarm a workflow that a later push had re-armed.

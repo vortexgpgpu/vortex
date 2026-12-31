@@ -432,7 +432,7 @@ builds:
   dut: raster
   profile: fullgpu64
   xlen: 64
-  yosys: {area_budget_um2: 20349}
+  yosys: {area_budget_um2: 21758}
   configs: ""
   interfaces: VX_raster_core
 

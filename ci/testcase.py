@@ -320,17 +320,19 @@ class Spec:
         make-run case and a blackbox case with the same (driver, configs) share
         one sim build. xlen is implicit in the ambient tree.
         """
-        return (self.driver, self.configs, self.sim_tool())
+        return (self.driver, build_configs(self.configs), self.sim_tool())
 
     def sim_signature(self, xlen):
         """What a run of this case compiles its sim with, or None if it builds
         none. Wider than build_key(): a blackbox run rebuilds the sim from its
         full flag set (configs plus the shape and extra flags), so two cases with
-        equal configs but different shapes still rebuild between them.
+        equal configs but different shapes still rebuild between them. Configs
+        that differ only in what the build does not read (build_configs) share
+        one build, as the builds' stamps and directories do.
         """
         if not self.needs_sim:
             return None
-        configs = _subst(self.configs, xlen)
+        configs = build_configs(_subst(self.configs, xlen))
         if self.via == "blackbox":
             return (self.driver, configs, tuple(_shape_flags(self.shape)), self.flags,
                     self.sim_tool())
@@ -393,6 +395,27 @@ class Spec:
             # run through a shell so multi-step `cmd1 && cmd2` scripts work.
             return ["bash", "-c", _subst(self.run, xlen)], env
         raise ValueError("unknown via: {!r}".format(self.via))
+
+
+_BUILD_CONFIGS = {}
+_VX_CONFIG = []
+
+
+def build_configs(configs):
+    """The CONFIGS a simulator or runtime build compiles with, and keys its
+    stamp and its directory on, for a case's `configs`: merged as the test
+    Makefiles merge them (gen_config.merge_configs), then the flags the build
+    reads in one order (sim_defines.build_configs, the function the builds'
+    vx_sim_configs runs). Memoized per configs string."""
+    if configs not in _BUILD_CONFIGS:
+        import gen_config
+        import sim_defines
+        if not _VX_CONFIG:
+            _VX_CONFIG.append(gen_config._load_config(os.path.join(_ROOT, "VX_config.toml")))
+        cfg = _VX_CONFIG[0]
+        merged = gen_config.merge_configs(None, configs, cfg.enums, gen_config.bool_knobs(cfg))
+        _BUILD_CONFIGS[configs] = sim_defines.build_configs(merged, _ROOT)
+    return _BUILD_CONFIGS[configs]
 
 
 def _subst(text, xlen):
@@ -2070,7 +2093,8 @@ def rtl_lint_set(cases, xlen, root=None):
         menv = dict(env)
         if toks:
             menv["CONFIGS"] = " ".join(toks)
-        key = ("sim/" + _DRIVER_TO_SIMDIR[drv], tuple(sorted(menv.items())))
+        key_env = dict(menv, CONFIGS=build_configs(menv["CONFIGS"])) if toks else menv
+        key = ("sim/" + _DRIVER_TO_SIMDIR[drv], tuple(sorted(key_env.items())))
         points.setdefault(key, cid)
     return points
 

@@ -420,6 +420,10 @@ Key variables:
 | `MAX_JOBS` | 8 | Parallel Vivado jobs |
 | `FREQ_SCALING` | 1 | 0: a kernel clock miss fails the build instead of programming a slower clock |
 | `PROFILE_KERNEL` | - | Set to add v++ kernel profiling (`--profile_kernel`); `PROFILE` is the hardware profile |
+| `IP_CACHE_DIR` | `~/.cache/vortex/xrt_ip_cache/<xsa>` | The v++ IP cache shared by the builds for a card; empty passes `--no_ip_cache` |
+| `SYNTH_MAX_THREADS` | 4 | Threads of the kernel's synthesis run (vpl caps every synthesis run at 1) |
+
+The module interface check (every module boundary registered, `MODULE_INTERFACE_CHECK=error|warn|off`) elaborates the kernel beside v++ and logs to `<build dir>/interface_check.log`; a failure stops v++ and fails the build.
 
 #### Direct-mode image gate
 
