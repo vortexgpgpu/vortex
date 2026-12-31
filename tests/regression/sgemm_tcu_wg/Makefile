@@ -52,4 +52,23 @@ LDFLAGS += $(SOFTFLOAT_LIB)
 
 KERNEL_LIB := vortex2
 
+# The kernel's launch bounds: it is built for at most the registers at which
+# its CTA's warps fit the register file, as __launch_bounds__ caps nvcc's
+# register count, so a profile whose file holds fewer full sets still runs the
+# CTA. The CTA is a producer and WG_CONS consumer warpgroups of ISSUE_WIDTH
+# warps (common.h); warp w takes set w / NC of collector w mod NC, so the CTA
+# needs ceil(warps / NC) sets of each collector's GPR_ROWS. The count is 32,
+# 64, 128 or 256 (the counts -riscv-vortex-max-regs takes), at most
+# NUM_RV_REGS, which a full file leaves it at. KERNEL_MAX_REGS on the command
+# line or in the environment wins.
+cfg_value = $(patsubst -D$(1)=%,%,$(filter -D$(1)=%,$(XCONFIGS)))
+KERNEL_MAX_REGS ?= $(shell \
+  nw=$(call cfg_value,VX_CFG_NUM_WARPS); iw=$(call cfg_value,VX_CFG_ISSUE_WIDTH); \
+  nc=$$(( iw * $(call cfg_value,VX_CFG_NUM_OPCS) )); nwg=$$(( nw / iw )); \
+  c=$(patsubst -DWG_CONS=%,%,$(filter -DWG_CONS=%,$(CONFIGS))); \
+  [ -n "$$c" ] || { [ $$nwg -ge 3 ] && c=2 || c=1; }; \
+  if [ -n "$(findstring -DUSE_DXA=1,$(CONFIGS))" ]; then p=1; else p=$$(( nwg - c < c ? nwg - c : c )); fi; \
+  sets=$$(( (iw * (c + p) + nc - 1) / nc )); r=$$(( $(call cfg_value,VX_CFG_GPR_ROWS) / sets / 32 * 32 )); \
+  for m in 256 128 64 32; do [ $$m -le $$r ] && [ $$m -le $(NUM_RV_REGS) ] && break; done; echo $$m)
+
 include ../common.mk
