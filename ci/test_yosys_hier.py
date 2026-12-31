@@ -30,8 +30,10 @@ import tempfile
 import sys
 import unittest
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-SYN = ROOT / "hw/syn/yosys"
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import testcase  # noqa: E402
+# configure copies ci/ into a build tree, which holds no hw/ sources.
+SYN = pathlib.Path(testcase._source_root()) / "hw/syn/yosys"
 sys.path.insert(0, str(SYN))
 import keep_plan  # noqa: E402
 TOOLDIR = os.environ.get("TOOLDIR", "")
