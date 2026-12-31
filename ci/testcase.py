@@ -1890,7 +1890,8 @@ _VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
 # A register-file variant: the registers per thread and the rows that hold
 # them. Above 128 registers the scoreboard keeps a sectored in-flight table,
 # and fewer rows than a full set per warp pack the sets by the kernel's count
-# and bound the resident warps; the image, at 64 registers, builds neither.
+# and bound the resident warps. The image builds both (256 registers in 512
+# rows); a variant takes another file, such as the full file at 64.
 _VARIANT_CHOICES |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 _VARIANT_KNOBS |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 

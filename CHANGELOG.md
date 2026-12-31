@@ -29,9 +29,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[RTU front-end lanes](docs/designs/ray_tracing_architecture.md#411-front-end-lanes-vx_cfg_rtu_fe_width).** Width 2
   (`VX_CFG_RTU_FE_WIDTH`, with the pool and a BVH scene) runs two banked walker pipelines, each with its own box PE. *Why:* one
   walk step per cycle bounds fused walks; RTL at 1 SM runs 1.70–1.94× fewer cycles per ray for +24.5% LUT and +41 BRAM.
-- **sim_gate at 256 registers (`sim_variants`: `r256-sgemm`, `r256-wgmma-int8`).** fullgpu64 at 256 registers in its
-  512-row file: packed sets, the resident-warp bound and the sectored scoreboard table. *Why:* no gate compared SimX
-  with the RTL above 64 registers.
+- **sim_gate at 256 registers.** Every sim_gate case runs fullgpu64 at 256 registers in its 512-row file: packed sets,
+  the resident-warp bound and the sectored scoreboard table. *Why:* no gate compared SimX with the RTL above 64 registers.
 - **Descriptor-mode depth compare (`VX_CFG_TEX_DESC_CMP_ENABLE`, default on).** A `vx_tex_cmp` may name the warp's descriptor;
   the compare function rides in three free texstate filter bits. No added state.
   *Why:* shadow samples of any shader stage stay on the TEX unit (texbench `o_cmp`); ≈0 LUT (Beacon tex).
@@ -279,6 +278,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **fullgpu64 and fullgpu32 run kernels at 256 registers per thread** in the 512 rows they had, so occupancy is per kernel
+  and the register file does not grow; the u55c_gate card image keeps its 64-register full file.
 - **[XRT](docs/synthesis_analysis.md#xrt-full-platform-flow) platform IP comes from a per-card cache (`IP_CACHE_DIR`),**
   the kernel synthesizes at 4 threads, and the interface check runs beside v++, which it still fails. *Why:* image B
   reached implementation in 70 min, now 54; the 155 IP runs were the long pole, and the check held packaging 4-6 min.
@@ -633,6 +634,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The NVIDIA and AMD part profiles hold their part's register-file bytes** (`profiles/`): NUM_RV_REGS=256 (64 on gtx480),
+  GPR_ROWS = register bytes per SM / (threads x XLEN/8) / collectors; a100, h100, h200 stay count-matched until #1098. *Why:*
+  every warp held a full 64-register set, 2 to 6 times the part's bytes (v100: 2x its register count, 4x its bytes).
 - **A U55C image build that fails with implementation checkpoints resumes from its last Vivado step**, at most twice; a
   third failure moves `prj.runs` to `<tree>.failed.<date>`. Only a finished image's tree is deleted. *Why:* a failed build
   read as done, so the next run rebuilt it from scratch and the one after deleted its 4 h placed checkpoint.
