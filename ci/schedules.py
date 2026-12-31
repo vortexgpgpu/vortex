@@ -27,8 +27,9 @@ import sys
 
 # Each leg fits ci/wall_budget.py's budget on the hosted slots: 3 h for a
 # nightly leg, 7 h for a weekly one (a cron on one day of the week;
-# ci/run_deadline.py VX_CI_WEEKLY). The legs are staggered so none competes
-# with another nor with sim_parts (05:00); one that can overlap asic_gate
+# ci/run_deadline.py VX_CI_WEEKLY). The legs are staggered clear of sim_parts
+# (05:00), and each rtlsim leg is followed by a lighter simx one, which plans
+# beside the slots its tail still holds; one that can overlap asic_gate
 # (04:00) is checked on the slots its shards leave. The nightly legs run the simx and rtlsim cases a push or
 # pull request does not (tiers full and nightly), one driver and XLEN each; the
 # weekly legs run every other driver and the host cells at every tier, with
@@ -36,8 +37,8 @@ import sys
 # logic gate (trigger rtl). Opt-in tiers have workflows of their own.
 LEGS = [
     {"name": "nightly-rtlsim-64", "cron": "7 20 * * *", "drivers": "rtlsim", "tier": "full,nightly", "xlen": "64"},
-    {"name": "nightly-rtlsim-32", "cron": "7 22 * * *", "drivers": "rtlsim", "tier": "full,nightly", "xlen": "32"},
-    {"name": "nightly-simx-64", "cron": "7 0 * * *", "drivers": "simx", "tier": "full,nightly", "xlen": "64"},
+    {"name": "nightly-simx-64", "cron": "7 22 * * *", "drivers": "simx", "tier": "full,nightly", "xlen": "64"},
+    {"name": "nightly-rtlsim-32", "cron": "7 0 * * *", "drivers": "rtlsim", "tier": "full,nightly", "xlen": "32"},
     {"name": "nightly-simx-32", "cron": "7 2 * * *", "drivers": "simx", "tier": "full,nightly", "xlen": "32"},
     {"name": "weekly-integration", "cron": "7 7 * * 0",
      "drivers": "xrtsim,opaesim,kriasim,host,profile", "tier": "", "xlen": ""},
@@ -51,6 +52,9 @@ LEGS = [
 # stagger keeps it clear of, and the next night's leg runs the same cases. At
 # most the shortest gap between two legs (ci/test_wall_budget.py).
 LEG_DEADLINE_S = 60 * 60
+# A leg dispatched within LEG_REPEAT_S before its slot is not dispatched
+# again: on the night a reorder moves a leg later, it already ran that night.
+LEG_REPEAT_S = 20 * 60 * 60
 
 
 def scheduled_at(cron, now):
@@ -100,8 +104,9 @@ def dispatched(name, since, runs):
 def due_legs(now, runs, crons=None):
     """The legs (of `crons`, default every leg) whose slot is due at `now`
     and that ci.yml's `runs` do not already hold."""
+    repeat = datetime.timedelta(seconds=LEG_REPEAT_S)
     return [l for l in LEGS if (crons is None or l["cron"] in crons) and due(l["cron"], now)
-            and not dispatched(l["name"], scheduled_at(l["cron"], now), runs)]
+            and not dispatched(l["name"], scheduled_at(l["cron"], now) - repeat, runs)]
 
 
 def asic_gate_due(now, state, runs):
@@ -144,7 +149,8 @@ def dispatch(now, crons=None, dry_run=False):
     None), and with every leg the ASIC gate's nightly and the long tier."""
     candidates = [l for l in LEGS if (crons is None or l["cron"] in crons) and due(l["cron"], now)]
     if candidates:
-        since = min(scheduled_at(l["cron"], now) for l in candidates)
+        since = min(scheduled_at(l["cron"], now) for l in candidates) - \
+            datetime.timedelta(seconds=LEG_REPEAT_S)
         for l in due_legs(now, _runs_since("ci.yml", since), crons):
             print("dispatch {} (slot {})".format(l["name"], scheduled_at(l["cron"], now).strftime("%FT%RZ")))
             if not dry_run:

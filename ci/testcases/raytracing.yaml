@@ -604,6 +604,7 @@ tests:
 # ... and its negative control: the RTL alone stops pruning
 # (VX_DBG_RTU_NO_PRUNE_RTL), so the box-test counts must disagree.
 - id: ctl_model_parity-rt_prune_rtl_unpruned
+  tier: smoke
   check: sim_gate
   via: blackbox
   app: rt_prune

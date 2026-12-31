@@ -260,7 +260,8 @@ int main(int argc, char *argv[]) {
   RT_CHECK(vx_device_query(device, VX_CAPS_NUM_THREADS, &num_threads));
   RT_CHECK(vx_device_query(device, VX_CAPS_ISA_FLAGS, &isa_flags));
 
-  // One block per core, holding all of its warps.
+  // One block per core, holding all of its warps (as many as the register file
+  // holds, below).
   uint32_t block = num_warps * num_threads;
   uint32_t grid  = num_cores;
   uint32_t total_threads = grid * block;
@@ -306,6 +307,29 @@ int main(int argc, char *argv[]) {
 
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
   RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
+
+  // A register file that cannot hold every warp of the core at the kernel's
+  // register count takes the largest block that fits. The buffers were sized
+  // and filled for the whole-core block; the smaller layout is a prefix of it.
+  uint32_t max_bx = 0, max_by = 0, max_bz = 0;
+  RT_CHECK(vx_kernel_get_max_block_size(kernel, &max_bx, &max_by, &max_bz));
+  if (block > max_bx * max_by * max_bz) {
+    block = max_bx * max_by * max_bz;
+    total_threads = grid * block;
+    num_regions = rounds * total_threads * NUM_CASES;
+    num_words = num_regions * REGION_WORDS;
+    buf_size = num_words * sizeof(uint32_t);
+    err_size = 2 * total_threads * sizeof(uint32_t);
+    set_words = rounds * total_threads * SET_STRIDE_WORDS;
+    set_size = set_words * sizeof(uint32_t);
+    h_buf.resize(buf_size);
+    h_err.resize(2 * total_threads);
+    h_set.resize(set_words);
+    arg.num_threads = total_threads;
+    arg.cross_warp  = ((block / num_threads) % 2) == 0;
+    std::cout << "the register file holds " << block / num_threads << " of " << num_warps
+              << " warps: block size " << block << ", threads: " << total_threads << std::endl;
+  }
 
   if (full_mode) {
     int errors = run_full(arg, grid, block);

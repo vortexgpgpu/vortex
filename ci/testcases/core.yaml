@@ -166,6 +166,7 @@ tests:
   args: -n16384
   configs: -DVX_CFG_NUM_WARPS=16
 - id: parity-cta-reuse-vecadd-w16-ml
+  tier: smoke
   driver: rtlsim
   via: blackbox
   app: vecadd
@@ -223,6 +224,7 @@ tests:
   args: -n16
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4
 - id: parity-l0-w8-sgemm-1w
+  tier: smoke
   driver: rtlsim
   via: blackbox
   app: sgemm
@@ -271,6 +273,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_L2_LINK_LATENCY=20
   shape: {cores: 2, l2cache: true}
 - id: parity-chase-noc
+  tier: smoke
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox
@@ -492,6 +495,7 @@ tests:
 # The same with two SIMD slices per warp: each slice commits in its own beat,
 # and the last block of each row runs half masked.
 - id: parity-mixfu-simd
+  tier: smoke
   driver: rtlsim
   via: blackbox
   app: mixfu
@@ -565,6 +569,7 @@ tests:
 # Matrix fragment loads and stores: SimX and RTL expand and time them alike,
 # with the wide loads and stores sharing the expander.
 - id: parity-ldst-matrix
+  tier: smoke
   driver: rtlsim
   via: blackbox
   app: ldst_matrix
@@ -654,6 +659,7 @@ tests:
   touches: [sim/simx/, hw/rtl/, tests/regression/mstress/]
 # Sixteen RV32 lanes provide one full 64-byte payload per block.
 - id: dcache-ch2-mstress-rv32
+  tier: smoke
   drivers: [simx, rtlsim]
   via: blackbox
   app: mstress

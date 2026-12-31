@@ -7,6 +7,10 @@ defaults:
   tier: nightly
 tests:
 - id: printf-1
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -29,6 +33,10 @@ tests:
   - xrt
   app: diverge
 - id: dogfood-2
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -36,12 +44,18 @@ tests:
   app: dogfood
   configs: -DVX_CFG_FPU_TYPE_STD
 - id: dogfood-3
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:
   - simx
   app: dogfood
 - id: dogfood-4
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -66,6 +80,10 @@ tests:
     l2cache: true
   args: -tfmadd -tfdiv -tfsqrt -tftoi -tfclamp -q
 - id: clock-gating-2
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/syn/libs/no_mem/]
   tier: smoke
   via: blackbox
   drivers:
@@ -81,6 +99,10 @@ tests:
 # The multiply and divide DPI models are opt-in (VX_config.toml): dogfood's
 # integer cases with both models in, on the simulator and on the RTL.
 - id: dogfood-muldiv-dpi
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -89,6 +111,10 @@ tests:
   app: dogfood
   configs: -DVX_CFG_IMUL_DPI_ENABLE -DVX_CFG_IDIV_DPI_ENABLE
 - id: isa-32i-1
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml]
   tier: smoke
   via: make-run
   drivers:
@@ -97,6 +123,10 @@ tests:
   target: run-{driver}-32i
   configs: "-DVX_CFG_EXT_M_DISABLE -DVX_CFG_EXT_F_DISABLE"   # dropped compound build-config
 - id: demo-1
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:
@@ -110,6 +140,10 @@ tests:
   app: mstress
   configs: -DVX_CFG_MEM_BLOCK_SIZE=16
 - id: mstress-2
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
   tier: smoke
   via: blackbox
   drivers:

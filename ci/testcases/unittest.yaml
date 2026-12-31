@@ -6,6 +6,9 @@ defaults:
   tier: smoke
 tests:
   - id: sw
+    touches: [tests/unittest/, sim/simx/, sim/common/, sw/common/, sw/gfx/, sw/runtime/common/, hw/rtl/cp/,
+      hw/rtl/om/, hw/rtl/tex/, hw/rtl/raster/, hw/rtl/dxa/, third_party/softfloat/, VX_config.toml,
+      VX_types.toml]
     via: script
     run: "make -C tests/unittest run"
   - id: cache-bound
@@ -35,6 +38,7 @@ tests:
       -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2
       -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1"
   - id: hw
+    touches: [hw/unittest/, hw/rtl/, hw/dpi/, sim/common/, third_party/cvfpu/, VX_config.toml, VX_types.toml]
     via: script
     run: "make -C hw/unittest"
   # Every identifier in hw/rtl and hw/unittest declared before its first use
@@ -189,6 +193,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gen_platform.py"
     touches: [hw/scripts/gen_platform.py, hw/syn/xilinx/platforms, ci/test_gen_platform.py]
+  # hw/scripts/run_gated.sh: the XRT link fails when the interface check beside
+  # it fails, whichever ends first.
+  - id: ci-run-gated
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_run_gated.py"
+    touches: [hw/scripts/run_gated.sh, ci/test_run_gated.py]
   # ci/record_runtimes.py: what a run's junit reports record into the table the
   # planner splits cells with; a failed case never lowers its time.
   - id: ci-record-runtimes
@@ -225,6 +236,26 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_smoke_budget.py"
     touches: [ci/smoke_budget.py, ci/test_smoke_budget.py, ci/testcase.py, ci/testcases/]
+  # The CI tooling's own tests that no other case runs: the planner's cells
+  # and rtl-lint plan, the wall and workflow budgets, the schedule, the
+  # per-cell bases, the FPGA image gate and the configuration lint. The
+  # planner, a workflow or one of these scripts changed alone plans this case.
+  - id: ci-tooling
+    via: script
+    xlen: [32]
+    # 521 s on a loaded 8-core host; ci/test_wall_budget.py takes 330 s of it
+    est_s: 540
+    run: >-
+      VH="$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)" &&
+      python3 -m pytest -q -p no:cacheprovider -p no:xdist
+      "$VH/ci/test_cell_plan.py" "$VH/ci/test_config_lint.py" "$VH/ci/test_fpga_image_gate.py"
+      "$VH/ci/test_last_green.py" "$VH/ci/test_rtl_lint_plan.py" "$VH/ci/test_wall_budget.py"
+      "$VH/ci/test_workflow_budget.py"
+    touches: [ci/testcase.py, ci/test_, ci/testcases/, .github/workflows/, ci/runtimes.json,
+      ci/wall_budget.py, ci/schedules.py, ci/schedule_dispatch.sh, ci/cache_store.py, ci/run_deadline.py,
+      ci/last_green.py, ci/last_report.py, ci/record_runtimes.py, ci/smoke_budget.py, ci/change_impact.py,
+      ci/gate_ledger.py, ci/fpga_gate.py, ci/asic_gate.py, ci/fpga_image_gate.py, ci/fpga_gate_dispatch.sh,
+      ci/decl_before_use.py, ci/config_lint.py]
   # The command processor's DMA engine: byte-granular copies at every source
   # and destination alignment, across 4 KB chunks, under stalls, late host
   # visibility and a one-request port, without and with VM translation; and
@@ -308,6 +339,9 @@ tests:
   # regression actually fails CI (each driver checks bit-exact result+fflags over
   # millions of vectors across all RISC-V rounding modes, default + lean configs).
   - id: hw-fpu
+    touches: [hw/unittest/fma_unit/, hw/unittest/common, hw/unittest/Makefile, hw/rtl/fpu/, hw/rtl/libs/,
+      hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_define.vh, hw/rtl/VX_platform.vh, hw/dpi/, sw/common/rvfloats,
+      sw/common/softfloat_ext, VX_config.toml, VX_types.toml]
     via: script
     run: "make -C hw/unittest run-fpu"
   # Geometry front end (VX_geom_pipe: setup, fetch, engine, cull, writer, the
@@ -394,13 +428,13 @@ tests:
     touches: [sim/simx/tcu, tests/unittest/umma_contract, hw/rtl/tcu/VX_tcu_umma.sv]
   # vx_wgmma legality under register windows from vx_rwin and vx_rpfx.
   - id: simx-wgmma-decode
-    tier: full
+    tier: smoke
     via: script
     run: "make -C tests/unittest/wgmma_decode run"
     touches: [sim/simx/decode.cpp, sim/simx/decode.h, tests/unittest/wgmma_decode]
   # vx_wmma legality: bank residues, windows from vx_rwin and vx_rpfx, x0.
   - id: simx-wmma-decode
-    tier: full
+    tier: smoke
     via: script
     run: "make -C tests/unittest/wmma_decode run"
     touches: [sim/simx/decode.cpp, sim/simx/decode.h, tests/unittest/wmma_decode]

@@ -500,12 +500,14 @@ def test_a_docs_only_diff_plans_no_cell(diffs, tmp_path):
 
 
 def test_must_fail_the_floor_plans_cells_for_docs(diffs):
-    """Must-fail: a fixed simx,rtlsim selection plans the cases without
-    touches on a docs-only diff."""
+    """Must-fail: a fixed simx,rtlsim selection plans a case without touches
+    on a docs-only diff. Every smoke case of the catalog declares touches, so
+    the control brings its own case without them."""
     diffs["d"] = ["docs/designs/continuous_integration.md"]
+    bare = tc.Spec("regression", {"id": "ctl-no-touches", "app": "vecadd"}, "simx", {})
     with pytest.raises(AssertionError):
-        docs_check(tc._cell_plan(tc.load_all(), _args(drivers="simx,rtlsim", changed_from="d",
-                                                      gate_changed_from="d")))
+        docs_check(tc._cell_plan(tc.load_all() + [bare], _args(drivers="simx,rtlsim", changed_from="d",
+                                                               gate_changed_from="d")))
 
 
 def test_a_build_file_runs_every_smoke_case_of_both_engines(diffs):
@@ -579,13 +581,24 @@ class _Smoke:
         self.id, self.touches, self.run = "x:y:simx", list(touches), run
 
 
-def test_lint_warns_on_a_smoke_case_without_touches():
+def test_lint_flags_a_smoke_case_without_touches():
     assert tc.lint_path_rows([_Smoke(["hw/rtl/"])]) == []
     warnings = tc.lint_path_rows([_Smoke()])
     assert len(warnings) == 1 and "without touches" in warnings[0]
 
 
-def test_lint_warns_on_an_own_path_no_row_names():
+def test_lint_fails_on_a_smoke_case_without_touches(monkeypatch, capsys):
+    """Must-fail: the catalog passes lint, and the same catalog plus one smoke
+    case without touches fails it."""
+    assert tc.cmd_lint(None) == 0
+    catalog = tc.load_all()
+    bare =tc.Spec("regression", {"id": "ctl-no-touches", "app": "vecadd"}, "simx", {})
+    monkeypatch.setattr(tc, "load_all", lambda: catalog + [bare])
+    assert tc.cmd_lint(None) == 1
+    assert "LINT ERROR: {}: smoke case without touches".format(bare.id) in capsys.readouterr().err
+
+
+def test_lint_flags_an_own_path_no_row_names():
     """Must-fail: ci/config_lint.py is in no row, so a case that runs it is
     flagged (a change to it plans every smoke case)."""
     assert not tc.path_rows("ci/config_lint.py")

@@ -14,6 +14,8 @@ tests:
 # The suite cases run make with -k: a failing test does not stop the tests and
 # the benchmarks after it, and the case still fails.
 - id: riscv-1
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml]
   tier: smoke
   via: make-run
   drivers:
@@ -22,6 +24,10 @@ tests:
   target: run-{driver}
   env: {MAKEFLAGS: -k}
 - id: riscv-2
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml]
   tier: smoke
   via: make-run
   drivers:
@@ -206,6 +212,10 @@ tests:
 # The same probes with the RTU, the tensor core and the wide and matrix loads
 # and stores built in: the encodings each of them reserves trap in its decode.
 - id: trap-illegal-ext
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk, hw/rtl/tcu/, hw/rtl/rtu/]
   tier: smoke
   via: blackbox
   drivers:
