@@ -49,7 +49,7 @@ public:
 	FuncUnit(const SimContext& ctx, const char* name, Core* core, SimObjectBase* reader,
 	         uint32_t in_capacity, uint32_t out_capacity)
 		: SimObject<U>(ctx, name)
-		, Inputs(make_inputs(static_cast<U*>(this), in_capacity))
+		, Inputs(make_inputs(this, in_capacity))
 		, Outputs(this, NUM_BLOCKS)
 		, core_(core)
 	{
@@ -70,11 +70,11 @@ protected:
 	Core* core_;
 
 private:
-	static SimPortInArray<instr_trace_t*> make_inputs(U* self, uint32_t capacity) {
+	static SimPortInArray<instr_trace_t*> make_inputs(SimObjectBase* self, uint32_t capacity) {
 		if constexpr (U::kTicks) {
 			return {self, NUM_BLOCKS, capacity};
 		} else {
-			return {self, NUM_BLOCKS, capacity, &U::issue};
+			return {self, NUM_BLOCKS, capacity, &U::issue, UntypedOwner{}};
 		}
 	}
 

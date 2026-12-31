@@ -285,6 +285,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Graphics drops 40 SimX runs whose SimX coverage other runs hold, and `gfx_raster-7`** (no code reads its tile-size
   knob; `gfx_raster-msaa-1` keeps its build): 8 entries go, 30 narrow; protections as in the coverage entry below
   (measured at 8c3112268). *Why:* a night saves 0.22 runner-h of runs and builds.
+- **`rwin_sweep` drops 2 warps on both drivers and 8 warps on SimX** (112 runs to 88): kept warp counts hold each driver's
+  lines and branches at both XLENs (measured at 8c3112268). *Why:* those points repeat kept ones; a night saves 0.9 runner-h.
+- **Vulkan drops `ff-raster-tex`, `ff-raster-om` and the XLEN-64 legs of four `shader-sparse-vm-*` cases**: kept runs hold
+  their SimX and Mesa lines and branches (measured at 8c3112268). *Why:* each repeats a kept pipeline (`swom_draw3d`,
+  `stage-notex`, `shader-sparse-vm-image` at XLEN 64); a night saves about 0.06 runner-h.
 - **CI runs other than a pull request's start at most 16 test cells at a time** (`ci.yml`, `ci/wall_budget.py`). *Why:* a
   master run or nightly leg held all 20 hosted slots, and pull requests queued behind it. The measured runs keep their wall
   time, because cells start longest first.
@@ -593,6 +598,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The RTU no longer livelocks when cores share a socket's RTU** (#1089): without the pool each slot group has its own SELECT
+  rotation. *Why:* one shared rotation fell into step with the group pick, so walks retrying on a full box collector took every
+  turn from its entries' holders; rt_raycast hung at 4 cores a socket on SimX and RTL. Case `raytracing: rt_raycast_mc_s4`.
+- **SimX emulates ADD(W), SUB(W), SLL and MUL(W) without signed overflow, word shifts by their low 5 bits, graphics
+  fixed-point shifts without shifting negative values, and unit ports without a downcast to an unbuilt class**. New nightly
+  case `isa:riscv-1-ubsan` runs riscv-1 on an `-O1` UBSan SimX. *Why:* undefined behaviour makes results optimizer-dependent.
 - **The ASIC area estimates charge a RAM for its second port** (`sram_cost.py`, `sram_area.tcl`): 1.9× the single-port RAM, in
   Yosys, Synopsys and Beacon, whose ASIC run now reports `sram_area_um2`; Yosys prices `SIZE` words, not the next power of
   two. *Why:* both kinds had one price, so the `lmem` DUT's tensor read port read as free; it adds 90% to its macros.

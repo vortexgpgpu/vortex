@@ -197,7 +197,9 @@ MLIR_PORT = re.compile(r'(\w+):\s*%[\w$.#-]+:\s*i(\d+)')
 
 def read_mlir(path, target_modules):
     """The hierarchy of an hw-dialect netlist in the shape of Yosys's JSON:
-    every instance with its module, and a RAM's parameters and connections."""
+    every instance with its module, and a RAM's parameters and connections.
+    CIRCT declares a black box once per shape and numbers the names after the
+    first (VX_dp_ram_asic, VX_dp_ram_asic_104); all are the one RAM kind."""
     modules, cells = {}, None
     with open(path) as f:
         for line in f:
@@ -211,6 +213,9 @@ def read_mlir(path, target_modules):
                 if not m or cells is None:
                     raise ValueError("%s: cannot read the instance: %s" % (path, line.strip()[:200]))
                 module = m[2].strip('"')
+                kind = re.sub(r"_\d+$", "", module)
+                if kind in target_modules:
+                    module = kind
                 cell = {"type": module}
                 if module in target_modules:
                     cell["parameters"] = dict(MLIR_PARAM.findall(m[3] or ""))
