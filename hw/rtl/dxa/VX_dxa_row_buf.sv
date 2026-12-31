@@ -22,7 +22,8 @@
 // cycle. A lone head waits up to HOLD cycles for such beats; the head goes
 // when a newer entry queues behind it (the worker moved on to other rows),
 // when it fills the row (seen a cycle later), when it completes a transfer,
-// or when it has waited HOLD cycles.
+// when its newest beat says no more of the row follows (row_end_in), or when
+// it has waited HOLD cycles.
 //
 // The entries stay in place (read and write pointers), so a write is the
 // input under byte enables; ready_in is the free-slot flag and valid_out a
@@ -49,6 +50,7 @@ module VX_dxa_row_buf #(
     input  wire [WORD_SIZE-1:0]     byteen_in,
     input  wire [DONE_WIDTH-1:0]    done_in,
     input  wire [META_WIDTH-1:0]    meta_in,
+    input  wire                     row_end_in, // the worker writes no more of this row
 
     output wire                     valid_out,
     input  wire                     ready_out,
@@ -71,6 +73,7 @@ module VX_dxa_row_buf #(
     reg [DEPTH-1:0][WORD_SIZE-1:0]   byteen_r;
     reg [DEPTH-1:0][DONE_WIDTH-1:0]  done_r;
     reg [DEPTH-1:0][META_WIDTH-1:0]  meta_r;
+    reg [DEPTH-1:0]                  row_end_r;
 
     reg [PTR_W-1:0] rd_ptr_r;  // the head
     reg [PTR_W-1:0] wr_ptr_r;  // the next free entry
@@ -88,7 +91,8 @@ module VX_dxa_row_buf #(
     wire alone  = (count_r == CNT_W'(1));
 
     wire head_last = done_r[rd_ptr_r][DONE_WIDTH-1];
-    wire head_go   = ~alone || head_last || full_r || (age_r == AGE_W'(HOLD));
+    wire head_end  = row_end_r[rd_ptr_r];
+    wire head_go   = ~alone || head_last || head_end || full_r || (age_r == AGE_W'(HOLD));
 
     assign valid_out = ~empty && head_go;
     assign ready_in  = ~filled_r;
@@ -143,6 +147,10 @@ module VX_dxa_row_buf #(
             if (load_i) begin
                 addr_r[i] <= addr_in;
                 meta_r[i] <= meta_in;
+            end
+            // the newest beat says whether more of the row follows
+            if (load_i || merge_i) begin
+                row_end_r[i] <= row_end_in;
             end
             if (load_i) begin
                 byteen_r[i] <= byteen_in;

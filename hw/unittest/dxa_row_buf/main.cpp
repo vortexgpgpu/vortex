@@ -13,14 +13,14 @@
 
 // DXA worker row buffer against a cycle model of its rule: DEPTH entries; a
 // lone head waits up to HOLD cycles unless it fills the row (seen a cycle
-// late) or completes a transfer; a beat to the same row and core merges into
+// late), completes a transfer or its newest beat ends the row; a beat to the same row and core merges into
 // the newest entry, its bytes replacing the entry's, unless that entry is a
 // lone head that may leave. Beats come as tile-row pieces of a few rows, so most rows can fill,
 // with random gaps, completions and output stalls. Every cycle the model's
 // ready, valid and write must equal the RTL's. At the end the rows written
 // must equal the beats applied in order, a completion must leave only after
-// every beat accepted before it, and merges, hold expiries and full rows must
-// all have happened.
+// every beat accepted before it, and merges, hold expiries, row ends and full
+// rows must all have happened.
 
 #include "VVX_dxa_row_buf_top.h"
 #include "vl_simulator.h"
@@ -55,6 +55,7 @@ struct Beat {
   uint32_t done = 0; // {last, bar}
   uint32_t meta = 0; // low 2 bits: core
   uint64_t seq = 0;  // newest input beat it carries
+  bool row_end = false; // no more of the row follows (the newest beat's)
   bool last() const { return (done >> 1) & 1; }
   bool full() const { return byteen == 0xff; }
 };
@@ -79,6 +80,9 @@ int main(int argc, char **argv) {
     b.addr = row;
     b.data = (uint64_t(rng()) << 32) | rng();
     b.byteen = chance(5) ? 0xffu : (0x3u << (2 * piece));
+    // the row's last piece ends it, as a row-major beat that reaches the
+    // row's end does; now and then a beat ends its row early
+    b.row_end = (piece == 3) || chance(5);
     ++piece;
     b.done = (chance(4) ? 2u : 0u) | (rng() & 1);
     b.meta = (chance(90) ? 0u : 1u) | ((rng() & 1) << 2);
@@ -97,7 +101,7 @@ int main(int argc, char **argv) {
   uint32_t head_be = 0; // the head's byte enables, kept when it leaves
   bool full_r = false;  // the head filled its row, a cycle late
   uint8_t ref[kRows][8] = {}, got[kRows][8] = {};
-  uint64_t accepted = 0, written = 0, merges = 0, expiries = 0, fulls = 0;
+  uint64_t accepted = 0, written = 0, merges = 0, expiries = 0, fulls = 0, row_ends = 0;
   uint64_t out_seq_max = 0;
   bool any_out = false;
   uint32_t errors = 0, gap = 0;
@@ -118,11 +122,12 @@ int main(int argc, char **argv) {
     sim->in_byteen = in.byteen;
     sim->in_done = in.done;
     sim->in_meta = in.meta;
+    sim->in_row_end = in.row_end;
     sim->out_ready = out_ready;
     sim->eval();
 
     // the model, from the state at the start of the cycle
-    bool head_go = !q.empty() && (q.size() >= 2 || q.front().last() || full_r || age == kHold);
+    bool head_go = !q.empty() && (q.size() >= 2 || q.front().last() || q.front().row_end || full_r || age == kHold);
     bool m_valid = !q.empty() && head_go;
     bool m_ready = q.size() < kDepth;
     if (sim->in_ready != m_ready || sim->out_valid != m_valid) {
@@ -166,7 +171,8 @@ int main(int argc, char **argv) {
                     (unsigned long)h.seq, (unsigned long)out_seq_max);
         ++errors;
       }
-      if (!h.last() && !full_r && q.size() == 1 && age == kHold) ++expiries;
+      if (!h.last() && !h.row_end && !full_r && q.size() == 1 && age == kHold) ++expiries;
+      if (!h.last() && h.row_end && !full_r && q.size() == 1 && age < kHold) ++row_ends;
       if (h.full()) ++fulls;
       out_seq_max = std::max(out_seq_max, h.seq);
       any_out = true;
@@ -187,6 +193,7 @@ int main(int argc, char **argv) {
         }
         h.byteen |= in.byteen;
         if (in.last()) h.done = in.done;
+        h.row_end = in.row_end;
         h.seq = in.seq;
         ++merges;
       } else {
@@ -218,14 +225,14 @@ int main(int argc, char **argv) {
     std::printf("%lu of %u beats taken, %zu left\n", (unsigned long)accepted, kBeats, q.size());
     ++errors;
   }
-  if (merges == 0 || expiries == 0 || fulls == 0) {
-    std::printf("no merge (%lu), hold expiry (%lu) or full row (%lu): the stimulus misses a case\n",
-                (unsigned long)merges, (unsigned long)expiries, (unsigned long)fulls);
+  if (merges == 0 || expiries == 0 || fulls == 0 || row_ends == 0) {
+    std::printf("no merge (%lu), hold expiry (%lu), full row (%lu) or early row end (%lu): the stimulus misses a case\n",
+                (unsigned long)merges, (unsigned long)expiries, (unsigned long)fulls, (unsigned long)row_ends);
     ++errors;
   }
-  std::printf("%lu beats, %lu writes, %lu merges, %lu hold expiries, %lu full rows\n",
+  std::printf("%lu beats, %lu writes, %lu merges, %lu hold expiries, %lu row ends, %lu full rows\n",
               (unsigned long)accepted, (unsigned long)written, (unsigned long)merges,
-              (unsigned long)expiries, (unsigned long)fulls);
+              (unsigned long)expiries, (unsigned long)row_ends, (unsigned long)fulls);
   if (errors) {
     std::printf("FAILED: %u errors\n", errors);
     return 1;

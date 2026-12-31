@@ -30,6 +30,7 @@ module VX_dxa_row_buf_top #(
     input  wire [7:0]  in_byteen,
     input  wire [1:0]  in_done,
     input  wire [2:0]  in_meta,
+    input  wire        in_row_end,
 
     output wire        out_valid,
     input  wire        out_ready,
@@ -57,6 +58,7 @@ module VX_dxa_row_buf_top #(
         .byteen_in  (in_byteen),
         .done_in    (in_done),
         .meta_in    (in_meta),
+        .row_end_in (in_row_end),
         .valid_out  (out_valid),
         .ready_out  (out_ready),
         .addr_out   (out_addr),

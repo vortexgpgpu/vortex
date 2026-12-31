@@ -188,6 +188,7 @@ public:
     uint32_t mask = 0;                                      // the parts it writes
     uint32_t core = 0;                                      // socket-local destination core
     bool last = false;                                      // completes a transfer
+    bool row_last = true;                                   // no more of the row follows
   };
 
   // ── Worker (one per slice) ───────────────────────────────────────────
@@ -1029,6 +1030,11 @@ private:
     if constexpr (pack_rows) {
       beat.core = socket_local_cid;
       beat.last = notify;
+      // A row-major line continues where the last one ended, so a beat that
+      // stops short of the row's end has more of the row coming. A scatter
+      // writes an element per beat and a multicast replays each beat to rows
+      // apart: theirs do not wait.
+      beat.row_last = lw.scatter || x.is_multicast || ((end & ~kRowMask) == 0);
     } else {
       lead_core_ = socket_local_cid;
       rr_write_ = (w.worker_id + 1) % workers_.size();
@@ -1127,6 +1133,7 @@ private:
             h.last = true;
           }
           h.mask |= beat.mask;
+          h.row_last = beat.row_last;
           merged = true;
           if (&h == &w.row_out.front() && row_full(h)) {
             w.row_full_cycle = std::min(w.row_full_cycle, cycle_);
@@ -1175,14 +1182,15 @@ private:
   // it that writes other parts of rows of the same core, when neither
   // completes a transfer.
   // A worker's head entry goes to the arbiter when a newer beat queues
-  // behind it, when it fills every part, when it completes a transfer, or
-  // when it has been the head for kRowHold cycles (VX_dxa_row_buf).
+  // behind it, when it fills every part, when it completes a transfer, when
+  // no more of its row follows from the worker, or when it has been the head
+  // for kRowHold cycles (VX_dxa_row_buf).
   bool row_go(const Worker &w) const {
     if (w.row_out.empty()) {
       return false;
     }
     // a filled row is seen a cycle after it fills, as the RTL registers it
-    return w.row_out.size() > 1 || w.row_out.front().last
+    return w.row_out.size() > 1 || w.row_out.front().last || w.row_out.front().row_last
         || (cycle_ - w.row_head_cycle) > kRowHold
         || (w.row_full_cycle != UINT64_MAX && cycle_ >= w.row_full_cycle + 2);
   }

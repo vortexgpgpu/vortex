@@ -886,6 +886,11 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             .done_in    ({smem_wr_attr_last, smem_wr_attr_bar}),
             .meta_in    ({fb_meta.uuid,
                           SMEM_TAG_VALUE_W'(SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W)}),
+            // A row-major line continues where the last one ended, so a beat
+            // short of the row's end has more of the row coming. A scatter
+            // writes an element per beat and a multicast replays each beat to
+            // rows apart: theirs do not wait.
+            .row_end_in (scatter || is_multicast || has_full_word),
             .valid_out  (smem_bus_if.req_valid),
             .ready_out  (smem_bus_if.req_ready),
             .addr_out   (smem_bus_if.req_data.addr),
