@@ -500,12 +500,14 @@ def test_a_docs_only_diff_plans_no_cell(diffs, tmp_path):
 
 
 def test_must_fail_the_floor_plans_cells_for_docs(diffs):
-    """Must-fail: a fixed simx,rtlsim selection plans the cases without
-    touches on a docs-only diff."""
+    """Must-fail: a fixed simx,rtlsim selection plans a case without touches
+    on a docs-only diff. Every smoke case of the catalog declares touches, so
+    the control brings its own case without them."""
     diffs["d"] = ["docs/designs/continuous_integration.md"]
+    bare = tc.Spec("regression", {"id": "ctl-no-touches", "app": "vecadd"}, "simx", {})
     with pytest.raises(AssertionError):
-        docs_check(tc._cell_plan(tc.load_all(), _args(drivers="simx,rtlsim", changed_from="d",
-                                                      gate_changed_from="d")))
+        docs_check(tc._cell_plan(tc.load_all() + [bare], _args(drivers="simx,rtlsim", changed_from="d",
+                                                               gate_changed_from="d")))
 
 
 def test_a_build_file_runs_every_smoke_case_of_both_engines(diffs):
