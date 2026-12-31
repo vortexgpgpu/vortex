@@ -951,16 +951,16 @@ __attribute__((always_inline)) inline void vx_fsw_q(void* addr, vx_float4 value)
 // fragment of NR registers in the fragment register layout, the A/B/C operand
 // layouts of the warp MMA; imm[11:3] is a byte offset.
 enum vx_ldm_shape_t : int32_t {
-  VX_LDM_A    = 0, // A, row-major
+  VX_LDM_A = 0,    // A, row-major
   VX_LDM_A_SP = 1, // sparse A, row-major
-  VX_LDM_B    = 2, // B, col-major
+  VX_LDM_B = 2,    // B, col-major
   VX_LDM_B_SP = 3, // symmetric sparse B, col-major
-  VX_LDM_C    = 4, // C, row-major
+  VX_LDM_C = 4,    // C, row-major
   VX_LDM_WG_C = 5, // warp-group C, row-major, one 8-register chunk
   // XLEN 64, NT 32/8/2 only: the M-paired A and B of the block-scaled (MX)
   // formats; their C is a WG_C chunk
-  VX_LDM_AM   = 6, // MX A, row-major
-  VX_LDM_BM   = 7, // MX B, col-major
+  VX_LDM_AM = 6, // MX A, row-major
+  VX_LDM_BM = 7, // MX B, col-major
   // imm[3] on VX_LDM_AM (XLEN 64, NT 32/8/2): the two-k-step M-paired A of a
   // register-A (RS) warpgroup MMA, 2 registers (AMh); its byte offset is
   // imm[11:4]
