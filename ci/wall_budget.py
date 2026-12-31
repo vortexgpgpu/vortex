@@ -12,7 +12,8 @@ jobs started in the order GitHub queues them onto SLOTS slots, at most
 CELL_SLOTS cells at once outside a pull request, each job paying
 JOB_OVERHEAD_S around its cases. A plan is checked at its largest: a push or
 pull request whose diff is indeterminate plans every driver, so that plan is
-the one checked. The scheduled legs (ci/schedules.py) are checked as planned.
+the one checked (a build file's, every smoke case of simx and rtlsim, is
+within it). The scheduled legs (ci/schedules.py) are checked as planned.
 A run that can overlap asic_gate.yml's nightly (from its 04:00 cron for up to
 its 7 h budget) is checked on the slots its synth shards leave: a push or pull
 request at any hour, and each leg whose budget reaches into that window; one

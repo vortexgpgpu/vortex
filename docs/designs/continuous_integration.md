@@ -198,11 +198,11 @@ passes `ci` as the path.
 |---|---|
 | `lint` | validates the catalog |
 | `matrix` | the cells for a driver and tier selection, as JSON: each cell carries its tiers, and the small cells of one driver and XLEN are packed into shared jobs (below) |
-| `drivers` | the drivers a diff forces in (§4.1) |
+| `drivers` | the drivers a diff plans (`_PATH_ROWS`, §4.1) |
 | `select` | the categories whose `touches` a diff hits |
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
 | `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--runner hosted` (the default) lints every build but the `sim_gate` images' and those of the cases marked `lint_self_hosted: <reason>`, `--runner self-hosted` those (`SELF_HOSTED_LINT`, §4.1), with `--lint-self-hosted-only` only the latter; `--list` prints them, `--shard i/n` takes every n-th, `--report` writes each lint's seconds and memory; each lint prints a line (seconds, peak memory) as it ends, and a build rerun alone is named before it starts |
-| `lint-scope` | what of `rtl-lint` a diff needs: `full` (it escalates rtlsim, xrtsim or opaesim, changes the planner or is indeterminate), `changed` (test cases or test Makefiles alone) or `none` |
+| `lint-scope` | what of `rtl-lint` a diff needs: `full` (it changes an RTL input, a `_PATH_ROWS` row marked so, the harness, the toolchain or a file no row names, or is indeterminate), `changed` (test cases or test Makefiles alone) or `none` |
 | `lint-plan` | the `rtl-lint` jobs as JSON, one per shard of a full lint or one per XLEN for the builds new since a base: `--full`, from one diff (`--changed-from`) or from each XLEN's and shard's own base (`--cell-bases`, §4.1) |
 | `cell-keys` | every cell and `rtl-lint` key a push reads a base for (`ci/last_green.py --want`) |
 | `perf-varies` | the cases whose PERF totals vary from run to run on any engine (`perf_varies: <reason>`), and why |
@@ -254,7 +254,8 @@ the image enables is under test and the build is shared by every case
 | `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), a memory mechanism it leaves off (the LMEM row engines; DXA ports and row packing through SM groups to a slice-bound L2), one opt-in mode it leaves off (`VX_CFG_BAR_DRAIN_SCOPE`), or a register file it does not build (256 registers in 512 rows) |
 
 A suite runs when the diff touches what its cases name (`--gate-changed-from`
-on a push or pull request), and always on the weekly smoke leg. `testcase.py
+on a push or pull request), whole when a `_PATH_ROWS` row plans `sim_gate`
+(§4.1), and always on the weekly smoke leg. `testcase.py
 lint` holds the layout (`lint_sim_gate`): a `sim_gate` case lives in a suite;
 it names `PROFILE`; it adds only shape knobs (and, in `sim_variants`, the
 variant's own knobs); every PR suite resolves to the same image; and a
@@ -398,12 +399,11 @@ costs depth or area. Its `gate` (`fpga` platform) and `gate_asic` (`asic`
 platform) cases are driverless script cases at tier smoke with `trigger: rtl`:
 the planner schedules a triggered case with the cells of the driver its
 trigger names (`TRIGGERS` in `ci/testcase.py`; `rtl` follows rtlsim, and
-`profile`, §3.6, follows none), so the cell (`logic_gate`, `host`) runs
-exactly when sim_gate's rtlsim cells do:
-every pull request, and every push whose diff forces rtlsim in (the RTL or the
-config). A push that changes only the gate's own inputs (the DUT wrappers, the
-flows, the spec, the gate or its baselines) forces `rtl` alone
-(`_DRIVER_PATHS`). The cell installs Beacon and pyslang (`needs: beacon`).
+`profile`, §3.6, follows none), and its `touches` narrow it to the diffs that
+reach its inputs: the RTL, the configuration and profiles, the synthesis
+flows and DUT wrappers, the gate and its Beacon baselines. A change to the
+flows or baselines alone plans `rtl` without any simulator (`_PATH_ROWS`,
+§4.1). The cell installs Beacon and pyslang (`needs: beacon`).
 Only its `gpu` and `gpu_asic` cases stay opt-in, in tier `timing_gpu`. The
 cases set `stream`, so their output, the verdict table among it, is in the job
 log rather than in pytest's capture, which shows a passing case's output
@@ -793,7 +793,7 @@ the largest profile's 2048 per core.
 | driver | SimX only. A profile's rtlsim model needs 17-29 GiB and 30-55 minutes to build, more than a hosted runner has |
 | shape | one SM whatever the part's core count, so a case fits a hosted runner: 1.7 GiB at most and about 3.5 minutes (measured on 4 cores: SimX build 1-2 minutes, both runs about 2) |
 | width | the XLEN the profile models (`fullgpu32` and `tinygpu` 32, the others 64), in that width's build tree |
-| when | `trigger: profile`, which follows no driver: the cells run when a diff forces it in through `_DRIVER_PATHS` (`profiles/`, `VX_config.toml`, `sim/simx/`, the category's file), when the diff is indeterminate (a new toolchain among them), in the weekly integration leg, and on a dispatch that names it |
+| when | `trigger: profile`, which follows no driver: the cells run when a diff plans it through `_PATH_ROWS` (`profiles/`, `VX_config.toml`, `VX_types.toml`, `sim/simx/`) or reaches the category's file, when the diff is indeterminate (a new toolchain among them), in the weekly integration leg, and on a dispatch that names it |
 | coverage | `ci/testcase.py lint` requires exactly one case per profile file, named after it, at its XLEN: a profile added without a case fails the plan |
 
 The cases are driverless `script` cases, so a cell rebuilds SimX once per
@@ -832,11 +832,11 @@ The planner lists the jobs longest first, as GitHub starts them in matrix order.
 
 | job | does |
 |---|---|
-| `plan` | applies the event policy and the escalations, runs `testcase.py matrix` and `lint`, emits the cells; on a push to master that touches a synthesis input, arms the ASIC gate (§4.5) |
+| `plan` | applies the event policy and the path table (below), runs `testcase.py matrix` and `lint`, emits the cells; on a push to master that touches a synthesis input, arms the ASIC gate (§4.5) |
 | `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending, `check_geom_setup_gen.sh`, which regenerates the checked-in geometry setup engine and fails on a difference, and `check_foldsim_discovery.sh`, which fails on a Foldsim manifest, class list or lift list coming back: Foldsim discovers the classes in the RTL) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
-| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, and no job for an XLEN whose test cases, before their Makefiles resolve CONFIGS, have no build the base lacked and no test Makefile changed (`lint_adds_builds`), none otherwise, a SimX-only change included (`testcase.py lint-scope`); a push plans each XLEN and each shard from its own last pass (`testcase.py lint-plan`, §4.1), so a red shard runs again alone |
+| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run and a change to an RTL input or the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, and no job for an XLEN whose test cases, before their Makefiles resolve CONFIGS, have no build the base lacked and no test Makefile changed (`lint_adds_builds`), none otherwise, a SimX-only change included (`testcase.py lint-scope`); a push plans each XLEN and each shard from its own last pass (`testcase.py lint-plan`, §4.1), so a red shard runs again alone |
 | `tests` | one job per cell, shard or pack: `pytest ci -m "<expression>"` (`testcase.py expr`: the cell's categories, driver and tiers), JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
 | `stores` | after a default-branch run's cells, one job per shared build store (the fsim class store of each XLEN, the SimX ccache): merges what the cells packed, trims the store to its limit, saves it as one cache entry and deletes the entries it superseded; once per run it also deletes the toolchain entries of another release (once the current one is saved), the copies other branches hold of the default branch's entries, and the toolchain and Beacon reference entries of closed pull requests (`ci/cache_store.py prune`); advisory, and no job needs it |
 | `runtimes` | on a push or a scheduled leg (a dispatch) of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
@@ -1032,14 +1032,14 @@ workflow.
 
 | event | drivers | tiers |
 |---|---|---|
-| `push` | `simx` | `smoke` |
-| `pull_request` | `simx`, `rtlsim` | `smoke` |
+| `push` | the diff's (path table, below) | `smoke` |
+| `pull_request` | the diff's (path table, below) | `smoke` |
 | nightly legs (dispatches) | `rtlsim` and `simx`, one leg per driver and XLEN | `full`, `nightly` |
 | weekly legs, Sundays (dispatches) | `xrtsim`, `opaesim`, `kriasim`, `host`, `profile`; `simx`, `rtlsim` (with `rtl`) | all, and all of `rtl-lint`; `smoke` |
 | `workflow_dispatch` | the inputs | the inputs |
 
-A push runs the cheap, high-signal driver and defers the Verilator runs to
-the pull-request gate. The scheduled runs are dispatches of `ci.yml`, one per
+A push and a pull request plan only what their diff reaches: a diff of docs
+runs no test cell. The scheduled runs are dispatches of `ci.yml`, one per
 leg of `ci/schedules.py`, from `.github/workflows/ci_schedule.yml`: every
 driver at every tier is 115 runner-hours, which no run fits in three hours on
 20 slots, so the nightly and weekly coverage runs as legs that each do, two
@@ -1068,18 +1068,38 @@ since its time is done, whichever path dispatched it. `ci_schedule.yml`'s crons 
 same way, so a slot runs once. Two paths checking within seconds of each other could both dispatch; the second run
 then waits behind the first in their shared concurrency group.
 
-#### Escalations
+#### Selection by path
 
-The event policy is a floor. Two conditions raise it:
+A push and a pull request plan no driver of their own. Each changed file plans
+what the rows of `_PATH_ROWS` (`ci/testcase.py`) that name it give, at the
+smoke tier, and every case it reaches by its `touches` or own sources on that
+case's driver (`_reached`):
 
-| condition | effect | reason |
-|---|---|---|
-| a new toolchain: `VERSION`'s `TOOLCHAIN_REV` differs from the base's (a cell's last pass, a pull request's base) | every driver at the event's tiers, and all of `rtl-lint` (`_changed_files` reads the diff as indeterminate) | the new prebuilts rebuild every driver's sims and kernels; the scheduled legs run the other tiers within the day and the week, and every tier of every driver does not fit one run. A toolchain cache miss alone (GitHub evicted the entry) rebuilds the cache and plans as usual: the same pinned release tests the same |
-| the diff touches RTL, DPI models, a simulator's own sources, or a configuration TOML | the driver that elaborates it is added | SimX is a separate C++ model and cannot exercise the RTL; an RTL change with SimX-only coverage is untested |
-| the diff is indeterminate — no passing run to compare against | every driver (on a push: of that cell) | there is no base to compare against |
+| changed file | plans |
+|---|---|
+| `sim/simx/` | simx, the `sim_gate` suites, `profile` |
+| `hw/rtl/`, `hw/dpi/`, `sim/rtlsim/`, `hw/scripts/`, `third_party/cvfpu/` | rtlsim, the logic gate, the `sim_gate` suites; the AFU adds xrtsim, opaesim and kriasim, the display kriasim |
+| `VX_config.toml`, `VX_types.toml`, `profiles/` | simx, rtlsim, the logic gate, the `sim_gate` suites, `profile` |
+| `sim/common/`, `sim/foldsim/`; `sim/xrtsim/`, `sim/opaesim/`, `sim/kriasim/` | both engines and the suites; their shell's driver |
+| `sw/`, `tests/` | simx and rtlsim, path-scaled; a `sim_gate` suite when it reaches one of its cases |
+| a build file: `Makefile.in`, `configure`, `config.mk.in`, `VERSION`, any other `Makefile` or `*.mk` but a test app's, `ci/toolchain*`, the install scripts, `ci.yml`, `.github/actions/` | every smoke case of simx and rtlsim, the suites among them, with no path scaling |
+| the harness (`HARNESS_PATHS`) | every driver and every smoke case, and all of `rtl-lint` |
+| `hw/syn/`, `hw/unittest/`, `ci/synth_gate.py`, `ci/logic_gate.py`, the Beacon baselines | the logic gate alone |
+| a catalog file, `.github/workflows/`, the planner's and gates' scripts with unit tests (`wall_budget.py`, `schedules.py`, `run_deadline.py`, ...) | only the cases that name them |
+| docs and non-code: `docs/`, `*.md`, `LICENSE`, images, the FPGA and ASIC baselines | no test cell; `boundaries` and `complete` still run |
+| any other file | every driver and every case (fail-safe) |
 
-AFU paths additionally force the `xrtsim` and `opaesim` drivers. `profiles/`,
-`VX_config.toml` and `sim/simx/` also force the `profile` trigger (§3.6).
+The last row keeps the allowlist safe: a new path is over-tested until a row
+names it. `testcase.py lint` warns on a smoke case without `touches` (every
+diff that plans its driver runs it), on one whose own sources no row names, and
+on a row of the cases that name it that no smoke case names. A plan with no
+cell still runs a red `rtl-lint` shard.
+A new toolchain (`VERSION`'s `TOOLCHAIN_REV` differs from the base's: a
+cell's last pass, a pull request's base) is an indeterminate diff: every
+driver at the event's tiers and all of `rtl-lint`, as the new prebuilts
+rebuild every driver's sims and kernels. A toolchain cache miss alone (GitHub
+evicted the entry) rebuilds the cache and plans as usual. A cell with no
+passing run to compare against plans as an indeterminate diff too.
 
 A push plans each cell from the newest commit where that cell passed
 (`ci/last_green.py`), not from the previous push, nor from the newest commit
@@ -1094,8 +1114,8 @@ and master reads green over RTL that never elaborated. Diffing every cell from
 the last whole-run pass keeps that property but lets one red cell drag every
 cell's diff back with it: each push then plans every driver, takes hours, and
 is red again. Per cell, a red cell re-runs alone: `matrix --cell-bases` plans
-a cell when its own diff forces its driver in (or touches its `sim_gate`
-suite), and `lint-plan --cell-bases` leaves out a shard whose own diff needs
+a cell when its own diff plans its driver or reaches its cases (or its
+`sim_gate` suite), and `lint-plan --cell-bases` leaves out a shard whose own diff needs
 no lint. A cell with no pass among the newest 100 runs, or any API failure,
 has an indeterminate diff and is planned as one. A cell counts only when it
 ran the smoke tier at least: a cell planned without it (a nightly leg's) names
@@ -1112,13 +1132,14 @@ request diffs from its base (`matrix --changed-from`), a push cell from its
 own last pass. A case that declares `touches` runs when the diff reaches one
 of them or its own sources (`own_paths`: its catalog file, the app or make
 directory that builds it, the scripts its `run` names); a case without
-`touches` always runs. An
-indeterminate diff, or one that reaches the harness every case runs through
-(`HARNESS_PATHS`: `testcase.py`, `conftest.py`, `test_runner.py` and the
-modules and scripts it runs cases through), runs every case. A narrowed cell's job names its cases (matrix `cases`,
+`touches` runs whenever its driver is planned. An
+indeterminate diff, one that reaches a build file or the harness every case
+runs through (`HARNESS_PATHS`: `testcase.py`, `conftest.py`, `test_runner.py`
+and the modules and scripts it runs cases through), or one no row names, runs
+every case of the drivers it plans. A narrowed cell's job names its cases (matrix `cases`,
 pytest `--cases`) and is sized and sharded on them. A `sim_gate` suite's
-cell runs whole, as the gate ledger selects it. A red cell runs whole too
-(`last_green.py --red`, `matrix --cell-red`): its failing case may declare
+cell runs whole, as the gate ledger selects it. A red cell runs whole too, whatever its
+diff (`last_green.py --red`, `matrix --cell-red`): its failing case may declare
 no `touches` the next diff reaches, and scaling it away would read green
 over a failure that never re-ran.
 
