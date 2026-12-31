@@ -394,6 +394,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   master at 64 registers: -4.6 % (x32) and -3.1 % (x64) on the regression suite, -8.7 % and -5.5 % on OpenCL.
 - **MX formats need the DPI or TFR FEDP.** `VX_config.toml` refuses MX with the DSP or FPNEW FEDP, for the RTL and SimX.
   *Why:* those FEDPs take no scale factors; the RTL stopped at elaboration and SimX modelled a build the RTL cannot make.
+- **UMMA needs a dense A block to fill whole LMEM bank rows.** `VX_config.toml` refuses, for example, 8 threads without
+  FEDP2K on 16 banks. *Why:* `VX_tcu_abuf` stopped such an RTL build at elaboration, while SimX ran it.
 - **`WG_COMMIT` counts arrivals up to the local barrier's limit (1 to 2^`BAR_SIZE_W`), on both models.** *Why:* a warp may
   arrive, or commit a group again, in one generation; the count was held to the core's warps.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`

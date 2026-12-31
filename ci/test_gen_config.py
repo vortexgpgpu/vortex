@@ -327,7 +327,7 @@ def test_tcu_architecture_and_fedp_are_independent(arch, buffers, engine):
 
 def test_umma_copy_rejects_an_oversized_bank_row():
     flags = ("-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA "
-             "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_LMEM_NUM_BANKS=16")
+             "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_TCU_FEDP2K -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_LMEM_NUM_BANKS=16")
     with pytest.raises(ValueError, match="whole bank rows"):
         gc.resolve_config(VX_CONFIG, flags, xlen=64)
     gc.resolve_config(VX_CONFIG, flags, xlen=32)
@@ -514,6 +514,17 @@ def test_mx_requires_a_fedp_that_takes_scale_factors(xlen):
     for engine in ("DPI", "TFR"):
         gc.resolve_config(VX_CONFIG, f"{flags} -DVX_CFG_TCU_FEDP_TYPE_{engine}", xlen=xlen)
 
+
+
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_umma_requires_whole_bank_rows_per_dense_a_block(xlen):
+    # The A buffer (VX_tcu_abuf) takes a block of A from TMEM with no padding: NUM_THREADS words, 2x with FEDP2K.
+    umma = ("-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_NUM_THREADS=8 "
+            "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_WARPS=8")
+    gc.resolve_config(VX_CONFIG, f"{umma} -DVX_CFG_LMEM_NUM_BANKS=8", xlen=xlen)
+    gc.resolve_config(VX_CONFIG, f"{umma} -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FEDP2K", xlen=xlen)
+    with pytest.raises(ValueError, match="UMMA requires a dense A block"):
+        gc.resolve_config(VX_CONFIG, f"{umma} -DVX_CFG_LMEM_NUM_BANKS=16", xlen=xlen)
 
 
 def _csr_config(tmp_path, body):
