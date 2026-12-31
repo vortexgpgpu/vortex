@@ -29,6 +29,17 @@ tests:
   dir: tests/riscv
   target: run-{driver}
   env: {MAKEFLAGS: -k}
+# riscv-1 on a SimX built at -O1 with UBSan (its own build, under tests/riscv):
+# undefined behaviour anywhere in the emulator fails the case, as a result that
+# could change with the optimizer.
+- id: riscv-1-ubsan
+  via: make-run
+  drivers:
+  - simx
+  dir: tests/riscv
+  target: run-simx-ubsan
+  env: {MAKEFLAGS: -k}
+  touches: [sim/simx, sim/common, sw/common, tests/riscv]
 # Zfinx, Zdinx and Zhinxmin conformance: the upstream F and D tests (rv*uf,
 # rv64ud) with their operands and results in x registers, plus the Zhinxmin
 # conversions (tests/riscv/isa/zfinx). Every value, rounding mode and fflags

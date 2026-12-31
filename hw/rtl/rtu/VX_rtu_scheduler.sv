@@ -672,18 +672,40 @@ module VX_rtu_scheduler import VX_gpu_pkg::*, VX_fpu_pkg::*, VX_rtu_pkg::*; #(
         wire                  grant_n_valid;
         wire [LANE_IDX_W-1:0] grant_n_lane;
         if ((FE_W == 1) && ((CTX_POOL == 0) || (NUM_GRPS == 1))) begin : g_ctx_arb
+            // One round-robin datapath on the picked group's lanes (the
+            // VX_rr_arbiter OR-tree model) with a rotation mask per group, as
+            // the per-group arbiters below and for the same reason; the
+            // registered pick reads the mask beside the wake decode, so the
+            // arbiter is no deeper than one group's.
             wire [NUM_LANES-1:0] grant_n_lane_1h;
-            VX_rr_arbiter #(
-                .NUM_REQS (NUM_LANES),
-                .OR_TREE  (1)
-            ) ctx_arbiter (
-                .clk          (clk),
-                .reset        (reset),
-                .requests     (rdy_next_sel),
-                .grant_index  (grant_n_lane),
-                .grant_onehot (grant_n_lane_1h),
-                .grant_valid  (grant_n_valid),
-                .grant_ready  (1'b1)
+            reg  [NUM_GRPS-1:0][NUM_LANES-1:0] rr_mask_q;
+            wire [NUM_LANES-1:0] m_reqs = rdy_next_sel & rr_mask_q[sel_slot];
+            wire [NUM_LANES-1:0] m_pri, u_pri;
+            for (genvar i = 0; i < NUM_LANES; ++i) begin : g_pri
+                if (i == 0) begin : g_lsb
+                    assign m_pri[i] = 1'b0;
+                    assign u_pri[i] = 1'b0;
+                end else begin : g_upper
+                    assign m_pri[i] = | m_reqs[i-1:0];
+                    assign u_pri[i] = | rdy_next_sel[i-1:0];
+                end
+            end
+            wire has_m = (| m_reqs);
+            assign grant_n_lane_1h = has_m ? (m_reqs & ~m_pri) : (rdy_next_sel & ~u_pri);
+            assign grant_n_valid   = (| rdy_next_sel);
+            always @(posedge clk) begin
+                if (reset) begin
+                    rr_mask_q <= '1;
+                end else if (grant_n_valid) begin
+                    rr_mask_q[sel_slot] <= has_m ? m_pri : u_pri;
+                end
+            end
+            VX_onehot_encoder #(
+                .N (NUM_LANES)
+            ) ctx_grant_enc (
+                .data_in  (grant_n_lane_1h),
+                .data_out (grant_n_lane),
+                `UNUSED_PIN (valid_out)
             );
             for (genvar s = 0; s < NUM_GRPS; ++s) begin : g_grant_n_onehot
                 assign grant_n_onehot[s * NUM_LANES +: NUM_LANES] = (sel_slot == GRP_W'(s)) ? grant_n_lane_1h : '0;

@@ -169,10 +169,10 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 			for (uint32_t t = thread_start; t < num_threads; ++t) {
 				if (!tmask.test(t)) continue;
 				if (is_w_enabled && aluArgs.is_w) {
-					auto result = rs1_data[t].i32 + (int32_t)(aluArgs.is_imm ? aluArgs.imm : rs2_data[t].i32);
+					uint32_t result = rs1_data[t].u32 + (uint32_t)(aluArgs.is_imm ? aluArgs.imm : rs2_data[t].u32);
 					rd_data[t].i = sext((uint64_t)result, 32);
 				} else {
-					rd_data[t].i = rs1_data[t].i + (aluArgs.is_imm ? imm : rs2_data[t].i);
+					rd_data[t].u = rs1_data[t].u + (aluArgs.is_imm ? imm : rs2_data[t].u);
 				}
 			}
 		} break;
@@ -180,10 +180,10 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 			for (uint32_t t = thread_start; t < num_threads; ++t) {
 				if (!tmask.test(t)) continue;
 				if (is_w_enabled && aluArgs.is_w) {
-					auto result = rs1_data[t].i32 - (int32_t)(aluArgs.is_imm ? aluArgs.imm : rs2_data[t].i32);
+					uint32_t result = rs1_data[t].u32 - (uint32_t)(aluArgs.is_imm ? aluArgs.imm : rs2_data[t].u32);
 					rd_data[t].i = sext((uint64_t)result, 32);
 				} else {
-					rd_data[t].i = rs1_data[t].i - (aluArgs.is_imm ? imm : rs2_data[t].i);
+					rd_data[t].u = rs1_data[t].u - (aluArgs.is_imm ? imm : rs2_data[t].u);
 				}
 			}
 		} break;
@@ -204,12 +204,13 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 			for (uint32_t t = thread_start; t < num_threads; ++t) {
 				if (!tmask.test(t)) continue;
 				if (is_w_enabled && aluArgs.is_w) {
-					uint32_t shamt = (aluArgs.is_imm ? aluArgs.imm : rs2_data[t].i32) & shamt_mask;
+					// a word shift takes the low 5 bits of its amount
+					uint32_t shamt = (aluArgs.is_imm ? aluArgs.imm : rs2_data[t].u32) & 0x1f;
 					uint32_t result = (uint32_t)rs1_data[t].i << shamt;
 					rd_data[t].i = sext((uint64_t)result, 32);
 				} else {
 					Word shamt = (aluArgs.is_imm ? imm : rs2_data[t].i) & shamt_mask;
-					rd_data[t].i = rs1_data[t].i << shamt;
+					rd_data[t].u = rs1_data[t].u << shamt;
 				}
 			}
 		} break;
@@ -218,7 +219,7 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 			for (uint32_t t = thread_start; t < num_threads; ++t) {
 				if (!tmask.test(t)) continue;
 				if (is_w_enabled && aluArgs.is_w) {
-					uint32_t shamt = (aluArgs.is_imm ? aluArgs.imm : rs2_data[t].i32) & shamt_mask;
+					uint32_t shamt = (aluArgs.is_imm ? aluArgs.imm : rs2_data[t].u32) & 0x1f;
 					uint32_t result = (int32_t)rs1_data[t].i >> shamt;
 					rd_data[t].i = sext((uint64_t)result, 32);
 				} else {
@@ -232,7 +233,7 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 			for (uint32_t t = thread_start; t < num_threads; ++t) {
 				if (!tmask.test(t)) continue;
 				if (is_w_enabled && aluArgs.is_w) {
-					uint32_t shamt = (aluArgs.is_imm ? aluArgs.imm : rs2_data[t].i32) & shamt_mask;
+					uint32_t shamt = (aluArgs.is_imm ? aluArgs.imm : rs2_data[t].u32) & 0x1f;
 					uint32_t result = (uint32_t)rs1_data[t].i >> shamt;
 					rd_data[t].i = sext((uint64_t)result, 32);
 				} else {
@@ -535,10 +536,10 @@ void AluUnit::execute(uint32_t b, instr_trace_t *trace) {
 			for (uint32_t t = thread_start; t < num_threads; ++t) {
 				if (!tmask.test(t)) continue;
 				if (is_w_enabled && mdvArgs.is_w) {
-					auto product = rs1_data[t].i32 * rs2_data[t].i32;
+					uint32_t product = rs1_data[t].u32 * rs2_data[t].u32;
 					rd_data[t].i = sext((uint64_t)product, 32);
 				} else {
-					rd_data[t].i = rs1_data[t].i * rs2_data[t].i;
+					rd_data[t].u = rs1_data[t].u * rs2_data[t].u;
 				}
 			}
 		} break;
