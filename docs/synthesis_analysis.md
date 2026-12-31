@@ -603,7 +603,10 @@ Key variables:
 | `DELAY_IO` | 0.05 | I/O delay (fraction of period) |
 | `ABC_DRIVER_CELL` | ASAP7 RVT: `BUFx4_ASAP7_75t_R` | Input driver cell used by ABC for buffering and sizing |
 | `ABC_LOAD` | ASAP7: `5.0` | ABC primary-output load in fF |
-| `YOSYS_FLATTEN` | 1 | Flatten hierarchy before technology mapping for better cross-module optimization |
+| `YOSYS_FLATTEN` | 1 | Flatten hierarchy before technology mapping for better cross-module optimization; the units the keep plan keeps stay modules |
+| `YOSYS_HIER` | 1 | Elaborate and synthesize each unique module once ([Unique-module flow](#unique-module-flow-yosys_hier)); 0 elaborates the design flat |
+| `YOSYS_KEEP_MIN` | 20000 | Gate estimate from which a replicated module keeps its boundary |
+| `YOSYS_KEEP_COST` | 3000000 | Gate estimate above which any module keeps its boundary, to bound memory |
 | `STA_SPLIT` | 1 | Time a netlist that kept units one unique unit at a time ([Split STA](#split-sta-sta_split)) |
 | `YOSYS_SHARE` | 1 | Enable Yosys resource sharing before mapping; set to 0 to disable |
 | `PDK` | `asap7` | `asap7` or the legacy `nangate45` library |
@@ -625,9 +628,28 @@ Build directory: `<PREFIX>_<TOP_LEVEL_ENTITY>/` (e.g., `test_Vortex/`).
 
 Yosys reads the same preprocessed, RAM-folded sources as every other synthesis flow, never an elaborated netlist, and elaborates them itself with its built-in slang frontend (`read_slang`, in [hw/syn/yosys/run_synth.sh](../hw/syn/yosys/run_synth.sh)). The SRAM macros (`BB_MODULES`) stay black-box instances with their parameter values (`--blackboxed-module`).
 
+#### Unique-module flow (`YOSYS_HIER`)
+
+A design replicates its blocks: core_simt has two compute slices, an FPU block in each, and thousands of identical lanes below them. Elaborated flat, every copy costs memory and time: tcu_fedp's flat elaboration passed 24 GB, and core_simt's flat run peaked at 24.7 GB in Yosys (Yosys 0.69, 2026-12). The flow works on one copy of each unique module where that costs no quality:
+
+```
+ sources ──read_slang──> one module per unique body      (instance caching)
+            ├─ rtlil_dedup.py: merge the modules whose bodies came out identical
+            ├─ keep_plan.py: keep a module replicated within its kept parent,
+            │  big enough to pay, and sharing few inputs with its siblings
+            ├─ keep_hierarchy -min_cost YOSYS_KEEP_COST; flatten the rest
+            ├─ opt_hier: constants and unused bits across the kept boundaries
+            ├─ coarse passes, techmap, ABC: once per kept unit
+ netlist ──sta_split.py──> each kept unit timed once (Split STA, below)
+```
+
+- **Elaboration.** `--disable-instance-caching=false` elaborates a (module, parameters, interfaces) triple once, and `--best-effort-hierarchy` keeps it a module (the sources keep their modports, `gen_sources.sh -K`).
+- **Boundaries.** A boundary costs quality: ABC optimizes no path through it, and logic that sibling instances would share flat (a decoder of one shared input, a constant) is built once per instance. [keep_plan.py](../hw/syn/yosys/keep_plan.py) keeps a module only where replication pays for that: at least two instances inside its nearest kept ancestor, an estimate of at least `YOSYS_KEEP_MIN` gates, and at most a quarter of its input bits read from a net another instance also reads, or from a constant the instances do not share. On tcu_fedp this keeps the 8 PEs but not the multipliers inside them, which share 87-92 % of their inputs.
+- **Mapping.** ABC sees nets, not pins, at a boundary. Inside a kept unit it buffers the input ports (`buffer -p`), so the parent sees one pin load per port. In the parent, [boundary_bufs.py](../hw/syn/yosys/boundary_bufs.py) puts a `$_BUF_` in front of each kept instance's input pin, so that ABC buffers a net for the instances it really drives (fpu_block without it, 2026-12: one HB1 drove 106 lane inputs in 1.1 ns).
+
 #### Split STA (`STA_SPLIT`)
 
-OpenSTA holds every instance of a netlist: core_simt's flat netlist peaked at 16.7 GB in OpenSTA 3.1.0 (2026-12). When the mapped netlist kept units (more than one module, e.g. `YOSYS_FLATTEN=0`), `run_synth.sh` times it with [hw/syn/yosys/sta_split.py](../hw/syn/yosys/sta_split.py) instead, each unique unit once, however many instances share it:
+OpenSTA holds every instance of a netlist: core_simt's flat netlist peaked at 16.7 GB in OpenSTA 3.1.0 (2026-12). When the mapped netlist kept units (more than one module: the unique-module flow's kept units, or `YOSYS_FLATTEN=0`), `run_synth.sh` times it with [hw/syn/yosys/sta_split.py](../hw/syn/yosys/sta_split.py) instead, each unique unit once, however many instances share it:
 
 ```
  leaf ──STA: own cells──────────────> paths between leaf's registers
@@ -639,6 +661,8 @@ OpenSTA holds every instance of a netlist: core_simt's flat netlist peaked at 16
 ```
 
 - **Interface logic model.** A unit's ILM keeps the logic from its inputs to the first registers, from the last registers to its outputs, from its output nets back in, every clock gate, and every cell loading a net those drive, so the level above times a boundary path with its real cells, slews and loads (OpenSTA's `write_timing_model` tables ignore the input slew and read a toy design 39 ps optimistic).
+- **Side inputs.** OpenSTA carries the worst slew of a cell's inputs to its output, so an ILM cell whose other input's driver was cut away would read a sharp slew there. Each unit's run measures the slews on those side inputs, and the level above sets them (`set_assigned_transition`); unannotated, core_simt read 3 ps optimistic.
+- **Netlist.** The ILMs are cut from an RTLIL copy of the netlist (`<top>_mapped.il`, named as the Verilog by `rename -enumerate`), which Yosys reads in a fraction of the Verilog frontend's time and memory.
 - **Units.** A unit's own run takes the clocks of `project.sdc` but no I/O delays (`STA_UNIT=1`); a unit with no clock port gets a virtual clock.
 - **Results.** Worst slack and TNS equal the whole-design STA (`ci-sta-split`, on a toy two-level design). Power adds each level's own cells once per instance at a fixed toggle rate on every pin (`POWER_ACTIVITY`, 0.1), so it does not depend on where the boundaries fall. A SAIF annotation still runs whole-design STA.
 

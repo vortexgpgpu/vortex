@@ -538,6 +538,7 @@ builds:
   profile: fullgpu64
   xlen: 64
   fpga: {opt_in: true}
+  yosys: {area_budget_um2: 631342}
   interfaces: VX_core
   # Issue width 2, and the fetch width and ALU, FPU, LSU and SFU blocks that
   # follow it, which fullgpu64 pins at 4.

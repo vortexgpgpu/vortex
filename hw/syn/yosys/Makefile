@@ -8,6 +8,8 @@ ABC_DRIVER_CELL ?=
 ABC_LOAD        ?=
 YOSYS_FLATTEN   ?= 1
 YOSYS_SHARE     ?= 1
+# Elaborate and synthesize each unique module once (run_synth.sh YOSYS_HIER).
+YOSYS_HIER      ?= 1
 SAIF_FILE 	?=
 SAIF_INST 	?=
 PDK         ?= asap7
@@ -207,10 +209,11 @@ $(BUILD_DIR):
 
 # Yosys reads the preprocessed, RAM-folded sources as written, like every
 # synthesis tool, and elaborates them itself with its slang frontend
-# (read_slang, run_synth.sh).
+# (read_slang, run_synth.sh). The copies keep their modport qualifiers (-K),
+# which lets slang keep an interface-ported module a module (YOSYS_HIER).
 gen-sources: $(BUILD_DIR)/sources.txt
 $(BUILD_DIR)/sources.txt: | $(BUILD_DIR)
-	$(SCRIPT_DIR)/gen_sources.sh -P -F -T$(TOP_LEVEL_ENTITY) $(CFLAGS) -C$(BUILD_DIR)/src -O$(BUILD_DIR)/sources.txt
+	$(SCRIPT_DIR)/gen_sources.sh -K -P -F -T$(TOP_LEVEL_ENTITY) $(CFLAGS) -C$(BUILD_DIR)/src -O$(BUILD_DIR)/sources.txt
 
 ifneq ($(strip $(DUT_FILELIST)),)
 SYN_SRC_FILE := $(abspath $(DUT_FILELIST))
@@ -232,6 +235,7 @@ synthesis: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	BB_MODULES="$(BB_MODULES)" \
 	ICG_MAP="$(ICG_MAP)" \
 	CLOCK_GATING=$(CLOCK_GATING) \
+	YOSYS_HIER=$(YOSYS_HIER) \
 	PDK=$(PDK) \
 	$(SYN_LIB_ENV) \
 	TOOL_DIR=$(SCRIPT_DIR) \
@@ -252,6 +256,7 @@ techmap: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	ABC_LOAD=$(ABC_LOAD) \
 	YOSYS_FLATTEN=$(YOSYS_FLATTEN) \
 	YOSYS_SHARE=$(YOSYS_SHARE) \
+	YOSYS_HIER=$(YOSYS_HIER) \
 	PDK=$(PDK) \
 	$(SYN_LIB_ENV) \
 	TOOL_DIR=$(SCRIPT_DIR) \
@@ -276,6 +281,7 @@ timing: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	YOSYS_SHARE=$(YOSYS_SHARE) \
 	SAIF_FILE="$(SAIF_FILE)" \
 	SAIF_INST="$(SAIF_INST)" \
+	YOSYS_HIER=$(YOSYS_HIER) \
 	PDK=$(PDK) \
 	$(SYN_LIB_ENV) \
 	TOOL_DIR=$(SCRIPT_DIR) \

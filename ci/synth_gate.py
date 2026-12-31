@@ -573,6 +573,10 @@ class Yosys(Tool):
                "tcu_fedp": 7200, "tcu": 3600, "tcu_umma": 3600, "vm": 1800,
                "cache": 900, "raster": 300, "dxa": 300, "tex": 300, "om": 120}
     fallback_weight = 900
+    # The larger of the Yosys and STA peaks of the unique-module flow, plus
+    # ~10 % (2026-12, at fullgpu64: core_simt 11.2, fpu_block 7.9, tcu_fedp
+    # 7.3 GB).
+    mem_gb = {"core": 12.3, "fpu_unit": 8.7, "tcu_fedp": 8.1}
     job_label = "make"
 
     # gen_sources.sh fails on a bad define or a missing include while it writes
