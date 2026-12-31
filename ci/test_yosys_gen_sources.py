@@ -3,9 +3,10 @@
 #
 # Licensed under the Apache License, Version 2.0 (the "License").
 """hw/syn/yosys keeps the modport qualifiers of its preprocessed copies
-(gen_sources.sh -K) under YOSYS_HIER=1 only. The beacon recipe reads the same
-copies, and with -K CIRCT leaves llhd.sig ops in the whole-GPU tops
-(gpu_full*, gpu_rtx5080: "CIRCT left LLHD ops").
+(gen_sources.sh -K) for the unique-module elaboration only: YOSYS_HIER=1 and
+`make estimate`, which chooses it. The beacon recipe reads the same copies,
+and with -K CIRCT leaves llhd.sig ops in the whole-GPU tops (gpu_full*,
+gpu_rtx5080: "CIRCT left LLHD ops").
 
   python3 -m pytest ../ci/test_yosys_gen_sources.py   # from build/
 
@@ -27,10 +28,10 @@ def _make(*args):
                           capture_output=True, text=True, check=True).stdout
 
 
-def _gen_sources_cmd(*make_vars):
-    """The gen_sources.sh command of the beacon recipe on a fresh directory."""
+def _gen_sources_cmd(*make_vars, target="beacon"):
+    """The gen_sources.sh command of `target`'s recipe on a fresh directory."""
     with tempfile.TemporaryDirectory() as tmp:
-        out = _make("-n", "beacon", "BUILD_DIR=" + os.path.join(tmp, "b"), *make_vars)
+        out = _make("-n", target, "BUILD_DIR=" + os.path.join(tmp, "b"), *make_vars)
     lines = [ln for ln in out.splitlines() if "gen_sources.sh" in ln]
     assert len(lines) == 1, out
     return lines[0].split()
@@ -45,6 +46,13 @@ def test_flat_and_beacon_copies_drop_modports(make_vars):
 
 def test_hier_copies_keep_modports():
     assert "-K" in _gen_sources_cmd("YOSYS_HIER=1")
+
+
+@pytest.mark.parametrize("make_vars", [(), ("YOSYS_HIER=0",), ("YOSYS_HIER=1",)])
+def test_estimate_copies_keep_modports(make_vars):
+    """The estimate elaborates as YOSYS_HIER does, whatever YOSYS_HIER says:
+    ci/synth_gate.py runs it to choose that flow."""
+    assert "-K" in _gen_sources_cmd(*make_vars, target="estimate")
 
 
 def test_flag_change_regenerates_the_copies():

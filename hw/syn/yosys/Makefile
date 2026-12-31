@@ -196,7 +196,7 @@ CFLAGS += $(RTL_INCLUDE)
 # Build targets
 all: timing
 
-.PHONY: all synthesis techmap timing beacon gate-pdk normalize-saif asap7 asap7-models clean force-gen-sources
+.PHONY: all estimate synthesis techmap timing beacon gate-pdk normalize-saif asap7 asap7-models clean force-gen-sources
 
 asap7:
 	$(ASAP7_INSTALL) --install-dir=$(ASAP7_DIR) --vt=$(ASAP7_VT)
@@ -209,14 +209,16 @@ $(BUILD_DIR):
 
 # Yosys reads the preprocessed, RAM-folded sources as written, like every
 # synthesis tool, and elaborates them itself with its slang frontend
-# (read_slang, run_synth.sh). Under YOSYS_HIER the copies keep their modport
+# (read_slang, run_synth.sh). The unique-module elaboration -- YOSYS_HIER and
+# the estimate that chooses it -- reads copies that keep their modport
 # qualifiers (-K), which lets slang keep an interface-ported module a module.
 # The flat flow and the beacon recipe read them without: CIRCT does not lower
 # some modport-qualified interface ports (gen_sources.sh).
-GEN_SOURCES_FLAGS := $(strip $(if $(filter 1,$(YOSYS_HIER)),-K) -P -F -T$(TOP_LEVEL_ENTITY))
+GEN_SOURCES_KEEP_MODPORTS := $(or $(filter 1,$(YOSYS_HIER)),$(filter estimate,$(MAKECMDGOALS)))
+GEN_SOURCES_FLAGS := $(strip $(if $(GEN_SOURCES_KEEP_MODPORTS),-K) -P -F -T$(TOP_LEVEL_ENTITY))
 gen-sources: $(BUILD_DIR)/sources.txt
 # Rewritten only when the flags change, so a directory reused with another
-# YOSYS_HIER regenerates its copies.
+# YOSYS_HIER or target regenerates its copies.
 $(BUILD_DIR)/gen_sources.stamp: force-gen-sources | $(BUILD_DIR)
 	@if [ "$$(cat $@ 2>/dev/null)" != "$(GEN_SOURCES_FLAGS)" ]; then echo "$(GEN_SOURCES_FLAGS)" > $@; fi
 force-gen-sources:
@@ -236,6 +238,19 @@ endif
 ifeq ($(PDK),asap7)
 SYN_LIB_DEPS := asap7
 endif
+
+# Elaborate only, and write whether the design fits flat (reports/flow.rpt,
+# keep_plan.py --size); ci/synth_gate.py runs it to choose YOSYS_HIER.
+estimate: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
+	cd $(BUILD_DIR); TOP=$(TOP_LEVEL_ENTITY) \
+	SRC_FILE=$(SYN_SRC_FILE) \
+	BB_MODULES="$(BB_MODULES)" \
+	ICG_MAP="$(ICG_MAP)" \
+	PDK=$(PDK) \
+	$(SYN_LIB_ENV) \
+	TOOL_DIR=$(SCRIPT_DIR) \
+	RUN_SYNTH=0 RUN_MAP=0 RUN_ESTIMATE=1 \
+	$(SRC_DIR)/run_synth.sh
 
 synthesis: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	cd $(BUILD_DIR); TOP=$(TOP_LEVEL_ENTITY) \

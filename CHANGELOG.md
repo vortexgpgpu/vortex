@@ -9,9 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
-- **[Unique-module Yosys flow](docs/synthesis_analysis.md#unique-module-flow-yosys_hier) (`impl_strategy: hier`).** Each unique
-  module is elaborated once, and a replicated unit is mapped and timed once. *Why:* core_simt, fpu_block and tcu_fedp each ran out
-  of memory or time on a hosted runner flat; with it they peak at 11.0 GB or less, with area within 0.8 % of flat.
+- **[Unique-module Yosys flow](docs/synthesis_analysis.md#unique-module-flow-yosys_hier), for the builds too big to fit flat.**
+  Each unique module is elaborated once, and the units that save the most are mapped and timed once. *Why:* core_simt,
+  fpu_block and tcu_fedp ran out of memory or time on a hosted runner flat; now they peak at 10.8 GB or less, area within 0.6 %.
 - **[Split STA](docs/synthesis_analysis.md#split-sta-sta_split) (`STA_SPLIT`, on).** A Yosys netlist that kept units is timed
   one unique unit at a time, against its children's interface logic. *Why:* whole-design OpenSTA held 16.7 GB on core_simt.
 - **The nightly legs and the ASIC gate's nightly are dispatched on time from orcas1** (`ci/schedule_dispatch.sh`, every
@@ -633,9 +633,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **Beacon ASIC builds `gpu_full32/64` and `gpu_rtx5080` again**: hw/syn/yosys keeps modports (`gen_sources.sh -K`) under
-  `YOSYS_HIER=1` only, and regenerates its copies when that changes. *Why:* since #1132 the beacon recipe read modport-qualified
-  copies, on which CIRCT left `llhd.sig` ops (BUILD-FAIL). Nightly case `unittest: ci-yosys-gen-sources`.
+- **Beacon ASIC builds `gpu_full32/64` and `gpu_rtx5080` again**: hw/syn/yosys keeps modports (`gen_sources.sh -K`) for
+  `YOSYS_HIER=1` and `make estimate` only, and regenerates its copies when that changes. *Why:* since #1132 the beacon recipe
+  read modport-qualified copies, on which CIRCT left `llhd.sig` ops (BUILD-FAIL). Nightly `unittest: ci-yosys-gen-sources`.
 - **A U55C image build that fails with implementation checkpoints resumes from its last Vivado step**, at most twice; a
   third failure moves `prj.runs` to `<tree>.failed.<date>`. Only a finished image's tree is deleted. *Why:* a failed build
   read as done, so the next run rebuilt it from scratch and the one after deleted its 4 h placed checkpoint.

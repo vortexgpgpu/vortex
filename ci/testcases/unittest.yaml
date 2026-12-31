@@ -216,8 +216,9 @@ tests:
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_cache_store.py"
     touches: [ci/cache_store.py, ci/test_cache_store.py]
   # hw/syn/yosys: the preprocessed copies keep their modports (gen_sources.sh
-  # -K) under YOSYS_HIER=1 only; the beacon recipe reads the same copies, and
-  # CIRCT does not lower the whole-GPU tops' modport-qualified interface ports.
+  # -K) under YOSYS_HIER=1 and for `make estimate` only; the beacon recipe reads
+  # the same copies, and CIRCT does not lower the whole-GPU tops'
+  # modport-qualified interface ports.
   - id: ci-yosys-gen-sources
     via: script
     xlen: [32]
@@ -232,12 +233,12 @@ tests:
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gate_ledger.py"
     touches: [ci/gate_ledger.py, ci/test_gate_ledger.py, ci/testcase.py]
   # ci/synth_gate.py --shards: the asic gate's builds packed longest first by
-  # the last run's measured times.
+  # the last run's measured times; admission memory and impl_strategy lint.
   - id: ci-synth-gate-shards
     via: script
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_synth_gate_shards.py"
-    touches: [ci/synth_gate.py, ci/synth_report.py, ci/test_synth_gate_shards.py]
+    touches: [ci/synth_gate.py, ci/synth_report.py, ci/test_synth_gate_shards.py, ci/testcases/logic_gate.yaml]
   # ci/smoke_budget.py: the smoke tier fits its runner-hour budget per driver,
   # and growth past it fails (X-EV-9).
   - id: ci-smoke-budget
@@ -408,7 +409,7 @@ tests:
     tier: nightly
     xlen: [32]
     run: TOOLDIR="$(sed -n 's/^TOOLDIR ?= //p' config.mk)" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_hier.py"
-    touches: [hw/syn/yosys/keep_plan.py, hw/syn/yosys/boundary_bufs.py, hw/syn/yosys/rtlil_dedup.py, ci/test_yosys_hier.py]
+    touches: [hw/syn/yosys/keep_plan.py, hw/syn/yosys/boundary_bufs.py, hw/syn/yosys/rtlil_dedup.py, hw/syn/yosys/run_synth.sh, ci/test_yosys_hier.py]
   # The gate-level SAIF scripts: saif_filter.py (instance slice, re-root, the
   # Vivado read_saif rewrite of a netlist SAIF), saif_netlist.py (netlist
   # preparation, refusal of encrypted IP and of DSP48E2 pins the Verilator
