@@ -153,3 +153,18 @@ def test_the_plan_counts_one_build_for_configs_the_build_reads_alike():
     assert len(sigs) == 1 and len(keys) == 1
     assert _case(other).sim_signature(32) not in sigs
     assert _case(other).build_key() not in keys
+
+
+def test_the_plan_reads_the_source_tree_from_a_build_tree(monkeypatch, tmp_path):
+    """configure copies ci/ into a build tree, which holds no VX_config.toml
+    and no sources: the planner reads them from config.mk's VORTEX_HOME."""
+    import testcase
+    configs = "-DVX_CFG_NUM_THREADS=8 -DITYPE=fp16"
+    expected = testcase.build_configs(configs)
+    monkeypatch.setattr(testcase, "_BUILD_CONFIGS", {})
+    monkeypatch.setattr(testcase, "_VX_CONFIG", [])
+    monkeypatch.setattr(testcase, "_ROOT", str(tmp_path))
+    with pytest.raises(FileNotFoundError):
+        testcase.build_configs(configs)
+    (tmp_path / "config.mk").write_text("VORTEX_HOME ?= {}\n".format(ROOT))
+    assert testcase.build_configs(configs) == expected
