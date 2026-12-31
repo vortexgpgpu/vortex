@@ -1,6 +1,14 @@
 ROOT_DIR := $(realpath ../..)
 include $(ROOT_DIR)/config.mk
 
+# The simulator compiles, and keys its config stamp on, the flags it can read
+# (vx_sim_configs, config.mk); the origin test is config.mk's profile fold's.
+ifneq ($(filter command line override,$(origin CONFIGS)),)
+override CONFIGS := $(call vx_sim_configs,$(CONFIGS))
+else
+CONFIGS := $(call vx_sim_configs,$(CONFIGS))
+endif
+
 HW_DIR := $(VORTEX_HOME)/hw
 RTL_DIR := $(HW_DIR)/rtl
 DPI_DIR := $(HW_DIR)/dpi

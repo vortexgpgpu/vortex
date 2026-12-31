@@ -322,6 +322,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A weekly run has no wall budget; the long tier runs hosted; sim_parts takes a night's share** (`VX_CI_WEEKLY`,
   `long-plan`, `parts-plan`). *Why:* the long tier ran on one self-hosted runner, and sim_parts' night ran up to 15 h
   of jobs in series; jobs stay ≤ 3 h, and daily runs ≤ 3 h too.
+- **A simulator build drops the defines only kernels read** (`ci/sim_defines.py`): its stamps, `cfg/<digest>` and the
+  planner's build count use one sorted flag set. *Why:* `-DITYPE`-style kernel defines rebuilt identical RTL; `tensor_wg`
+  built 71 rtlsim-64 models for 52 configurations, about 0.9 runner-h a night.
 - **A CI pull request, and each push cell, run only the cases their diff reaches** (`path_selected`, pytest `--cases`).
   Cases without `touches`, red cells and `sim_gate` suites run whole. *Why:* `touches` went unused; over the last 15
   merges a PR planned 144 runner-h instead of 176, and a push 47 instead of 59.
