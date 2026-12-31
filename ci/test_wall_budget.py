@@ -264,8 +264,9 @@ def test_a_single_case_over_the_budget_plans_one_shard(monkeypatch):
 
 
 @pytest.mark.parametrize("budget", [tc.SHARD_RUN_BUDGET_S])
-def test_no_shard_holds_more_than_an_hour_of_cases(budget):
+def test_no_shard_holds_more_than_an_hour_of_cases(budget, monkeypatch):
     """The cases of each shard the planner splits, a warm job's length."""
+    monkeypatch.setattr(tc, "PLAN_BUILDS", "warm")
     for c in wb._matrix("", ""):
         if not c.get("shards"):
             continue

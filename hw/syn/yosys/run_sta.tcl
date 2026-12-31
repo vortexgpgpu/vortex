@@ -34,7 +34,9 @@ set SAIF_INST [getenv SAIF_INST [getenv TOP]]
 
 if {$TOP eq ""}     { puts stderr "FATAL: env TOP is required"; exit 1 }
 if {$NETLIST eq ""} { puts stderr "FATAL: env NETLIST is required"; exit 1 }
-ensure_file $NETLIST "NETLIST not found"
+# NETLIST may list several files: sta_split.py adds the interface logic of the
+# units a level instantiates.
+foreach f $NETLIST { ensure_file $f "NETLIST not found" }
 
 file mkdir $RPT_DIR
 
@@ -53,13 +55,17 @@ if {$LIB_TGT ne "" && [file exists $LIB_TGT]} {
 set_cmd_units -time ns -capacitance fF -voltage V -current mA -resistance kOhm -power mW -distance um
 
 # ---- netlist ----
-puts "read_verilog $NETLIST"
-read_verilog $NETLIST
+foreach f $NETLIST {
+  puts "read_verilog $f"
+  read_verilog $f
+}
 puts "link_design $TOP"
-link_design $TOP
+if {[catch {link_design $TOP} err]} { puts stderr "FATAL: link_design $TOP: $err"; exit 1 }
 
 # ---- SDC ----
 if {$SDC_FILE ne "" && [file exists $SDC_FILE]} {
+  # A unit of a split STA (sta_split.py) takes the clocks but no I/O delays.
+  set ::sdc_unit [getenv STA_UNIT 0]
   puts "read_sdc $SDC_FILE"
   read_sdc $SDC_FILE
 }
@@ -143,6 +149,13 @@ if {$SAIF_FILE ne "" && [file exists $SAIF_FILE]} {
 } elseif {$SAIF_FILE ne ""} {
   puts stderr "FATAL: SAIF_FILE not found: $SAIF_FILE"
   exit 1
+} elseif {[getenv POWER_ACTIVITY] ne ""} {
+  # A fixed toggle rate on every pin. OpenSTA's default (0.1 at the inputs,
+  # propagated) compounds through deep logic -- 53 transitions per cycle out of
+  # a 16-bit multiplier -- and, under sta_split.py, would depend on where the
+  # units' boundaries fall; a fixed rate does not.
+  set_power_activity -global -activity [getenv POWER_ACTIVITY] -duty 0.5
+  puts "INFO: SAIF_FILE not provided; power is vectorless, [getenv POWER_ACTIVITY] toggles per cycle on every pin."
 } else {
   puts "INFO: SAIF_FILE not provided; power is vectorless/default."
 }
@@ -162,6 +175,32 @@ if {[has_cmd report_power]} {
   catch { report_power -hier > [file join $RPT_DIR "power_hier.rpt"] }
 } else {
   puts "WARNING: 'report_power' not available in this STA build."
+}
+
+# sta_split.py: each violated endpoint and its slack, so the design's TNS
+# counts an endpoint timed at two levels once, at its worse slack.
+set ENDPOINTS_OUT [getenv ENDPOINTS_OUT]
+if {$ENDPOINTS_OUT ne ""} {
+  set fh [open $ENDPOINTS_OUT w]
+  foreach p [sta::endpoints] {
+    set s [get_property $p slack_max]
+    if {$s ne "INF" && $s ne "Inf" && $s < 0} { puts $fh "[get_full_name $p] $s" }
+  }
+  close $fh
+}
+
+# sta_split.py: the power of this level's own cells, not of the interface
+# logic of the units it instantiates, which their own runs count.
+set OWN_POWER [getenv OWN_POWER]
+if {$OWN_POWER ne ""} {
+  set sum {0.0 0.0 0.0 0.0}
+  foreach c [get_cells *] {
+    if {[get_property $c is_hierarchical]} continue
+    set sum [lmap a $sum b [sta::instance_power $c [sta::cmd_scene]] {expr {$a + $b}}]
+  }
+  set fh [open $OWN_POWER w]
+  puts $fh $sum
+  close $fh
 }
 
 puts "STA done."

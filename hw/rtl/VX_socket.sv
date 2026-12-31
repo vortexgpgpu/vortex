@@ -158,9 +158,11 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .TAG_WIDTH (ICACHE_L1_TAG_WIDTH)
     ) icache_phys_bus_if[`VX_CFG_SOCKET_SIZE * ICACHE_NUM_REQS]();
 
+    // The L1 memory ports are on the L2 word: a narrower L1 sector rides its
+    // slot of the word.
     VX_mem_bus_if #(
-        .DATA_SIZE (ICACHE_SECTOR_SIZE),
-        .TAG_WIDTH (ICACHE_MEM_TAG_WIDTH)
+        .DATA_SIZE (L2_WORD_SIZE),
+        .TAG_WIDTH (ICACHE_MEM_TAG_WIDTH + L1_MEM_SLOT_BITS)
     ) icache_mem_bus_if[1]();
     wire icache_req_empty;
     wire tcache_req_empty;
@@ -174,6 +176,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .CACHE_SIZE     (`VX_CFG_ICACHE_SIZE),
         .LINE_SIZE      (ICACHE_LINE_SIZE),
         .SECTOR_SIZE    (ICACHE_SECTOR_SIZE),
+        .MEM_DATA_SIZE  (L2_WORD_SIZE),
         .NUM_BANKS      (ICACHE_NUM_BANKS),
         .NUM_WAYS       (`VX_CFG_ICACHE_NUM_WAYS),
         .WORD_SIZE      (ICACHE_L1_WORD_SIZE),
@@ -257,8 +260,8 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     wire dcache_link_busy = ~(& dcache_link_empty);
 
     VX_mem_bus_if #(
-        .DATA_SIZE (DCACHE_SECTOR_SIZE),
-        .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH)
+        .DATA_SIZE (L2_WORD_SIZE),
+        .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH + L1_MEM_SLOT_BITS)
     ) dcache_mem_bus_if[L1_MEM_PORTS]();
     wire dcache_req_empty;
     // Without VM a barrier reads the stores of its warp's LSU blocks only; with
@@ -275,6 +278,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
         .CACHE_SIZE     (`VX_CFG_DCACHE_SIZE),
         .LINE_SIZE      (DCACHE_LINE_SIZE),
         .SECTOR_SIZE    (DCACHE_SECTOR_SIZE),
+        .MEM_DATA_SIZE  (L2_WORD_SIZE),
         .NUM_BANKS      (DCACHE_NUM_BANKS),
         .NUM_WAYS       (`VX_CFG_DCACHE_NUM_WAYS),
         .WORD_SIZE      (DCACHE_WORD_SIZE),
@@ -1047,30 +1051,6 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
     wire [L1_MEM_PORTS-1:0] port_arb_empty;
     wire mem_arb_empty = (& port_arb_empty);
 
-    // The icache and dcache memory ports on the L2 word: a narrower L1 sector
-    // rides its slot of the word.
-    VX_mem_bus_if #(
-        .DATA_SIZE (L2_WORD_SIZE),
-        .TAG_WIDTH (ICACHE_MEM_TAG_WIDTH + L1_MEM_SLOT_BITS)
-    ) icache_l2_bus_if[1]();
-
-    VX_mem_bus_if #(
-        .DATA_SIZE (L2_WORD_SIZE),
-        .TAG_WIDTH (DCACHE_MEM_TAG_WIDTH + L1_MEM_SLOT_BITS)
-    ) dcache_l2_bus_if[L1_MEM_PORTS]();
-
-    VX_mem_bus_widen icache_widen (
-        .bus_in_if  (icache_mem_bus_if[0]),
-        .bus_out_if (icache_l2_bus_if[0])
-    );
-
-    for (genvar i = 0; i < L1_MEM_PORTS; ++i) begin : g_l1_l2_bus
-        VX_mem_bus_widen dcache_widen (
-            .bus_in_if  (dcache_mem_bus_if[i]),
-            .bus_out_if (dcache_l2_bus_if[i])
-        );
-    end
-
     // L2-facing memory ports. Port 0 arbitrates icache and dcache with the
     // socket-resident units' memory ports (tcache, rtcache, DXA gmem) as
     // peers; priority order keeps icache first and DXA bulk traffic last so
@@ -1088,11 +1068,11 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             ) socket_arb_out_if[1]();
 
             VX_mem_bus_connect socket_arb_in_icache_mem_arb_idx_connect (
-                .bus_in_if  (icache_l2_bus_if[0]),
+                .bus_in_if  (icache_mem_bus_if[0]),
                 .bus_out_if (socket_arb_in_if[ICACHE_MEM_ARB_IDX])
             );
             VX_mem_bus_connect socket_arb_in_dcache_mem_arb_idx_connect (
-                .bus_in_if  (dcache_l2_bus_if[0]),
+                .bus_in_if  (dcache_mem_bus_if[0]),
                 .bus_out_if (socket_arb_in_if[DCACHE_MEM_ARB_IDX])
             );
         `ifdef SOCKET_UNIT_MMU_ENABLE
@@ -1184,7 +1164,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             ) port_arb_out_if[1]();
 
             VX_mem_bus_connect d_connect (
-                .bus_in_if(dcache_l2_bus_if[i]),
+                .bus_in_if(dcache_mem_bus_if[i]),
                 .bus_out_if(port_arb_in_if[0])
             );
         `ifdef VX_CFG_EXT_DXA_ENABLE
@@ -1247,7 +1227,7 @@ module VX_socket import VX_gpu_pkg::*, VX_tlb_pkg::*;
             ) l1_mem_arb_bus_if();
 
             VX_mem_bus_connect l1_mem_arb_bus_connect (
-                .bus_in_if  (dcache_l2_bus_if[i]),
+                .bus_in_if  (dcache_mem_bus_if[i]),
                 .bus_out_if (l1_mem_arb_bus_if)
             );
             VX_mem_bus_connect mem_bus_connect (
