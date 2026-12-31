@@ -193,6 +193,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gen_platform.py"
     touches: [hw/scripts/gen_platform.py, hw/syn/xilinx/platforms, ci/test_gen_platform.py]
+  # hw/scripts/run_gated.sh: the XRT link fails when the interface check beside
+  # it fails, whichever ends first.
+  - id: ci-run-gated
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_run_gated.py"
+    touches: [hw/scripts/run_gated.sh, ci/test_run_gated.py]
   # ci/record_runtimes.py: what a run's junit reports record into the table the
   # planner splits cells with; a failed case never lowers its time.
   - id: ci-record-runtimes

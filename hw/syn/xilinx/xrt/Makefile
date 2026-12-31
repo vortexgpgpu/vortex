@@ -66,12 +66,20 @@ include $(VORTEX_HOME)/hw/syn/xilinx/common.mk
 # scaled bitstream reports its real clock.
 FREQ_SCALING ?= 1
 
+# Synthesized platform IP, shared by every build for the card: a build
+# synthesizes only the IP no earlier build left here. Empty: no cache.
+IP_CACHE_DIR ?= $(HOME)/.cache/vortex/xrt_ip_cache/$(XSA)
+
 # Kernel compiler global settings
-VPP_FLAGS += --link --target $(TARGET) --platform $(PLATFORM) --save-temps --no_ip_cache
+VPP_FLAGS += --link --target $(TARGET) --platform $(PLATFORM) --save-temps
+VPP_FLAGS += $(if $(IP_CACHE_DIR),--remote_ip_cache $(IP_CACHE_DIR),--no_ip_cache)
 VPP_FLAGS += --vivado.synth.jobs $(JOBS) --vivado.impl.jobs $(JOBS)
 VPP_FLAGS += --kernel_frequency $(KERNEL_FREQ)
 
-# register compilation hooks
+# register compilation hooks (the kernel's synthesis run is named after its
+# instance, vortex_afu_1)
+KERNEL_SYNTH_RUN := ulp_vortex_afu_1_0_synth_1
+VPP_FLAGS += --xp "vivado_prop:run.$(KERNEL_SYNTH_RUN).STEPS.SYNTH_DESIGN.TCL.PRE=${SRC_DIR}/pre_synth_hook.tcl"
 VPP_FLAGS += --xp "vivado_prop:run.impl_1.STEPS.OPT_DESIGN.TCL.PRE=${SRC_DIR}/pre_opt_hook.tcl"
 
 # Implementation strategy. Unset by default: vpl picks the platform's own.
@@ -153,9 +161,18 @@ gen-xo: $(XO_CONTAINER)
 $(XO_CONTAINER): $(BUILD_DIR)/sources.txt
 	mkdir -p $(BUILD_DIR); cd $(BUILD_DIR);	TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -source $(SRC_DIR)/gen_xo.tcl -tclargs ../$(XO_CONTAINER) vortex_afu sources.txt ../$(BUILD_DIR)
 
+# The module interface check (interface_check.tcl, a few minutes) runs beside
+# v++ and fails the link: run_gated.sh stops v++ when the check fails, and a
+# link that ends first waits for the check. Its log is interface_check.log.
 gen-bin: $(XCLBIN_CONTAINER)
 $(XCLBIN_CONTAINER): $(XO_CONTAINER) $(SCOPE_JSON)
-	mkdir -p $(BIN_DIR); cd $(BUILD_DIR); TOOL_DIR=$(SCRIPT_DIR) KERNEL_FREQ=$(KERNEL_FREQ) $(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS)) $(if $(VORTEX_SLR),VORTEX_SLR=$(VORTEX_SLR)) $(VPP) $(VPP_FLAGS) -o ../$(XCLBIN_CONTAINER) ../$(XO_CONTAINER)
+	mkdir -p $(BIN_DIR); cd $(BUILD_DIR); rm -f interface_check.rc; \
+	{ TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -nojournal -log interface_check.log -source $(SRC_DIR)/interface_check.tcl \
+	    -tclargs vortex_afu sources.txt ../$(BUILD_DIR) > /dev/null 2>&1; rc=$$?; \
+	  [ $$rc = 0 ] || grep "MODULE-IFCHECK" interface_check.log >&2; \
+	  echo $$rc > interface_check.rc.tmp; mv interface_check.rc.tmp interface_check.rc; } & \
+	TOOL_DIR=$(SCRIPT_DIR) KERNEL_FREQ=$(KERNEL_FREQ) $(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS)) $(if $(VORTEX_SLR),VORTEX_SLR=$(VORTEX_SLR)) \
+	  $(SCRIPT_DIR)/run_gated.sh interface_check.rc $(VPP) $(VPP_FLAGS) -o ../$(XCLBIN_CONTAINER) ../$(XO_CONTAINER)
 
 emconfig: $(BIN_DIR)/emconfig.json
 $(BIN_DIR)/emconfig.json:
