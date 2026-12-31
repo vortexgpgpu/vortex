@@ -143,12 +143,27 @@ parts (RV64 with 32 banks: four), a write therefore packs fewer beats than
 one that filled every free part. Each part carries its own destination row
 address. A beat completing a transfer goes alone, so a bank write releases
 at most one barrier. Each worker puts its beats in a two-entry registered
-buffer first, so the choice starts at registers and no ready runs from the
-arbiter back into a worker; a beat reaches the LMEM one cycle later than
-without packing. The idle-first dispatch gives the first concurrent copies
+buffer first ([VX_dxa_row_buf](../../hw/rtl/dxa/VX_dxa_row_buf.sv)), so the
+choice starts at registers and no ready runs from the arbiter back into a
+worker; a beat reaches the LMEM one cycle later than without packing. The idle-first dispatch gives the first concurrent copies
 to the lowest workers, which share a group. The DXA write counter counts
 worker beats before packing. The LMEM counter counts the resulting
 bank-row writes.
+
+**Row assembly.** The worker buffer also assembles rows, as a TMA unit
+fills shared memory with whole rows. A beat to the same row and core as the
+newest entry merges into it, its bytes replacing the entry's, unless that
+entry is a lone head that may leave in the same cycle. A lone head waits up
+to `DXA_ROW_HOLD` (64) cycles for such beats; it goes at once when a newer
+entry queues behind it (the worker has moved on to other rows), when it
+fills the row (seen a cycle later), or when it completes a transfer. A
+narrow tile row then costs a fraction of a bank cycle instead of a whole
+one: with a K-tile of 16 fp16 (32-byte tile rows), `sgemm_tcu_umma` on one
+h200s SM writes 10,617 bank rows instead of 14,602 for 128x128x256, and takes
+24,268 SimX cycles instead of 28,370 (256x256x256: 87,792 instead of 99,666). The
+entries stay in place, so a merge is the input under byte enables. Beacon
+(the `logic_gate` dxa entry with `DXA_LMEM_ROW=1`, 4 workers): +2,137 LUTs
+and no more flip-flops, the worker buffer at 11 logic levels.
 
 On one h200s SM (RV64, 16 workers, 128-byte rows, two read ports,
 `VX_CFG_DXA_PREFER_IDLE=0`) the copy bandwidth benchmark `dxa_copy -d2`

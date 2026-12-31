@@ -250,7 +250,9 @@ int main() {
       auto &read = sink->gmem.at(i).front();
       driver->rsp_out.at(i).send(MemRsp(read.tag, 0, 1, make_response_data(0xaa)));
     }
-    tick(8);
+    // Each worker's beat is a lone, non-final part of a row, so its row
+    // buffer holds it up to DXA_ROW_HOLD (64) cycles for more of the row.
+    tick(8 + 64);
     auto writes = dxa->perf_stats().lmem_writes;
     std::cout << "First read cycles " << first[0] << " " << first[1] << ", worker writes " << writes << std::endl;
     if (first[0] != 10 || first[1] != 12) {
