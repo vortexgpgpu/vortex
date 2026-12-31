@@ -9,9 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
-- **[Unique-module Yosys flow](docs/synthesis_analysis.md#unique-module-flow-yosys_hier) (`impl_strategy: hier`).** Each unique
-  module is elaborated once, and a replicated unit is mapped and timed once. *Why:* core_simt, fpu_block and tcu_fedp each ran out
-  of memory or time on a hosted runner flat; with it they peak at 11.0 GB or less, with area within 0.8 % of flat.
+- **[Unique-module Yosys flow](docs/synthesis_analysis.md#unique-module-flow-yosys_hier), for the builds too big to fit flat.**
+  Each unique module is elaborated once, and the units that save the most are mapped and timed once. *Why:* core_simt,
+  fpu_block and tcu_fedp ran out of memory or time on a hosted runner flat; now they peak at 10.8 GB or less, area within 0.6 %.
 - **[Split STA](docs/synthesis_analysis.md#split-sta-sta_split) (`STA_SPLIT`, on).** A Yosys netlist that kept units is timed
   one unique unit at a time, against its children's interface logic. *Why:* whole-design OpenSTA held 16.7 GB on core_simt.
 - **The nightly legs and the ASIC gate's nightly are dispatched on time from orcas1** (`ci/schedule_dispatch.sh`, every

@@ -196,7 +196,7 @@ CFLAGS += $(RTL_INCLUDE)
 # Build targets
 all: timing
 
-.PHONY: all synthesis techmap timing beacon gate-pdk normalize-saif asap7 asap7-models clean
+.PHONY: all estimate synthesis techmap timing beacon gate-pdk normalize-saif asap7 asap7-models clean
 
 asap7:
 	$(ASAP7_INSTALL) --install-dir=$(ASAP7_DIR) --vt=$(ASAP7_VT)
@@ -226,6 +226,19 @@ endif
 ifeq ($(PDK),asap7)
 SYN_LIB_DEPS := asap7
 endif
+
+# Elaborate only, and write whether the design fits flat (reports/flow.rpt,
+# keep_plan.py --size); ci/synth_gate.py runs it to choose YOSYS_HIER.
+estimate: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
+	cd $(BUILD_DIR); TOP=$(TOP_LEVEL_ENTITY) \
+	SRC_FILE=$(SYN_SRC_FILE) \
+	BB_MODULES="$(BB_MODULES)" \
+	ICG_MAP="$(ICG_MAP)" \
+	PDK=$(PDK) \
+	$(SYN_LIB_ENV) \
+	TOOL_DIR=$(SCRIPT_DIR) \
+	RUN_SYNTH=0 RUN_MAP=0 RUN_ESTIMATE=1 \
+	$(SRC_DIR)/run_synth.sh
 
 synthesis: $(SYN_SRC_DEPS) $(SYN_LIB_DEPS) | $(BUILD_DIR)
 	cd $(BUILD_DIR); TOP=$(TOP_LEVEL_ENTITY) \
