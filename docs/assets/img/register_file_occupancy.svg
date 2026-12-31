@@ -1,5 +1,5 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 560" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="Occupancy on the h100 and a100 profiles. Each of the 4 operand collectors holds 512 register rows. Warp w goes to collector w mod 4 and takes register set w / 4 of it. A kernel of 256 registers per thread fits 2 sets per collector, 8 warps; 128 registers fit 4 sets, 16 warps; 64 registers fit 8 sets, 32 warps; 32 registers fit 16 sets, 64 warps, every slot.">
-  <title>Register-file occupancy on the h100 and a100 profiles: one collector's 512 rows packed with register sets of the kernel's count.</title>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1300 580" font-family="Helvetica, Arial, sans-serif" role="img" aria-label="Occupancy on the h100 and a100 profiles. Each of the 4 operand collectors holds 256 rows of 64-bit registers, the part's 256 KB register file. Warp w goes to collector w mod 4 and takes register set w / 4 of it. A kernel of 256 registers per thread fits 1 set per collector, 4 warps; 128 registers fit 2 sets, 8 warps; 64 registers fit 4 sets, 16 warps; 32 registers fit 8 sets, 32 warps.">
+  <title>Register-file occupancy on the h100 and a100 profiles: one collector's 256 rows packed with register sets of the kernel's count.</title>
   <style>
     .box   { fill:#f4f7fa; stroke:#5a7184; stroke-width:1.5; }
     .set   { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.2; }
@@ -11,107 +11,79 @@
     .monos { fill:#1b2733; font-size:10.5px; font-family:Menlo, Consolas, monospace; }
     .big   { fill:#c0392b; font-size:20px; font-weight:bold; }
   </style>
-  <rect x="0" y="0" width="1300" height="560" fill="#ffffff"/>
-  <text x="24" y="34" class="tb" font-size="20">Occupancy — one operand collector's 512 rows (h100, a100) packed with the kernel's register sets</text>
-  <text x="24" y="56" class="ts">4 collectors (ISSUE_WIDTH 4 × NUM_OPCS 1), GPR_ROWS = 512 each: 2,048 warp registers = 65,536 32-lane registers per core.</text>
+  <rect x="0" y="0" width="1300" height="580" fill="#ffffff"/>
+  <text x="24" y="34" class="tb" font-size="20">Occupancy — one operand collector's 256 rows (h100, a100) packed with the kernel's register sets</text>
+  <text x="24" y="56" class="ts">4 collectors (ISSUE_WIDTH 4 × NUM_OPCS 1), GPR_ROWS = 256 each: 1,024 warp registers of 32 lanes × 64 bits = 256 KB, the part's register file.</text>
   <text x="24" y="74" class="ts">Warp w uses collector w mod 4, slot w / 4: rows [slot·R, slot·R + R). Slot s of the 4 collectors holds warps 4s … 4s+3.</text>
   <text x="200" y="92" class="tt">row 0</text>
-  <text x="920" y="92" class="tt">row 511</text>
+  <text x="920" y="92" class="tt">row 255</text>
   <text x="990" y="92" class="t">warps resident (of 64)</text>
 
   <text x="24" y="134" class="t">R = 256 registers</text>
-  <text x="24" y="152" class="ts">2 sets per collector</text>
-  <rect x="200.0" y="104" width="380.0" height="56" class="set"/>
-  <text x="390.0" y="128" class="mono" text-anchor="middle">s0</text>
-  <text x="390.0" y="148" class="monos" text-anchor="middle">w0–w3</text>
-  <rect x="580.0" y="104" width="380.0" height="56" class="set"/>
-  <text x="770.0" y="128" class="mono" text-anchor="middle">s1</text>
-  <text x="770.0" y="148" class="monos" text-anchor="middle">w4–w7</text>
-  <text x="990" y="140" class="big">8</text>
-  <text x="1030" y="140" class="ts">= 2 sets × 4 collectors</text>
+  <text x="24" y="152" class="ts">1 set per collector</text>
+  <rect x="200.0" y="104" width="760.0" height="56" class="set"/>
+  <text x="580.0" y="128" class="mono" text-anchor="middle">s0</text>
+  <text x="580.0" y="148" class="monos" text-anchor="middle">w0–w3</text>
+  <text x="990" y="140" class="big">4</text>
+  <text x="1030" y="140" class="ts">= 1 set × 4 collectors</text>
   <text x="24" y="214" class="t">R = 128 registers</text>
-  <text x="24" y="232" class="ts">4 sets per collector</text>
-  <rect x="200.0" y="184" width="190.0" height="56" class="set"/>
-  <text x="295.0" y="208" class="mono" text-anchor="middle">s0</text>
-  <text x="295.0" y="228" class="monos" text-anchor="middle">w0–w3</text>
-  <rect x="390.0" y="184" width="190.0" height="56" class="set"/>
-  <text x="485.0" y="208" class="mono" text-anchor="middle">s1</text>
-  <text x="485.0" y="228" class="monos" text-anchor="middle">w4–w7</text>
-  <rect x="580.0" y="184" width="190.0" height="56" class="set"/>
-  <text x="675.0" y="208" class="mono" text-anchor="middle">s2</text>
-  <text x="675.0" y="228" class="monos" text-anchor="middle">w8–w11</text>
-  <rect x="770.0" y="184" width="190.0" height="56" class="set"/>
-  <text x="865.0" y="208" class="mono" text-anchor="middle">s3</text>
-  <text x="865.0" y="228" class="monos" text-anchor="middle">w12–w15</text>
-  <text x="990" y="220" class="big">16</text>
-  <text x="1030" y="220" class="ts">= 4 sets × 4 collectors</text>
+  <text x="24" y="232" class="ts">2 sets per collector</text>
+  <rect x="200.0" y="184" width="380.0" height="56" class="set"/>
+  <text x="390.0" y="208" class="mono" text-anchor="middle">s0</text>
+  <text x="390.0" y="228" class="monos" text-anchor="middle">w0–w3</text>
+  <rect x="580.0" y="184" width="380.0" height="56" class="set"/>
+  <text x="770.0" y="208" class="mono" text-anchor="middle">s1</text>
+  <text x="770.0" y="228" class="monos" text-anchor="middle">w4–w7</text>
+  <text x="990" y="220" class="big">8</text>
+  <text x="1030" y="220" class="ts">= 2 sets × 4 collectors</text>
   <text x="24" y="294" class="t">R = 64 registers</text>
-  <text x="24" y="312" class="ts">8 sets per collector</text>
-  <rect x="200.0" y="264" width="95.0" height="56" class="set"/>
-  <text x="247.5" y="288" class="mono" text-anchor="middle">s0</text>
-  <text x="247.5" y="308" class="monos" text-anchor="middle">w0–w3</text>
-  <rect x="295.0" y="264" width="95.0" height="56" class="set"/>
-  <text x="342.5" y="288" class="mono" text-anchor="middle">s1</text>
-  <text x="342.5" y="308" class="monos" text-anchor="middle">w4–w7</text>
-  <rect x="390.0" y="264" width="95.0" height="56" class="set"/>
-  <text x="437.5" y="288" class="mono" text-anchor="middle">s2</text>
-  <text x="437.5" y="308" class="monos" text-anchor="middle">w8–w11</text>
-  <rect x="485.0" y="264" width="95.0" height="56" class="set"/>
-  <text x="532.5" y="288" class="mono" text-anchor="middle">s3</text>
-  <text x="532.5" y="308" class="monos" text-anchor="middle">w12–w15</text>
-  <rect x="580.0" y="264" width="95.0" height="56" class="set"/>
-  <text x="627.5" y="288" class="mono" text-anchor="middle">s4</text>
-  <text x="627.5" y="308" class="monos" text-anchor="middle">w16–w19</text>
-  <rect x="675.0" y="264" width="95.0" height="56" class="set"/>
-  <text x="722.5" y="288" class="mono" text-anchor="middle">s5</text>
-  <text x="722.5" y="308" class="monos" text-anchor="middle">w20–w23</text>
-  <rect x="770.0" y="264" width="95.0" height="56" class="set"/>
-  <text x="817.5" y="288" class="mono" text-anchor="middle">s6</text>
-  <text x="817.5" y="308" class="monos" text-anchor="middle">w24–w27</text>
-  <rect x="865.0" y="264" width="95.0" height="56" class="set"/>
-  <text x="912.5" y="288" class="mono" text-anchor="middle">s7</text>
-  <text x="912.5" y="308" class="monos" text-anchor="middle">w28–w31</text>
-  <text x="990" y="300" class="big">32</text>
-  <text x="1030" y="300" class="ts">= 8 sets × 4 collectors</text>
+  <text x="24" y="312" class="ts">4 sets per collector</text>
+  <rect x="200.0" y="264" width="190.0" height="56" class="set"/>
+  <text x="295.0" y="288" class="mono" text-anchor="middle">s0</text>
+  <text x="295.0" y="308" class="monos" text-anchor="middle">w0–w3</text>
+  <rect x="390.0" y="264" width="190.0" height="56" class="set"/>
+  <text x="485.0" y="288" class="mono" text-anchor="middle">s1</text>
+  <text x="485.0" y="308" class="monos" text-anchor="middle">w4–w7</text>
+  <rect x="580.0" y="264" width="190.0" height="56" class="set"/>
+  <text x="675.0" y="288" class="mono" text-anchor="middle">s2</text>
+  <text x="675.0" y="308" class="monos" text-anchor="middle">w8–w11</text>
+  <rect x="770.0" y="264" width="190.0" height="56" class="set"/>
+  <text x="865.0" y="288" class="mono" text-anchor="middle">s3</text>
+  <text x="865.0" y="308" class="monos" text-anchor="middle">w12–w15</text>
+  <text x="990" y="300" class="big">16</text>
+  <text x="1030" y="300" class="ts">= 4 sets × 4 collectors</text>
   <text x="24" y="374" class="t">R = 32 registers</text>
-  <text x="24" y="392" class="ts">16 sets per collector</text>
-  <rect x="200.0" y="344" width="47.5" height="56" class="set"/>
-  <text x="223.8" y="368" class="mono" text-anchor="middle">s0</text>
-  <rect x="247.5" y="344" width="47.5" height="56" class="set"/>
-  <text x="271.2" y="368" class="mono" text-anchor="middle">s1</text>
-  <rect x="295.0" y="344" width="47.5" height="56" class="set"/>
-  <text x="318.8" y="368" class="mono" text-anchor="middle">s2</text>
-  <rect x="342.5" y="344" width="47.5" height="56" class="set"/>
-  <text x="366.2" y="368" class="mono" text-anchor="middle">s3</text>
-  <rect x="390.0" y="344" width="47.5" height="56" class="set"/>
-  <text x="413.8" y="368" class="mono" text-anchor="middle">s4</text>
-  <rect x="437.5" y="344" width="47.5" height="56" class="set"/>
-  <text x="461.2" y="368" class="mono" text-anchor="middle">s5</text>
-  <rect x="485.0" y="344" width="47.5" height="56" class="set"/>
-  <text x="508.8" y="368" class="mono" text-anchor="middle">s6</text>
-  <rect x="532.5" y="344" width="47.5" height="56" class="set"/>
-  <text x="556.2" y="368" class="mono" text-anchor="middle">s7</text>
-  <rect x="580.0" y="344" width="47.5" height="56" class="set"/>
-  <text x="603.8" y="368" class="mono" text-anchor="middle">s8</text>
-  <rect x="627.5" y="344" width="47.5" height="56" class="set"/>
-  <text x="651.2" y="368" class="mono" text-anchor="middle">s9</text>
-  <rect x="675.0" y="344" width="47.5" height="56" class="set"/>
-  <text x="698.8" y="368" class="mono" text-anchor="middle">s10</text>
-  <rect x="722.5" y="344" width="47.5" height="56" class="set"/>
-  <text x="746.2" y="368" class="mono" text-anchor="middle">s11</text>
-  <rect x="770.0" y="344" width="47.5" height="56" class="set"/>
-  <text x="793.8" y="368" class="mono" text-anchor="middle">s12</text>
-  <rect x="817.5" y="344" width="47.5" height="56" class="set"/>
-  <text x="841.2" y="368" class="mono" text-anchor="middle">s13</text>
-  <rect x="865.0" y="344" width="47.5" height="56" class="set"/>
-  <text x="888.8" y="368" class="mono" text-anchor="middle">s14</text>
-  <rect x="912.5" y="344" width="47.5" height="56" class="set"/>
-  <text x="936.2" y="368" class="mono" text-anchor="middle">s15</text>
-  <text x="990" y="380" class="big">64</text>
-  <text x="1030" y="380" class="ts">= 16 sets × 4 collectors</text>
-  <rect x="24" y="430" width="1252" height="110" rx="8" class="box"/>
+  <text x="24" y="392" class="ts">8 sets per collector</text>
+  <rect x="200.0" y="344" width="95.0" height="56" class="set"/>
+  <text x="247.5" y="368" class="mono" text-anchor="middle">s0</text>
+  <text x="247.5" y="388" class="monos" text-anchor="middle">w0–w3</text>
+  <rect x="295.0" y="344" width="95.0" height="56" class="set"/>
+  <text x="342.5" y="368" class="mono" text-anchor="middle">s1</text>
+  <text x="342.5" y="388" class="monos" text-anchor="middle">w4–w7</text>
+  <rect x="390.0" y="344" width="95.0" height="56" class="set"/>
+  <text x="437.5" y="368" class="mono" text-anchor="middle">s2</text>
+  <text x="437.5" y="388" class="monos" text-anchor="middle">w8–w11</text>
+  <rect x="485.0" y="344" width="95.0" height="56" class="set"/>
+  <text x="532.5" y="368" class="mono" text-anchor="middle">s3</text>
+  <text x="532.5" y="388" class="monos" text-anchor="middle">w12–w15</text>
+  <rect x="580.0" y="344" width="95.0" height="56" class="set"/>
+  <text x="627.5" y="368" class="mono" text-anchor="middle">s4</text>
+  <text x="627.5" y="388" class="monos" text-anchor="middle">w16–w19</text>
+  <rect x="675.0" y="344" width="95.0" height="56" class="set"/>
+  <text x="722.5" y="368" class="mono" text-anchor="middle">s5</text>
+  <text x="722.5" y="388" class="monos" text-anchor="middle">w20–w23</text>
+  <rect x="770.0" y="344" width="95.0" height="56" class="set"/>
+  <text x="817.5" y="368" class="mono" text-anchor="middle">s6</text>
+  <text x="817.5" y="388" class="monos" text-anchor="middle">w24–w27</text>
+  <rect x="865.0" y="344" width="95.0" height="56" class="set"/>
+  <text x="912.5" y="368" class="mono" text-anchor="middle">s7</text>
+  <text x="912.5" y="388" class="monos" text-anchor="middle">w28–w31</text>
+  <text x="990" y="380" class="big">32</text>
+  <text x="1030" y="380" class="ts">= 8 sets × 4 collectors</text>
+
   <text x="40" y="456" class="t">The fitting slots are a prefix: the first min(NUM_WARPS, (GPR_ROWS / R) × NC) warps. The other slots get no CTA and no wspawn.</text>
-  <text x="40" y="478" class="ts">R is the kernel's named count from its register note, so it moves in steps of 32: 96 registers fit 5 sets (20 warps), 160 fit 3 (12), 192 and 224 fit 2 (8).</text>
-  <text x="40" y="498" class="ts">The default file (VX_CFG_GPR_ROWS = NUM_RV_REGS × warps per collector) holds a full set for every slot, so every warp fits at every count:</text>
-  <text x="40" y="518" class="ts">on the h100 profile at 256 registers that would be 4,096 rows per collector, 8 times the part's register file.</text>
+  <text x="40" y="478" class="ts">R is the kernel's named count from its register note, so it moves in steps of 32: 96 registers fit 2 sets (8 warps), 160 to 224 fit 1 (4).</text>
+  <text x="40" y="498" class="ts">A register is 64 bits, twice the part's: a kernel of R registers holds the bytes of a 2R-register kernel there and is resident as one (the part: 8, 16, 32, 64 warps at 255, 128, 64, 32).</text>
+  <text x="40" y="518" class="ts">The default file (VX_CFG_GPR_ROWS = NUM_RV_REGS × warps per collector) holds a full set for every slot, so every warp fits at every count:</text>
+  <text x="40" y="538" class="ts">on the h100 profile at 256 registers that would be 4,096 rows per collector, 16 times the part's register file.</text>
 </svg>

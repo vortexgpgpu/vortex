@@ -600,8 +600,9 @@ and fits iff `(w / NC + 1) · R ≤ GPR_ROWS`, where R is the launch's register
 count (`VX_DCR_KMU_NUM_REGS`; 0 is every register) rounded up to a multiple
 of `GPR_ALIGN` (register_file.md §3.8). The fitting slots are a
 prefix, the first `min(NUM_WARPS, (GPR_ROWS / R) · NC)`. On the `h100` and
-`a100` profiles (512 rows per collector) that is 8, 16, 32 or 64 warps at
-256, 128, 64 or 32 registers per thread, the parts' own occupancy.
+`a100` profiles (256 rows of 64-bit registers per collector, the parts'
+256 KB) that is 4, 8, 16 or 32 warps at 256, 128, 64 or 32 registers per
+thread, the parts' occupancy at twice the count of their 32-bit registers.
 
 - **Admission.** When it accepts a CTA from idle, the dispatcher latches the
   fit mask (`warp_fits_r`) and the register layout (`gpr_layout`), and places
