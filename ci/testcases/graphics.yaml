@@ -1841,6 +1841,11 @@ tests:
   flags: --perf=1
   expect_fail: true
 - id: gfx_draw3d-9
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, sw/gfx/, tests/graphics/common.mk,
+    tests/graphics/common/, hw/rtl/tex/, hw/rtl/raster/, hw/rtl/geom/, hw/rtl/om/]
   tier: smoke
   via: blackbox
   drivers:
@@ -1932,6 +1937,11 @@ tests:
 # The same with the merge in primitive order (-p): the OM tests no depth, so the
 # image rests on early-Z's culls and the ordered merge alone.
 - id: gfx_draw3d-earlyz-ordered
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, sw/gfx/, tests/graphics/common.mk,
+    tests/graphics/common/, hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/,
+    hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, hw/rtl/tex/, hw/rtl/raster/, hw/rtl/geom/, hw/rtl/om/]
   tier: smoke
   via: blackbox
   drivers: [simx, rtlsim]
@@ -2134,6 +2144,11 @@ tests:
 # stipple carry, rebinning into one working set, a fragment launch per pass in
 # one device-orchestrated draw), checked against the same draw in one pass.
 - {id: gfx_pipeline_raster-passes, tier: smoke, via: make-run, drivers: [simx, rtlsim], dir: tests/graphics/gfx_pipeline_raster, target: "run-{driver}",
+   touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+     sw/runtime/include/, VX_config.toml, VX_types.toml, sw/gfx/, tests/graphics/common.mk,
+     tests/graphics/common/, hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/,
+     hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/,
+     sim/common.mk, sim/engine.mk, hw/rtl/raster/, hw/rtl/geom/],
    vars: {OPTS: "-w128 -h128 -P 5"}}
 # The front-end setup, bin-sort and full pipeline kernels, each checked byte for
 # byte against the host reference built from the same sw/gfx and sw/common headers.
@@ -2604,6 +2619,10 @@ tests:
 # stops while it waits for a vblank, and the twin's scanout reads memory
 # outside the cycle models.
 - id: display-1
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk, hw/rtl/display/]
   tier: smoke
   via: blackbox
   drivers:

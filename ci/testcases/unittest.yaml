@@ -6,6 +6,9 @@ defaults:
   tier: smoke
 tests:
   - id: sw
+    touches: [tests/unittest/, sim/simx/, sim/common/, sw/common/, sw/gfx/, sw/runtime/common/, hw/rtl/cp/,
+      hw/rtl/om/, hw/rtl/tex/, hw/rtl/raster/, hw/rtl/dxa/, third_party/softfloat/, VX_config.toml,
+      VX_types.toml]
     via: script
     run: "make -C tests/unittest run"
   - id: cache-bound
@@ -35,6 +38,7 @@ tests:
       -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2
       -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1"
   - id: hw
+    touches: [hw/unittest/, hw/rtl/, hw/dpi/, sim/common/, third_party/cvfpu/, VX_config.toml, VX_types.toml]
     via: script
     run: "make -C hw/unittest"
   # Every identifier in hw/rtl and hw/unittest declared before its first use
@@ -308,6 +312,9 @@ tests:
   # regression actually fails CI (each driver checks bit-exact result+fflags over
   # millions of vectors across all RISC-V rounding modes, default + lean configs).
   - id: hw-fpu
+    touches: [hw/unittest/fma_unit/, hw/unittest/common, hw/unittest/Makefile, hw/rtl/fpu/, hw/rtl/libs/,
+      hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_define.vh, hw/rtl/VX_platform.vh, hw/dpi/, sw/common/rvfloats,
+      sw/common/softfloat_ext, VX_config.toml, VX_types.toml]
     via: script
     run: "make -C hw/unittest run-fpu"
   # Geometry front end (VX_geom_pipe: setup, fetch, engine, cull, writer, the
@@ -394,13 +401,13 @@ tests:
     touches: [sim/simx/tcu, tests/unittest/umma_contract, hw/rtl/tcu/VX_tcu_umma.sv]
   # vx_wgmma legality under register windows from vx_rwin and vx_rpfx.
   - id: simx-wgmma-decode
-    tier: full
+    tier: smoke
     via: script
     run: "make -C tests/unittest/wgmma_decode run"
     touches: [sim/simx/decode.cpp, sim/simx/decode.h, tests/unittest/wgmma_decode]
   # vx_wmma legality: bank residues, windows from vx_rwin and vx_rpfx, x0.
   - id: simx-wmma-decode
-    tier: full
+    tier: smoke
     via: script
     run: "make -C tests/unittest/wmma_decode run"
     touches: [sim/simx/decode.cpp, sim/simx/decode.h, tests/unittest/wmma_decode]
