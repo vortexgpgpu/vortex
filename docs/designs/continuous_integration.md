@@ -930,7 +930,10 @@ cache entry, written once per default-branch run:
   value would miss the model cache every time. `FSIM_THREADS=2`: a hosted runner's 4 vCPUs are 2 cores,
 one of which rtlsim's host thread holds. Every cell writes its driver builds
 to `build-times-<cell>.tsv` (uploaded with its JUnit report) and their count
-and time per engine to the job summary.
+and time per engine to the job summary. `ci/mem_sampler.sh` samples the
+runner's memory every 10 s (`free -m` and the 10 largest processes) into
+`mem-<cell>.log`, which the JUnit artifact carries only when the cell fails:
+the evidence for a cell the runner's OOM killer or the timeout ended.
 
 **Shards are balanced on recorded times.** `plan` splits a cell whose recorded
 time exceeds its budget into shards (`testcase.py shard_plan`), on the newest
