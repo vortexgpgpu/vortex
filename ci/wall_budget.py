@@ -19,7 +19,9 @@ its 7 h budget) is checked on the slots its synth shards leave: a push or pull
 request at any hour, and each leg whose budget reaches into that window; one
 that can overlap long_tier.yml's weekly run, on the slots its hosted jobs
 leave. A scheduled run's window is its cron, the starting deadline it may be
-dispatched within (schedules.LEG_DEADLINE_S), and its budget. The long tier's
+dispatched within (schedules.LEG_DEADLINE_S), and its budget. Each leg also
+plans beside the slots the previous leg's tail still holds at its start, and
+no leg's tail may reach the leg after next (leg_walls). The long tier's
 own run is estimated too (long_wall), and its window must meet neither the
 ASIC nightly nor sim_parts.yml's self-hosted night.
 
@@ -116,11 +118,14 @@ def lint_costs(lint):
     return []
 
 
-def wall(jobs, cell_slots=SLOTS, slots=SLOTS):
-    """Estimated wall seconds of a run whose jobs (after the head) start in
-    the given order on `slots` slots, at most `cell_slots` of them test cells
-    (ci.yml tests.strategy.max-parallel)."""
-    free = [0.0] * slots
+def slot_ends(jobs, cell_slots=SLOTS, slots=SLOTS, busy=()):
+    """When each of `slots` slots frees, in seconds from the end of the head,
+    for a run whose jobs (after the head) start in the given order, at most
+    `cell_slots` of them test cells (ci.yml tests.strategy.max-parallel).
+    `busy` holds, in seconds from the run's start, when each slot another run
+    still holds frees."""
+    held = sorted((max(0.0, b - HEAD_S) for b in busy), reverse=True)[:slots]
+    free = held + [0.0] * (slots - len(held))
     cells = [0.0] * min(cell_slots, slots)
     for name, secs in jobs:
         i = min(range(slots), key=lambda s: free[s])
@@ -130,7 +135,50 @@ def wall(jobs, cell_slots=SLOTS, slots=SLOTS):
             start = max(start, cells[k])
             cells[k] = start + secs + JOB_OVERHEAD_S
         free[i] = start + secs + JOB_OVERHEAD_S
-    return HEAD_S + max(free)
+    return free
+
+
+def wall(jobs, cell_slots=SLOTS, slots=SLOTS, busy=()):
+    """Estimated wall seconds of a run (slot_ends)."""
+    return HEAD_S + max(slot_ends(jobs, cell_slots, slots, busy))
+
+
+def tail(jobs, cell_slots, slots, busy, gap_s):
+    """When each slot a run started `gap_s` earlier still holds at the next
+    run's start frees, in seconds from that start."""
+    return [HEAD_S + e - gap_s for e in slot_ends(jobs, cell_slots, slots, busy) if HEAD_S + e > gap_s]
+
+
+def leg_walls(legs):
+    """{leg: (worst wall s, previous leg whose tail it plans beside)} and the
+    errors of the scheduled legs, each planned on the slots the previous
+    leg's tail still holds at its start: `legs` maps a leg's name to its
+    (cron, jobs, cell slots, slots). Each leg starts at its slot (the
+    dispatcher starts every leg the same way, so a late one delays the next
+    as much). A leg whose tail reaches past the start of the leg after next
+    is an error: two legs would share the slots with a third."""
+    week = 7 * 24 * 60 * 60
+    occ = sorted((t * 60, name) for name, (cron, *_) in legs.items() for t in _starts(cron))
+    walls, busy, worst, errors = {}, {}, {}, []
+    # twice round the week: the first pass seeds each leg's predecessor
+    for lap in range(2):
+        for k, (start, name) in enumerate(occ):
+            prev_start, prev = occ[k - 1]
+            gap = (start - prev_start) % week or week
+            _, jobs, cell_slots, slots = legs[name]
+            pjobs, pcell, pslots = legs[prev][1:]
+            held = tail(pjobs, pcell, pslots, busy.get(k - 1 if k else len(occ) - 1, ()), gap) \
+                if lap or k else []
+            busy[k] = held
+            walls[k] = wall(jobs, cell_slots, slots, held)
+            if lap and walls[k] > worst.get(name, (0, None))[0]:
+                worst[name] = (walls[k], prev if held else None)
+    for k, (start, name) in enumerate(occ):
+        after_start, after = occ[(k + 2) % len(occ)]
+        if walls[k] > (after_start - start) % week and after != name:
+            errors.append("{}: estimated wall {:.0f} min reaches past {}'s start".format(
+                name, walls[k] / 60, after))
+    return worst, sorted(set(errors))
 
 
 def _cron(wf):
@@ -291,29 +339,41 @@ def main(argv=None):
             schedules.LEG_DEADLINE_S // 60, shortest_leg_gap_s() // 60))
     errors += ["cron in only one of ci_schedule.yml and ci/schedules.py: " + c for c in schedule_mismatch()]
     errors += long_errors()
+    planned = []
     for (name, drivers, tier, xlen, lint, weekly, cell_slots, slots), builds in (
             (p, b) for p in plans() for b in tc.PLAN_BUILD_KINDS):
         cells = _matrix(drivers, tier, xlen, builds)
-        name += "" if builds == "warm" else ", " + builds
         # ci.yml lists rtl-lint before the tests; both wait on the build
         held, tc.PLAN_BUILDS = tc.PLAN_BUILDS, builds
         try:
             jobs = lint_costs(lint) + job_costs(cells, tier)
         finally:
             tc.PLAN_BUILDS = held
+        planned.append((name, builds, jobs, weekly, cell_slots, slots))
+    # each leg on the slots the previous leg's tail still holds
+    crons = {"schedule " + l["name"]: l["cron"] for l in schedules.LEGS}
+    after = {}
+    for builds in tc.PLAN_BUILD_KINDS:
+        legs = {n: (crons[n], j, c, s) for n, b, j, _, c, s in planned if b == builds and n in crons}
+        worst, errs = leg_walls(legs)
+        after.update({(n, builds): w for n, w in worst.items()})
+        errors += ["{} ({} builds)".format(e, builds) for e in errs]
+    for name, builds, jobs, weekly, cell_slots, slots in planned:
+        w, prev = after.get((name, builds)) or (wall(jobs, cell_slots, slots), None)
+        label = name + ("" if builds == "warm" else ", " + builds)
         errors += ["{}: job {} planned at {:.0f} min (at most {})".format(
-            name, j, s / 60, JOB_LIMIT_S // 60) for j, s in jobs if s > JOB_LIMIT_S]
-        w = wall(jobs, cell_slots, slots)
+            label, j, s / 60, JOB_LIMIT_S // 60) for j, s in jobs if s > JOB_LIMIT_S]
         limit = (LONG_BUDGET_S if weekly else WALL_BUDGET_S) - CASE_RESERVE_S
         top = max(jobs, key=lambda j: j[1]) if jobs else ("-", 0)
         print("{:40s} {:3d} jobs {:5.1f} runner-h  longest {:3.0f} min ({})  wall {:3.0f} of {:3d} min "
-              "on {} slots".format(name, len(jobs), sum(s for _, s in jobs) / 3600, top[1] / 60,
-                                   top[0], w / 60, limit // 60, slots))
+              "on {} slots{}".format(label, len(jobs), sum(s for _, s in jobs) / 3600, top[1] / 60,
+                                     top[0], w / 60, limit // 60, slots,
+                                     ", after {}'s tail".format(prev.split()[1]) if prev else ""))
         if args.verbose:
             for j, s in jobs:
                 print("    {:6.0f} min  {}".format(s / 60, j))
         if w > limit:
-            errors.append("{}: estimated wall {:.0f} min (at most {})".format(name, w / 60, limit // 60))
+            errors.append("{}: estimated wall {:.0f} min (at most {})".format(label, w / 60, limit // 60))
     for e in errors:
         sys.stderr.write("WALL BUDGET: " + e + "\n")
     return 1 if errors else 0

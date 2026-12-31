@@ -820,10 +820,13 @@ pytest margin). It checks a push and a pull request at their largest (an indeter
 event's tiers) and each leg, and that no escalation plans every tier; it fails on a nightly plan over 160 min or a
 weekly leg over 400. The ASIC nightly holds 4 of the 20 slots from 04:00 for up to 7 h, so a run that can overlap it
 is checked on the 16 left: a push or a pull request at any hour, and every leg whose window meets it. A scheduled run's
-window is its slot, the 60 min it may start late (`schedules.LEG_DEADLINE_S`) and its budget, so `nightly-simx-64`
+window is its slot, the 60 min it may start late (`schedules.LEG_DEADLINE_S`) and its budget, so `nightly-rtlsim-32`
 (until 04:07), `nightly-simx-32` (until 06:07) and the Sunday weekly legs plan on 16; their plans are cells only, at most
 16, so their walls do not move. Its shards take only the slots a leg's 16 cells leave. `long_tier.yml` is modelled the
 same way (its 14 hosted slots, its window, its 7 h), and its window meets no leg (§3.5).
+Each leg plans beside the slots the previous leg's tail still holds at its start, both started at their slots
+(`leg_walls`), and a tail may not reach the leg after next. `rtlsim-64` (154 min) still holds 15 slots at 22:07, all but
+2 freed within `simx-64`'s 20-min head, so `simx-64` keeps its 121.
 The planner lists the jobs longest first, as GitHub starts them in matrix order.
 
 ![ci.yml](../assets/img/ci_workflow.svg)
@@ -1043,7 +1046,9 @@ runs no test cell. The scheduled runs are dispatches of `ci.yml`, one per
 leg of `ci/schedules.py`, from `.github/workflows/ci_schedule.yml`: every
 driver at every tier is 115 runner-hours, which no run fits in three hours on
 20 slots, so the nightly and weekly coverage runs as legs that each do, two
-hours apart, clear of `asic_gate` (04:00) and `sim_parts` (05:00). Together
+hours apart, clear of `sim_parts` (05:00): `rtlsim-64` at 20:07, `simx-64` at
+22:07, `rtlsim-32` at 00:07 and `simx-32` at 02:07, so a long rtlsim leg's tail
+meets a lighter simx leg. Together
 they plan every case the single weekly run did (`ci/test_wall_budget.py`). A
 dispatch's `xlen` input narrows it to one build tree; its concurrency group carries its inputs, so two legs on one commit
 never replace each other. A weekly leg (a cron on one day of the week) dispatches with `weekly=true`, which sets
@@ -1064,7 +1069,9 @@ user's crontab every 15 minutes, from a clone of master it pulls first:
 It reads the slots in UTC, whatever the host's time zone. It dispatches each leg whose slot is within the deadline
 and has no run yet, and the ASIC gate's nightly (04:00) while that workflow is armed. A leg's run is named
 `CI leg <name>` (the dispatch input `leg`, ci.yml's `run-name`). A slot with a `workflow_dispatch` run of that name
-since its time is done, whichever path dispatched it. `ci_schedule.yml`'s crons stay as the fallback and dispatch the
+since its time is done, whichever path dispatched it, and so is one whose leg
+ran within 20 h before it (`LEG_REPEAT_S`): on the night a reorder moves a leg
+later, it does not run twice. `ci_schedule.yml`'s crons stay as the fallback and dispatch the
 same way, so a slot runs once. Two paths checking within seconds of each other could both dispatch; the second run
 then waits behind the first in their shared concurrency group.
 
