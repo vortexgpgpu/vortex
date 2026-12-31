@@ -215,6 +215,15 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_cache_store.py"
     touches: [ci/cache_store.py, ci/test_cache_store.py]
+  # hw/syn/yosys: the preprocessed copies keep their modports (gen_sources.sh
+  # -K) under YOSYS_HIER=1 only; the beacon recipe reads the same copies, and
+  # CIRCT does not lower the whole-GPU tops' modport-qualified interface ports.
+  - id: ci-yosys-gen-sources
+    via: script
+    xlen: [32]
+    tier: nightly
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_gen_sources.py"
+    touches: [hw/syn/yosys/Makefile, hw/scripts/gen_sources.sh, ci/test_yosys_gen_sources.py]
   # ci/gate_ledger.py: the gate cells a diff selects, and when a recorded gate
   # result is a pass for HEAD (X-EV-10).
   - id: ci-gate-ledger

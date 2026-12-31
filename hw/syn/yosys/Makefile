@@ -209,11 +209,16 @@ $(BUILD_DIR):
 
 # Yosys reads the preprocessed, RAM-folded sources as written, like every
 # synthesis tool, and elaborates them itself with its slang frontend
-# (read_slang, run_synth.sh). The copies keep their modport qualifiers (-K),
-# which lets slang keep an interface-ported module a module (YOSYS_HIER).
+# (read_slang, run_synth.sh). Under YOSYS_HIER the copies keep their modport
+# qualifiers (-K), which lets slang keep an interface-ported module a module.
+# Otherwise they drop them, because the beacon recipe reads the same copies
+# and CIRCT leaves an llhd.sig on some modport-qualified interface ports: with
+# -K the whole-GPU tops (gpu_full*, gpu_rtx5080) stop on "CIRCT left LLHD ops"
+# (VX_mem_bus_switch, VX_mem_bus_slice, VX_mem_unit, ...).
+GEN_SOURCES_KEEP_MODPORTS := $(if $(filter 1,$(YOSYS_HIER)),-K)
 gen-sources: $(BUILD_DIR)/sources.txt
 $(BUILD_DIR)/sources.txt: | $(BUILD_DIR)
-	$(SCRIPT_DIR)/gen_sources.sh -K -P -F -T$(TOP_LEVEL_ENTITY) $(CFLAGS) -C$(BUILD_DIR)/src -O$(BUILD_DIR)/sources.txt
+	$(SCRIPT_DIR)/gen_sources.sh $(GEN_SOURCES_KEEP_MODPORTS) -P -F -T$(TOP_LEVEL_ENTITY) $(CFLAGS) -C$(BUILD_DIR)/src -O$(BUILD_DIR)/sources.txt
 
 ifneq ($(strip $(DUT_FILELIST)),)
 SYN_SRC_FILE := $(abspath $(DUT_FILELIST))
