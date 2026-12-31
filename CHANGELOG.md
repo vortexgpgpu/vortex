@@ -610,6 +610,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **SimX emulates ADD(W), SUB(W), SLL and MUL(W) without signed overflow, word shifts by their low 5 bits, graphics
   fixed-point shifts without shifting negative values, and unit ports without a downcast to an unbuilt class**. New nightly
   case `isa:riscv-1-ubsan` runs riscv-1 on an `-O1` UBSan SimX. *Why:* undefined behaviour makes results optimizer-dependent.
+- **`amo`'s contended counters hold a word to 2048 updates** (`tests/regression/amo`). *Why:* an LR/SC or CAS retry loop
+  costs a round of every contending hart per update (c² · iters); at 1024 harts and the Makefile's `-n32`,
+  `lrsc_counter_aqrl` ran ~330 M cycles and looked hung on SimX (#1081). Both models progress; no CI case changes.
 - **The ASIC area estimates charge a RAM for its second port** (`sram_cost.py`, `sram_area.tcl`): 1.9× the single-port RAM, in
   Yosys, Synopsys and Beacon, whose ASIC run now reports `sram_area_um2`; Yosys prices `SIZE` words, not the next power of
   two. *Why:* both kinds had one price, so the `lmem` DUT's tensor read port read as free; it adds 90% to its macros.
