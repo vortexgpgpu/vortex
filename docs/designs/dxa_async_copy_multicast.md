@@ -153,17 +153,34 @@ bank-row writes.
 **Row assembly.** The worker buffer also assembles rows, as a TMA unit
 fills shared memory with whole rows. A beat to the same row and core as the
 newest entry merges into it, its bytes replacing the entry's, unless that
-entry is a lone head that may leave in the same cycle. A lone head waits up
-to `DXA_ROW_HOLD` (64) cycles for such beats; it goes at once when a newer
-entry queues behind it (the worker has moved on to other rows), when it
-fills the row (seen a cycle later), or when it completes a transfer. A
-narrow tile row then costs a fraction of a bank cycle instead of a whole
-one: with a K-tile of 16 fp16 (32-byte tile rows), `sgemm_tcu_umma` on one
-h200s SM writes 10,617 bank rows instead of 14,602 for 128x128x256, and takes
-24,268 SimX cycles instead of 28,370 (256x256x256: 87,792 instead of 99,666). The
-entries stay in place, so a merge is the input under byte enables. Beacon
-(the `logic_gate` dxa entry with `DXA_LMEM_ROW=1`, 4 workers): +2,137 LUTs
-and no more flip-flops, the worker buffer at 11 logic levels.
+entry is a lone head that may leave in the same cycle. Each entry keeps its
+newest beat's row-end flag:
+- A worker's row-major lines are contiguous in the local memory, so a beat
+  that reaches its bank row's end is the last of that row from the worker,
+  and one short of it has more of the row coming.
+- A scatter (K-major or tiled) writes an element per beat, and a multicast
+  replays each beat to rows apart. Their beats end their rows.
+
+A lone head goes at once when its row ends, when a newer entry queues behind
+it (the worker has moved on to other rows), when it fills the row (seen a
+cycle later), or when it completes a transfer. Otherwise it waits up to
+`DXA_ROW_HOLD` (64) cycles for the rest of its row. The entries stay in
+place, so a merge is the input under byte enables.
+
+A narrow tile row then costs a fraction of a bank cycle instead of a whole
+one (SimX, one SM):
+
+| Case | Without assembly | With | Bank-row writes |
+|---|---:|---:|---:|
+| h200s `sgemm_tcu_umma` 128x128x256, K-tile 16 fp16 (32-byte tile rows) | 28,370 | 25,658 | 14,602 → 11,785 |
+| h200s `sgemm_tcu_umma` 256x256x256 | 99,666 | 88,784 | |
+| h200s `sgemm_tcu_umma` 128x128x1024 | 83,210 | 77,109 | |
+| fullgpu64 `sgemm_tcu_wg` 128x128x64, two DXA workers (`dxa-ports-noc`) | 19,769 | 19,451 | |
+
+Without the row-end flag, a 64-cycle hold kept every lone head waiting.
+That made the WGMMA case 8.7% slower than without assembly. Beacon (the
+`logic_gate` dxa entry with `DXA_LMEM_ROW=1`, 4 workers) measures +2,143
+LUTs and no more flip-flops, with the worker buffer at 11 logic levels.
 
 On one h200s SM (RV64, 16 workers, 128-byte rows, two read ports,
 `VX_CFG_DXA_PREFER_IDLE=0`) the copy bandwidth benchmark `dxa_copy -d2`
