@@ -123,6 +123,26 @@ inline __attribute__((always_inline)) void load(Frag &frag, uint32_t taddr) {
   }
 }
 
+// Where register r of thread t sits in a tmem.ld/st layout: TMEM lane
+// taddr's lane + row, column taddr's column + col.
+struct lane_coord {
+  uint32_t row;
+  uint32_t col;
+};
+
+// The lane -> (row, col) map of the layouts above, for code that moves a
+// fragment between TMEM and memory by hand.
+template <uint32_t Shape = LANE_PER_THREAD>
+inline constexpr lane_coord lane_coords(uint32_t r, uint32_t t) {
+  constexpr uint32_t M = block_lanes();
+  constexpr uint32_t N = frag_cols();
+  if constexpr (Shape == FRAGMENT) {
+    return {(r % 2) * (M / 2) + t / N, (r / 2) * N + t % N};
+  } else {
+    return {t % M, r * (VX_CFG_NUM_THREADS / M) + t / M};
+  }
+}
+
 // A group of NR registers -> TMEM, in the layout of load().
 template <uint32_t Shape = LANE_PER_THREAD, typename Frag>
 inline __attribute__((always_inline)) void store(uint32_t taddr, const Frag &frag) {

@@ -79,9 +79,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **LMEM byte merging (`VX_CFG_LMEM_STORE_MERGE_UNIT`).** *Why:* lanes writing separate bytes of one word can share a pass.
   RV32 byte stores took 82.2% fewer RTL cycles with 1-byte units than with 4-byte units.
   See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
-- **Tensor reads during LMEM writes (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** *Why:* WGMMA can fetch one tile while DXA writes
-  the next. A double-buffered GEMM took 7.6% fewer RTL cycles.
-  See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
 - **Grouped L2 links (`VX_CFG_NOC_GROUP_SIZE`, `VX_CFG_NOC_UPLINK_PORTS`).** Sockets share a fixed number of links.
   *Why:* Add sockets without requiring another L2 input for every socket port.
 - **[Dedicated L2 channels](docs/designs/cache_subsystem.md#13-grouped-uplinks-and-bound-l2-slices)
@@ -279,6 +276,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **`tmem::lane_coords()` gives a TMEM fragment's lane -> (row, col) map** (`vx_umma.h`); `sgemm_tcu_umma` and
+  `flashattention4` use it in place of hand-written maps. *Why:* hand-moved fragments then follow a layout change
+  (#1098's XLEN 64 packing) without kernel edits. Instruction counts are unchanged in every CI configuration.
 - **The guidelines name the ASIC flow as the one that decides Fmax and area** ([principles](docs/guidelines/principles.md),
   V-TA-1, V-LIB-4, X-EV-4, X-EV-8, review policy); FPGA numbers are secondary. *Why:* the FPGA is a test platform, and a
   second RAM port is free there but not on an ASIC.
@@ -588,6 +588,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Removed
 
+- **The local memory's tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`, added earlier in this release).** No replacement.
+  *Why:* its two-port banks add an estimated 90% to the `h200s` RAM macros for 0% to 19.6% fewer GEMM cycles; see
+  [LMEM](docs/designs/lsu_pipeline_design.md#52-local-path).
 - **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
   illegal instruction; Zfinx and Zdinx replace them: `LW`/`SW` move FP values. *Why:* One register file for integer and FP
   values, so register windows extend a single file; the F/D ISA tests run on x registers.
@@ -598,12 +601,18 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The planner sizes rtlsim shards for the 130-minute cell interrupt** (`SHARD_BUDGET_S` 72 min, was 90 for 170), weighs an
+  unmeasured case's sim build, and records a cold run's builds as cold. *Why:* nightly-rtlsim-64's first run lost 3 cells to
+  their interrupt: unrecorded cases planned at 120 s with free 10-57 min builds. Runtimes re-recorded from both rtlsim legs.
 - **The RTU no longer livelocks when cores share a socket's RTU** (#1089): without the pool each slot group has its own SELECT
   rotation. *Why:* one shared rotation fell into step with the group pick, so walks retrying on a full box collector took every
   turn from its entries' holders; rt_raycast hung at 4 cores a socket on SimX and RTL. Case `raytracing: rt_raycast_mc_s4`.
 - **SimX emulates ADD(W), SUB(W), SLL and MUL(W) without signed overflow, word shifts by their low 5 bits, graphics
   fixed-point shifts without shifting negative values, and unit ports without a downcast to an unbuilt class**. New nightly
   case `isa:riscv-1-ubsan` runs riscv-1 on an `-O1` UBSan SimX. *Why:* undefined behaviour makes results optimizer-dependent.
+- **`amo`'s contended counters hold a word to 2048 updates** (`tests/regression/amo`). *Why:* an LR/SC or CAS retry loop
+  costs a round of every contending hart per update (c² · iters); at 1024 harts and the Makefile's `-n32`,
+  `lrsc_counter_aqrl` ran ~330 M cycles and looked hung on SimX (#1081). Both models progress; no CI case changes.
 - **The ASIC area estimates charge a RAM for its second port** (`sram_cost.py`, `sram_area.tcl`): 1.9× the single-port RAM, in
   Yosys, Synopsys and Beacon, whose ASIC run now reports `sram_area_um2`; Yosys prices `SIZE` words, not the next power of
   two. *Why:* both kinds had one price, so the `lmem` DUT's tensor read port read as free; it adds 90% to its macros.
@@ -825,9 +834,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   exponent; it now contributes exactly zero. Gated by the `fedp_f8` unit test, built with `-fsanitize=undefined`.
 - **SimX reads WGMMA B from B's tile buffer when A and B share an address.** It told them apart by descriptor base, so B was
   read from A's buffer. Gated as `sgemm_tcu_wg-ab-alias`.
-- **SimX `tc.cp` copies every row with the tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** It asks for the rows the port
-  returns. *Why:* With 32-byte bank rows it asked for whole 64-byte blocks, so half the rows stayed zero (case:
-  `umma_ops-cp-rdport`).
 - **DSP and FPNEW tensor cores start with `VX_CFG_TCU_FEDP2K`.** Their latencies count the doubled dot-product width.
   *Why:* One adder level short, they stopped at the latency check at time 0 (8 threads: 42 and 28 cycles for 53 and 35).
 - **Tree PLRU fills a free way first and picks real leaves (RTL and SimX).** With a hole in the set, policy 2 could evict a

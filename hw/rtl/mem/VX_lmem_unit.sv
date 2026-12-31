@@ -17,16 +17,12 @@
 // serves each in bank-conflict-free passes (VX_lmem_engine): same-word reads
 // are broadcast to every lane reading the word, conflicting lanes replay, and
 // requests retire in order, so every lane's accesses reach the banks in program
-// order. By default the banks are single-ported and one engine serves every block.
+// order. The banks are single-ported. By default one engine serves every block.
 //
 // Agents other than the LSU (the DXA writing, the TCU reading) take whole bank
-// rows through two DMA ports, one for row writes and one for row reads. By
-// default a DMA request blocks new passes and competes for the next cycle,
-// with round-robin arbitration between reads and writes. With TCU_RDPORT the
-// banks get a second port for row reads: a tensor read goes in the same cycle
-// as an LSU store or DXA row write that uses a different row in each bank it
-// shares. A same-row collision delays the read one cycle, and the read then
-// takes the next slot.
+// rows through two DMA ports, one for row writes and one for row reads. A DMA
+// request blocks new passes and competes for the next cycle, with round-robin
+// arbitration between reads and writes.
 // An atomic owns its bank for three cycles (read, capture, write back), so no
 // pass or DMA access is issued in the two cycles after an atomic pass.
 //
@@ -57,8 +53,7 @@
 //
 // With STORE_MERGE, plain stores of one request to different MERGE_UNIT-byte
 // units (4 or 1) of a bank word share its access. MULTI_REQ excludes row
-// engines, TCU_RDPORT and 1-byte units; row engines or TCU_RDPORT with
-// STORE_MERGE need 1-byte units.
+// engines and 1-byte units; row engines with STORE_MERGE need 1-byte units.
 module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
 
@@ -99,9 +94,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     parameter WR_ROW        = 0,
     parameter RD_ROW        = 0,
     // Bytes per merged store unit: 4, or 1 with STORE_MERGE
-    parameter MERGE_UNIT    = 4,
-    // A second bank port for tensor row reads
-    parameter TCU_RDPORT    = 0
+    parameter MERGE_UNIT    = 4
 ) (
     input wire clk,
     input wire reset,
@@ -126,7 +119,6 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     localparam BANK_ADDR_WIDTH = `CLOG2(WORDS_PER_BANK);
     localparam BLOCK_BITS      = `CLOG2(NUM_BLOCKS);
     localparam BLOCK_WIDTH     = `UP(BLOCK_BITS);
-    localparam TCU_PORT = (TCU_RDPORT != 0) && DMA_RD_ENABLE;
     localparam DMA_SHARED      = DMA_WR_ENABLE && DMA_RD_ENABLE;
     // the blocks' requests the engine takes a cycle
     localparam NUM_CTX         = ((MULTI_REQ != 0) && (NUM_BLOCKS > 1)) ? 2 : 1;
@@ -214,11 +206,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire pass_en;
 
     localparam ROW = (WR_ROW != 0) && (NUM_BLOCKS > 1);
-    localparam CUSTOM = WR_ROW || TCU_RDPORT;
     `STATIC_ASSERT(!RD_ROW || WR_ROW, ("LMEM_RD_ROW_ENABLE requires LMEM_WR_ROW_ENABLE"))
     `STATIC_ASSERT(MERGE_UNIT == 4 || (MERGE_UNIT == 1 && STORE_MERGE), ("invalid LMEM store merge unit"))
-    `STATIC_ASSERT(!MULTI_REQ || !(CUSTOM || MERGE_UNIT == 1), ("incompatible LMEM engines"))
-    `STATIC_ASSERT(!CUSTOM || !STORE_MERGE || MERGE_UNIT == 1, ("row engines require byte merging for merged stores"))
+    `STATIC_ASSERT(!MULTI_REQ || !(WR_ROW || MERGE_UNIT == 1), ("incompatible LMEM engines"))
+    `STATIC_ASSERT(!WR_ROW || !STORE_MERGE || MERGE_UNIT == 1, ("row engines require byte merging for merged stores"))
     localparam ENGINES = ROW ? NUM_BLOCKS : 1;
     localparam OWNERS = ROW ? 1 : NUM_BLOCKS;
     // The DMA ports (TCU reads, DXA writes) and independent row engines reach
@@ -227,7 +218,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     localparam STORE_DRAIN = ROW || DMA_RD_ENABLE || DMA_WR_ENABLE;
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] a_bank_rdata;
     wire [ENGINES-1:0][NUM_BANKS-1:0] want_banks;
-    wire [ENGINES-1:0] want_amo, want_read, grant, pass_allow;
+    wire [ENGINES-1:0] want_amo, want_read, grant;
     wire [ENGINES-1:0]  e_pass_amo;
 
     wire [ENGINES-1:0]                   e_req_valid;
@@ -420,7 +411,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         reg [ENGINES-1:0] high;
         wire [ENGINES-1:0] eligible, exclusive, winner;
         for (genvar e = 0; e < ENGINES; ++e) begin : g_claim
-            assign eligible[e] = pass_allow[e] && (| want_banks[e]);
+            assign eligible[e] = pass_en && (| want_banks[e]);
             assign exclusive[e] = want_amo[e] || (!RD_ROW && want_read[e]);
 
             wire [ENGINES-1:0] earlier, conflict;
@@ -444,7 +435,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             end
         end
     end else begin : g_shared
-        assign grant = pass_allow;
+        assign grant = pass_en;
         `UNUSED_VAR ({want_banks, want_amo, want_read})
     end
 
@@ -478,7 +469,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .RSP_QUEUE_SIZE (RSP_QUEUE_SIZE),
         .STORE_MERGE    (STORE_MERGE),
         .MERGE_UNIT     (MERGE_UNIT),
-        .PREVIEW        (ENGINES > 1 || TCU_PORT),
+        .PREVIEW        (ENGINES > 1),
         .NUM_OWNERS     (OWNERS),
         .WRITE_TRACK    (STORE_DRAIN),
         .NUM_CTX        (NUM_CTX)
@@ -736,23 +727,6 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     wire dma_wr_valid = DMA_WR_ENABLE && dma_wr_if.req_valid;
     wire dma_rd_valid = DMA_RD_ENABLE && dma_rd_if.req_valid;
-    // A pending row read gets first use of the read port, then alternates
-    // with LSU loads. A granted load reaches the banks one cycle later.
-    wire read_held;
-    if (TCU_PORT) begin : g_tcu_hold
-        reg read_held_r;
-        always @(posedge clk) begin
-            if (reset) begin
-                read_held_r <= 1'b0;
-            end else begin
-                read_held_r <= dma_rd_valid && ~read_held_r;
-            end
-        end
-        assign read_held = read_held_r;
-    end else begin : g_no_tcu_hold
-        assign read_held = 1'b0;
-    end
-
     reg  dma_slot_r;
     always @(posedge clk) begin
         if (reset) begin
@@ -767,9 +741,8 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // response pipe-buffer has space.
 
     wire dma_rsp_buf_ready;
-    wire dma_hold_wr, dma_hold_rd;
-    wire dma_wr_can = dma_slot_r && dma_wr_valid && !dma_hold_wr;
-    wire dma_rd_can = dma_slot_r && dma_rd_req_valid && dma_rsp_buf_ready && !dma_hold_rd;
+    wire dma_wr_can = dma_slot_r && dma_wr_valid;
+    wire dma_rd_can = dma_slot_r && dma_rd_req_valid && dma_rsp_buf_ready;
     wire dma_wr_grant;
     wire dma_rd_grant;
     wire dma_wr_fire = dma_wr_can && dma_wr_grant;
@@ -786,37 +759,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         end
     end
 
-    wire [NUM_BANKS-1:0] tcu_store_hit, tcu_dma_hit;
-    for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_rd_hit
-        assign tcu_store_hit[i] = a_bank_valid[i] && a_bank_rw[i] && (a_bank_addr[i] == dma_rd_addr[i]);
-        assign tcu_dma_hit[i] = (| dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE])
-                              && (dma_wr_addr_bank[i] == dma_rd_addr[i]);
-    end
-    // Yield the write port after a collision to let a waiting read see the new row.
-    wire tcu_conflict = (| tcu_store_hit) || (dma_wr_can && (| tcu_dma_hit));
-    wire tcu_store_slot = TCU_PORT && dma_rd_valid && !dma_wr_valid && !amo_stall && !tcu_conflict;
-    // After a collision, also hold off loads so the read can retry next cycle.
-    wire tcu_load_slot = tcu_store_slot && read_held;
-    // Last cycle's grant still owns the port when a new DMA request arrives.
-    assign dma_hold_wr = TCU_PORT && (| a_bank_valid);
-    assign dma_hold_rd = TCU_PORT && (| (a_bank_valid & ~a_bank_rw));
-    assign pass_allow = {ENGINES{pass_en}}
-                      | ({ENGINES{tcu_load_slot}} & want_read)
-                      | ({ENGINES{tcu_store_slot}} & ~(want_amo | want_read));
-    if (TCU_PORT) begin : g_tcu_port
-        reg rd_wait;
-        always @(posedge clk) begin
-            if (reset) begin
-                rd_wait <= 1'b0;
-            end else begin
-                rd_wait <= dma_rd_can && tcu_conflict && !rd_wait;
-            end
-        end
-        assign dma_wr_grant = !(rd_wait && dma_rd_can);
-        assign dma_rd_grant = !tcu_conflict || rd_wait;
-        `RUNTIME_ASSERT(!rd_wait || !dma_rsp_buf_ready || dma_rd_fire,
-            ("%t: *** %s waiting tensor read lost its reserved slot", $time, INSTANCE_ID))
-    end else if (DMA_SHARED) begin : g_dma_rr
+    if (DMA_SHARED) begin : g_dma_rr
         // round-robin between row writes and row reads, the side served last
         // yielding to the other
         reg rd_first_r;
@@ -841,7 +784,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         `UNUSED_VAR (dma_wr_if.req_data.rw)
         `UNUSED_VAR (dma_wr_if.rsp_ready)
         `RUNTIME_ASSERT(~dma_wr_if.req_valid || dma_wr_if.req_data.rw, ("%t: *** %s DMA row-write port given a read", $time, INSTANCE_ID))
-        assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant && !dma_hold_wr;
+        assign dma_wr_if.req_ready = dma_slot_r && dma_wr_grant;
         assign dma_wr_if.rsp_valid = 1'b0;
         assign dma_wr_if.rsp_data  = '0;
     end else begin : g_no_dma_wr
@@ -870,7 +813,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             `UNUSED_VAR (dma_rd_if.req_data.data)
         end
         assign dma_rd_tag          = dma_rd_if.req_data.tag;
-        assign dma_rd_if.req_ready = dma_slot_r && dma_rsp_buf_ready && dma_rd_grant && !dma_hold_rd;
+        assign dma_rd_if.req_ready = dma_slot_r && dma_rsp_buf_ready && dma_rd_grant;
 
         // the tag follows the SRAM read to its output register
         VX_pipe_buffer #(
@@ -1056,16 +999,15 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         assign wide_wdata = '0;
     end
 
-    // A dual-port bank allows one read and one write to distinct addresses.
+    // banks: a row write or row read, which no pass uses in a DMA cycle
 
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_data_store
         wire dma_acc = dma_wr_fire || dma_rd_fire;
-        `RUNTIME_ASSERT(~(dma_acc && a_bank_valid[i] && !(TCU_PORT && dma_rd_fire && a_bank_rw[i])), ("%t: *** %s bank %0d: DMA access meets a pass", $time, INSTANCE_ID, i))
+        `RUNTIME_ASSERT(~(dma_acc && a_bank_valid[i]), ("%t: *** %s bank %0d: DMA access meets a pass", $time, INSTANCE_ID, i))
         VX_lmem_bank #(
             .SIZE          (WORDS_PER_BANK),
             .WORD_SIZE     (WORD_SIZE),
             .DMA_ENABLE    (DMA_WR_ENABLE || DMA_RD_ENABLE),
-            .DUAL_PORT     (TCU_PORT),
             .AMO_ENABLE    (AMO_ENABLE),
             .PAYLOAD_WIDTH (PAYLOAD_WIDTH),
             .ATTR_WIDTH    (ATTR_WIDTH)
@@ -1076,7 +1018,6 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .dma_rd_fire  (dma_rd_fire),
             .dma_rw       (dma_wr_fire),
             .dma_addr     (dma_wr_fire ? dma_wr_addr_bank[i] : dma_rd_addr[i]),
-            .dma_rd_addr  (dma_rd_addr[i]),
             .dma_wdata    (dma_wr_if.req_data.data[i*WORD_WIDTH +: WORD_WIDTH]),
             .dma_byteen   (dma_wr_if.req_data.byteen[i*WORD_SIZE +: WORD_SIZE]),
             .a_valid      (a_bank_valid[i]),
@@ -1151,7 +1092,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             perf_bank_stalls <= perf_bank_stalls + PERF_CTR_BITS'(replay_count);
             perf_crsp_stalls <= perf_crsp_stalls + PERF_CTR_BITS'(perf_crsp_stalls_per_cycle);
             perf_pass_rows       <= perf_pass_rows + PERF_CTR_BITS'(pass_count);
-            perf_pass_dma_stalls <= perf_pass_dma_stalls + PERF_CTR_BITS'((| (e_perf_held & ~pass_allow)) && ~amo_stall);
+            perf_pass_dma_stalls <= perf_pass_dma_stalls + PERF_CTR_BITS'((| e_perf_held) && ~pass_en && ~amo_stall);
             perf_dma_wr_rows     <= perf_dma_wr_rows + PERF_CTR_BITS'(dma_wr_fire);
             perf_dma_wr_stalls   <= perf_dma_wr_stalls + PERF_CTR_BITS'(dma_wr_can && ~dma_wr_grant);
             perf_dma_rd_rows     <= perf_dma_rd_rows + PERF_CTR_BITS'(dma_rd_fire);

@@ -57,7 +57,7 @@ JOB_OVERHEAD_S = 3 * 60
 # 64-bit: 27-49 min); the builds new since a base take a fraction of it
 LINT_SHARD_S = {32: 66 * 60, 64: 50 * 60}
 # a cell's pytest interrupt: ci.yml's Run cell stops it at 130 min at most
-JOB_LIMIT_S = 130 * 60
+JOB_LIMIT_S = tc.CELL_INTERRUPT_S
 
 
 def _matrix(drivers, tier, xlen=None, builds="warm"):

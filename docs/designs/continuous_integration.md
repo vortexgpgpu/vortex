@@ -981,12 +981,16 @@ cell as planned. `ci/wall_budget.py` checks both plans of each event and leg,
 and no job of either over the cell's 130-minute interrupt. A case recorded with its build in its time seeds
 the build with the difference. A report without `build_s`
 falls back to the order its shard ran the cases in: the first of each sim
-group paid the build. A shard holds at most 90 minutes of cases with each
-sim build at its recorded cost (the same cases run up to 1.8 times slower on one
-runner than on another), and at most 60 minutes of the cases' own time, the
+group paid the build. A shard holds at most 72 minutes of cases with each
+sim build at its recorded cost, the 130-minute interrupt over 1.8 (the same cases
+run up to 1.8 times slower on one runner than on another), and at most 60 minutes of the cases' own time, the
 job's length once the class store is warm: the longest job bounds a run's
 wall time. Small cells pack into jobs of at most 60 minutes. A case no run has recorded on its XLEN weighs
-its `est_s`, else its time on the other XLEN, else 120 seconds.
+its `est_s`, else its time on the other XLEN, else 120 seconds; if no run has
+timed it at either XLEN nor recorded its sim's build, the build weighs the upper
+quartile of its driver's recorded builds on that XLEN. A run whose setup planned
+cold builds records its cells' builds as cold (`store_warm` 0), as a store saved
+before an RTL change recompiles the changed classes.
 
 **The default branch goes first on the hosted runners.** The org's
 workflows share 20 hosted job slots, and GitHub starts queued jobs in the order
