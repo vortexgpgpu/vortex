@@ -1,9 +1,9 @@
 {
   "sim_variants:bar-vis-scoped:rtlsim": {
     "64": {
-      "config_hash": "7ea6813f90d1936a",
-      "cycles": 31354,
-      "instrs": 16392
+      "config_hash": "30260c2f63652490",
+      "cycles": 30712,
+      "instrs": 16440
     },
     "app": "bar_vis",
     "args": "-m3 -w4",
@@ -12,9 +12,9 @@
   },
   "sim_variants:dxa-ports-noc:rtlsim": {
     "64": {
-      "config_hash": "87e203acd2c95907",
-      "cycles": 19343,
-      "instrs": 9418
+      "config_hash": "70191995984e112b",
+      "cycles": 19198,
+      "instrs": 9101
     },
     "app": "sgemm_tcu_wg",
     "args": "-m 128 -n 128 -k 64",
@@ -23,9 +23,9 @@
   },
   "sim_variants:lmem-rows:rtlsim": {
     "64": {
-      "config_hash": "93984af6632217ac",
-      "cycles": 401305,
-      "instrs": 457814
+      "config_hash": "9afbb956233adad4",
+      "cycles": 400057,
+      "instrs": 454678
     },
     "app": "lmem_access",
     "args": "-n16 -s",
@@ -34,7 +34,7 @@
   },
   "sim_variants:rvc-off-rwin:rtlsim": {
     "64": {
-      "config_hash": "a56504f515fd5685",
+      "config_hash": "8b64800e64095894",
       "cycles": 70096,
       "instrs": 56307
     },
@@ -45,9 +45,9 @@
   },
   "sim_variants:rvc-off-softmax:rtlsim": {
     "64": {
-      "config_hash": "0b10d9d8f4a79000",
-      "cycles": 62450,
-      "instrs": 9581
+      "config_hash": "7f304ebd05f9242b",
+      "cycles": 62444,
+      "instrs": 9580
     },
     "app": "rp_softmax",
     "args": "-r32 -n256",
@@ -56,9 +56,9 @@
   },
   "sim_variants:umma-dsp:rtlsim": {
     "64": {
-      "config_hash": "109e515cb4975366",
-      "cycles": 8611,
-      "instrs": 1561
+      "config_hash": "06d9acee292940a6",
+      "cycles": 8369,
+      "instrs": 1575
     },
     "app": "sgemm_tcu_umma",
     "args": "-m64 -n64 -k256",
@@ -67,9 +67,9 @@
   },
   "sim_variants:umma-fp16:rtlsim": {
     "64": {
-      "config_hash": "b88afd590cd56537",
-      "cycles": 7931,
-      "instrs": 1561
+      "config_hash": "ed04ae71ac28394f",
+      "cycles": 7720,
+      "instrs": 1575
     },
     "app": "sgemm_tcu_umma",
     "args": "-m64 -n64 -k256",
@@ -78,9 +78,9 @@
   },
   "sim_variants:umma-sparse:rtlsim": {
     "64": {
-      "config_hash": "dbe30f4d2c6f1849",
-      "cycles": 8498,
-      "instrs": 2191
+      "config_hash": "0300abd7487b850e",
+      "cycles": 8251,
+      "instrs": 2129
     },
     "app": "sgemm_tcu_umma",
     "args": "-m64 -n64 -k256",
