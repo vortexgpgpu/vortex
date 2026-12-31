@@ -75,6 +75,60 @@ inline uint32_t rc_off_sp(uint32_t m, uint32_t n) {
   return (hi_bit(n, kLgN) << 2) | ((m & 1) << 1) | (1 - ((m ^ n) & 1));
 }
 
+// At XLEN 64 a register holds two 32-bit fragment words (bits 31:0 are word
+// 0), so a fragment takes half the registers. A packed micro-op runs two (or
+// four) FEDP passes and writes its 64-bit result once. Its passes pair:
+//   along M: pass p is m-step 2m'+p; A and C give word p, B gives word k[0];
+//   along K: C word s is n-step 2n'+s (n' the B register's sub-block pair),
+//            and A and B give word q to k-step 2k'+q.
+// Sparse operations keep one word per register.
+constexpr bool kPacked = (VX_CFG_XLEN == 64);
+
+enum class pair_t { none,
+                    m,
+                    k,
+                    kn };
+
+// K pairing needs the two C words' B columns in one register: the two B
+// sub-blocks of a register.
+constexpr bool kKPairOk = (kLgBSb == 1);
+
+static_assert(!kPacked || (kLgBSb == 1 ? (cfg::m_steps == 2 && cfg::n_steps == 4 && cfg::k_steps == 4)
+                                       : (cfg::m_steps == 4 && cfg::n_steps == 2 && cfg::k_steps == 2)),
+              "packed fragment offsets cover the 8-register tile shapes");
+
+// Packed register offsets, chosen so that a micro-op's three operands meet
+// at most two in one of four GPR banks (A at 2 mod 4, B and C at 0 mod 4);
+// with K pairing on two B sub-blocks they never meet.
+//   M pairing: A {m', k}, B {k[1], n/2} (one B sub-block: n), C per shape.
+//   K pairing: A {m, k'}, B {n'} + k' + 1, C {m, n'^m}.
+inline uint32_t pa_off_m(uint32_t mp, uint32_t k) {
+  return mp * cfg::k_steps + k;
+}
+
+inline uint32_t pb_off_m(uint32_t nb, uint32_t kp) {
+  return nb + (cfg::n_steps >> kLgBSb) * kp;
+}
+
+inline uint32_t pc_off_m(uint32_t mp, uint32_t n) {
+  if (kLgBSb != 0) {
+    return n; // the warp-group C chunk's layout, so one shape moves both
+  }
+  return (mp << 1) | (1 - ((n ^ mp) & 1));
+}
+
+inline uint32_t pa_off_k(uint32_t m, uint32_t kp) {
+  return m * (cfg::k_steps / 2) + kp;
+}
+
+inline uint32_t pb_off_k(uint32_t np, uint32_t kp) {
+  return (np * (cfg::k_steps / 2) + kp + 1) & 3;
+}
+
+inline uint32_t pc_off_k(uint32_t m, uint32_t np) {
+  return (m << 1) | ((np ^ m) & 1);
+}
+
 // vx_ldm/vx_stm shapes, imm[2:0]; imm[11:3] is a byte offset
 constexpr uint32_t kLdmA    = 0; // A, row-major
 constexpr uint32_t kLdmASp  = 1; // sparse A, row-major
