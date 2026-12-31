@@ -298,7 +298,11 @@ is `{lane, req_fields}`). Its four operations:
    advances past each pop a cycle late (an entry can win two pops in a row),
    and presented as the RAM read address — so the token and payload RAMs
    read with registered addresses and add no latency, and an entry fed a
-   steady join stream cannot starve the others. The selected entry frees
+   steady join stream cannot starve the others. A pop waits for the token's
+   lane (`drain_ready`): its output stage for a replay, its kill-response
+   buffer for a kill; until then the pointer holds, so the held entry
+   stays selected unless a fill lands on an entry nearer the pointer, and
+   one token drains a cycle. The selected entry frees
    when its queue empties with no push that cycle; an entry freeing this
    cycle can still be selected for one dead cycle.
 
@@ -803,8 +807,8 @@ units bound through ports:
 - **`Mmu`** ([`mmu.cpp`](../../sim/simx/mem/mmu.cpp)) — the L1 stage.
   `ReqIn/ReqOut` per port, a `Tlb` CAM (`mmu_tlb.cpp`, MRU replacement,
   superpage splice), an `L1_TLB_MSHR_SIZE`-entry miss station with two parked
-  requests per entry, per-port replay queues that drain ahead of new input,
-  per-port kill-response queues, a one-entry permission-fault slot per port
+  requests per entry, a two-entry kill-response buffer per port, a one-entry
+  permission-fault slot per port
   (a port stalls its next fault while it is full), and the
   `TlbMissOut/TlbFillIn` link. Fills install, then re-check each parked
   request's own permission and either replay it translated or kill it. An
@@ -813,9 +817,11 @@ units bound through ports:
   lagging pointer, an entry's queue room and each port's parked count are
   taken as the cycle starts, as the RTL registers them, so a port's hit joins
   its page's entry while the port's last parked request is draining. The
-  drain does not wait for its lane: a drained request waits in its port's
-  replay or kill-response queue, where the RTL holds the drain until the
-  lane's output stage (or, for a kill, its response buffer) takes it. With
+  drain waits for its lane, as the RTL's `drain_ready`: a replay pops only
+  when the lane's output stage takes it, a kill that owes a response only
+  while the lane's kill buffer held fewer than two as the cycle started.
+  Until then the entry stays live and the pointer holds: the held entry
+  stays selected unless a fill lands on an entry nearer the pointer. With
   writing data-side clients a flush token holds while its port has requests
   in the miss station. Each port is its client's two-entry output buffer,
   ahead of the lane's two-entry input stage; both readies are registers, so a
@@ -853,13 +859,28 @@ units bound through ports:
   seen from the cycle after its fill, as in the L1), then the
   set-associative array (with `L2_TLB_MEGA_IN_SET`, its 4 KB set and its
   2 MB set in the same tick); an MSHR with up to four requesters per entry,
-  one allocation per tick granted round-robin over the ports; fills fan out
-  one response per tick per port.
+  one allocation per tick granted round-robin over the ports, a new entry
+  issuing its walk from the next cycle (its valid bit is registered). A
+  filled entry drains one requester a cycle on the RTL's registered schedule
+  (the selection a cycle ahead, its pointer a cycle late) and stays joinable,
+  a faulted one included, until the drain selects it empty. Each port's
+  response arbiter takes its lookup hit or the drained response for one of
+  its requesters, round-robin, into a two-entry buffer whose ready is a
+  register; the drain waits for it, as the RTL's `drain_ready`.
 - **`Ptw`** ([`ptw.cpp`](../../sim/simx/mem/ptw.cpp)) — `PTW_NUM_WALKERS`
   walkers with the `W_IDLE/W_REQ/W_WAIT/W_FILL` machine, the same structural
   fault rules, the same walk cache (tag = `vpn >> LEVEL_BITS`, written on the
-  1 → 0 step), PTE fetches on a dedicated `MemReqOut` port demuxed by
-  walker index in the tag, and the first-fault latch.
+  1 → 0 step, seen by the next cycle's dispatch), PTE fetches on a dedicated
+  `MemReqOut` port demuxed by walker index in the tag, one a cycle
+  round-robin, and the first-fault latch. It keeps the RTL's walker cycles
+  (§7): with several walkers a PTE response reaches its walker through the
+  PTE port arbiter's response register, the walker's next state is
+  registered, and its result leaves through the result arbiter's output
+  register, one a cycle round-robin; the walker takes a new walk the cycle
+  after its result leaves. With one walker both registers are wires. The
+  clusters' walker links meet in `PtwMux`, registered both ways as the RTL's
+  device arbiter; with one cluster that arbiter is a wire and the cluster's
+  link binds to the walker directly.
 
 Wiring ([`cluster.cpp`](../../sim/simx/cluster.cpp)): every socket's dMMU and
 iMMU ([`socket.cpp`](../../sim/simx/socket.cpp)), created after its L1 caches

@@ -276,6 +276,14 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **A PR and a push plan their simulators from the diff alone, with no simx/rtlsim floor**
+  ([CI §4.1](docs/designs/continuous_integration.md#selection-by-path)): docs run no test cell, software both engines on what
+  it reaches, a build file every smoke case. *Why:* a docs-only PR built and ran about 95 sim cases.
+- **The ASIC and FPGA gates and every weekly run fail at 7 h of run wall** ([CI §4](docs/designs/continuous_integration.md));
+  PR, push, nightly legs keep 3 h. ASIC: 4 shards of 345 min beside a leg's 16 cells. An interrupted image build resumes
+  from its last Vivado step, reported against the commit it began. *Why:* core_simt timed out at the 130 min shard cap.
+- **The long tier runs Saturdays from 12:00, dispatched on time and longest first,** in a window no leg, ASIC nightly or
+  sim_parts run meets (`ci/wall_budget.py`). *Why:* at 14:07 its 7 h met nightly-rtlsim-64, planned at 155 of 160 min.
 - **`tmem::lane_coords()` gives a TMEM fragment's lane -> (row, col) map** (`vx_umma.h`); `sgemm_tcu_umma` and
   `flashattention4` use it in place of hand-written maps. *Why:* hand-moved fragments then follow a layout change
   (#1098's XLEN 64 packing) without kernel edits. Instruction counts are unchanged in every CI configuration.
@@ -619,6 +627,20 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A Xilinx image keeps the memory bank count its profile sets** (`gen_platform.py`). *Why:* the card's count was
   appended too, and the tools disagreed on which one won. `u55c_gate`, at 2 banks, failed elaboration with 8 AXI ports
   against the GPU's 2.
+- **SimX's cycle counter runs until the RTL's busy falls, four cycles after the core drains.** *Why:* the RTL's busy
+  sees the last commit through four registers, so every launch counted 4 cycles more on rtlsim than on SimX.
+- **rtlsim starts the host only after the caches' post-reset initialization.** *Why:* the first launch waited 6 cycles
+  on the caches' tag sweep, which no host sees (default configuration: demo 4,567 → 4,561 on rtlsim); the `fullgpu64`
+  sim_gate image starts after the sweep and does not move.
+- **SimX's cluster TLB drains a fill one requester a cycle, as `VX_tlb_l2`'s miss station.** The entry stays joinable
+  while it drains; each port's response arbiter takes a hit or a drained response into a 2-entry buffer. *Why:* SimX
+  answered every requester at the fill and freed the entry: sgemm −0.79 % → +0.22 % from rtlsim, vecadd −2.31 % → −0.97 %.
+- **SimX's page-table walker keeps the RTL's walker cycles.** A PTE response, the walker's next state and its result
+  are registered as in `VX_ptw`, a freed walker takes a walk a cycle later, one cluster skips the device mux. *Why:* walks
+  ran 3 cycles short per level; vm tlb-concurrent −12.69 % → −0.16 % from rtlsim.
+- **SimX's L1 MMU drain waits for the lane, as the RTL's `drain_ready`.** A replay pops when the lane's output stage takes
+  it, a kill when its 2-entry kill buffer has room; until then the pointer holds, and one token drains a cycle. *Why:* the
+  unbounded replay and kill queues freed entries early; sim_gate r256-sgemm −1.61 % → −1.21 % from rtlsim.
 - **SimX times a fence's flush-token round at the L1 data cache as the RTL does** (`cache.cpp`). *Why:* SimX started the round
   a cycle before the registered hold, saw the arbiters drain and the banks quiesce early, and answered the forward and the tokens
   early. `cache_port_replay`'s new `fence` pattern now matches the RTL cycle for cycle (#967).

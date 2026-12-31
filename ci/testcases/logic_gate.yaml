@@ -1,5 +1,5 @@
 # The one component list of the synthesis gates: logic levels and area with
-# Beacon on every pull request (ci/logic_gate.py, platforms fpga and asic),
+# Beacon on each diff that reaches them (ci/logic_gate.py, platforms fpga and asic),
 # Fmax and area with Vivado and with Yosys/OpenSTA nightly (ci/fpga_gate.py,
 # platform vivado; ci/asic_gate.py, platform yosys). Each gate reads the builds
 # that list its platform; fpga_gate.yaml and asic_gate.yaml hold only the cases
@@ -145,15 +145,26 @@ defaults:
   xlen:
   - 32
   via: script
-  # Any RTL change can move depth.
+  # Any RTL change can move depth, and so can the configuration, the
+  # synthesis flow, its scripts and the gate's own baselines.
   touches:
   - hw/rtl/
+  - hw/scripts/
+  - hw/syn/
+  - hw/unittest/
+  - third_party/cvfpu/
+  - VX_config.toml
+  - VX_types.toml
+  - profiles/
+  - ci/synth_gate.py
+  - ci/baselines/synthesis/beacon/
+  - ci/baselines/synthesis/beacon_asic/
 
 # ---------------------------------------------------------------------------
 # tests -- the cases CI runs.
 #
-# `trigger: rtl` plans a case with sim_gate's rtlsim cells (every pull
-# request, every push whose diff reaches the RTL or the gate's own flow):
+# `trigger: rtl` plans a case with sim_gate's rtlsim cells on a pull request
+# or push whose diff reaches the RTL or the gate's own flow (`touches`):
 # sim_gate catches a change that costs cycles, this gate one that costs
 # depth or area. The cases share one cell, which installs Beacon (`needs`),
 # and stream their output, so the verdict table is in the CI log. The

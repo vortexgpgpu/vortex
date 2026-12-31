@@ -32,6 +32,10 @@ void Ptw::on_reset() {
   for (auto& w : walkers_) {
     w = Walker();
   }
+  pte_stage_ = PteStage();
+  wc_write_ = WcWrite();
+  mem_rr_ = 0;
+  rsp_rr_ = 0;
   // The walk cache outlives a launch, as the RTL's does; a satp commit
   // flushes it.
   if (!SimPlatform::instance().launch_resetting()) {
@@ -57,9 +61,13 @@ void Ptw::flush_walk_cache() {
   for (auto& e : walk_cache_) {
     e.valid = false;
   }
+  wc_write_ = WcWrite();
 }
 
 bool Ptw::busy() const {
+  if (pte_stage_.valid) {
+    return true;
+  }
   for (auto& w : walkers_) {
     if (w.state != W_IDLE) {
       return true;
@@ -127,17 +135,27 @@ void Ptw::on_pte_response(Walker& w, const MemRsp& rsp) {
   if (w.level == 0) {
     // Cache the last-level table so spatially-adjacent walks skip the
     // non-leaf fetches.
-    uint64_t tag = w.vpn >> TLB_VPN_LEVEL_BITS;
-    auto& e = walk_cache_.at(tag % walk_cache_.size());
-    e.valid = true;
-    e.tag = tag;
-    e.table_ppn = w.cur_ppn;
+    wc_write_.valid = true;
+    wc_write_.tag = w.vpn >> TLB_VPN_LEVEL_BITS;
+    wc_write_.table_ppn = w.cur_ppn;
   }
   w.state = W_REQ;
 }
 
 void Ptw::on_tick() {
-  // 1) PTE responses demux to their walker by request tag.
+  const uint64_t now = SimPlatform::instance().cycles();
+
+  // 1) A walker takes its PTE response (demuxed by the request tag) the
+  // cycle it reaches it: a cycle after the port, through the PTE port
+  // arbiter's response register, with several walkers; at the port with
+  // one. Its next state, the next level's fetch or the result, is
+  // registered and acts from the following cycle.
+  if (pte_stage_.valid) {
+    auto &w = walkers_.at(pte_stage_.wid);
+    on_pte_response(w, pte_stage_.rsp);
+    w.act_at = now + 1;
+    pte_stage_.valid = false;
+  }
   if (!MemRspIn.empty()) {
     const MemRsp& rsp = MemRspIn.peek();
     uint32_t wid = rsp.tag;
@@ -145,61 +163,80 @@ void Ptw::on_tick() {
     // the walker it belonged to would wait forever and hang the launch.
     VX_ASSERT(wid < walkers_.size() && walkers_[wid].state == W_WAIT,
              "PTE response does not match a waiting walker");
-    on_pte_response(walkers_[wid], rsp);
+    if (RSP_BUF != 0) {
+      pte_stage_.valid = true;
+      pte_stage_.wid = wid;
+      pte_stage_.rsp = rsp;
+    } else {
+      auto &w = walkers_[wid];
+      on_pte_response(w, rsp);
+      w.act_at = now + 1;
+    }
     MemRspIn.pop();
   }
 
-  // 2) Drive each walker.
-  for (uint32_t i = 0; i < walkers_.size(); ++i) {
+  // 2) The PTE port arbiter takes one fetch a cycle, round-robin over the
+  // walkers whose request is up.
+  for (uint32_t n = 0; n < walkers_.size(); ++n) {
+    uint32_t i = (mem_rr_ + n) % walkers_.size();
     auto& w = walkers_[i];
-    switch (w.state) {
-    case W_REQ: {
-      uint32_t shift = VX_VM_PAGE_LOG2_SIZE + w.level * TLB_VPN_LEVEL_BITS;
-      uint64_t idx = (w.vpn << VX_VM_PAGE_LOG2_SIZE) >> shift;
-      idx &= (uint64_t(1) << TLB_VPN_LEVEL_BITS) - 1;
-      w.pte_addr = (w.cur_ppn * VX_VM_PT_SIZE) + (idx * VX_VM_PTE_SIZE);
-      MemReq req(MemOp::LD, w.pte_addr, nullptr, 0, i, 0, 0);
-      if (MemReqOut.try_send(req)) {
-        DT(4, this->name() << " pte-req: level=" << (int)w.level
-                           << ", addr=0x" << std::hex << w.pte_addr << std::dec);
-        w.state = W_WAIT;
-      }
+    if (w.state != W_REQ || w.act_at > now) {
+      continue;
+    }
+    uint32_t shift = VX_VM_PAGE_LOG2_SIZE + w.level * TLB_VPN_LEVEL_BITS;
+    uint64_t idx = (w.vpn << VX_VM_PAGE_LOG2_SIZE) >> shift;
+    idx &= (uint64_t(1) << TLB_VPN_LEVEL_BITS) - 1;
+    w.pte_addr = (w.cur_ppn * VX_VM_PT_SIZE) + (idx * VX_VM_PTE_SIZE);
+    MemReq req(MemOp::LD, w.pte_addr, nullptr, 0, i, 0, 0);
+    if (MemReqOut.try_send(req)) {
+      DT(4, this->name() << " pte-req: level=" << (int)w.level
+                         << ", addr=0x" << std::hex << w.pte_addr << std::dec);
+      w.state = W_WAIT;
+      mem_rr_ = i + 1;
+    }
+    break;
+  }
+
+  // 3) The result arbiter takes one walker's result a cycle, round-robin,
+  // into its output register, the link's one-cycle send; the walker is idle
+  // from the next cycle. With one walker the arbiter is a wire: the result
+  // leaves in the cycle the walker enters its result state, so it is sent
+  // a cycle ahead, and the walker idles the cycle after it leaves.
+  constexpr uint64_t lead = 1 - RSP_BUF;
+  for (uint32_t n = 0; n < walkers_.size(); ++n) {
+    uint32_t i = (rsp_rr_ + n) % walkers_.size();
+    auto &w = walkers_[i];
+    if (w.state != W_FILL || w.act_at > now + lead) {
+      continue;
+    }
+    if (RspOut.full()) {
       break;
     }
-    case W_FILL: {
-      if (RspOut.full()) {
-        break;
-      }
-      TlbRsp rsp;
-      rsp.slot = w.mshr_slot;
-      if (w.fault) {
-        // The first fault latches the report the host reads back; the
-        // response carries no translation, so the requester kills the
-        // access rather than installing one.
-        raise_fault(w);
-        rsp.fault = true;
-        RspOut.send(rsp, 1);
-        perf_.walk_latency += (SimPlatform::instance().cycles() - w.start_cycle);
-        w.state = W_IDLE;
-        break;
-      }
+    TlbRsp rsp;
+    rsp.slot = w.mshr_slot;
+    if (w.fault) {
+      // The first fault latches the report the host reads back; the
+      // response carries no translation, so the requester kills the
+      // access rather than installing one.
+      raise_fault(w);
+      rsp.fault = true;
+    } else {
       uint32_t shift = w.leaf_level * TLB_VPN_LEVEL_BITS;
       uint64_t low_mask = (uint64_t(1) << shift) - 1;
       rsp.ppn = (w.final_ppn & ~low_mask) | (w.vpn & low_mask);
       rsp.flags = w.flags;
       rsp.level = w.leaf_level;
-      RspOut.send(rsp, 1);
       DT(4, this->name() << " walk-fill: " << rsp);
-      perf_.walk_latency += (SimPlatform::instance().cycles() - w.start_cycle);
-      w.state = W_IDLE;
-      break;
     }
-    default:
-      break;
-    }
+    RspOut.send(rsp, 1);
+    perf_.walk_latency += (now - w.start_cycle);
+    w.state = W_IDLE;
+    w.idle_at = now + 1 + lead;
+    rsp_rr_ = i + 1;
+    break;
   }
 
-  // 3) A report carries a fault caught against a cached translation: latch
+  // 4) A report carries a fault caught against a cached translation: latch
   // it and retire the request, no walk and no response.
   if (!ReqIn.empty() && ReqIn.peek().report_only) {
     const TlbReq& req = ReqIn.peek();
@@ -209,16 +246,14 @@ void Ptw::on_tick() {
     w.amo = req.amo;
     raise_fault(w);
     ReqIn.pop();
-    return;
-  }
-
-  // 4) Dispatch a new walk to a free walker.
-  if (!ReqIn.empty()) {
+  } else if (!ReqIn.empty()) {
+    // 5) Dispatch a new walk to the lowest idle walker; it fetches from the
+    // next cycle.
     // Without a root there is nothing to walk and the request would sit
     // here forever, stalling the miss station that owns it.
     VX_ASSERT(satp_ != nullptr, "walk requested before the page-table root was set");
     for (auto& w : walkers_) {
-      if (w.state != W_IDLE) {
+      if (w.state != W_IDLE || w.idle_at > now) {
         continue;
       }
       const TlbReq& req = ReqIn.peek();
@@ -229,7 +264,8 @@ void Ptw::on_tick() {
       w.fault = false;
       w.level = VX_VM_PT_LEVEL - 1;
       w.cur_ppn = satp_->get_base_ppn();
-      w.start_cycle = SimPlatform::instance().cycles();
+      w.start_cycle = now;
+      w.act_at = now + 1;
       ++perf_.walks;
       // Walk-cache probe: a hit skips straight to the last-level table.
       uint64_t tag = req.vpn >> TLB_VPN_LEVEL_BITS;
@@ -243,6 +279,16 @@ void Ptw::on_tick() {
       ReqIn.pop();
       break;
     }
+  }
+
+  // 6) A walk-cache write lands at the end of its cycle: this cycle's
+  // dispatch probed the table as the cycle started.
+  if (wc_write_.valid) {
+    auto &e = walk_cache_.at(wc_write_.tag % walk_cache_.size());
+    e.valid = true;
+    e.tag = wc_write_.tag;
+    e.table_ppn = wc_write_.table_ppn;
+    wc_write_.valid = false;
   }
 }
 
