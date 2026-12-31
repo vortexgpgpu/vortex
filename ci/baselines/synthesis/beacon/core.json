@@ -1016,21 +1016,21 @@
         "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[41]"
       ],
       "dsp": 0,
-      "endpoints": 149937,
+      "endpoints": 150069,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 135922,
+      "ff": 136054,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 175602,
+      "lut": 176781,
       "lutram": 4980,
       "max_levels": 12,
-      "pred_fmax_mhz": 277.7,
-      "risk_endpoints": 28,
+      "pred_fmax_mhz": 277.6,
+      "risk_endpoints": 24,
       "tied_bits": 92,
       "tied_ports": [
         {
@@ -1050,7 +1050,7 @@
         "lmem_unit/g_extra_engine_*_engine/s0_buf/g_eb2_stream_buffer": 8
       },
       "uram": 0,
-      "watch_endpoints": 52334,
+      "watch_endpoints": 52466,
       "watch_levels": 8
     }
   }
