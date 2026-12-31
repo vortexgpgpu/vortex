@@ -250,17 +250,19 @@ jobs:
         env:
           BUILDS: ${{ matrix.shard.builds }}
           TIMES: ${{ matrix.shard.times }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           CMD=$(python3 -c "import yaml; print(yaml.safe_load(open('ci/testcases/asic_gate.yaml'))['tests'][0]['run'])")
           rc=0
           # Each build's --timeout is what remains of the job's timeout-minutes
-          # and of the run's 7 h budget (the deadline step), less the packed
+          # and of the run's 7 h budget (read again here, from the run's start,
+          # so the setup since the deadline step counts), less the packed
           # estimates of the builds after it, so a hung build is reported BY
           # the gate (with the phase it died in, and a report to upload)
           # instead of vanishing into a GitHub job kill, and cannot take the
           # time of the builds behind it.
-          LEFT=${{ steps.deadline.outputs.left }}
+          LEFT=$(python3 ci/run_deadline.py --budget 420 --reserve 10 --need 0 --expired-exit 3) || LEFT=0
           LIMIT=$(( LEFT < 350 ? LEFT - 5 : 345 ))
           START=$(date +%s)
           read -ra B <<< "$BUILDS"

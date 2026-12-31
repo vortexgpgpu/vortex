@@ -28,7 +28,11 @@ One card run at a time: the gate refuses to start while another xrt run holds
 the card. An interrupted build is never restarted, since a plain make deletes
 the checkpoints a resume needs: the gate continues it in place from the vpl
 step after the last one its Vivado runs finished, after copying its prj.runs
-aside; --resume-from <vpl step> names the step instead. A SIGINT (the
+aside (the newest copy only); --resume-from <vpl step> names the step instead.
+A build records the commit and RTL inputs it started from in its stamp, and
+the gate reports and records its verdict against that commit: a build resumed
+nights later still measures the netlist it began, never restarted for an RTL
+change that landed since. A SIGINT (the
 workflow's deadline, a Ctrl-C) reaches make, v++ and Vivado together: the gate
 waits for them to stop rather than killing make, and reports the build as
 interrupted, to be resumed by the next run.
@@ -76,6 +80,8 @@ IMPL_RUNS = os.path.join(PRJ_RUNS, "impl_1")
 TIMING_REPORT = os.path.join("bin", "impl_1_hw_bb_locked_timing_summary_routed.rpt")
 XCLBIN = os.path.join("bin", "vortex_afu.xclbin")
 STAMP = ".fpga_image_config"
+# What the image's netlist is built from, hashed into the stamp's RTL identity.
+RTL_INPUTS = ("hw", "VX_config.toml", "VX_types.toml")
 PERF = re.compile(r"^PERF: instrs=(\d+), cycles=(\d+), IPC=", re.M)
 # The vpl steps a build resumes from (v++ --from_step).
 RESUME_STEPS = ("vpl.synth", "vpl.impl", "vpl.impl.opt_design", "vpl.impl.place_design",
@@ -228,18 +234,65 @@ def resume_step(bdir):
     return None
 
 
+def _git(*args):
+    return subprocess.run(["git", "-C", ROOT] + list(args), capture_output=True, text=True,
+                          check=True).stdout.strip()
+
+
+def source_identity():
+    """(commit, RTL-input hash) of the source tree a build starts from; the
+    hash is of RTL_INPUTS at the commit, marked -dirty when they have local
+    edits."""
+    rtl = hashlib.sha256(_git("rev-parse", *("HEAD:" + p for p in RTL_INPUTS)).encode()).hexdigest()[:16]
+    if _git("status", "--porcelain", "--", *RTL_INPUTS):
+        rtl += "-dirty"
+    return _git("rev-parse", "HEAD"), rtl
+
+
+def write_stamp(bdir, image_hash, sha, rtl):
+    with open(os.path.join(bdir, STAMP), "w") as fh:
+        fh.write("%s\nsha %s\nrtl %s\n" % (image_hash, sha, rtl))
+
+
+def read_stamp(bdir):
+    """{config, sha, rtl} of a build tree's stamp, '' for what it does not
+    name, or None without one."""
+    try:
+        with open(os.path.join(bdir, STAMP)) as fh:
+            lines = fh.read().split("\n")
+    except OSError:
+        return None
+    out = {"config": lines[0].strip(), "sha": "", "rtl": ""}
+    for line in lines[1:]:
+        key, _, value = line.partition(" ")
+        if key in ("sha", "rtl"):
+            out[key] = value.strip()
+    return out
+
+
+def copy_runs_aside(runs):
+    """Copy a build's Vivado runs aside before it resumes, as the one restore
+    point: the copy is complete before the older ones are removed."""
+    new = "%s.%d" % (runs, int(time.time()))
+    for partial in glob.glob(runs + ".*.partial"):
+        shutil.rmtree(partial)
+    shutil.copytree(runs, new + ".partial")
+    os.rename(new + ".partial", new)
+    for old in glob.glob(runs + ".*"):
+        if old != new and re.fullmatch(r"\d+", old[len(runs) + 1:]):
+            shutil.rmtree(old)
+    return new
+
+
 def build_state(bdir, image_hash):
     """`built` (a bitstream of this configuration), `interrupted` (Vivado runs
     of a build of it that never finished), `stale` (another configuration's
     tree) or `absent`."""
     if not os.path.isdir(bdir):
         return "absent"
-    stamp = os.path.join(bdir, STAMP)
-    if not os.path.exists(stamp):
+    stamp = read_stamp(bdir)
+    if stamp is None or stamp["config"] != image_hash:
         return "stale"
-    with open(stamp) as fh:
-        if fh.read().strip() != image_hash:
-            return "stale"
     if os.path.exists(os.path.join(bdir, XCLBIN)):
         return "built"
     runs = os.path.join(bdir, IMPL_RUNS)
@@ -278,21 +331,22 @@ def build_env(image, resume_from):
 
 
 def build(tree, image, image_hash, args):
-    """Build the image (or reuse it); return (error or '', log path)."""
+    """Build the image (or reuse it); return (error or '', log path, the vpl
+    step it resumed from or None)."""
     bdir = build_dir(tree, image)
     log = bdir + ".log"
     state = build_state(bdir, image_hash)
     resume = args.resume_from or (resume_step(bdir) if state == "interrupted" else None)
     error = build_error(state, resume, args.run_only, bdir)
     if error or (os.path.exists(os.path.join(bdir, XCLBIN)) and not resume):
-        return error, log
+        return error, log, None
     if resume:
-        # The checkpoints the resume reads, kept should it fail.
-        runs = os.path.dirname(os.path.join(bdir, IMPL_RUNS))
-        shutil.copytree(runs, "%s.%d" % (runs, int(time.time())))
-    os.makedirs(bdir, exist_ok=True)
-    with open(os.path.join(bdir, STAMP), "w") as fh:
-        fh.write(image_hash + "\n")
+        # The checkpoints the resume reads, kept should it fail. The stamp
+        # keeps the commit the build started from.
+        copy_runs_aside(os.path.join(bdir, PRJ_RUNS))
+    else:
+        os.makedirs(bdir, exist_ok=True)
+        write_stamp(bdir, image_hash, *source_identity())
     print("building %s%s (log %s)" % (bdir, " from " + resume if resume else "", log), flush=True)
     with open(log, "a") as fh:
         proc = subprocess.Popen(["make", "-C", os.path.join(tree, FLOW), "all"],
@@ -300,12 +354,12 @@ def build(tree, image, image_hash, args):
         try:
             rc = proc.wait()
         except KeyboardInterrupt:
-            return interrupted(proc, bdir), log
+            return interrupted(proc, bdir), log, resume
     # With FREQ_SCALING=0 a kernel clock miss fails make after the bitstream
     # is written; clock_check() then gives the TIMING verdict.
     if rc and not os.path.exists(os.path.join(bdir, XCLBIN)):
-        return "the image build failed (exit %d); see %s" % (rc, log), log
-    return "", log
+        return "the image build failed (exit %d); see %s" % (rc, log), log, resume
+    return "", log, resume
 
 
 def interrupted(proc, bdir):
@@ -442,7 +496,8 @@ def save_baseline(root, image, entry):
     if entry["verdict"] in ("BUILD-FAIL", "TIMING", "RUN-FAIL"):
         sys.exit("ERROR: %s: nothing recorded" % entry["verdict"])
     path = baseline_path(root, image["profile"])
-    data = {"config_hash": entry["config_hash"], "profile": image["profile"],
+    data = {"config_hash": entry["config_hash"], "sha": entry["built_sha"],
+            "rtl_hash": entry["rtl_hash"], "profile": image["profile"],
             "platform": image["platform"], "clock_mhz": image["clock_mhz"],
             "configs": entry["configs"], "timing": entry["timing"],
             "workloads": {w["id"]: {"hash": w["hash"], "cycles": w["cycles"],
@@ -454,11 +509,23 @@ def save_baseline(root, image, entry):
     print("recorded %s" % path)
 
 
+def provenance(entry):
+    """Which commit the image was built from, and where it resumed."""
+    sha = entry.get("built_sha") or "an unrecorded commit"
+    text = "image built from %s" % sha
+    if entry.get("resumed_at"):
+        text += ", resumed at %s" % entry["resumed_at"]
+    if entry.get("built_sha") and entry.get("head_sha") and entry["head_sha"] != entry["built_sha"]:
+        text += " (master at %s)" % entry["head_sha"]
+    return text
+
+
 def render(report):
     """The report as the workflow summary's markdown."""
     e = report["image"]
     timing = "%.3f / %.3f" % tuple(e["timing"]) if e.get("timing") else "-"
     lines = ["## fpga_gate: %s image (%s)" % (e["profile"], report["platform"]), "",
+             provenance(e), "",
              "| verdict | kernel WNS / WHS (ns) | time |", "|---|---|---|",
              "| %s | %s | %dm |" % (e["verdict"], timing, e.get("time_s", 0) // 60), "",
              "| workload | cycles | instrs |", "|---|---|---|"]
@@ -545,9 +612,16 @@ def main(argv=None):
     configure_tree(tree, image["profile"], xlen)
 
     start = time.time()
-    error, log = build(tree, image, image_hash, args)
+    error, log, resumed = build(tree, image, image_hash, args)
     bdir = build_dir(tree, image)
+    # The verdict is the commit's the build started from, which a resumed
+    # build keeps in its stamp.
+    stamp = read_stamp(bdir) or {}
+    if stamp.get("config") != image_hash:
+        stamp = {}
     entry = {"profile": image["profile"], "config_hash": image_hash, "configs": configs,
+             "built_sha": stamp.get("sha", ""), "rtl_hash": stamp.get("rtl", ""),
+             "head_sha": _git("rev-parse", "HEAD"), "resumed_at": resumed,
              "log": log, "error": error, "timing": None, "clock_check": [], "workloads": []}
     if not error:
         entry["timing"] = kernel_timing(bdir)
@@ -559,8 +633,8 @@ def main(argv=None):
                                                id=w["id"], hash=workload_hash(image_hash, w)))
     entry["time_s"] = int(time.time() - start)
     entry["verdict"], entry["reasons"] = judge(entry, baseline, tolerance)
-    print("%s: %s%s" % (image["profile"], entry["verdict"],
-                        "".join("\n    " + r for r in entry["reasons"])), flush=True)
+    print("%s: %s (%s)%s" % (image["profile"], entry["verdict"], provenance(entry),
+                             "".join("\n    " + r for r in entry["reasons"])), flush=True)
 
     if args.report:
         with open(args.report, "w") as fh:

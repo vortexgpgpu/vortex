@@ -177,11 +177,42 @@ def test_a_long_job_checks_the_run_deadline(path):
 def job_ignores_the_deadline(job):
     """A job that waited for a runner, or a matrix cell that started after
     others, starts late, past what the chain of timeouts accounts for: a job
-    with a deadline step bounds its work by what that step leaves."""
+    with a deadline step bounds its work by what that step leaves, or by the
+    deadline read again where the work starts."""
     steps = job.get("steps", [])
-    if not any("ci/run_deadline.py" in s.get("run", "") for s in steps):
+    reads = [s for s in steps if "ci/run_deadline.py" in s.get("run", "")]
+    if not reads:
         return False
-    return not any("steps.deadline.outputs.left" in s.get("run", "") for s in steps)
+    return not any("steps.deadline.outputs.left" in s.get("run", "") for s in steps) and len(reads) < 2
+
+
+def bounds_from_the_run_start(step):
+    """Whether a step bounds its command (`timeout`) by the deadline read
+    in the step itself, so the job's setup since its deadline step counts."""
+    run = step.get("run", "")
+    return "timeout " in run and "ci/run_deadline.py" in run and "steps.deadline.outputs.left" not in run
+
+
+@pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
+def test_a_seven_hour_run_bounds_its_work_from_the_run_start(path):
+    """A long-budget run fails at its 7 h, not 7 h and its jobs' setup: every
+    step that bounds its work does so from the deadline read where it starts."""
+    if budget(path) != LONG_BUDGET:
+        pytest.skip("a 3 h run's cells keep their margin (CASE_RESERVE_S)")
+    for name, job in jobs(path).items():
+        for st in job.get("steps", []):
+            if "timeout " in st.get("run", "") or "steps.deadline.outputs.left" in st.get("run", ""):
+                assert bounds_from_the_run_start(st), \
+                    "%s: job %s step %s bounds its work by the deadline step's left" % (
+                        path, name, st.get("name"))
+
+
+def test_a_bound_read_before_the_setup_fails_the_check():
+    # must-fail: long_tier's Run step bounded by the deadline step's left,
+    # which the toolchain and software build after it had spent
+    old = {"name": "Run", "run": "LIMIT=$(( ${{ steps.deadline.outputs.left }} - 5 ))\n"
+                                "timeout -s INT -k 2m ${LIMIT}m python3 -m pytest x"}
+    assert not bounds_from_the_run_start(old)
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)

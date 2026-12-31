@@ -421,11 +421,18 @@ wide-lane fsim build and whose fault is not XLEN-specific, as the case's
 The profile smoke tests separately run vecadd and sgemm.
 `.github/workflows/long_tier.yml` runs one job per case, with the case's
 profile set before configure and its own timeout, every case each Saturday
-(14:07 UTC) in one run. A weekly run has a 7 h wall budget (§4): a workflow
-whose one automatic trigger is a weekly cron sets `VX_CI_WEEKLY=true`, which
-`ci/run_deadline.py` counts the run's age against, and each case stops where
-the budget ends. The tier's hosted
-jobs take at most 14 of the 20 slots (`testcase.py` `LONG_HOSTED_SLOTS`). A
+from 12:00 UTC in one run, longest first. A weekly run has a 7 h wall budget
+(§4): a workflow whose one automatic trigger is a weekly cron sets
+`VX_CI_WEEKLY=true`, which `ci/run_deadline.py` counts the run's age against,
+and each case stops where the budget ends, read again where the case starts so
+the job's setup counts. The tier's hosted jobs take at most 14 of the 20 slots
+(`testcase.py` `LONG_HOSTED_SLOTS`), in a window no `ci.yml` leg, ASIC nightly
+or `sim_parts` run meets: from the 12:00 slot, its 60 min starting deadline
+and the 7 h, it ends by 20:00, before `nightly-rtlsim-64` (20:07), and starts
+after the ASIC nightly's latest end (12:00). `ci/schedules.py` dispatches the
+slot from orcas1's crontab, as it does the legs; the workflow's own schedule
+runs only within the deadline and when no dispatch ran. `ci/wall_budget.py`
+estimates the run at 356 of its 400 min and checks the window. A
 case whose build's lint was measured over a hosted runner's 16 GB
 (`lint_self_hosted`) runs on the self-hosted runner with the FPGA gate's
 labels, in a scheduled run only once the repository variable
@@ -812,8 +819,11 @@ each paying 3 min around its cases; a cell's cases end 20 min before the budget 
 pytest margin). It checks a push and a pull request at their largest (an indeterminate diff: every driver at the
 event's tiers) and each leg, and that no escalation plans every tier; it fails on a nightly plan over 160 min or a
 weekly leg over 400. The ASIC nightly holds 4 of the 20 slots from 04:00 for up to 7 h, so a run that can overlap it
-is checked on the 16 left: a push or a pull request at any hour, `nightly-simx-32` (02:07, until 05:07 at the latest)
-and the Sunday weekly legs. Its shards take only the slots a leg's 16 cells leave.
+is checked on the 16 left: a push or a pull request at any hour, and every leg whose window meets it. A scheduled run's
+window is its slot, the 60 min it may start late (`schedules.LEG_DEADLINE_S`) and its budget, so `nightly-simx-64`
+(until 04:07), `nightly-simx-32` (until 06:07) and the Sunday weekly legs plan on 16; their plans are cells only, at most
+16, so their walls do not move. Its shards take only the slots a leg's 16 cells leave. `long_tier.yml` is modelled the
+same way (its 14 hosted slots, its window, its 7 h), and its window meets no leg (§3.5).
 The planner lists the jobs longest first, as GitHub starts them in matrix order.
 
 ![ci.yml](../assets/img/ci_workflow.svg)
@@ -1167,9 +1177,14 @@ and Vivado together; the gate waits for them to stop rather than killing
 make, and reports a build error naming the step it resumes from. The next run
 continues it with `--from_step` from the step after the last one Vivado
 finished (its `<run>/.<step>.end.rst` marker, written once the step's
-checkpoint is on disk), after copying its `prj.runs` aside; the dispatch input
+checkpoint is on disk), after copying its `prj.runs` aside as the one restore
+point (the copy completes before the older one is removed); the dispatch input
 `resume_from` (`--resume-from <vpl step>`) names the step instead. A build
-error records no SHA, so the next weekly dispatch resumes it. It refuses to start
+error records no SHA, so the next dispatch resumes it. A build records the
+commit it started from and the hash of its RTL inputs in its stamp, and is
+never restarted for an RTL change that lands while it builds: the report, the
+summary ("image built from <sha>, resumed at <step>"), a baseline and the SHA
+the workflow records are that commit's, so the changes since stay ungated. It refuses to start
 while another xrt run holds the card, and every refusal exits 2, a build
 error, so the run is not recorded as a verdict. Its verdicts are
 `BUILD-FAIL`, `TIMING` (the kernel clock check), `RUN-FAIL`, `FAIL` (cycles

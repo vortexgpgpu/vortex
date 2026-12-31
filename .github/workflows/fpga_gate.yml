@@ -100,6 +100,7 @@ jobs:
         env:
           IN_BUILDS: ${{ github.event.inputs.builds }}
           IN_JOBS: ${{ github.event.inputs.jobs }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           source ~/dev/xilinx_setup.sh
@@ -107,9 +108,9 @@ jobs:
           ARGS=()
           for b in ${IN_BUILDS:-}; do ARGS+=(-b "$b"); done
           [ -n "${IN_JOBS:-}" ] && ARGS+=(-j "$IN_JOBS")
-          # The limit is what the run's 7 h budget leaves (the deadline step),
-          # less the steps after this one.
-          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
+          # The limit is what the run's 7 h budget leaves, read again here from
+          # the run's start, less the steps after this one.
+          LIMIT=$(python3 ci/run_deadline.py --budget 420 --reserve 10 --need 1)
           rc=0
           timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_gate_report.json || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
@@ -125,15 +126,16 @@ jobs:
         if: github.event.inputs.mode == 'image'
         env:
           IN_RESUME: ${{ github.event.inputs.resume_from }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           source ~/dev/xilinx_setup.sh
           CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'image'))")
           ARGS=()
           [ -n "${IN_RESUME:-}" ] && ARGS+=(--resume-from "$IN_RESUME")
-          # The limit is what the run's 7 h budget leaves (the deadline step),
-          # less the steps after this one.
-          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
+          # The limit is what the run's 7 h budget leaves, read again here from
+          # the run's start, less the steps after this one.
+          LIMIT=$(python3 ci/run_deadline.py --budget 420 --reserve 10 --need 1)
           rc=0
           timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_image_report.json || rc=$?
           [ -f fpga_image_report.json ] && python3 ci/fpga_image_gate.py --render fpga_image_report.json >> "$GITHUB_STEP_SUMMARY"
@@ -174,14 +176,21 @@ jobs:
       # Record the SHA once the gate has actually reached a verdict (pass=0 or
       # regression=1), so a red master is not re-synthesized every night — the
       # failed run is the record. An infra/build failure (2) does NOT record, so
-      # the next night's dispatcher retries it.
+      # the next night's dispatcher retries it. An image's verdict is the
+      # commit's its build started from (the report's built_sha), which a
+      # resumed build keeps: the changes since then are not yet gated.
       - name: Record gated SHA
         if: >-
           steps.run.outputs.rc == '0' || steps.run.outputs.rc == '1' ||
           steps.image.outputs.rc == '0' || steps.image.outputs.rc == '1'
         run: |
+          SHA=${{ steps.gate.outputs.sha }}
+          if [ -f fpga_image_report.json ]; then
+            BUILT=$(python3 -c "import json; print(json.load(open('fpga_image_report.json'))['image'].get('built_sha') or '')")
+            SHA=${BUILT:-$SHA}
+          fi
           mkdir -p "$(dirname '${{ steps.gate.outputs.state }}')"
-          echo "${{ steps.gate.outputs.sha }}" > "${{ steps.gate.outputs.state }}"
+          echo "$SHA" > "${{ steps.gate.outputs.state }}"
 
       - uses: actions/upload-artifact@v4
         if: always() && github.event.inputs.mode != 'image'

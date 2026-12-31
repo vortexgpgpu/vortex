@@ -1433,7 +1433,8 @@ def cmd_drivers(args):
 
 # The opt-in tier `long` (long_tier.yml) runs weekly, every case in one run:
 # a weekly run has a 7 h wall budget, each job its own. Its hosted jobs take
-# at most LONG_HOSTED_SLOTS of the 20 slots every workflow shares.
+# at most LONG_HOSTED_SLOTS of the 20 slots every workflow shares, in a window
+# no ci.yml leg, ASIC nightly or sim_parts run meets (ci/wall_budget.py).
 LONG_TIER = "long"
 LONG_HOSTED_SLOTS = 14
 
@@ -1444,9 +1445,22 @@ def long_runner(case):
     return "self-hosted" if case.lint_self_hosted else "hosted"
 
 
+def long_cost(job):
+    """Seconds a long-tier job runs its case: the case's time and its sim's
+    build, cold (no store reaches a long-tier job), as the planner weighs them."""
+    global PLAN_BUILDS
+    held, PLAN_BUILDS = PLAN_BUILDS, "cold"
+    try:
+        runs, groups, builds, _ = case_costs([job["node"]], job["xlen"])
+    finally:
+        PLAN_BUILDS = held
+    return runs[job["node"]] + builds[groups[job["node"]]]
+
+
 def long_plan(cases, ids=None):
     """{runner: [job]} of the long-tier (case, xlen) runs, those of `ids` (case
-    ids without category and driver) when given."""
+    ids without category and driver) when given, longest first: GitHub starts
+    a matrix in its order, so the long jobs do not trail the run."""
     jobs = {r: [] for r in LINT_RUNNERS}
     for c in sorted((c for c in cases if c.tier == LONG_TIER), key=lambda c: c.id):
         cid = c.id.split(":")[1]
@@ -1455,6 +1469,8 @@ def long_plan(cases, ids=None):
         for x in c.xlens:
             jobs[long_runner(c)].append({"id": cid, "node": c.id, "xlen": x,
                                          "profile": c.env.get("PROFILE", "")})
+    for r in jobs:
+        jobs[r].sort(key=lambda j: -long_cost(j))
     return jobs
 
 
