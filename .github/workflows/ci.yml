@@ -725,12 +725,14 @@ jobs:
       - name: Run cell
         env:
           CELL_CASES: ${{ matrix.cases }}
-          # A store saved on these fsim tools: the cell's sim builds are warm,
-          # and ci/record_runtimes.py records them (conftest's store_warm).
+          # A store saved on these fsim tools, at HEAD's RTL (setup's verdict):
+          # the cell's sim builds are warm, and ci/record_runtimes.py records
+          # them (conftest's store_warm). A store saved before an RTL change
+          # recompiles the changed classes, so its builds are cold ones.
           # VX_PLAN_BUILDS: the sim builds the plan weighed, so --shard
           # splits the cell as it did.
           VX_PLAN_BUILDS: ${{ matrix.builds }}
-          VX_STORE_WARM: ${{ startsWith(steps.fsim_store.outputs.cache-matched-key, format('fsim-store-{0}-{1}-', runner.os, needs.setup.outputs.fsim_tools)) && '1' || '0' }}
+          VX_STORE_WARM: ${{ needs.setup.outputs.builds != 'cold' && startsWith(steps.fsim_store.outputs.cache-matched-key, format('fsim-store-{0}-{1}-', runner.os, needs.setup.outputs.fsim_tools)) && '1' || '0' }}
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .

@@ -132,9 +132,9 @@ PARITY_DRIVERS = VALID_DRIVERS | {"foldsim"}
 # ci/record_runtimes.py from the run's junit reports. A cell whose recorded total
 # is split into shards balanced on them, under two budgets. SHARD_BUDGET_S
 # holds a shard's cases with each sim build at what the run will pay for it
-# (PLAN_BUILDS), so no shard runs into the 170-minute interrupt of its pytest
-# (ci.yml): the same cases run up to 1.8x slower on one runner than on another,
-# so a shard is planned 1.8x under it. SHARD_RUN_BUDGET_S holds the cases' own
+# (PLAN_BUILDS), so no shard runs into the CELL_INTERRUPT_S interrupt of its
+# pytest (ci.yml's Run cell): the same cases run up to 1.8x slower on one runner
+# than on another, so a shard is planned 1.8x under it. SHARD_RUN_BUDGET_S holds the cases' own
 # time, the job's length once the class store is warm, as it is on every run
 # after the first: the longest job bounds a run's wall time.
 RUNTIMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtimes.json")
@@ -146,7 +146,8 @@ RUNTIMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtim
 # so it splits its cell as the plan did.
 PLAN_BUILDS = os.environ.get("VX_PLAN_BUILDS") or "warm"
 PLAN_BUILD_KINDS = ("warm", "cold")
-SHARD_BUDGET_S = 90 * 60
+CELL_INTERRUPT_S = 130 * 60
+SHARD_BUDGET_S = int(CELL_INTERRUPT_S / 1.8)
 SHARD_RUN_BUDGET_S = 60 * 60
 # Weight of a case with no recorded time (new, or not yet run on that xlen).
 DEFAULT_CASE_S = 120
@@ -1139,8 +1140,25 @@ def case_costs(case_ids, xlen):
         g = groups[i] = sim_group(i, x)
         builds[g] = build[g] if g in build else \
             max(builds.get(g, 0), obuild.get(ogroup.get(i), 0))
+        if g not in build and ogroup.get(i) not in obuild and i not in run and i not in orun:
+            builds[g] = max(builds[g], _default_build(x, i.rpartition(":")[2]))
         cuts[g] = max(builds[g], held.get(g, 0))
     return runs, groups, builds, cuts
+
+
+_DEFAULT_BUILD = {}
+
+
+def _default_build(xlen, driver):
+    """The build of a sim no run has measured, for a case no run has timed:
+    the upper quartile of the builds `xlen` records for `driver`'s cases (at
+    PLAN_BUILDS), 0 with fewer than 4 recorded. Such a case would otherwise
+    plan its build as free, where an RTL engine's build can take an hour."""
+    key = (RUNTIMES_FILE, int(xlen), PLAN_BUILDS, driver)
+    if key not in _DEFAULT_BUILD:
+        paid = [b for i, b in load_builds(xlen).items() if i.rpartition(":")[2] == driver and b]
+        _DEFAULT_BUILD[key] = statistics.quantiles(paid, n=4)[-1] if len(paid) >= 4 else 0
+    return _DEFAULT_BUILD[key]
 
 
 def _lpt(weight, bins):

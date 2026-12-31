@@ -10,7 +10,9 @@ fail on plans that do not fit.
 """
 
 import datetime
+import json
 import os
+import statistics
 import subprocess
 import sys
 import textwrap
@@ -241,8 +243,8 @@ def test_must_fail_a_workflow_cap_the_budget_does_not_model(tmp_path):
 
 def test_a_group_with_a_long_case_does_not_split_into_singletons(monkeypatch):
     """One sim group (a sim_gate image: 47 min cold build) with a 50 min case
-    and five of 12: no split holds the long case and its build within 90
-    minutes, so the budgets stretch to it (long case and build per piece)
+    and five of 12: no split holds the long case and its build within the
+    budget, so the budgets stretch to it (long case and build per piece)
     instead of planning six shards that each pay the build."""
     ids = ["s/long"] + ["s/c{}".format(i) for i in range(5)]
     run = dict({"s/long": 50 * 60}, **{i: 12 * 60 for i in ids[1:]})
@@ -251,6 +253,24 @@ def test_a_group_with_a_long_case_does_not_split_into_singletons(monkeypatch):
     monkeypatch.setattr(tc, "shard_budget", lambda i: tc.SHARD_BUDGET_S)
     n, _ = tc.shard_plan(ids, 64)
     assert n == 3
+
+
+def test_an_unmeasured_case_weighs_a_recorded_build(tmp_path, monkeypatch):
+    """A case no run has timed, whose sim no run has built, weighs its build at
+    the upper quartile of its driver's recorded builds on that XLEN, not as
+    free: an RTL engine's build can take an hour."""
+    path = tmp_path / "runtimes.json"
+    builds = {"core:b{}:rtlsim".format(k): s for k, s in enumerate([30, 60, 600, 3000, 40])}
+    path.write_text(json.dumps({"64": dict.fromkeys(builds, 10), "build": {"64": builds}}))
+    monkeypatch.setattr(tc, "RUNTIMES_FILE", str(path))
+    monkeypatch.setattr(tc, "_RECORDED", {})
+    monkeypatch.setattr(tc, "_case_index", lambda: dict.fromkeys(list(builds) + ["core:new:rtlsim"]))
+    monkeypatch.setattr(tc, "sim_group", lambda i, xlen: i)
+    monkeypatch.setattr(tc, "case_estimates", lambda xlen: {})
+    run, group, build, _ = tc.case_costs(["core:new:rtlsim", "core:b0:rtlsim"], 64)
+    assert run["core:new:rtlsim"] == tc.DEFAULT_CASE_S
+    assert build["core:new:rtlsim"] == statistics.quantiles(builds.values(), n=4)[-1]
+    assert build["core:b0:rtlsim"] == 30
 
 
 def test_a_single_case_over_the_budget_plans_one_shard(monkeypatch):
