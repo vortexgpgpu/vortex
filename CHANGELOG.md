@@ -276,6 +276,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **A two-pass LMEM request's second pass follows the first at once** (`VX_lmem_engine`, SimX in lockstep); later passes keep
+  the two-cycle replay. *Why:* `fullgpu64` RTL, one core: `wmma-fp16` 13,510 -> 12,535 cycles, `wmma-sparse` -19%; the
+  multi-request engine's deepest path goes from 9 to 10 levels.
 - **`tmem::lane_coords()` gives a TMEM fragment's lane -> (row, col) map** (`vx_umma.h`); `sgemm_tcu_umma` and
   `flashattention4` use it in place of hand-written maps. *Why:* hand-moved fragments then follow a layout change
   (#1098's XLEN 64 packing) without kernel edits. Instruction counts are unchanged in every CI configuration.
