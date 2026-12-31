@@ -113,6 +113,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     output wire [NUM_BANKS-1:0]                      want_banks,
     output wire                                      want_amo,
     output wire                                      want_read,
+    // a pass is ready to go but for pass_en (the DMA arbitration's input)
+    output wire                                      pass_wait,
     // an atomic pass went out
     output wire                                      pass_amo,
 
@@ -887,6 +889,7 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     assign perf_store  = s1_rw;
     assign perf_replay = pass_fire && ~s1_last;
     assign perf_held   = s1_valid && s1_ready && ~pass_en && credit_ok;
+    assign pass_wait   = s1_valid && s1_ready && credit_ok;
 
 `ifdef DBG_TRACE_MEM
     always @(posedge clk) begin

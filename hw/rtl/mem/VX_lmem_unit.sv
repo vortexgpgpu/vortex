@@ -246,6 +246,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [ENGINES-1:0][NUM_CTX-1:0] e_perf_store;
     wire [ENGINES-1:0]                 e_perf_replay;
     wire [ENGINES-1:0]                 e_perf_held;
+    wire [ENGINES-1:0]                 e_pass_wait;
 
 
     wire [ENGINES-1:0] e_req_pair;
@@ -494,6 +495,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         .want_banks   (want_banks[0]),
         .want_read    (want_read[0]),
         .want_amo     (want_amo[0]),
+        .pass_wait    (e_pass_wait[0]),
         .pass_amo     (e_pass_amo[0]),
         .bank_valid   (e_bank_valid[0]),
         .bank_rw      (e_bank_rw[0]),
@@ -554,6 +556,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
             .want_banks   (want_banks[e]),
             .want_read    (want_read[e]),
             .want_amo     (want_amo[e]),
+            .pass_wait    (e_pass_wait[e]),
             .pass_amo     (e_pass_amo[e]),
             .bank_valid   (e_bank_valid[e]),
             .bank_rw      (e_bank_rw[e]),
@@ -709,15 +712,19 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire [BANK_ADDR_WIDTH-1:0]           wide_row;
     wire [NUM_BANKS-1:0][WORD_WIDTH-1:0] wide_wdata;
 
+    // the stall's count, and whether it is non-zero as its own flop: the
+    // pass enable takes one input for it
     reg [1:0] amo_stall_r;
-    wire amo_stall = (amo_stall_r != 2'd0);
+    reg       amo_stall;
+    wire [1:0] amo_stall_n = a_pass_amo ? 2'd2
+                           : (amo_stall && ~wide_pass) ? (amo_stall_r - 2'd1) : amo_stall_r;
     always @(posedge clk) begin
         if (reset) begin
             amo_stall_r <= 2'd0;
-        end else if (a_pass_amo) begin
-            amo_stall_r <= 2'd2;
-        end else if (amo_stall && ~wide_pass) begin
-            amo_stall_r <= amo_stall_r - 2'd1;
+            amo_stall   <= 1'b0;
+        end else begin
+            amo_stall_r <= amo_stall_n;
+            amo_stall   <= (amo_stall_n != 2'd0);
         end
     end
 
@@ -727,15 +734,40 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
 
     wire dma_wr_valid = DMA_WR_ENABLE && dma_wr_if.req_valid;
     wire dma_rd_valid = DMA_RD_ENABLE && dma_rd_if.req_valid;
+    wire dma_valid = dma_wr_valid || dma_rd_valid;
+    wire dma_fire_any;
+
+    // A pass ready to go takes the banks before a waiting DMA request, at
+    // most PASS_BOUND times in a row. A DMA request seen in one cycle books
+    // the banks for the next (dma_slot_r), as a pass issued in it reaches the
+    // banks then; no pass issues in a booking cycle. A pass waiting beside a
+    // DMA request wins the next cycle's turn (pass_turn_r): in it the pass
+    // issues and the DMA request does not book. The turn is decided a cycle
+    // ahead, so pass_en stays a function of the DMA valids and flops.
+    localparam PASS_BOUND = 4;
+    localparam YIELD_W = `CLOG2(PASS_BOUND + 1);
     reg  dma_slot_r;
+    reg  pass_turn_r;
+    reg  [YIELD_W-1:0] pass_yield_r;
+    // the turn is for a cycle without an atomic stall
+    wire pass_turn_n = dma_valid && (| e_pass_wait) && (amo_stall_n == 2'd0)
+                    && (pass_yield_r != YIELD_W'(PASS_BOUND));
     always @(posedge clk) begin
         if (reset) begin
-            dma_slot_r <= 1'b0;
+            dma_slot_r   <= 1'b0;
+            pass_turn_r  <= 1'b0;
+            pass_yield_r <= '0;
         end else begin
-            dma_slot_r <= (dma_wr_valid || dma_rd_valid) && ~amo_stall;
+            dma_slot_r  <= dma_valid && ~amo_stall && ~pass_turn_r;
+            pass_turn_r <= pass_turn_n;
+            if (dma_fire_any) begin
+                pass_yield_r <= YIELD_W'(pass_turn_n);
+            end else if (pass_turn_n) begin
+                pass_yield_r <= pass_yield_r + YIELD_W'(1);
+            end
         end
     end
-    assign pass_en = ~dma_wr_valid && ~dma_rd_valid && ~amo_stall;
+    assign pass_en = (~dma_valid && ~amo_stall) || pass_turn_r;
 
     // A row write issues no response; a row read is accepted when the
     // response pipe-buffer has space.
@@ -747,6 +779,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     wire dma_rd_grant;
     wire dma_wr_fire = dma_wr_can && dma_wr_grant;
     wire dma_rd_fire = dma_rd_can && dma_rd_grant;
+    assign dma_fire_any = dma_wr_fire || dma_rd_fire;
     wire [BANK_ADDR_WIDTH-1:0] dma_wr_addr = BANK_ADDR_WIDTH'(dma_wr_if.req_data.addr);
     wire [NUM_BANKS-1:0][BANK_ADDR_WIDTH-1:0] dma_wr_addr_bank;
     for (genvar i = 0; i < NUM_BANKS; ++i) begin : g_dma_wr_addr

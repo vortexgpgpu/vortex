@@ -89,6 +89,8 @@ protected:
   };
 
   static constexpr uint32_t S0_SIZE = 2;
+  // Passes a waiting DMA request lets go before it takes the banks.
+  static constexpr uint32_t PASS_BOUND = 4;
 
   struct Engine {
     std::deque<Request> s0;
@@ -132,6 +134,8 @@ protected:
   uint32_t sel2_block_ = 0;
   std::vector<bool> ready_sent_; // per block, the level last sent on ReqReadyOut
   bool dma_slot_;     // a DMA request was seen the cycle before
+  bool pass_turn_;      // a pass waiting beside a DMA request has this cycle
+  uint32_t pass_yield_; // turns a waiting DMA request gave since its last access
   bool dma_rd_first_; // the shared port's round-robin choice
   mutable PerfStats perf_stats_;
 
@@ -336,6 +340,43 @@ protected:
       }
     }
     return false;
+  }
+
+  // A pass ready to go takes the banks before a waiting DMA request, at most
+  // PASS_BOUND times in a row (VX_lmem_unit's pass_turn_r): a pass waiting
+  // beside a DMA request wins the next cycle's turn, in which it issues and
+  // the DMA request does not book the banks. Returns this cycle's turn.
+  bool dma_arbitrate(bool dma_valid, bool fired, bool pass_wait) {
+    const bool turn = pass_turn_;
+    const bool next = dma_valid && pass_wait && (pass_yield_ < PASS_BOUND);
+    dma_slot_ = dma_valid && !turn;
+    pass_turn_ = next;
+    if (fired) {
+      pass_yield_ = next;
+    } else if (next) {
+      ++pass_yield_;
+    }
+    return turn;
+  }
+
+  // An atomic pass issued this cycle stalls the next: the turn decided for
+  // it is withdrawn (the RTL decides it with the stall's next count).
+  void dma_turn_withdraw(bool fired) {
+    if (stall_cycles_ && pass_turn_) {
+      pass_turn_ = false;
+      pass_yield_ = fired ? 0 : (pass_yield_ - 1);
+    }
+  }
+
+  // An atomic stall's cycle: no DMA booking and no turn, except that its last
+  // cycle decides the next cycle's turn (the RTL's stall count reaches zero).
+  void dma_stall_tick(bool dma_valid, bool pass_wait) {
+    --stall_cycles_;
+    dma_slot_ = false;
+    pass_turn_ = (stall_cycles_ == 0) && dma_valid && pass_wait && (pass_yield_ < PASS_BOUND);
+    if (pass_turn_) {
+      ++pass_yield_;
+    }
   }
 
   bool dma_client_pending(uint32_t c) const {
@@ -682,6 +723,8 @@ public:
       , sel_block_(0)
       , ready_sent_(config.num_blocks, false)
       , dma_slot_(false)
+      , pass_turn_(false)
+      , pass_yield_(0)
       , dma_rd_first_(false) {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
     engine_.pending = BitVector<>(config.num_lanes * MAX_CTX);
@@ -722,6 +765,8 @@ public:
     pair_ = false;
     sel2_block_ = 0;
     dma_slot_ = false;
+    pass_turn_ = false;
+    pass_yield_ = 0;
     dma_rd_first_ = false;
     for (uint32_t b = 0; b < config_.num_blocks; ++b) {
       ready_sent_.at(b) = this->req_ready(b);
@@ -750,17 +795,26 @@ public:
 
   void tick_rows() {
     uint64_t now = SimPlatform::instance().cycles();
-    const bool can_issue = !stall_cycles_ && !this->dma_pending();
-    bool dma_blocked = !stall_cycles_ && !can_issue;
-    if (stall_cycles_) {
-      --stall_cycles_;
-      dma_slot_ = false;
+    const bool dma_valid = this->dma_pending();
+    bool pass_wait = false;
+    for (uint32_t b = 0; b < rows_.size(); ++b) {
+      const auto &e = rows_.at(b);
+      pass_wait |= e.s1_valid && e.ready && this->pass_has_credit(e, e.rsp_queue.size() + rsp_regs_.at(b).valid);
+    }
+    const bool stalled = (stall_cycles_ != 0);
+    bool can_issue = false;
+    bool fired = false;
+    if (stalled) {
+      this->dma_stall_tick(dma_valid, pass_wait);
     } else {
-      if (dma_slot_) {
+      fired = dma_slot_;
+      if (fired) {
         this->dma_fire();
       }
-      dma_slot_ = !can_issue;
+      const bool turn = this->dma_arbitrate(dma_valid, fired, pass_wait);
+      can_issue = !dma_valid || turn;
     }
+    bool dma_blocked = !stalled && !can_issue;
 
     const uint32_t count = config_.num_blocks;
     const uint32_t start = first_;
@@ -826,6 +880,9 @@ public:
         this->take(e, b);
       }
     }
+    if (!stalled) {
+      this->dma_turn_withdraw(fired);
+    }
     this->send_ready();
   }
 
@@ -878,18 +935,20 @@ public:
     if (e.s1_valid && !e.ready) {
       e.ready = true;
     }
+    const bool dma_valid = this->dma_pending();
+    const bool pass_wait = can_pass && this->pass_has_credit(e, rsp_count);
     if (stall_cycles_ != 0) {
-      --stall_cycles_;
-      dma_slot_ = false;
+      this->dma_stall_tick(dma_valid, pass_wait);
     } else {
-      bool dma_valid = this->dma_pending();
-      if (dma_slot_) {
+      const bool fired = dma_slot_;
+      if (fired) {
         this->dma_fire();
       }
-      dma_slot_ = dma_valid;
-      if (can_pass && !dma_valid) {
+      const bool turn = this->dma_arbitrate(dma_valid, fired, pass_wait);
+      if (can_pass && (!dma_valid || turn)) {
         s1_ready = this->issue_pass(e, rsp_count);
-      } else if (dma_valid && can_pass && this->pass_has_credit(e, rsp_count)) {
+        this->dma_turn_withdraw(fired);
+      } else if (dma_valid && pass_wait) {
         ++perf_stats_.pass_dma_stalls;
       }
     }
