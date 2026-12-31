@@ -1097,9 +1097,9 @@ case's driver (`_reached`):
 | any other file | every driver and every case (fail-safe) |
 
 The last row keeps the allowlist safe: a new path is over-tested until a row
-names it. `testcase.py lint` warns on a smoke case without `touches` (every
-diff that plans its driver runs it), on one whose own sources no row names, and
-on a row of the cases that name it that no smoke case names. A plan with no
+names it. `testcase.py lint` fails on a smoke case without `touches` (every
+diff that plans its driver runs it) and on one whose own sources no row names;
+it warns on a row of the cases that name it that no smoke case names. A plan with no
 cell still runs a red `rtl-lint` shard.
 A new toolchain (`VERSION`'s `TOOLCHAIN_REV` differs from the base's: a
 cell's last pass, a pull request's base) is an indeterminate diff: every
