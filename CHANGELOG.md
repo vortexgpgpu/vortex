@@ -276,6 +276,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **[XRT](docs/synthesis_analysis.md#xrt-full-platform-flow) platform IP comes from a per-card cache (`IP_CACHE_DIR`),**
+  the kernel synthesizes at 4 threads, and the interface check runs beside v++, which it still fails. *Why:* image B
+  reached implementation in 70 min, now 54; the 155 IP runs were the long pole, and the check held packaging 4-6 min.
 - **The nightly legs alternate rtlsim and simx** (20:07 rtlsim-64, 22:07 simx-64, 00:07 rtlsim-32, 02:07 simx-32), and
   `ci/wall_budget.py` plans each leg beside the previous one's tail. *Why:* rtlsim-64's 154 min ran into rtlsim-32.
 - **A PR and a push plan their simulators from the diff alone, with no simx/rtlsim floor**
