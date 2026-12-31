@@ -94,8 +94,10 @@ tests:
     touches: [hw/rtl/libs/VX_mem_scheduler.sv, hw/unittest/mem_scheduler]
   # The local memory's pass timing: a two-pass request's second pass follows
   # the first at once, a third after a cycle, and back-to-back two-pass reads
-  # keep one pass a cycle. The shared engine, the multi-request engine, row
-  # engines, and 32 lanes on 16 banks.
+  # keep one pass a cycle. With multi-request, a pair of one block's store and
+  # the other's read of the same word: the read joins no store, both ways
+  # round. The shared engine, the multi-request engine, row engines, and 32
+  # lanes on 16 banks.
   - id: hw-lmem-unit
     via: script
     run: >-
