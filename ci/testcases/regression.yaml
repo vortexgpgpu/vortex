@@ -166,6 +166,18 @@ tests:
   shape:
     threads: 32
     warps: 8
+# A register file holding 8 of the 16 warps (64-register kernels in 512
+# rows): the whole-core block does not fit, so the test sizes it with
+# vx_kernel_get_max_block_size and prints the size it ran.
+- id: lmem-access-regfit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: lmem_access
+  configs: "-DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=512"
+  shape:
+    warps: 16
 # With atomics: a warp's reads around its own atomic adds to the word.
 - id: lmem-access-amo
   via: blackbox
@@ -277,6 +289,17 @@ tests:
   env: {KERNEL_MAX_REGS: 32}
   xlen:
   - 64
+# The wide loads on a register file holding 8 of the 16 warps: the block is
+# sized as in regression:lmem-access-regfit.
+- id: ldst-wide-regfit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: ldst_wide
+  configs: "-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=512"
+  shape:
+    warps: 16
 # Two LSU blocks.
 - id: ldst-wide-2
   via: blackbox
