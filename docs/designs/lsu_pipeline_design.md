@@ -383,8 +383,36 @@ each bank into two single-ported halves, so a read and a write to different
 halves proceed together.
 
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
-whole bank rows. A DMA request seen in one cycle
-stops the passes and gets the banks the next.
+whole bank rows. A DMA request seen in one cycle books the banks for the
+next, because a pass issued in that cycle would reach them then; no pass
+issues in a booking cycle.
+
+A pass that is ready beside a waiting DMA request wins the next cycle's turn.
+In that cycle the pass issues and the DMA request does not book. A DMA
+request gives at most four turns in a row (`PASS_BOUND`) before it books.
+The turn is decided a cycle ahead from registered state, so the pass enable
+stays a function of the DMA valids and flops.
+
+Without the turn, a tensor unit refilling its operands would hold off every
+LSU pass. WGMMA with A in registers (RS) loads its A fragments through the
+LSU, so those loads waited behind the B refills:
+
+| Case | Driver | Without the turn | With | Change |
+|---|---|---:|---:|---:|
+| default, `sgemm_tcu_wg` RS 128³, RV32 | RTL | 400,065 | 380,732 | -4.8% |
+| default, `sgemm_tcu_wg` RS 128³, RV32 | SimX | 400,340 | 380,929 | -4.8% |
+| default, `sgemm_tcu_wg` RS 128³, RV64 | SimX | 421,231 | 402,960 | -4.3% |
+| `h200s`, `sgemm2_dxa -n64 -t8 -m2` | SimX | 82,293 | 74,536 | -9.4% |
+| `h200s`, `sgemm_tcu_umma -m128 -n128 -k256` | SimX | 28,370 | 27,885 | -1.7% |
+| `h200s`, `sgemm_tcu_umma -m256 -n256 -k256` | SimX | 99,666 | 98,320 | -1.4% |
+| `h200s`, `sgemm_tcu_umma -m128 -n128 -k1024` | SimX | 83,210 | 82,717 | -0.6% |
+| `h100`, `sgemm_tcu_wg` RS 256x256x128 | SimX | 351,175 | 357,242 | +1.7% |
+| WMMA, WGMMA SS, WGMMA fed by the DXA, default UMMA, `flashattention4` | SimX | | | -0.2% to +0.6% |
+
+On `h100` the tensor unit's refills, not the A loads, limit RS, and each turn
+delays a refill. One turn per DMA request costs +0.5% there, but gives up
+about half of the `sgemm2_dxa` gain. A turn only after a pass has waited
+several cycles keeps `h100` level, but loses the default profile's gain.
 
 A DMA client reaches the banks around the block queues. A tensor read could
 see a word that a bank-conflicting store has not written yet, and a DXA write
