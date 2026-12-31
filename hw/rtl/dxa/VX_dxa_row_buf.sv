@@ -1,0 +1,177 @@
+// Copyright © 2019-2023
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// DXA worker row output buffer (DXA_LMEM_ROW): DEPTH registered entries
+// that assemble bank rows from the worker's beats before they are written.
+//
+// A worker writes one beat per line and bank row it touches; a tile row
+// narrower than a bank row leaves most of the row's bytes unused, and each
+// beat costs a full shared-memory cycle. A beat to the same row and core as
+// the newest entry merges into it, its bytes replacing the entry's (the
+// writes' order is kept), unless that entry is the head and may leave this
+// cycle. A lone head waits up to HOLD cycles for such beats; the head goes
+// when a newer entry queues behind it (the worker moved on to other rows),
+// when it fills the row (seen a cycle later), when it completes a transfer,
+// or when it has waited HOLD cycles.
+//
+// The entries stay in place (read and write pointers), so a write is the
+// input under byte enables; ready_in is the free-slot flag and valid_out a
+// function of registers only.
+
+`include "VX_define.vh"
+
+module VX_dxa_row_buf #(
+    parameter WORD_SIZE   = 1,  // bytes per row
+    parameter ADDR_WIDTH  = 1,
+    parameter DONE_WIDTH  = 1,  // {last, bar}: last is the top bit
+    parameter META_WIDTH  = 1,  // carried from the entry's first beat (tag, uuid)
+    parameter MATCH_WIDTH = 1,  // low META bits that must match to merge (core)
+    parameter DEPTH       = 2,
+    parameter HOLD        = 16
+) (
+    input  wire                     clk,
+    input  wire                     reset,
+
+    input  wire                     valid_in,
+    output wire                     ready_in,
+    input  wire [ADDR_WIDTH-1:0]    addr_in,
+    input  wire [WORD_SIZE*8-1:0]   data_in,
+    input  wire [WORD_SIZE-1:0]     byteen_in,
+    input  wire [DONE_WIDTH-1:0]    done_in,
+    input  wire [META_WIDTH-1:0]    meta_in,
+
+    output wire                     valid_out,
+    input  wire                     ready_out,
+    output wire [ADDR_WIDTH-1:0]    addr_out,
+    output wire [WORD_SIZE*8-1:0]   data_out,
+    output wire [WORD_SIZE-1:0]     byteen_out,
+    output wire [DONE_WIDTH-1:0]    done_out,
+    output wire [META_WIDTH-1:0]    meta_out
+);
+    `STATIC_ASSERT (HOLD >= 1, ("invalid parameter"))
+    `STATIC_ASSERT (DEPTH >= 2, ("invalid parameter"))
+    `STATIC_ASSERT (MATCH_WIDTH <= META_WIDTH, ("invalid parameter"))
+
+    localparam AGE_W = `CLOG2(HOLD + 1);
+    localparam PTR_W = `LOG2UP(DEPTH);
+    localparam CNT_W = `CLOG2(DEPTH + 1);
+
+    reg [DEPTH-1:0][ADDR_WIDTH-1:0]  addr_r;
+    reg [DEPTH-1:0][WORD_SIZE*8-1:0] data_r;
+    reg [DEPTH-1:0][WORD_SIZE-1:0]   byteen_r;
+    reg [DEPTH-1:0][DONE_WIDTH-1:0]  done_r;
+    reg [DEPTH-1:0][META_WIDTH-1:0]  meta_r;
+
+    reg [PTR_W-1:0] rd_ptr_r;  // the head
+    reg [PTR_W-1:0] wr_ptr_r;  // the next free entry
+    reg [PTR_W-1:0] new_ptr_r; // the newest entry
+    reg [CNT_W-1:0] count_r;
+    reg             filled_r;  // every entry taken: ready_in is a register
+    reg             full_r;    // the head filled its row, a cycle late
+    reg [AGE_W-1:0] age_r;     // cycles the head has been the head
+
+    function automatic [PTR_W-1:0] next_ptr(input [PTR_W-1:0] p);
+        next_ptr = (p == PTR_W'(DEPTH - 1)) ? '0 : (p + PTR_W'(1));
+    endfunction
+
+    wire empty  = (count_r == '0);
+    wire alone  = (count_r == CNT_W'(1));
+
+    wire head_last = done_r[rd_ptr_r][DONE_WIDTH-1];
+    wire head_go   = ~alone || head_last || full_r || (age_r == AGE_W'(HOLD));
+
+    assign valid_out = ~empty && head_go;
+    assign ready_in  = ~filled_r;
+
+    wire pop    = valid_out && ready_out;
+    wire accept = valid_in && ready_in;
+
+    // merge into the newest entry, unless it is the head and may leave
+    wire merge = accept && ~empty && ~(alone && head_go)
+              && (addr_r[new_ptr_r] == addr_in)
+              && (meta_r[new_ptr_r][MATCH_WIDTH-1:0] == meta_in[MATCH_WIDTH-1:0]);
+
+    wire push = accept && ~merge;
+
+    // a new entry becomes the head: the next one on a pop, or the pushed one
+    // when the buffer is empty or its only entry leaves
+    wire new_head = (pop && ~alone) || (push && (empty || (pop && alone)));
+
+    always @(posedge clk) begin
+        if (reset) begin
+            rd_ptr_r  <= '0;
+            wr_ptr_r  <= '0;
+            new_ptr_r <= '0;
+            count_r   <= '0;
+            filled_r  <= 1'b0;
+            age_r     <= '0;
+            full_r    <= 1'b0;
+        end else begin
+            if (pop) begin
+                rd_ptr_r <= next_ptr(rd_ptr_r);
+            end
+            if (push) begin
+                wr_ptr_r  <= next_ptr(wr_ptr_r);
+                new_ptr_r <= wr_ptr_r;
+            end
+            count_r  <= count_r + CNT_W'(push) - CNT_W'(pop);
+            filled_r <= (count_r + CNT_W'(push) - CNT_W'(pop)) == CNT_W'(DEPTH);
+            if (new_head) begin
+                age_r <= '0;
+            end else if (~empty && (age_r != AGE_W'(HOLD))) begin
+                age_r <= age_r + AGE_W'(1);
+            end
+            full_r <= ~new_head && ~empty && (& byteen_r[rd_ptr_r]);
+        end
+    end
+
+    for (genvar i = 0; i < DEPTH; ++i) begin : g_entries
+        wire load_i  = push && (wr_ptr_r == PTR_W'(i));
+        wire merge_i = merge && (new_ptr_r == PTR_W'(i));
+        wire [WORD_SIZE-1:0] byte_we = {WORD_SIZE{load_i}} | ({WORD_SIZE{merge_i}} & byteen_in);
+        always @(posedge clk) begin
+            if (load_i) begin
+                addr_r[i] <= addr_in;
+                meta_r[i] <= meta_in;
+            end
+            if (load_i) begin
+                byteen_r[i] <= byteen_in;
+            end else if (merge_i) begin
+                byteen_r[i] <= byteen_r[i] | byteen_in;
+            end
+            // a merging beat that completes the transfer brings its completion
+            if (load_i || (merge_i && done_in[DONE_WIDTH-1])) begin
+                done_r[i] <= done_in;
+            end
+        end
+        for (genvar b = 0; b < WORD_SIZE; ++b) begin : g_byte
+            always @(posedge clk) begin
+                if (byte_we[b]) begin
+                    data_r[i][b * 8 +: 8] <= data_in[b * 8 +: 8];
+                end
+            end
+        end
+    end
+
+    assign addr_out   = addr_r[rd_ptr_r];
+    assign data_out   = data_r[rd_ptr_r];
+    assign byteen_out = byteen_r[rd_ptr_r];
+    assign done_out   = done_r[rd_ptr_r];
+    assign meta_out   = meta_r[rd_ptr_r];
+
+`ifdef SIMULATION
+    // a merge never meets a leaving head
+    `RUNTIME_ASSERT(~(merge && pop && alone), ("%t: *** DXA row buffer merged into a leaving head", $time))
+`endif
+
+endmodule

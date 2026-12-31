@@ -864,31 +864,65 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam SMEM_REQ_DATAW = SMEM_ADDR_WIDTH + SMEM_DATAW + SMEM_WORD_SIZE + DXA_LMEM_ATTR_W
                               + UUID_WIDTH + SMEM_TAG_VALUE_W;
 
-    VX_elastic_buffer #(
-        .DATAW   (SMEM_REQ_DATAW),
-        .SIZE    (`TO_OUT_BUF_SIZE(OUT_BUF)),
-        .OUT_REG (`TO_OUT_BUF_REG(OUT_BUF)),
-        .LUTRAM  (`TO_OUT_BUF_LUTRAM(OUT_BUF))
-    ) out_buf (
-        .clk       (clk),
-        .reset     (reset),
-        .valid_in  (smem_wr_valid),
-        .ready_in  (smem_wr_ready),
-        .data_in   ({smem_wr_addr,
-                     fb_word_data,
-                     fb_word_byteen,
-                     DXA_LMEM_ATTR_W'({smem_wr_attr_last, smem_wr_attr_bar}),
-                     fb_meta.uuid,  // tag DXA write with its issuing uuid
-                     SMEM_TAG_VALUE_W'(SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W)}),
-        .data_out  ({smem_bus_if.req_data.addr,
-                     smem_bus_if.req_data.data,
-                     smem_bus_if.req_data.byteen,
-                     smem_bus_if.req_data.attr,
-                     smem_bus_if.req_data.tag.uuid,
-                     smem_bus_if.req_data.tag.value}),
-        .valid_out (smem_bus_if.req_valid),
-        .ready_out (smem_bus_if.req_ready)
-    );
+    if (DXA_LMEM_PARTS > 1) begin : g_row_buf
+        // Row writes: assemble the bank row from this worker's beats.
+        wire [DXA_LMEM_DONE_W-1:0] row_done_out;
+        VX_dxa_row_buf #(
+            .WORD_SIZE   (SMEM_WORD_SIZE),
+            .ADDR_WIDTH  (SMEM_ADDR_WIDTH),
+            .DONE_WIDTH  (DXA_LMEM_DONE_W),
+            .META_WIDTH  (UUID_WIDTH + SMEM_TAG_VALUE_W),
+            .MATCH_WIDTH (SMEM_TAG_VALUE_W),
+            .DEPTH       (DXA_ROW_DEPTH),
+            .HOLD        (DXA_ROW_HOLD)
+        ) out_buf (
+            .clk        (clk),
+            .reset      (reset),
+            .valid_in   (smem_wr_valid),
+            .ready_in   (smem_wr_ready),
+            .addr_in    (smem_wr_addr),
+            .data_in    (fb_word_data),
+            .byteen_in  (fb_word_byteen),
+            .done_in    ({smem_wr_attr_last, smem_wr_attr_bar}),
+            .meta_in    ({fb_meta.uuid,
+                          SMEM_TAG_VALUE_W'(SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W)}),
+            .valid_out  (smem_bus_if.req_valid),
+            .ready_out  (smem_bus_if.req_ready),
+            .addr_out   (smem_bus_if.req_data.addr),
+            .data_out   (smem_bus_if.req_data.data),
+            .byteen_out (smem_bus_if.req_data.byteen),
+            .done_out   (row_done_out),
+            .meta_out   ({smem_bus_if.req_data.tag.uuid, smem_bus_if.req_data.tag.value})
+        );
+        assign smem_bus_if.req_data.attr = DXA_LMEM_ATTR_W'(row_done_out);
+        `UNUSED_PARAM (OUT_BUF)
+    end else begin : g_out_buf
+        VX_elastic_buffer #(
+            .DATAW   (SMEM_REQ_DATAW),
+            .SIZE    (`TO_OUT_BUF_SIZE(OUT_BUF)),
+            .OUT_REG (`TO_OUT_BUF_REG(OUT_BUF)),
+            .LUTRAM  (`TO_OUT_BUF_LUTRAM(OUT_BUF))
+        ) out_buf (
+            .clk       (clk),
+            .reset     (reset),
+            .valid_in  (smem_wr_valid),
+            .ready_in  (smem_wr_ready),
+            .data_in   ({smem_wr_addr,
+                         fb_word_data,
+                         fb_word_byteen,
+                         DXA_LMEM_ATTR_W'({smem_wr_attr_last, smem_wr_attr_bar}),
+                         fb_meta.uuid,  // tag DXA write with its issuing uuid
+                         SMEM_TAG_VALUE_W'(SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W)}),
+            .data_out  ({smem_bus_if.req_data.addr,
+                         smem_bus_if.req_data.data,
+                         smem_bus_if.req_data.byteen,
+                         smem_bus_if.req_data.attr,
+                         smem_bus_if.req_data.tag.uuid,
+                         smem_bus_if.req_data.tag.value}),
+            .valid_out (smem_bus_if.req_valid),
+            .ready_out (smem_bus_if.req_ready)
+        );
+    end
     assign smem_bus_if.req_data.rw = 1'b1;
     assign smem_bus_if.rsp_ready   = 1'b0;
 

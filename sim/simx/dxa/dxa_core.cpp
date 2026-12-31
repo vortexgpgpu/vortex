@@ -68,9 +68,13 @@ constexpr uint32_t kAguHandover = 2;
 // response, from the cycle after their issue.
 constexpr uint32_t kOobQueueDepth = 2;
 // With row packing, each worker's beats wait in its own two-entry output
-// buffer for the row arbiter; the worker sees whether it had room at the
-// start of the cycle, and a beat it adds reaches the arbiter the next cycle.
+// buffer for the row arbiter, where beats to the same row merge; the worker
+// sees whether it had room at the start of the cycle, and a beat it adds
+// reaches the arbiter the next cycle.
 constexpr uint32_t kRowOutDepth = 2;
+// A worker's lone, partly filled row waits up to this many cycles for the
+// worker's next beats to fill it (VX_dxa_row_buf, DXA_ROW_HOLD).
+constexpr uint32_t kRowHold = 64;
 
 constexpr uint32_t port_workers(uint32_t i) {
   return (VX_CFG_NUM_DXA_CORES - i + kDxaMemPorts - 1) / kDxaMemPorts;
@@ -238,6 +242,8 @@ public:
     // whether the buffer had room at the start of the cycle.
     std::deque<RowBeat> row_out; // at most kRowOutDepth
     bool row_room = true;
+    uint64_t row_head_cycle = 0;         // cycle the head entry became the head
+    uint64_t row_full_cycle = UINT64_MAX; // cycle the head filled its row
   };
 
   // ── Constructor ──────────────────────────────────────────────────────
@@ -274,6 +280,8 @@ public:
       w.reads_out = 0;
       w.row_out.clear();
       w.row_room = true;
+      w.row_head_cycle = 0;
+      w.row_full_cycle = UINT64_MAX;
     }
     group_rr_ = kRowGroups - 1;
     for (uint32_t g = 0; g < kRowGroups; ++g) {
@@ -1085,7 +1093,53 @@ private:
       }
     }
     if constexpr (pack_rows) {
-      w.row_out.push_back(std::move(beat));
+      // The newest entry takes a beat to the same row and core, the beat's
+      // bytes replacing its own, unless it is a lone head that may leave
+      // this cycle (VX_dxa_row_buf); any other beat queues behind it.
+      bool merged = false;
+      if ((w.row_out.size() == 1 && !row_go(w)) || w.row_out.size() >= 2) {
+        auto &h = w.row_out.back();
+        if ((h.core == beat.core) && (h.parts[0].addr == beat.parts[0].addr)) {
+          for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+            auto &bp = beat.parts[p];
+            if (!bp.byteen) {
+              continue;
+            }
+            auto &hp = h.parts[p];
+            if (!hp.byteen) {
+              hp.data = make_mem_block();
+            }
+            for (uint32_t b = 0; b < 64; ++b) {
+              if (bp.byteen & (1ull << b)) {
+                (*hp.data)[b] = (*bp.data)[b];
+              }
+            }
+            hp.byteen |= bp.byteen;
+          }
+          if (beat.last) {
+            // the completion rides on every part the row writes
+            for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+              if (h.parts[p].byteen) {
+                h.parts[p].flags.dxa_notify_done = 1;
+                h.parts[p].flags.dxa_notify_bar_id = x.req.bar_id + (x.is_multicast ? cta_warp_idx : 0u);
+              }
+            }
+            h.last = true;
+          }
+          h.mask |= beat.mask;
+          merged = true;
+          if (&h == &w.row_out.front() && row_full(h)) {
+            w.row_full_cycle = std::min(w.row_full_cycle, cycle_);
+          }
+        }
+      }
+      if (!merged) {
+        if (w.row_out.empty()) {
+          w.row_head_cycle = cycle_;
+          w.row_full_cycle = row_full(beat) ? cycle_ : UINT64_MAX;
+        }
+        w.row_out.push_back(std::move(beat));
+      }
     }
     ++x.writes_emitted;
     // Each worker counts its beat before the row arbiter packs partners.
@@ -1120,6 +1174,29 @@ private:
   // buffered beat; in it a round-robin lead goes with the first beat after
   // it that writes other parts of rows of the same core, when neither
   // completes a transfer.
+  // A worker's head entry goes to the arbiter when a newer beat queues
+  // behind it, when it fills every part, when it completes a transfer, or
+  // when it has been the head for kRowHold cycles (VX_dxa_row_buf).
+  bool row_go(const Worker &w) const {
+    if (w.row_out.empty()) {
+      return false;
+    }
+    // a filled row is seen a cycle after it fills, as the RTL registers it
+    return w.row_out.size() > 1 || w.row_out.front().last
+        || (cycle_ - w.row_head_cycle) > kRowHold
+        || (w.row_full_cycle != UINT64_MAX && cycle_ >= w.row_full_cycle + 2);
+  }
+
+  static bool row_full(const RowBeat &b) {
+    constexpr uint64_t kFull = (kLmemWordSize >= 64) ? ~uint64_t(0) : ((uint64_t(1) << kLmemWordSize) - 1);
+    for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {
+      if (b.parts[p].byteen != kFull) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   static bool row_share(const RowBeat &x, const RowBeat &y) {
     return (x.mask & y.mask) == 0 && x.core == y.core && !x.last && !y.last;
   }
@@ -1136,7 +1213,7 @@ private:
       uint32_t lead = UINT32_MAX;
       for (uint32_t k = 1; k <= size; ++k) {
         const uint32_t a = (lead_rr_[g] + k) % size;
-        if (!workers_[base + a].row_out.empty()) {
+        if (row_go(workers_[base + a])) {
           lead = a;
           break;
         }
@@ -1146,10 +1223,13 @@ private:
       }
       auto &lq = workers_[base + lead].row_out;
       std::deque<RowBeat> *pq = nullptr;
+      Worker *pwk = nullptr;
       for (uint32_t d = 1; d < size; ++d) {
-        auto &q = workers_[base + (lead + d) % size].row_out;
-        if (!q.empty() && row_share(lq.front(), q.front())) {
+        auto &pw = workers_[base + (lead + d) % size];
+        auto &q = pw.row_out;
+        if (row_go(pw) && row_share(lq.front(), q.front())) {
           pq = &q;
+          pwk = &pw;
           break;
         }
       }
@@ -1165,9 +1245,18 @@ private:
         auto &src = from_partner ? pq->front() : lq.front();
         simobject_->lmem_req_out.at(core * DxaCore::LMEM_PORTS_PER_CORE + p).send(src.parts[p]);
       }
+      // an entry left behind becomes the head
       lq.pop_front();
+      if (!lq.empty()) {
+        workers_[base + lead].row_head_cycle = cycle_;
+        workers_[base + lead].row_full_cycle = row_full(lq.front()) ? cycle_ : UINT64_MAX;
+      }
       if (pq) {
         pq->pop_front();
+        if (!pq->empty()) {
+          pwk->row_head_cycle = cycle_;
+          pwk->row_full_cycle = row_full(pq->front()) ? cycle_ : UINT64_MAX;
+        }
       }
       lead_rr_[g] = lead;
       group_rr_ = g;
