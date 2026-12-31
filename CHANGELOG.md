@@ -276,6 +276,11 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **The ASIC and FPGA gates and every weekly run fail at 7 h of run wall** ([CI §4](docs/designs/continuous_integration.md));
+  PR, push, nightly legs keep 3 h. ASIC: 4 shards of 345 min beside a leg's 16 cells. An interrupted image build resumes
+  from its last Vivado step, reported against the commit it began. *Why:* core_simt timed out at the 130 min shard cap.
+- **The long tier runs Saturdays from 12:00, dispatched on time and longest first,** in a window no leg, ASIC nightly or
+  sim_parts run meets (`ci/wall_budget.py`). *Why:* at 14:07 its 7 h met nightly-rtlsim-64, planned at 155 of 160 min.
 - **`tmem::lane_coords()` gives a TMEM fragment's lane -> (row, col) map** (`vx_umma.h`); `sgemm_tcu_umma` and
   `flashattention4` use it in place of hand-written maps. *Why:* hand-moved fragments then follow a layout change
   (#1098's XLEN 64 packing) without kernel edits. Instruction counts are unchanged in every CI configuration.

@@ -84,6 +84,106 @@ def test_build_state(tmp_path):
     assert fig.build_state(_tree(tmp_path / "3", "h", xclbin=True), "h") == "built"
     assert fig.build_state(_tree(tmp_path / "4", "h", dcp=True), "h") == "interrupted"
     assert fig.build_state(_tree(tmp_path / "5", "h"), "h") == "absent"
+    # must-fail: synthesis interrupted before implementation began read as
+    # absent, and a plain make would have deleted its runs
+    synth = _tree(tmp_path / "6", "h")
+    _mark(synth, "my_rm_synth_1", "vivado", end=False)
+    assert fig.build_state(synth, "h") == "interrupted"
+
+
+def _mark(bdir, run, step, end=True):
+    d = os.path.join(bdir, fig.PRJ_RUNS, run)
+    os.makedirs(d, exist_ok=True)
+    for edge in ("begin", "end") if end else ("begin",):
+        open(os.path.join(d, ".%s.%s.rst" % (step, edge)), "w").close()
+
+
+def test_a_build_resumes_after_its_last_finished_step(tmp_path):
+    bdir = _tree(tmp_path, "h")
+    assert fig.resume_step(bdir) is None
+    _mark(bdir, "ulp_auto_cc_0_synth_1", "vivado", end=False)
+    assert fig.resume_step(bdir) == "vpl.synth"
+    _mark(bdir, "impl_1", "vivado", end=False)
+    assert fig.resume_step(bdir) == "vpl.impl"
+    for step, resume in reversed(fig.IMPL_RESUME):
+        _mark(bdir, "impl_1", step)
+        assert fig.resume_step(bdir) == resume
+    # a step that began and never ended runs again
+    _mark(bdir, "impl_1", "post_route_phys_opt_design", end=False)
+    assert fig.resume_step(bdir) == "vpl.impl.route_design"
+    assert {r for _, r in fig.IMPL_RESUME} <= set(fig.RESUME_STEPS)
+
+
+class _Make:
+    """A make the deadline's SIGINT interrupts: its first wait raises."""
+    seen = []
+
+    def __init__(self, argv, env=None, **kw):
+        self.env, self.waits = env, 0
+        _Make.seen.append(self)
+
+    def wait(self, timeout=None):
+        self.waits += 1
+        if self.waits == 1:
+            raise KeyboardInterrupt
+        return 130
+
+
+def test_the_next_run_resumes_an_interrupted_build(tmp_path, monkeypatch):
+    tree = str(tmp_path)
+    bdir = fig.build_dir(tree, IMAGE)
+    os.makedirs(bdir)
+    fig.write_stamp(bdir, "h", "abc", "r1")
+    _mark(bdir, "impl_1", "opt_design")
+    _mark(bdir, "impl_1", "place_design")
+    runs = os.path.join(bdir, fig.PRJ_RUNS)
+    for old in ("100", "200", "300.partial"):
+        os.makedirs("%s.%s" % (runs, old))
+    monkeypatch.setattr(fig.subprocess, "Popen", _Make)
+    monkeypatch.setattr(fig.signal, "signal", lambda *a: None)
+    # must-fail: an RTL change since the build began restarts nothing and
+    # does not move the commit it reports
+    monkeypatch.setattr(fig, "source_identity", lambda: ("new", "r2"))
+    args = type("A", (), {"resume_from": None, "run_only": False})()
+    error, _, resumed = fig.build(tree, IMAGE, "h", args)
+    assert resumed == "vpl.impl.phys_opt_design"
+    assert fig.read_stamp(bdir) == {"config": "h", "sha": "abc", "rtl": "r1"}
+    make = _Make.seen[-1]
+    assert make.env["VPP_FLAGS"] == "--from_step vpl.impl.phys_opt_design"
+    # the interrupt waits for the tools, never kills make
+    assert make.waits == 2
+    assert error == "the image build was interrupted; the next run resumes it from " \
+        "vpl.impl.phys_opt_design"
+    # its runs copied aside before the resume, the newest copy only
+    copies = [n for n in os.listdir(os.path.dirname(runs)) if n.startswith("prj.runs.")]
+    assert len(copies) == 1 and copies[0][len("prj.runs."):].isdigit()
+    assert os.path.exists(os.path.join(os.path.dirname(runs), copies[0], "impl_1",
+                                       ".place_design.end.rst"))
+
+
+def test_a_new_build_stamps_the_commit_it_starts_from(tmp_path, monkeypatch):
+    tree = str(tmp_path)
+    monkeypatch.setattr(fig, "source_identity", lambda: ("abc", "r1"))
+    monkeypatch.setattr(fig.subprocess, "Popen", lambda *a, **kw: type(
+        "P", (), {"wait": lambda self, timeout=None: 2})())
+    args = type("A", (), {"resume_from": None, "run_only": False})()
+    error, _, resumed = fig.build(tree, IMAGE, "h", args)
+    assert "build failed" in error and resumed is None
+    assert fig.read_stamp(fig.build_dir(tree, IMAGE)) == {"config": "h", "sha": "abc", "rtl": "r1"}
+
+
+def test_the_source_identity_names_the_commit_and_its_rtl():
+    sha, rtl = fig.source_identity()
+    assert len(sha) == 40 and len(rtl.split("-")[0]) == 16
+
+
+def test_a_copy_aside_keeps_one_restore_point(tmp_path):
+    runs = tmp_path / "prj.runs"
+    (runs / "impl_1").mkdir(parents=True)
+    first = fig.copy_runs_aside(str(runs))
+    os.rename(first, str(runs) + ".1")
+    second = fig.copy_runs_aside(str(runs))
+    assert sorted(os.listdir(tmp_path)) == sorted(["prj.runs", os.path.basename(second)])
 
 
 def test_the_gate_never_restarts_or_deletes_a_build():
@@ -113,7 +213,7 @@ def test_parse_run():
 
 
 def _entry(cycles=100, **kw):
-    e = {"config_hash": "h", "error": "", "clock_check": [],
+    e = {"config_hash": "h", "built_sha": "abc", "rtl_hash": "r1", "error": "", "clock_check": [],
          "workloads": [{"id": "vecadd", "hash": "w", "passed": True, "cycles": cycles,
                         "instrs": 1}]}
     e.update(kw)
@@ -148,6 +248,8 @@ def test_save_records_only_a_measured_image(tmp_path, monkeypatch):
     fig.save_baseline(str(tmp_path), IMAGE, entry)
     data = json.loads((tmp_path / fig.BASELINES / "u55c.json").read_text())
     assert data["config_hash"] == "h" and data["workloads"]["vecadd"]["cycles"] == 100
+    # recorded against the commit the build started from
+    assert data["sha"] == "abc" and data["rtl_hash"] == "r1"
     assert fig.judge(_entry(), data, 0.05) == ("PASS", [])
     with pytest.raises(SystemExit):
         fig.save_baseline(str(tmp_path), IMAGE, _entry(verdict="TIMING"))
@@ -178,6 +280,9 @@ def test_render():
                                              {"id": "vecadd", "cycles": 5, "instrs": 3}]}}
     text = fig.render(report)
     assert "| PASS | 0.100 / 0.020 | 2m |" in text and "| vecadd | 5 | 3 |" in text
+    assert "image built from an unrecorded commit" in text
+    report["image"].update(built_sha="abc", head_sha="def", resumed_at="vpl.impl.route_design")
+    assert "image built from abc, resumed at vpl.impl.route_design (master at def)" in fig.render(report)
 
 
 def test_a_refusal_is_not_a_verdict():

@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
 """Print the minutes this workflow run has left of its wall budget.
 
-No workflow runs more than 3 hours (docs/designs/continuous_integration.md).
-A job's timeout-minutes bounds the job, not the run: a job that waited for a
-runner can start late and push the run past the budget. A job's first step
-calls this instead, and stops the job when nothing is left:
+A run's wall budget is 3 hours, 7 for a gate that runs once a night on its own
+(asic_gate.yml, fpga_gate.yml, which pass --budget 420) and for a weekly run
+(docs/designs/continuous_integration.md §4). A job's timeout-minutes bounds the
+job, not the run: a job that waited for a runner can start late and push the
+run past the budget. A job's first step calls this instead, and stops the job
+when nothing is left:
 
   REM=$(python3 ci/run_deadline.py --reserve 15)   # minutes, or exit 1
 
@@ -13,9 +15,8 @@ report job). The run's start is GitHub's `run_started_at`, so a re-run gets a
 fresh budget. Any API failure prints the whole budget less the reserve: the
 job's own timeout-minutes still bounds it.
 
-A weekly run has no wall budget, only its jobs' 3 h each: a workflow sets
-VX_CI_WEEKLY=true on the events that run weekly, and this prints the whole
-budget less the reserve without reading the run's start.
+A workflow sets VX_CI_WEEKLY=true on the events that run weekly, which gives
+the run the 7 h budget unless --budget names another.
 """
 import argparse
 import datetime
@@ -25,6 +26,7 @@ import subprocess
 import sys
 
 BUDGET_MIN = 180
+LONG_BUDGET_MIN = 420
 WEEKLY_ENV = "VX_CI_WEEKLY"
 
 
@@ -53,7 +55,9 @@ def remaining(start, now, budget, reserve):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    ap.add_argument("--budget", type=int, default=BUDGET_MIN, help="the run's wall budget, minutes")
+    ap.add_argument("--budget", type=int,
+                    help="the run's wall budget, minutes (default: %d, %d for a weekly run)"
+                         % (BUDGET_MIN, LONG_BUDGET_MIN))
     ap.add_argument("--reserve", type=int, default=0, help="minutes kept for the jobs after this one")
     ap.add_argument("--need", type=int, default=1, help="fewest minutes this job can use")
     ap.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", ""))
@@ -62,13 +66,12 @@ def main(argv=None):
                     help="exit N when the budget is spent, with a warning rather than an "
                          "error, for a caller that reports its work as not run")
     a = ap.parse_args(argv)
-    weekly = os.environ.get(WEEKLY_ENV, "") == "true"
-    start = started_at(a.repo, a.run_id) if a.repo and a.run_id and not weekly else None
-    left = remaining(start, datetime.datetime.now(datetime.timezone.utc), a.budget, a.reserve)
+    budget = a.budget or (LONG_BUDGET_MIN if os.environ.get(WEEKLY_ENV, "") == "true" else BUDGET_MIN)
+    start = started_at(a.repo, a.run_id) if a.repo and a.run_id else None
+    left = remaining(start, datetime.datetime.now(datetime.timezone.utc), budget, a.reserve)
     if left < a.need:
-        print("::{}::this run has used its {} min wall budget ({} min left, this job needs {}); "
-              "no workflow runs more than 3 h".format("error" if a.expired_exit == 1 else "warning",
-                                                      a.budget, left, a.need), file=sys.stderr)
+        print("::{}::this run has used its {} min wall budget ({} min left, this job needs {})".format(
+            "error" if a.expired_exit == 1 else "warning", budget, left, a.need), file=sys.stderr)
         return a.expired_exit
     print(left)
     return 0

@@ -2029,8 +2029,9 @@ def weight(build, tool):
 
 
 # What a build that errored in the last run weighs: a whole shard, so it runs
-# alone and a hang or a timeout cannot starve the builds packed behind it.
-DIED_WEIGHT = 130 * 60
+# alone and a hang or a timeout cannot starve the builds packed behind it
+# (asic_gate.yml's synth job runs a shard's builds within 345 minutes).
+DIED_WEIGHT = 345 * 60
 
 
 def report_times(paths):

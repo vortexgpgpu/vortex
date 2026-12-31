@@ -35,7 +35,7 @@ on:
         description: "RTL engine of the rtlsim, xrtsim and opaesim cases: fsim or verilator (blank = the repository variable VX_SIM_TOOL, else fsim)"
         default: ""
       weekly:
-        description: "true for a weekly leg (ci/schedules.py): no 3 h run budget, each job keeps its own"
+        description: "true for a weekly leg (ci/schedules.py): a 7 h run budget rather than 3 h"
         default: "false"
       leg:
         description: "the scheduled leg dispatching this run (ci/schedules.py), which names the run; blank for a hand dispatch"
@@ -46,8 +46,8 @@ on:
 # GitHub's name (a blank run-name).
 run-name: ${{ github.event.inputs.leg && format('CI leg {0}', github.event.inputs.leg) || '' }}
 
-# A weekly leg has no run budget, only its jobs' 3 h each: the deadline steps
-# stop no job for the run's age (ci/run_deadline.py). Every other run keeps it.
+# A weekly leg's run budget is 7 h (ci/run_deadline.py); every other run
+# keeps 3 h.
 env:
   VX_CI_WEEKLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}
 
@@ -509,9 +509,9 @@ jobs:
         with:
           # --changed-from reads the base's test cases from history
           fetch-depth: ${{ matrix.from && '0' || '1' }}
-      # No workflow runs more than 3 h: a job that starts late stops here, and
-      # `left` bounds what follows (ci/run_deadline.py).
-      - name: Check the run's 3 h budget
+      # The run's wall budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's wall budget
         id: deadline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -529,7 +529,7 @@ jobs:
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .
-          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # The limit is what the run's budget leaves (the deadline step),
           # at most 130 min of the job's 140.
           LEFT=${{ steps.deadline.outputs.left }}
           LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
@@ -599,9 +599,9 @@ jobs:
           # trees, whose .git files point into an uncached .git/modules).
           fetch-depth: ${{ matrix.category == 'logic_gate' && github.event_name == 'pull_request' && '0' || '1' }}
           submodules: ${{ matrix.category == 'logic_gate' && github.event_name == 'pull_request' && 'recursive' || 'false' }}
-      # No workflow runs more than 3 h: a job that starts late stops here, and
-      # `left` bounds what follows (ci/run_deadline.py).
-      - name: Check the run's 3 h budget
+      # The run's wall budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's wall budget
         id: deadline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -748,7 +748,7 @@ jobs:
           # Interrupted before the job's timeout, pytest still writes the junit
           # report, so the runtimes job records the cases a too-long shard did
           # finish and the next plan splits it; a cancelled job records nothing.
-          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # The limit is what the run's budget leaves (the deadline step),
           # at most 130 min of the job's 140.
           LEFT=${{ steps.deadline.outputs.left }}
           LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
