@@ -299,16 +299,17 @@ builds:
   configs: ""
   interfaces: VX_core
 
-# The core at 256 registers per thread in a packed register file: the widest
-# windowed decode, the sectored scoreboard table, and the operand collectors'
-# packed set bases (GPR_ROWS below a full set for every warp).
-- id: core_r256
+# The core at the default 64 registers per thread in a full register file, a
+# set for every warp in the same 512 rows: fullgpu64's core runs 256 registers
+# in a packed file, so this keeps the depth and area of the default file's
+# decode, scoreboard and set addressing under the gate.
+- id: core_r64
   platforms: [fpga]
   group: core
   dut: core
   profile: fullgpu64
   xlen: 64
-  configs: -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512
+  configs: -DVX_CFG_NUM_RV_REGS=64
   interfaces: VX_core
 
 # The core with the default front end: C off, so fetch builds the 8-byte word

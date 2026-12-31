@@ -731,6 +731,11 @@ jobs:
           VX_PLAN_BUILDS: ${{ matrix.builds }}
           VX_STORE_WARM: ${{ needs.setup.outputs.builds != 'cold' && startsWith(steps.fsim_store.outputs.cache-matched-key, format('fsim-store-{0}-{1}-', runner.os, needs.setup.outputs.fsim_tools)) && '1' || '0' }}
         run: |
+          # The cell's memory every 10 s, kept for the artifact only when the
+          # step fails: what a runner OOM kill or a timeout ran beside.
+          MEM_LOG="$GITHUB_WORKSPACE/mem-$CELL.log"
+          bash ci/mem_sampler.sh start "$MEM_LOG" || true
+          trap 'bash "$GITHUB_WORKSPACE/ci/mem_sampler.sh" stop "$MEM_LOG" "$?" || true' EXIT
           cd build${{ matrix.xlen }}
           chmod -R +x .
           # The planner owns what a cell selects, so the cell runs exactly the
@@ -759,6 +764,7 @@ jobs:
           path: |
             junit-*.xml
             build-times-*.tsv
+            mem-*.log
       # The cell's driver builds (count, time, engine) in the job summary: the
       # share of a cell its sim builds take.
       - name: Summarize the driver builds

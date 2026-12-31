@@ -6,6 +6,8 @@
     "VX_CFG_NUM_WARPS": 32,
     "VX_CFG_NUM_THREADS": 32,
     "VX_CFG_ISSUE_WIDTH": 4,
+    "VX_CFG_NUM_RV_REGS": 256,
+    "VX_CFG_GPR_ROWS": 512,
     "VX_CFG_NUM_SFU_BLOCKS": 4,
     "VX_CFG_NUM_TCU_BLOCKS": 4,
     "VX_CFG_NUM_TFU_LANES": 32,
@@ -64,6 +66,7 @@
   "sources": {
     "purpose": "One versioned definition of 'all features' for the whole-GPU logic gates (fullgpu64, and fullgpu32 for XLEN 32), in place of feature flags written into each gate entry",
     "features": "Every VX_CFG_EXT_* and its sub-features on, including the display engine; off, each with its reason in ci/config_lint.py EXCLUDED: CLOCK_GATING (ASIC flows only, the Xilinx flow refuses it), the DPI models (simulation stand-ins), AMO64 (XLEN 32 only: fullgpu32), L3 (a topology choice), UMMA (the other side of TCU_TYPE), the LMEM multi-request engine (excludes the row engines), and, until the sim_gate suites are re-recorded with them, the LMEM row engines and byte store merging, BAR_ARRIVE_TX, BAR_DRAIN_SCOPE, CACHE_LAZY_FAIR, DXA_PREFER_IDLE and DXA_LMEM_ROW",
+    "NUM_RV_REGS, GPR_ROWS": "NUM_RV_REGS=256 gives kernels the full per-thread budget of every NVIDIA part since Kepler GK110 (255 registers plus the zero register), as on a100 and h100, so occupancy is a per-kernel count. GPR_ROWS=512 keeps the register file it had at the 64-register default (64 x 32 warps / 4 collectors): its area does not grow, and resident warps = min(32, (512 / regs) x 4): 32 registers 32 warps, 64 32, 128 16, 256 8",
     "NUM_DXA_CORES, DXA_CONTEXTS": "Two DXA engines per cluster, two transfers each",
     "SOCKET_SIZE": "Four cores per socket share its L1 caches (one icache and one dcache per four cores)",
     "L2_SIZE, L2_NUM_WAYS, L2_NUM_BANKS, L2_MSHR_SIZE, L2_LINE_SIZE, L2_SECTOR_SIZE": "RTX 5080's 64 MB L2 split over the four clusters' L2s, the last-level cache (no L3): 16 MB and 16 banks per cluster, 64 MB and 64 banks over the chip as the rtx5080 profile's L2; 16 ways, 192 MSHR entries, 128 B line and 64 B sector as that L2. A bank's data RAM is 8192 x 1024 bits, which CIRCT's import lowers. No L2 link latency (the rtx5080 profile's SimX calibration), so no delay chain in the RTL",

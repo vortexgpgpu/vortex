@@ -1,9 +1,9 @@
 {
   "sim_tensor:dxa_copy:rtlsim": {
     "64": {
-      "config_hash": "9ad275c6f148ee8c",
-      "cycles": 6184,
-      "instrs": 1469
+      "config_hash": "9a22096f9ec4d8b9",
+      "cycles": 6169,
+      "instrs": 1519
     },
     "app": "dxa_copy",
     "args": "-d2 -s1 64",
@@ -12,9 +12,9 @@
   },
   "sim_tensor:wgmma-dxa-mcast:rtlsim": {
     "64": {
-      "config_hash": "78530b94677c344b",
-      "cycles": 23664,
-      "instrs": 8768
+      "config_hash": "089ef963e38903a2",
+      "cycles": 23694,
+      "instrs": 8220
     },
     "app": "sgemm_tcu_wg",
     "args": "-m 128 -n 128 -k 64",
@@ -23,9 +23,9 @@
   },
   "sim_tensor:wgmma-dxa:rtlsim": {
     "64": {
-      "config_hash": "79485bae2174d317",
-      "cycles": 21552,
-      "instrs": 9418
+      "config_hash": "207d562575c91cc0",
+      "cycles": 21477,
+      "instrs": 9101
     },
     "app": "sgemm_tcu_wg",
     "args": "-m 128 -n 128 -k 64",
@@ -34,9 +34,9 @@
   },
   "sim_tensor:wgmma-fp16:rtlsim": {
     "64": {
-      "config_hash": "6bea8154ac1ce19a",
-      "cycles": 30430,
-      "instrs": 18644
+      "config_hash": "68cabdc7fef7ee1e",
+      "cycles": 31146,
+      "instrs": 17988
     },
     "app": "sgemm_tcu_wg",
     "args": "-m 128 -n 128 -k 128",
@@ -45,9 +45,9 @@
   },
   "sim_tensor:wgmma-int8:rtlsim": {
     "64": {
-      "config_hash": "4c5e9104a9302576",
-      "cycles": 6644,
-      "instrs": 4720
+      "config_hash": "8553505cc34330c6",
+      "cycles": 5991,
+      "instrs": 4540
     },
     "app": "sgemm_tcu_wg",
     "args": "-m 64 -n 64 -k 64",
@@ -56,9 +56,9 @@
   },
   "sim_tensor:wgmma-sparse-dxa:rtlsim": {
     "64": {
-      "config_hash": "89abc9875b7fb7b8",
-      "cycles": 47331,
-      "instrs": 12686
+      "config_hash": "d33c579e8e90ed0c",
+      "cycles": 44356,
+      "instrs": 11447
     },
     "app": "sgemm_tcu_wg",
     "args": "-m 128 -n 128 -k 128",
@@ -67,9 +67,9 @@
   },
   "sim_tensor:wmma-fp16:rtlsim": {
     "64": {
-      "config_hash": "8589fe72b3878f2a",
-      "cycles": 13346,
-      "instrs": 24320
+      "config_hash": "cf733f0ec2b14cdb",
+      "cycles": 13432,
+      "instrs": 23936
     },
     "app": "sgemm_tcu",
     "args": "-m 128 -n 128 -k 128",
@@ -78,8 +78,8 @@
   },
   "sim_tensor:wmma-mxfp8:rtlsim": {
     "64": {
-      "config_hash": "178a516306022400",
-      "cycles": 12652,
+      "config_hash": "49715d7086ddca72",
+      "cycles": 13798,
       "instrs": 16000
     },
     "app": "sgemm_tcu",
@@ -89,9 +89,9 @@
   },
   "sim_tensor:wmma-sparse:rtlsim": {
     "64": {
-      "config_hash": "83cbe6023598665b",
-      "cycles": 13647,
-      "instrs": 19328
+      "config_hash": "8a3d2700c56c9822",
+      "cycles": 15781,
+      "instrs": 19456
     },
     "app": "sgemm_tcu",
     "args": "-m 128 -n 128 -k 128",
