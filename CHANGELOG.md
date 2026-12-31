@@ -275,6 +275,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **fullgpu64 and fullgpu32 run kernels at 256 registers per thread** in the 512 rows they had, so occupancy is per kernel
+  and the register file does not grow; the u55c_gate card image keeps its 64-register full file.
 - **[XRT](docs/synthesis_analysis.md#xrt-full-platform-flow) platform IP comes from a per-card cache (`IP_CACHE_DIR`),**
   the kernel synthesizes at 4 threads, and the interface check runs beside v++, which it still fails. *Why:* image B
   reached implementation in 70 min, now 54; the 155 IP runs were the long pole, and the check held packaging 4-6 min.
@@ -628,9 +630,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 - **The NVIDIA and AMD part profiles hold their part's register-file bytes** (`profiles/`): NUM_RV_REGS=256 (64 on gtx480),
   GPR_ROWS = register bytes per SM / (threads x XLEN/8) / collectors; a100, h100, h200 stay count-matched until #1098. *Why:*
-  every warp held a full 64-register set, twice the part's bytes (v100: 4,096 warp registers against 2,048).
-- **fullgpu64 and fullgpu32 run kernels at 256 registers per thread** in the 512 rows they had, so occupancy is per kernel
-  and the register file does not grow.
+  every warp held a full 64-register set, 2 to 6 times the part's bytes (v100: 4,096 64-bit warp registers, 4x its 2,048).
 - **The planner sizes rtlsim shards for the 130-minute cell interrupt** (`SHARD_BUDGET_S` 72 min, was 90 for 170), weighs an
   unmeasured case's sim build, and records a cold run's builds as cold. *Why:* nightly-rtlsim-64's first run lost 3 cells to
   their interrupt: unrecorded cases planned at 120 s with free 10-57 min builds. Runtimes re-recorded from both rtlsim legs.

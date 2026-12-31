@@ -38,9 +38,13 @@ at that count. An H100 or A100 SM has 65,536 32-bit registers: 64 warps of a
 32-register kernel, 8 of a 255-register one. A kernel trades occupancy for
 registers, and the compiler's register budget sets the trade.
 
-Vortex gives a thread up to `VX_CFG_NUM_RV_REGS` registers (64 by default,
-256 on the NVIDIA and AMD part profiles, 64 on Fermi's `gtx480`). A register file that held that many
-for every warp slot would cost 8 times the part's file on those profiles.
+Vortex gives a thread up to `VX_CFG_NUM_RV_REGS` registers (64 by default;
+256 on the NVIDIA and AMD part profiles and on `fullgpu64`/`fullgpu32`; 64 on
+Fermi's `gtx480`, the part's count). A register file that held that many for
+every warp slot would cost 16 times the part's bytes on the 64K-register
+NVIDIA profiles (4,096 rows per collector against 256; 8 times the
+count-matched 512 rows of `a100` and `h100`), 8 times on `mi300x` and
+`mi300a`, and 6 times on `gtx480`.
 `VX_CFG_GPR_ROWS` sizes the file instead, and the core keeps resident only
 the warps whose register sets fit at the running kernel's count.
 
