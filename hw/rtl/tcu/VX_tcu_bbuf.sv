@@ -1091,8 +1091,16 @@ module VX_tcu_bbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire pf_rs_blk_last = (pf_rs_ctr_next == KM_CTR_W'(TCU_TC_N));
 
         // Blocks up to req_pf_n past the one the walk is at may be requested.
-        wire [TCU_TBUF_N_W:0] pf_rq_limit = (TCU_TBUF_N_W+1)'(req_step_n) + (TCU_TBUF_N_W+1)'(req_pf_n);
-        assign pf_rq_valid = pf_req && pf_live_r && !pf_start && (pf_rq_n_r <= pf_rq_limit);
+        // The limit only moves forward in an op, so the next block is at most
+        // one past it, and waits while it is.
+        wire [PF_D:0] pf_rq_past;
+        for (genvar d = 0; d <= PF_D; ++d) begin : g_rq_past
+            assign pf_rq_past[d] = (req_pf_n == TCU_TBUF_PF_W'(d))
+                                && ((TCU_TBUF_N_W+1)'(req_step_n) == pf_rq_n_r - (TCU_TBUF_N_W+1)'(d + 1));
+        end
+        assign pf_rq_valid = pf_req && pf_live_r && !pf_start && ~(|pf_rq_past);
+        `RUNTIME_ASSERT (~pf_rq_valid || (32'(pf_rq_n_r) <= 32'(req_step_n) + 32'(req_pf_n)),
+            ("%s: B block %0d requested past step %0d + %0d", INSTANCE_ID, pf_rq_n_r, req_step_n, req_pf_n))
         assign pf_rq_addr  = pf_row_base_r + BANK_ADDR_WIDTH'(pf_rq_off_r >> BANK_ROW_WORDS_LOG2);
         wire pf_rq_fire    = pf_rq_valid && tcu_lmem_if.req_ready;
         assign pf_rsp      = tcu_lmem_if.rsp_valid && (pf_inflight_r != '0);
