@@ -75,6 +75,18 @@ static_assert(TCU_TC_M * TCU_TC_N == VX_CFG_NUM_THREADS, "TC dimension check");
 // Words per lane in the Verilator signal (VX_CFG_XLEN/32: 1 for 32-bit, 2 for 64-bit)
 constexpr int LANE_WORDS = VX_CFG_XLEN / 32;
 
+// At XLEN 64 a WMMA's registers hold two words and a uop runs two passes, one
+// per result word (#1098): along K where a B register holds two B sub-blocks
+// (B_SB == 2), else along M.
+constexpr int TCU_B_SB = VX_CFG_NUM_THREADS / (TCU_TC_K * TCU_TC_N);
+constexpr bool PACKED = (LANE_WORDS == 2);
+constexpr bool KPAIR = PACKED && (TCU_B_SB == 2);
+#ifdef VX_CFG_TCU_FEDP2K
+constexpr bool FEDP2K = true;
+#else
+constexpr bool FEDP2K = false;
+#endif
+
 // TCU format IDs (must match VX_tcu_pkg.sv)
 constexpr uint32_t TCU_FP32_ID = 0;
 constexpr uint32_t TCU_TF32_ID = 1;
@@ -85,17 +97,17 @@ constexpr uint32_t TCU_BF16_ID = 3;
 constexpr uint32_t INST_TCU_WMMA = 0;
 
 // Wide-signal helpers work on any Verilator type (IData/QData/VlWide<N>).
-// Each lane occupies LANE_WORDS 32-bit words; the value lives in word [0] of the lane.
-static void write_lane(void *arr_raw, int t, uint32_t val) {
+// Each lane occupies LANE_WORDS 32-bit words, word w at [t * LANE_WORDS + w].
+static void write_lane(void *arr_raw, int t, uint32_t val, uint32_t hi = 0) {
     auto *arr = static_cast<uint32_t *>(arr_raw);
     arr[t * LANE_WORDS] = val;
     for (int w = 1; w < LANE_WORDS; w++)
-        arr[t * LANE_WORDS + w] = 0;
+        arr[t * LANE_WORDS + w] = hi;
 }
 
-static uint32_t read_lane(const void *arr_raw, int t) {
+static uint32_t read_lane(const void *arr_raw, int t, int w = 0) {
     const auto *arr = static_cast<const uint32_t *>(arr_raw);
-    return arr[t * LANE_WORDS];
+    return arr[t * LANE_WORDS + w];
 }
 
 // ---- Helper: bit_cast -------------------------------------------------------
@@ -146,10 +158,12 @@ static FmtInfo get_fmt_info(uint32_t fmt_id) {
 //   rs3 lane t holds C[t] (fp32)
 // The native TFR datapath is checked against the windowed FEDP model
 // (USE_FEDP, as tcu_fedp); the DPI datapath against its discrete fp32 mul/add.
-static std::vector<float> wmma_ref(
-    const std::vector<uint32_t> &rs1,
-    const std::vector<uint32_t> &rs2,
-    const std::vector<uint32_t> &rs3,
+// a: TC_M rows of K words, b: TC_N columns of K words, c: TC_M x TC_N.
+static std::vector<float> dot_ref(
+    const std::vector<uint32_t> &a,
+    const std::vector<uint32_t> &b,
+    const std::vector<uint32_t> &c3,
+    int K,
     const FmtInfo &fi_s,
     int window)
 {
@@ -183,20 +197,20 @@ static std::vector<float> wmma_ref(
     for (int i = 0; i < TCU_TC_M; i++) {
         for (int j = 0; j < TCU_TC_N; j++) {
             int t = i * TCU_TC_N + j;
-            float c = bit_cast<float>(rs3[t]);
+            float c = bit_cast<float>(c3[t]);
 #ifdef USE_FEDP
-            result[t] = fedp(&rs1[i * TCU_TC_K], &rs2[j * TCU_TC_K], c, TCU_TC_K);
+            result[t] = fedp(&a[i * K], &b[j * K], c, K);
 #else
             const int epw = fi_s.per_word();
             const uint32_t emask = (fi_s.width_bits == 32) ? ~0u : ((1u << fi_s.width_bits) - 1u);
             // the DPI datapath's order: each register's products summed in
             // fp32, then the register sums in order, then C
             float sum = 0.0f;
-            for (int k = 0; k < TCU_TC_K; k++) {
+            for (int k = 0; k < K; k++) {
                 float word_sum = 0.0f;
                 for (int e = 0; e < epw; e++) {
-                    uint32_t ea = (rs1[i * TCU_TC_K + k] >> (e * fi_s.width_bits)) & emask;
-                    uint32_t eb = (rs2[j * TCU_TC_K + k] >> (e * fi_s.width_bits)) & emask;
+                    uint32_t ea = (a[i * K + k] >> (e * fi_s.width_bits)) & emask;
+                    uint32_t eb = (b[j * K + k] >> (e * fi_s.width_bits)) & emask;
                     word_sum += elem_to_float(ea, fi_s) * elem_to_float(eb, fi_s);
                 }
                 sum += word_sum;
@@ -206,6 +220,50 @@ static std::vector<float> wmma_ref(
         }
     }
     return result;
+}
+
+// One uop's operands: word w of each register lane, rsN[w][lane].
+struct Operands {
+    std::vector<uint32_t> rs1[2], rs2[2], rs3[2];
+    uint32_t step_k = 0;
+};
+
+// The expected result words of a WMMA uop at step (m 0, n 0, step_k). A word
+// of A, B and C is the lane's word w; B sub-block s starts at lane
+// s * TC_N * TC_K.
+static std::vector<float> wmma_ref(const Operands &op, int word, const FmtInfo &fi_s, int window) {
+    const int bsz = TCU_TC_N * TCU_TC_K;
+    const uint32_t kq = op.step_k & 1;
+    auto a_rows = [&](int w) {
+        return std::vector<uint32_t>(op.rs1[w].begin(), op.rs1[w].begin() + TCU_TC_M * TCU_TC_K);
+    };
+    auto b_cols = [&](int w, int sb) {
+        return std::vector<uint32_t>(op.rs2[w].begin() + sb * bsz, op.rs2[w].begin() + (sb + 1) * bsz);
+    };
+    if (!PACKED) {
+        return dot_ref(a_rows(0), b_cols(0, 0), op.rs3[0], TCU_TC_K, fi_s, window);
+    }
+    if (!KPAIR) {
+        // along M: pass p reads A word p, B word k[0], C word p
+        return dot_ref(a_rows(word), b_cols(kq, 0), op.rs3[word], TCU_TC_K, fi_s, window);
+    }
+    if (!FEDP2K) {
+        // along K, one k-step: A and B word k[0]; pass s reads B sub-block s, C word s
+        return dot_ref(a_rows(kq), b_cols(kq, word), op.rs3[word], TCU_TC_K, fi_s, window);
+    }
+    // along K with FEDP2K: K half q reads A and B word q
+    std::vector<uint32_t> a(TCU_TC_M * 2 * TCU_TC_K), b(TCU_TC_N * 2 * TCU_TC_K);
+    for (int h = 0; h < 2; ++h) {
+        auto ah = a_rows(h);
+        auto bh = b_cols(h, word);
+        for (int i = 0; i < TCU_TC_M; ++i)
+            for (int z = 0; z < TCU_TC_K; ++z)
+                a[i * 2 * TCU_TC_K + h * TCU_TC_K + z] = ah[i * TCU_TC_K + z];
+        for (int j = 0; j < TCU_TC_N; ++j)
+            for (int z = 0; z < TCU_TC_K; ++z)
+                b[j * 2 * TCU_TC_K + h * TCU_TC_K + z] = bh[j * TCU_TC_K + z];
+    }
+    return dot_ref(a, b, op.rs3[word], 2 * TCU_TC_K, fi_s, window);
 }
 
 // ---- Approximate equality (ULP-based) --------------------------------------
@@ -374,10 +432,14 @@ public:
         for (const auto &v : kDirected) {
             if (v.fmt != cfg_.fmt_s || v.num_threads != VX_CFG_NUM_THREADS)
                 continue;
-            std::vector<uint32_t> rs1(v.rs1, v.rs1 + VX_CFG_NUM_THREADS);
-            std::vector<uint32_t> rs2(v.rs2, v.rs2 + VX_CFG_NUM_THREADS);
-            std::vector<uint32_t> rs3(v.rs3, v.rs3 + VX_CFG_NUM_THREADS);
-            if (!this->check(rs1, rs2, rs3, fi, std::string("Directed (") + v.name + ")"))
+            Operands op;
+            op.rs1[0].assign(v.rs1, v.rs1 + VX_CFG_NUM_THREADS);
+            op.rs2[0].assign(v.rs2, v.rs2 + VX_CFG_NUM_THREADS);
+            op.rs3[0].assign(v.rs3, v.rs3 + VX_CFG_NUM_THREADS);
+            op.rs1[1] = op.rs1[0];
+            op.rs2[1] = op.rs2[0];
+            op.rs3[1] = op.rs3[0];
+            if (!this->check(op, fi, std::string("Directed (") + v.name + ")"))
                 return false;
             ++directed_done;
         }
@@ -399,27 +461,44 @@ public:
 
             // A carries the feature, B and C are normals; each register lane
             // packs per_word() source elements.
+            // Packed (XLEN 64), each word of every operand differs, B fills
+            // both of its sub-blocks where it has two, and step_k alternates.
             const int epw = fi.per_word();
-            std::vector<uint32_t> rs1(VX_CFG_NUM_THREADS, 0), rs2(VX_CFG_NUM_THREADS, 0), rs3(VX_CFG_NUM_THREADS);
-            for (int t = 0; t < TCU_TC_M * TCU_TC_K; t++) {
-                for (int e = 0; e < epw; e++) {
-                    uint32_t elem_id = (test_id * VX_CFG_NUM_THREADS + t) * epw + e;
-                    rs1[t] |= gen_fp_value(feat, fi.exp_bits, fi.sig_bits, elem_id, rng_) << (e * fi.width_bits);
+            Operands op;
+            for (int w = 0; w < LANE_WORDS; ++w) {
+                const uint32_t wid = test_id * LANE_WORDS + w;
+                op.rs1[w].assign(VX_CFG_NUM_THREADS, 0);
+                op.rs2[w].assign(VX_CFG_NUM_THREADS, 0);
+                op.rs3[w].assign(VX_CFG_NUM_THREADS, 0);
+                for (int t = 0; t < TCU_TC_M * TCU_TC_K; t++) {
+                    for (int e = 0; e < epw; e++) {
+                        uint32_t elem_id = (wid * VX_CFG_NUM_THREADS + t) * epw + e;
+                        op.rs1[w][t] |= gen_fp_value(feat, fi.exp_bits, fi.sig_bits, elem_id, rng_) << (e * fi.width_bits);
+                    }
+                }
+                const int b_lanes = PACKED ? (TCU_B_SB * TCU_TC_N * TCU_TC_K) : (TCU_TC_N * TCU_TC_K);
+                for (int t = 0; t < b_lanes; t++) {
+                    for (int e = 0; e < epw; e++) {
+                        uint32_t elem_id = (wid * VX_CFG_NUM_THREADS + t) * epw + e;
+                        op.rs2[w][t] |= gen_fp_value("normals", fi.exp_bits, fi.sig_bits, elem_id, rng_) << (e * fi.width_bits);
+                    }
+                }
+                for (int t = 0; t < VX_CFG_NUM_THREADS; t++) {
+                    op.rs3[w][t] = gen_fp_value("normals", 8, 23, wid * VX_CFG_NUM_THREADS + t + 1, rng_);
                 }
             }
-            for (int t = 0; t < TCU_TC_N * TCU_TC_K; t++) {
-                for (int e = 0; e < epw; e++) {
-                    uint32_t elem_id = (test_id * VX_CFG_NUM_THREADS + t) * epw + e;
-                    rs2[t] |= gen_fp_value("normals", fi.exp_bits, fi.sig_bits, elem_id, rng_) << (e * fi.width_bits);
+            if (!PACKED) {
+                for (int w = 1; w < 2; ++w) {
+                    op.rs1[w] = op.rs1[0];
+                    op.rs2[w] = op.rs2[0];
+                    op.rs3[w] = op.rs3[0];
                 }
             }
-            for (int t = 0; t < VX_CFG_NUM_THREADS; t++) {
-                rs3[t] = gen_fp_value("normals", 8, 23, test_id * VX_CFG_NUM_THREADS + t + 1, rng_);
-            }
+            op.step_k = PACKED ? (test_id & 1) : 0;
 
             std::ostringstream label;
-            label << "Test #" << test_id << " (" << feat << ")";
-            if (!this->check(rs1, rs2, rs3, fi, label.str()))
+            label << "Test #" << test_id << " (" << feat << ", step_k=" << op.step_k << ")";
+            if (!this->check(op, fi, label.str()))
                 return false;
 
             tests_done++;
@@ -436,33 +515,47 @@ public:
 
 private:
     // Drive one packet and compare every thread against the reference.
-    bool check(const std::vector<uint32_t> &rs1, const std::vector<uint32_t> &rs2,
-               const std::vector<uint32_t> &rs3, const FmtInfo &fi, const std::string &label) {
-        std::vector<float> expected = wmma_ref(rs1, rs2, rs3, fi, cfg_.window);
-        std::vector<uint32_t> result = drive_and_collect(rs1, rs2, rs3, fi);
+    // Unpacked, the result is word 0, sign-extended (Zfinx); packed, the two
+    // passes' results, word p from pass p.
+    bool check(const Operands &op, const FmtInfo &fi, const std::string &label) {
+        std::vector<std::vector<uint32_t>> result = drive_and_collect(op, fi);
         bool pass = true;
-        for (int t = 0; t < VX_CFG_NUM_THREADS; t++) {
-            float act = bit_cast<float>(result[t]);
-            int delta = approx_equal(act, expected[t]);
-            if (std::abs(delta) > cfg_.ulp) {
+        for (int w = 0; w < LANE_WORDS; ++w) {
+            std::vector<float> expected = wmma_ref(op, w, fi, cfg_.window);
+            for (int t = 0; t < VX_CFG_NUM_THREADS; t++) {
+                uint32_t act_bits = result[w][t];
+                if (!PACKED || w == 0) {
+                    int delta = approx_equal(bit_cast<float>(result[0][t]), expected[t]);
+                    if (std::abs(delta) <= cfg_.ulp && (PACKED || w == 0))
+                        continue;
+                } else {
+                    int delta = approx_equal(bit_cast<float>(act_bits), expected[t]);
+                    if (std::abs(delta) <= cfg_.ulp)
+                        continue;
+                }
                 if (pass) {
                     std::cout << label << " FAILED:\n";
                 }
-                std::cout << "  thread=" << t
+                std::cout << "  word=" << w << " thread=" << t
                           << "  expected="; print_float("", expected[t], false);
-                std::cout << "  actual=";  print_float("", act, false);
-                std::cout << "  delta=" << delta << "\n";
+                std::cout << "  actual=";  print_float("", bit_cast<float>(act_bits), false);
+                std::cout << "\n";
                 pass = false;
             }
         }
+        if (!PACKED && LANE_WORDS == 2) {
+            // unreachable: LANE_WORDS == 2 is packed
+        }
         if (!pass) {
-            std::cout << std::hex << "  rs1=";
-            for (int t = 0; t < VX_CFG_NUM_THREADS; t++) std::cout << " 0x" << rs1[t];
-            std::cout << "\n  rs2=";
-            for (int t = 0; t < VX_CFG_NUM_THREADS; t++) std::cout << " 0x" << rs2[t];
-            std::cout << "\n  rs3=";
-            for (int t = 0; t < VX_CFG_NUM_THREADS; t++) std::cout << " 0x" << rs3[t];
-            std::cout << std::dec << "\n";
+            for (int w = 0; w < LANE_WORDS; ++w) {
+                std::cout << std::hex << "  rs1[" << w << "]=";
+                for (int t = 0; t < VX_CFG_NUM_THREADS; t++) std::cout << " 0x" << op.rs1[w][t];
+                std::cout << "\n  rs2[" << w << "]=";
+                for (int t = 0; t < VX_CFG_NUM_THREADS; t++) std::cout << " 0x" << op.rs2[w][t];
+                std::cout << "\n  rs3[" << w << "]=";
+                for (int t = 0; t < VX_CFG_NUM_THREADS; t++) std::cout << " 0x" << op.rs3[w][t];
+                std::cout << std::dec << "\n";
+            }
         }
         return pass;
     }
@@ -535,18 +628,14 @@ private:
     }
 
     // Drive one WMMA dispatch packet and wait for commit result.
-    std::vector<uint32_t> drive_and_collect(
-        const std::vector<uint32_t> &rs1,
-        const std::vector<uint32_t> &rs2,
-        const std::vector<uint32_t> &rs3,
-        const FmtInfo &fi)
+    std::vector<std::vector<uint32_t>> drive_and_collect(const Operands &op, const FmtInfo &fi)
     {
         // Set dispatch fields
         dut_->dispatch_valid    = 1;
         dut_->dispatch_uuid     = 0;
         dut_->dispatch_wis      = 0;
         dut_->dispatch_sid      = 0;
-        dut_->dispatch_tmask    = (1u << VX_CFG_NUM_THREADS) - 1;  // all threads active
+        dut_->dispatch_tmask    = uint32_t((1ull << VX_CFG_NUM_THREADS) - 1);  // all threads active
         dut_->dispatch_PC       = 0;
         dut_->dispatch_wb       = 1;
         dut_->dispatch_wr_xregs = 0;
@@ -557,14 +646,14 @@ private:
         dut_->dispatch_fmt_d    = TCU_FP32_ID;  // output always fp32
         dut_->dispatch_step_m   = 0;
         dut_->dispatch_step_n   = 0;
-        dut_->dispatch_step_k   = 0;
+        dut_->dispatch_step_k   = op.step_k;
         dut_->dispatch_sop      = 1;
         dut_->dispatch_eop      = 1;
 
         for (int t = 0; t < VX_CFG_NUM_THREADS; t++) {
-            write_lane(&dut_->dispatch_rs1_data, t, rs1[t]);
-            write_lane(&dut_->dispatch_rs2_data, t, rs2[t]);
-            write_lane(&dut_->dispatch_rs3_data, t, rs3[t]);
+            write_lane(&dut_->dispatch_rs1_data, t, op.rs1[0][t], op.rs1[1][t]);
+            write_lane(&dut_->dispatch_rs2_data, t, op.rs2[0][t], op.rs2[1][t]);
+            write_lane(&dut_->dispatch_rs3_data, t, op.rs3[0][t], op.rs3[1][t]);
         }
 
         // The packet fires on the edge that samples valid with ready: test
@@ -595,9 +684,11 @@ private:
         }
 
         // Collect result from commit data (one cycle with commit_ready=1)
-        std::vector<uint32_t> result(VX_CFG_NUM_THREADS);
-        for (int t = 0; t < VX_CFG_NUM_THREADS; t++) {
-            result[t] = read_lane(&dut_->commit_data, t);
+        std::vector<std::vector<uint32_t>> result(LANE_WORDS, std::vector<uint32_t>(VX_CFG_NUM_THREADS));
+        for (int w = 0; w < LANE_WORDS; ++w) {
+            for (int t = 0; t < VX_CFG_NUM_THREADS; t++) {
+                result[w][t] = read_lane(&dut_->commit_data, t, w);
+            }
         }
         tick();  // consume the commit beat
 

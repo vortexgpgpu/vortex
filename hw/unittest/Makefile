@@ -390,7 +390,16 @@ run-tcu:
 # 8 threads (4x2) fp16 on DPI.
 TCU_UNIT_TFR := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_TF32_ENABLE
 TCU_UNIT_DPI := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_DPI
-run-tcu-unit:
+# The TCU and vx_ldm/vx_stm micro-op expanders against SimX's fragment layout
+# and micro-op order (packed 64-bit fragments at XLEN 64): M pairing at 4 and
+# 16 threads, K pairing at 8 and 32, each with and without the doubled-K FEDP.
+TCU_UOPS_CASES := 4 8 8:-DVX_CFG_TCU_FEDP2K=1 16:-DVX_CFG_TCU_FEDP2K=1 32 32:-DVX_CFG_TCU_FEDP2K=1
+tcu_uops_cfg = -DVX_CFG_NUM_THREADS=$(word 1,$(subst :, ,$(1))) -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_MX_ENABLE $(word 2,$(subst :, ,$(1)))
+
+run-tcu-uops:
+	$(foreach c,$(TCU_UOPS_CASES),$(MAKE) -C tcu_uops clean && $(MAKE) -C tcu_uops run CONFIGS="$(call tcu_uops_cfg,$(c))" &&) true
+
+run-tcu-unit: run-tcu-uops
 	$(MAKE) -C tcu_umma run-widths
 	$(MAKE) -C tcu_unit protocol
 	$(MAKE) -C tcu_unit clean
@@ -504,6 +513,7 @@ clean:
 	$(MAKE) -C dxa_core clean
 	$(MAKE) -C dxa_lmem_arb clean
 	$(MAKE) -C tcu_unit clean
+	$(MAKE) -C tcu_uops clean
 	$(MAKE) -C cp_arbiter clean
 	$(MAKE) -C cp_engine clean
 	$(MAKE) -C cp_launch clean

@@ -392,7 +392,8 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_filter.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_netlist.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_ports.py"
     touches: [hw/scripts/saif_filter.py, hw/scripts/saif_netlist.py, hw/scripts/saif_ports.py, ci/test_saif_filter.py, ci/test_saif_netlist.py, ci/test_saif_ports.py]
-  # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
+  # The TCU and vx_ldm/vx_stm micro-op expanders against SimX's fragment layout
+  # (tcu_uops). VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
   # against each datapath's reference: native TFR against the TfrFedp reference
   # model, DPI against its discrete mul/add. Then the native FEDP's
   # fp8 and block-scaled (MX/NVFP4) formats against the same model. The `hw`
@@ -400,7 +401,8 @@ tests:
   - id: hw-tcu-unit
     via: script
     run: "make -C hw/unittest run-tcu-unit"
-    touches: [hw/rtl/tcu, hw/dpi, hw/unittest/tcu_unit, hw/unittest/tcu_fedp, sw/common/fedp.h]
+    touches: [hw/rtl/tcu, hw/dpi, hw/unittest/tcu_unit, hw/unittest/tcu_fedp, sw/common/fedp.h,
+      hw/unittest/tcu_uops, hw/rtl/core/VX_uop_packld.sv, sim/simx/fragment_layout.h]
   # Same native-TFR formats with the multipliers mapped onto DSP48 (USE_DSP=1) —
   # the FPGA-synthesis path, off by default in sim. Bit-identical to LUT by
   # contract, so a mismatch is a DSP-packing bug.
