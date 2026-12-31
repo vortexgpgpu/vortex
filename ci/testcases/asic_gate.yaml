@@ -21,10 +21,11 @@
 #
 # MEMORY IS THE LIMIT. A hosted runner has 16 GB of RAM; Yosys and OpenSTA
 # offer no cap, so a build that needs more is killed under the job (exit 143,
-# no report). The unique-module flow (run_synth.sh YOSYS_HIER) holds one copy
-# of each replicated unit: the largest builds peak at 11.2 GB (core_simt),
-# 7.9 GB (fpu_block) and 7.3 GB (tcu_fedp) in Yosys or STA, against 24.7 GB
-# and more flat (2026-12; synth_gate.py's Yosys.mem_gb).
+# no report). The unique-module flow (logic_gate.yaml `impl_strategy: hier`)
+# holds one copy of each replicated unit: the builds that use it peak at
+# 11.0 GB (core_simt), 8.3 GB (fpu_block) and 5.7 GB (tcu_fedp) in Yosys or
+# STA, against 24.7 GB and more flat; the flat builds, at most 9.2 GB
+# (2026-12).
 #
 # logic_gate.yaml's `asic` platform (ci/logic_gate.py --tool beacon_asic)
 # screens the unit DUTs with Beacon on each diff that reaches them, in minutes.

@@ -574,9 +574,9 @@ class Yosys(Tool):
                "cache": 900, "raster": 300, "dxa": 300, "tex": 300, "om": 120}
     fallback_weight = 900
     # The larger of the Yosys and STA peaks of the unique-module flow, plus
-    # ~10 % (2026-12, at fullgpu64: core_simt 11.2, fpu_block 7.9, tcu_fedp
-    # 7.3 GB).
-    mem_gb = {"core": 12.3, "fpu_unit": 8.7, "tcu_fedp": 8.1}
+    # ~10 % (2026-12, at fullgpu64: core_simt 11.0, fpu_block 8.3, tcu_fedp
+    # 5.7 GB).
+    mem_gb = {"core": 12.2, "fpu_unit": 9.1, "tcu_fedp": 6.3}
     job_label = "make"
 
     # gen_sources.sh fails on a bad define or a missing include while it writes
@@ -667,11 +667,23 @@ class Yosys(Tool):
                        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
                        check=True)
 
+    # impl_strategy -> the run_synth.sh flow. `hier` is the unique-module flow
+    # (docs/synthesis_analysis.md), for the builds too big to elaborate flat.
+    # Always passed, so a YOSYS_HIER left in the environment cannot change a
+    # build under its config hash.
+    STRATEGIES = {"hier": "YOSYS_HIER=1"}
+    DEFAULT_STRATEGY = "YOSYS_HIER=0"
+
     def _make(self, dut_root, build, target):
+        strategy = build.get("impl_strategy")
+        if strategy and strategy not in self.STRATEGIES:
+            raise BuildError("%s: unknown yosys impl_strategy '%s' (have: %s)"
+                             % (build["id"], strategy, ", ".join(self.STRATEGIES)))
         return ["make", "-C", dut_root, build["dut"], "TARGET=" + target,
                 "PREFIX=%s_%s" % (self.gate, build["id"]), "PDK=" + self.pdk,
                 "CLOCK_FREQ=%d" % build["clock_mhz"],
-                "CONFIGS=" + build["make_configs"]]
+                "CONFIGS=" + build["make_configs"]] + \
+            [self.STRATEGIES[strategy] if strategy else self.DEFAULT_STRATEGY]
 
     def clean(self, dut_root, work, build, benv):
         subprocess.run(self._make(dut_root, build, "clean"), env=benv,

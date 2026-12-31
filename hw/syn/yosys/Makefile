@@ -9,7 +9,7 @@ ABC_LOAD        ?=
 YOSYS_FLATTEN   ?= 1
 YOSYS_SHARE     ?= 1
 # Elaborate and synthesize each unique module once (run_synth.sh YOSYS_HIER).
-YOSYS_HIER      ?= 1
+YOSYS_HIER      ?= 0
 SAIF_FILE 	?=
 SAIF_INST 	?=
 PDK         ?= asap7

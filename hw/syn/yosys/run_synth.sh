@@ -33,7 +33,7 @@
 #   [ABC_DRIVER_CELL=<lib_cell>] [ABC_LOAD=<ff>]
 #   [YOSYS_FLATTEN=1]
 #   [YOSYS_SHARE=1]
-#   [YOSYS_HIER=1]                       # elaborate and synthesize each unique module once
+#   [YOSYS_HIER=0]                       # 1: elaborate and synthesize each unique module once
 #   [YOSYS_KEEP_MIN=20000]               # keep a repeated module of at least this many gates
 #   [YOSYS_KEEP_COST=3000000]            # keep a unit's boundary over this many gates
 #   [STA_SPLIT=1]                        # time a hierarchical netlist per unique unit
@@ -90,7 +90,7 @@ ABC_DRIVER_CELL="${ABC_DRIVER_CELL:-}"
 ABC_LOAD="${ABC_LOAD:-}"
 YOSYS_FLATTEN="${YOSYS_FLATTEN:-1}"
 YOSYS_SHARE="${YOSYS_SHARE:-1}"
-YOSYS_HIER="${YOSYS_HIER:-1}"
+YOSYS_HIER="${YOSYS_HIER:-0}"
 YOSYS_KEEP_MIN="${YOSYS_KEEP_MIN:-20000}"
 YOSYS_KEEP_COST="${YOSYS_KEEP_COST:-3000000}"
 STA_SPLIT="${STA_SPLIT:-1}"
@@ -99,6 +99,11 @@ SAIF_INST="${SAIF_INST:-}"
 BB_MODULES="${BB_MODULES:-}"
 ICG_MAP="${ICG_MAP:-}"
 CLOCK_GATING="${CLOCK_GATING:-0}"
+# YOSYS_HIER runs opt_hier, after which Yosys 0.69's multithreaded opt_clean
+# races on its memory index and crashes about one run in five; later Yosys
+# releases fix it (docs/synthesis_analysis.md). Single-threaded, the netlist
+# is the same and Yosys takes ~1.6x the time (fpu_block, 2026-12).
+if [[ "$YOSYS_HIER" == "1" ]]; then export YOSYS_MAX_THREADS=1; fi
 
 # Area Estimation Defaults
 SRAM_BIT_AREA="${SRAM_BIT_AREA:-0.1}"
@@ -323,7 +328,9 @@ emit_elab() {
 if [[ "$YOSYS_HIER" == "1" ]]; then
   {
     emit_elab
-    echo "proc; opt_hier; opt_clean"
+    # A full opt first, as the flat flow runs it: an opt_clean right after
+    # proc cost kmu 4 % area (2026-12).
+    echo "proc; opt; opt_hier; opt"
     printf "write_rtlil %q\n" "$OUT_DIR/${TOP}.hier.il"
   } > "$OUT_DIR/elab.ys"
 fi

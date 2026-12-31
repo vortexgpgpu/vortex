@@ -211,7 +211,9 @@ tests:
 #               <id>_<variant>
 #   group       which golden file the results land in
 #   <platform>  per-platform overrides of clock_mhz, known_issue, thresholds,
-#               opt_in, impl_strategy and the area budget
+#               opt_in, impl_strategy and the area budget; impl_strategy on
+#               yosys is `hier`, the unique-module flow
+#               (docs/synthesis_analysis.md)
 #   area_budget_um2
 #               the yosys area budget (under `yosys:`): fixed here, so
 #               re-recording cannot raise it. A
@@ -538,7 +540,7 @@ builds:
   profile: fullgpu64
   xlen: 64
   fpga: {opt_in: true}
-  yosys: {area_budget_um2: 631342}
+  yosys: {impl_strategy: hier, area_budget_um2: 631342}
   interfaces: VX_core
   # Issue width 2, and the fetch width and ALU, FPU, LSU and SFU blocks that
   # follow it, which fullgpu64 pins at 4.
@@ -565,7 +567,7 @@ builds:
   profile: fullgpu64
   xlen: 64
   fpga: {opt_in: true}
-  yosys: {area_budget_um2: 485242}
+  yosys: {impl_strategy: hier, area_budget_um2: 485242}
   configs: -DVX_CFG_NUM_FPU_BLOCKS=1
 
 # The local memory with its multi-request engine, the other side of the
@@ -671,7 +673,7 @@ builds:
   dut: tcu_fedp
   xlen: 64
   fpga: {opt_in: true}
-  yosys: {area_budget_um2: 143649}
+  yosys: {impl_strategy: hier, area_budget_um2: 143649}
   configs: >-
     -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_PE_RATIO=4

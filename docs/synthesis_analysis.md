@@ -604,7 +604,7 @@ Key variables:
 | `ABC_DRIVER_CELL` | ASAP7 RVT: `BUFx4_ASAP7_75t_R` | Input driver cell used by ABC for buffering and sizing |
 | `ABC_LOAD` | ASAP7: `5.0` | ABC primary-output load in fF |
 | `YOSYS_FLATTEN` | 1 | Flatten hierarchy before technology mapping for better cross-module optimization; the units the keep plan keeps stay modules |
-| `YOSYS_HIER` | 1 | Elaborate and synthesize each unique module once ([Unique-module flow](#unique-module-flow-yosys_hier)); 0 elaborates the design flat |
+| `YOSYS_HIER` | 0 | 1 elaborates and synthesizes each unique module once ([Unique-module flow](#unique-module-flow-yosys_hier)); 0 elaborates the design flat |
 | `YOSYS_KEEP_MIN` | 20000 | Gate estimate from which a replicated module keeps its boundary |
 | `YOSYS_KEEP_COST` | 3000000 | Gate estimate above which any module keeps its boundary, to bound memory |
 | `STA_SPLIT` | 1 | Time a netlist that kept units one unique unit at a time ([Split STA](#split-sta-sta_split)) |
@@ -645,6 +645,7 @@ A design replicates its blocks: core_simt has two compute slices, an FPU block i
 
 - **Elaboration.** `--disable-instance-caching=false` elaborates a (module, parameters, interfaces) triple once, and `--best-effort-hierarchy` keeps it a module (the sources keep their modports, `gen_sources.sh -K`).
 - **Boundaries.** A boundary costs quality: ABC optimizes no path through it, and logic that sibling instances would share flat (a decoder of one shared input, a constant) is built once per instance. [keep_plan.py](../hw/syn/yosys/keep_plan.py) keeps a module only where replication pays for that: at least two instances inside its nearest kept ancestor, an estimate of at least `YOSYS_KEEP_MIN` gates, and at most a quarter of its input bits read from a net another instance also reads, or from a constant the instances do not share. On tcu_fedp this keeps the 8 PEs but not the multipliers inside them, which share 87-92 % of their inputs.
+- **Where it runs.** Off by default; a build opts in with `yosys: {impl_strategy: hier}` in `ci/testcases/logic_gate.yaml` (core_simt, fpu_block and tcu_fedp, which do not fit a 16 GB runner flat). On the other Yosys builds it still moves quality against flat (2026-12: cache +9.2 % area and -10 % Fmax, dxa -26 % Fmax, tcu_arch +6-9 % area, tex -13 % Fmax with nothing kept), and geom_core crashed Yosys in `opt_clean`. That crash is Yosys 0.69's multithreaded `opt_clean` racing after `opt_hier` ([yosys#6418](https://github.com/YosysHQ/yosys/issues/6418), fixed in v0.71), so the flow runs Yosys single-threaded (`YOSYS_MAX_THREADS=1`): the same netlist in ~1.6x the time. The setting goes once the toolchain's Yosys is 0.71 or later.
 - **Mapping.** ABC sees nets, not pins, at a boundary. Inside a kept unit it buffers the input ports (`buffer -p`), so the parent sees one pin load per port. In the parent, [boundary_bufs.py](../hw/syn/yosys/boundary_bufs.py) puts a `$_BUF_` in front of each kept instance's input pin, so that ABC buffers a net for the instances it really drives (fpu_block without it, 2026-12: one HB1 drove 106 lane inputs in 1.1 ns).
 
 #### Split STA (`STA_SPLIT`)
