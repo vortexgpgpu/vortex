@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """synth_gate.py --matrix --shards: the asic gate's jobs, packed longest first
 onto the least-loaded shard, weighed by the previous run's build_time_s where
-it measured one and by the per-DUT estimate where it did not.
+it measured one and by the per-DUT estimate where it did not. A build is
+admitted with the peak memory of its flow, and the lint names a yosys
+impl_strategy the flow does not have.
 
   python3 -m pytest ci/test_synth_gate_shards.py
 """
@@ -83,3 +85,17 @@ def test_a_build_that_did_not_run_is_neither_a_pass_nor_a_regression(tmp_path):
 def test_a_regression_still_reads_as_one(tmp_path):
     assert _report(tmp_path, [{"id": "om", "verdict": "PASS"},
                               {"id": "y", "verdict": "FAIL"}]) == 1
+
+
+def test_admission_memory_follows_the_flow():
+    # The unique-module flow's peak is measured; a flat core build's is not.
+    assert synth_gate.mem_need({"dut": "core", "impl_strategy": "hier"}, TOOL) == 11.9
+    assert synth_gate.mem_need({"dut": "core"}, TOOL) == 0
+
+
+def test_lint_names_an_unknown_yosys_impl_strategy():
+    doc = synth_gate.load_manifest(str(ROOT))
+    assert synth_gate.platform_errors(doc) == []
+    core = next(e for e in doc["builds"] if e["id"] == "core_simt")
+    core["yosys"] = dict(core.get("yosys") or {}, impl_strategy="hierarchical")
+    assert any("impl_strategy 'hierarchical'" in e for e in synth_gate.platform_errors(doc))

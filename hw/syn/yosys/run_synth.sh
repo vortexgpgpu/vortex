@@ -26,6 +26,7 @@
 #   [RUN_SYNTH=1]
 #   [RUN_MAP=1]
 #   [RUN_STA=0]
+#   [RUN_ESTIMATE=0]                     # 1: only elaborate, then write the flat size and flow (keep_plan.py --size)
 #   [CLOCK_FREQ=800]
 #   [DELAY_UNC=0.02]
 #   [DELAY_IO=0.05]
@@ -82,6 +83,7 @@ RPT_DIR="${RPT_DIR:-reports}"
 RUN_SYNTH="${RUN_SYNTH:-1}"
 RUN_MAP="${RUN_MAP:-1}"
 RUN_STA="${RUN_STA:-0}"
+RUN_ESTIMATE="${RUN_ESTIMATE:-0}"
 CLOCK_FREQ="${CLOCK_FREQ:-800}"
 DELAY_UNC="${DELAY_UNC:-0.02}"
 DELAY_IO="${DELAY_IO:-0.05}"
@@ -99,11 +101,14 @@ SAIF_INST="${SAIF_INST:-}"
 BB_MODULES="${BB_MODULES:-}"
 ICG_MAP="${ICG_MAP:-}"
 CLOCK_GATING="${CLOCK_GATING:-0}"
-# YOSYS_HIER runs opt_hier, after which Yosys 0.69's multithreaded opt_clean
-# races on its memory index and crashes about one run in five; later Yosys
-# releases fix it (docs/synthesis_analysis.md). Single-threaded, the netlist
-# is the same and Yosys takes ~1.6x the time (fpu_block, 2026-12).
-if [[ "$YOSYS_HIER" == "1" ]]; then export YOSYS_MAX_THREADS=1; fi
+# The unique-module elaboration: the YOSYS_HIER flow's, and the estimate's.
+UNIQUE_ELAB=0
+if [[ "$YOSYS_HIER" == "1" || "$RUN_ESTIMATE" == "1" ]]; then UNIQUE_ELAB=1; fi
+# It runs opt_hier, after which Yosys 0.69's multithreaded opt_clean races on
+# its memory index and crashes about one run in five; later Yosys releases
+# fix it (docs/synthesis_analysis.md). Single-threaded, the netlist is the
+# same and Yosys takes ~1.6x the time (fpu_block, 2026-12).
+if [[ "$UNIQUE_ELAB" == "1" ]]; then export YOSYS_MAX_THREADS=1; fi
 
 # Area Estimation Defaults
 SRAM_BIT_AREA="${SRAM_BIT_AREA:-0.1}"
@@ -287,11 +292,12 @@ emit_elab() {
   # macros stay black-box instances with their parameters.
   echo "# read sources"
   printf "read_slang --top %q --ignore-assertions" "$TOP"
-  # YOSYS_HIER: one module per unique body. Instance caching elaborates each
-  # (module, parameters, interfaces) once however many instances share it --
-  # yosys-slang turns it off by default -- and the hierarchy is kept wherever
-  # slang can keep it (the preprocessed sources keep their modports, -K).
-  if [[ "$YOSYS_HIER" == "1" ]]; then
+  # The unique-module elaboration: one module per unique body. Instance
+  # caching elaborates each (module, parameters, interfaces) once however many
+  # instances share it -- yosys-slang turns it off by default -- and the
+  # hierarchy is kept wherever slang can keep it (the preprocessed sources
+  # keep their modports, -K).
+  if [[ "$UNIQUE_ELAB" == "1" ]]; then
     printf " --best-effort-hierarchy --disable-instance-caching=false"
   fi
   for d in "${INC_DIRS[@]}"; do printf " -I %q" "$d"; done
@@ -325,7 +331,7 @@ emit_elab() {
 }
 # YOSYS_HIER: elaborate (elab.ys), merge the modules whose bodies came out
 # identical (rtlil_dedup.py), then synthesize each unique module once.
-if [[ "$YOSYS_HIER" == "1" ]]; then
+if [[ "$UNIQUE_ELAB" == "1" ]]; then
   {
     emit_elab
     # A full opt first, as the flat flow runs it: an opt_clean right after
@@ -333,6 +339,17 @@ if [[ "$YOSYS_HIER" == "1" ]]; then
     echo "proc; opt; opt_hier; opt"
     printf "write_rtlil %q\n" "$OUT_DIR/${TOP}.hier.il"
   } > "$OUT_DIR/elab.ys"
+fi
+# RUN_ESTIMATE: the elaborated design's size decides whether the build fits
+# flat (flow.rpt: `flow flat` or `flow hier`); nothing is synthesized.
+if [[ "$RUN_ESTIMATE" == "1" ]]; then
+  log "$YOSYS -q -s $OUT_DIR/elab.ys -l $RPT_DIR/yosys_elab.log"
+  "$YOSYS" -q -s "$OUT_DIR/elab.ys" -l "$RPT_DIR/yosys_elab.log"
+  python3 "$SCRIPT_DIR/keep_plan.py" --size "$OUT_DIR/${TOP}.hier.il" "$TOP" > "$RPT_DIR/flow.rpt"
+  rm -f "$OUT_DIR/${TOP}.hier.il"
+  cat "$RPT_DIR/flow.rpt"
+  stamp "estimate"
+  exit 0
 fi
 {
   if [[ "$YOSYS_HIER" == "1" ]]; then
@@ -346,11 +363,12 @@ fi
     echo "proc; opt"
     # YOSYS_HIER: the boundaries are chosen before the coarse passes, so that
     # a design that keeps none runs them flat as it always did.
-    #  - keep_plan.py keeps a module that repeats (two or more instances in
-    #    the unit around it), is at least YOSYS_KEEP_MIN gates, and whose
-    #    instances share at most a quarter of their input bits, so it is
-    #    mapped once (sizes: keep_hierarchy's estimates after simple
-    #    techmapping, read from its log at -min_cost 1, then cleared);
+    #  - keep_plan.py keeps modules that repeat (two or more instances in the
+    #    unit around them), are at least YOSYS_KEEP_MIN gates, and whose
+    #    instances share at most a quarter of their input bits, the largest
+    #    saving first, until the design fits; each is mapped once (sizes:
+    #    keep_hierarchy's estimates after simple techmapping, read from its
+    #    log at -min_cost 1, then cleared);
     #  - keep_hierarchy -min_cost then keeps a module whose design below it,
     #    without the boundaries already kept, still estimates over
     #    YOSYS_KEEP_COST gates, which bounds memory. The black boxes (SRAM
