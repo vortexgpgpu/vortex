@@ -605,8 +605,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Removed
 
 - **The local memory's tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`, added earlier in this release).** No replacement.
-  *Why:* its two-port banks add an estimated 90% to the `h200s` RAM macros for 0% to 19.6% fewer GEMM cycles; see
-  [LMEM](docs/designs/lsu_pipeline_design.md#52-local-path).
+  *Why:* its two-port banks add an estimated 90% to the `h200s` RAM macros. *Cost:* `h200s` UMMA GEMMs take 19% to 25% more
+  cycles, WGMMA with A in registers 8.5% to 8.9%; see [LMEM](docs/designs/lsu_pipeline_design.md#52-local-path).
 - **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
   illegal instruction; Zfinx and Zdinx replace them: `LW`/`SW` move FP values. *Why:* One register file for integer and FP
   values, so register windows extend a single file; the F/D ISA tests run on x registers.
