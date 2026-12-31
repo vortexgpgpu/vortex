@@ -93,6 +93,13 @@ class SramCost(unittest.TestCase):
             self.assertEqual(dict(rams), want, suffix)
             self.assertAlmostEqual(cost.total_area(rams), (2 * 1.9 + 1) * ONE_PORT)
 
+    def test_numbered_ram_of_a_later_shape_is_counted(self):
+        # CIRCT numbers a black box's declaration for every shape past the first
+        i = MLIR.index("@VX_dp_ram_asic<DATAW: i32 = ")
+        text = MLIR[:i] + MLIR[i:].replace("ram_asic<", "ram_asic_104<", 1).replace("= 800", "= 512", 1)
+        rams = cost.count_rams("top", self.netlist(".mlir", text), RAMS)
+        self.assertEqual(dict(rams), {(RAMS[0], 512, 64, 2): 2, (RAMS[1], 800, 64, 1): 1})
+
     def test_logic_gate_reads_the_price_of_a_run(self):
         import synth_gate
         with tempfile.TemporaryDirectory() as tmp:

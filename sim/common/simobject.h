@@ -124,6 +124,8 @@ class SimPlatform;
 class SimObjectBase;
 class SimPortInBase;
 class SimPortOutBase;
+// Tag of the port constructors whose owner is not yet of its handler's class.
+struct UntypedOwner {};
 template <typename T> class SimPortIn;
 template <typename T> class SimPortOut;
 
@@ -1249,11 +1251,17 @@ public:
 
   /// Port `index` of a handler array: `handler(index, pkt)`.
   template <typename U>
-  SimPortIn(U* owner, uint32_t capacity, bool (U::*handler)(uint32_t, T&), uint32_t index)
-    : SimPortInBase(owner, &SimPortIn::serve_indexed)
-    , ring_(capacity)
-    , indexed_(static_cast<IndexedHandler>(handler))
-    , index_(index) {
+  SimPortIn(U *owner, uint32_t capacity, bool (U::*handler)(uint32_t, T &), uint32_t index)
+      : SimPortIn(static_cast<SimObjectBase *>(owner), capacity, handler, index, UntypedOwner{}) {}
+
+  /// The same for a base class of U building U's ports in its constructor,
+  /// before U exists: `owner` must be part of a U.
+  template <typename U>
+  SimPortIn(SimObjectBase *owner, uint32_t capacity, bool (U::*handler)(uint32_t, T &), uint32_t index, UntypedOwner)
+      : SimPortInBase(owner, &SimPortIn::serve_indexed)
+      , ring_(capacity)
+      , indexed_(static_cast<IndexedHandler>(handler))
+      , index_(index) {
     this->bind_domain();
   }
 
@@ -1777,9 +1785,15 @@ public:
 
   /// N handler ports: `handler(i, pkt)` serves port i.
   template <typename U>
-  SimPortInArray(U* owner, uint32_t count, uint32_t capacity, bool (U::*handler)(uint32_t, T&)) {
+  SimPortInArray(U *owner, uint32_t count, uint32_t capacity, bool (U::*handler)(uint32_t, T &))
+      : SimPortInArray(static_cast<SimObjectBase *>(owner), count, capacity, handler, UntypedOwner{}) {}
+
+  /// The same for a base class of U building U's ports in its constructor,
+  /// before U exists: `owner` must be part of a U.
+  template <typename U>
+  SimPortInArray(SimObjectBase *owner, uint32_t count, uint32_t capacity, bool (U::*handler)(uint32_t, T &), UntypedOwner) {
     for (uint32_t i = 0; i < count; ++i) {
-      ports_.emplace_back(new SimPortIn<T>(owner, capacity, handler, i));
+      ports_.emplace_back(new SimPortIn<T>(owner, capacity, handler, i, UntypedOwner{}));
     }
   }
 

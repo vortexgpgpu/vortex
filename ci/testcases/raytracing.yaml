@@ -439,6 +439,18 @@ tests:
     cores: 4
   args: -n64
 
+# rt_raycast with four cores of 32 threads sharing one socket's RTU: four slot
+# groups of 32 contexts, whose walks retry a DISPATCH on a full box collector
+# while others hold its entries, so a SELECT rotation shared by the groups
+# livelocks.
+- id: rt_raycast_mc_s4
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_raycast
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_NUM_THREADS=32
+
 # The RTU on rtlsim (rt_raycast: full CW-BVH4 build + per-pixel closest-hit
 # traversal, single-trace so rtlsim-eligible).
 - id: model_parity-rt_raycast

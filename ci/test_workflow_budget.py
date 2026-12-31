@@ -16,10 +16,12 @@ import os
 import pytest
 import yaml
 
+import change_impact
 import run_deadline
 import testcase as tc
 
-ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+# the sources: a build tree has a copy of ci/ only
+ROOT = change_impact.ROOT
 BUDGET = run_deadline.BUDGET_MIN
 WORKFLOWS = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml")))
 
