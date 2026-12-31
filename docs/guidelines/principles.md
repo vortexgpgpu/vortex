@@ -5,6 +5,7 @@ Vortex is a GPU that many configurations share. It is written twice, as RTL and 
 1. **Area first, then performance.**
    - A feature pays for itself: its cycles gain justifies its area and logic depth.
    - With a feature's knob off, the design costs exactly what it cost before.
+   - The ASIC flow is the target: it decides what a change costs in area and Fmax. The FPGA is a test platform, and its numbers are secondary.
    - *Why:* every configuration carries every shared change, and Fmax is set by the deepest path anyone adds.
 
 2. **Align with mainstream GPUs and their software stacks.**

@@ -296,8 +296,10 @@ which defaults to the line, at most one memory block
 (`min(L1_LINE_SIZE, MEM_BLOCK)`): unsectored at the default 64 B line. The geometry chains
 `L1_SECTOR <= L2_WORD <= L2_SECTOR <= MEM_BLOCK`: a bank serves one word per
 clock and a word never spans two sectors. An L1 sector narrower than the L2 word
-rides its slot of the word on the socket bus (`VX_mem_bus_widen`): one request
-per sector, its byte enables on that slot, the slot index in the tag.
+rides its slot of the word on the socket bus: one request per sector, its byte
+enables on that slot, the slot index in the tag. The cache cluster widens it
+(`VX_mem_bus_widen`) ahead of its memory-request output register, so the port
+leaves the cluster registered at the same latency.
 
 ### 3.1 Address decode
 

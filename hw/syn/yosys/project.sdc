@@ -7,6 +7,13 @@ set reset_names [list \
   reset reset_i reset_in reset_n_i reset_ni reset_n_in \
 ]
 
+# sta_split.py times each kept unit of a hierarchical netlist on its own
+# (sdc_unit 1): the same clocks on the unit's own ports, but no I/O delays, since
+# a path through a unit's port is timed one level up, through the unit's timing
+# model; a unit with no clock port, or without an extra clock's port, is timed
+# without that clock.
+if {![info exists sdc_unit]} { set sdc_unit 0 }
+
 set clk_port ""
 foreach n $clk_names {
   set p [get_ports -quiet $n]
@@ -17,14 +24,16 @@ foreach n $clk_names {
   }
 }
 
-if {$clk_port eq ""} {
+if {$clk_port eq "" && $sdc_unit} {
+  puts "INFO: No clock port on this unit; clk is virtual"
+  create_clock -name clk -period $target_period
+} elseif {$clk_port eq ""} {
   puts "ERROR: No clock port found. Tried: $clk_names"
   exit 1
+} else {
+  puts "INFO: Using clock port: $clk_port_name"
+  create_clock -name clk -period $target_period $clk_port
 }
-
-puts "INFO: Using clock port: $clk_port_name"
-
-create_clock -name clk -period $target_period $clk_port
 set_clock_uncertainty $target_uncertainty [get_clocks clk]
 
 # Clock gating (VX_CFG_CLOCK_GATING_ENABLE): a gate's enable settles before the
@@ -44,6 +53,7 @@ set extra_ports {}
 set clock_groups [list -group [list clk ext_clk]]
 foreach {name period} $extra_clocks {
   set p [get_ports -quiet $name]
+  if {($p eq "" || [llength $p] == 0) && $sdc_unit} { continue }
   if {$p eq "" || [llength $p] == 0} {
     puts "ERROR: extra clock port '$name' not found"
     exit 1
@@ -64,8 +74,10 @@ set in_ports {}
 foreach p [all_inputs] {
   if {$p ne $clk_port && [lsearch -exact $extra_ports $p] < 0} { lappend in_ports $p }
 }
-set_input_delay  $target_io_delay -clock ext_clk $in_ports
-set_output_delay $target_io_delay -clock ext_clk [all_outputs]
+if {!$sdc_unit} {
+  set_input_delay  $target_io_delay -clock ext_clk $in_ports
+  set_output_delay $target_io_delay -clock ext_clk [all_outputs]
+}
 
 # Prevent synthesis from trying to buffer the global reset tree
 set rst_ports [get_ports -quiet $reset_names]
