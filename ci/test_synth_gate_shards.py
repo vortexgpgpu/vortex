@@ -3,7 +3,8 @@
 onto the least-loaded shard, weighed by the previous run's build_time_s where
 it measured one and by the per-DUT estimate where it did not. A build is
 admitted with the peak memory of its flow, and the lint names a yosys
-impl_strategy the flow does not have.
+impl_strategy the flow does not have. A resumed build reuses its fit-check
+verdict.
 
   python3 -m pytest ci/test_synth_gate_shards.py
 """
@@ -99,3 +100,24 @@ def test_lint_names_an_unknown_yosys_impl_strategy():
     core = next(e for e in doc["builds"] if e["id"] == "core_simt")
     core["yosys"] = dict(core.get("yosys") or {}, impl_strategy="hierarchical")
     assert any("impl_strategy 'hierarchical'" in e for e in synth_gate.platform_errors(doc))
+
+
+def test_resume_reuses_the_recorded_flow(tmp_path, monkeypatch):
+    monkeypatch.setattr(TOOL, "work_dir", lambda dut_root, prefix, b: str(tmp_path / prefix))
+    estimated = []
+    monkeypatch.setattr(TOOL, "estimate",
+                        lambda dut_root, b: estimated.append(b["id"]) or ("hier", "estimated"))
+
+    def build():
+        return {"id": "core_simt", "dut": "core", "make_configs": "-DX", "profile": "fullgpu64"}
+    (tmp_path / "asic_gate_core_simt").mkdir()
+    TOOL.save_flow(str(tmp_path / "asic_gate_core_simt"), dict(build(), yosys_flow="hier"))
+
+    b = build()
+    TOOL.resolve("", [b], 1, resume=True)
+    assert estimated == [] and b["impl_strategy"] == "hier"
+    # Without --resume the design may have changed since; with other configs,
+    # the verdict is another build's.
+    TOOL.resolve("", [build()], 1)
+    TOOL.resolve("", [dict(build(), make_configs="-DY")], 1, resume=True)
+    assert estimated == ["core_simt", "core_simt"]

@@ -210,8 +210,11 @@ class Tool:
     def prepare_flow(self, dut_root, env):
         """Once-per-session setup, before any build starts."""
 
-    def resolve(self, dut_root, builds, jobs):
+    def resolve(self, dut_root, builds, jobs, resume=False):
         """Settle what each build's flow depends on, before it is scheduled."""
+
+    def save_flow(self, work, build):
+        """Record beside a build's stamp what resolve() settled for it."""
 
     def mem_need(self, build):
         """Peak memory (GB) a build is admitted with; 0 when not estimated."""
@@ -686,15 +689,48 @@ class Yosys(Tool):
     def mem_need(self, build):
         return self.mem_gb.get((build["dut"], build.get("impl_strategy") or "flat"), 0)
 
-    def resolve(self, dut_root, builds, jobs):
+    # The fit check's verdict, beside the stamp: a --resume of the same build
+    # reads it instead of elaborating again.
+    FLOW_FILE = "flow.json"
+
+    @staticmethod
+    def flow_key(build):
+        return {"dut": build["dut"], "make_configs": build["make_configs"],
+                "profile": build["profile"]}
+
+    def save_flow(self, work, build):
+        if build.get("yosys_flow"):
+            with open(os.path.join(work, self.FLOW_FILE), "w") as fh:
+                json.dump(dict(self.flow_key(build), flow=build["yosys_flow"]), fh,
+                          sort_keys=True)
+
+    def saved_flow(self, dut_root, build):
+        """The verdict a previous run of this build recorded, or None."""
+        work = self.work_dir(dut_root, "%s_%s" % (self.gate, build["id"]), build)
+        try:
+            with open(os.path.join(work, self.FLOW_FILE)) as fh:
+                saved = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        flow = saved.pop("flow", None)
+        return flow if saved == self.flow_key(build) and flow in self.impl_strategies else None
+
+    def resolve(self, dut_root, builds, jobs, resume=False):
         """Each build's flow, kept as its impl_strategy: `hier`, or none for
-        flat, so config_hash and the baselines read as an explicit choice."""
+        flat, so config_hash and the baselines read as an explicit choice.
+        Under --resume, a build that recorded its verdict reuses it: its stamp
+        already assumes the design is unchanged."""
         todo = []
         for b in builds:
             if "yosys_flow" in b:
                 continue
             if b.get("impl_strategy") in self.impl_strategies:
                 b["yosys_flow"] = b["impl_strategy"]
+                continue
+            flow = self.saved_flow(dut_root, b) if resume else None
+            if flow:
+                b["yosys_flow"] = flow
+                say(b, "flow", "%s (recorded by the build being resumed)" % flow)
             else:
                 todo.append(b)
         def settle(b):
@@ -2097,6 +2133,7 @@ def run_build(build, build_dir, env, args, tool):
     # The configuration the results describe, beside them (--show-config).
     with open(os.path.join(work, RESOLVED_FILE), "w") as fh:
         fh.write("\n".join(build["resolved_configs"].split()) + "\n")
+    tool.save_flow(work, build)
 
     if args.verbose:
         say(build, "run", " ".join(argv))
@@ -2227,7 +2264,7 @@ def run_all(builds, build_dir, env, args, tool):
         return []
 
     tool.prepare_flow(tool.dut_root(build_dir), env)
-    tool.resolve(tool.dut_root(build_dir), order, args.jobs)
+    tool.resolve(tool.dut_root(build_dir), order, args.jobs, args.resume)
 
     # Each free slot takes the longest pending build whose peak fits next to
     # the running ones; a build that fits nowhere runs alone.
