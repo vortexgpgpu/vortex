@@ -252,7 +252,9 @@ module VX_tex_mem import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         // the 128-batch walk's dequeue drives every staging-queue output bit:
         // its control comes from registers
         .BATCH_REG   (1),
-        .MEM_OUT_BUF (3), // fully register cache-request output (SLR-crossing skid)
+        // VX_tex_core merges the descriptor fill words into this port and
+        // registers the merged port
+        .MEM_OUT_BUF (0),
         // A second skid entry on the 128-word response bus costs more logic
         // than the whole address path, and the bus does not leave the unit.
         .CORE_OUT_BUF(1)

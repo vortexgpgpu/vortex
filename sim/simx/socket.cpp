@@ -176,9 +176,13 @@ public:
     auto tcache = Cache::Create(sname, tcache_config);
     tcache_ = tcache;
 
-    // tex_core ↔ tcache (per-port).
+    // tex_core ↔ tcache (per-port): the request leaves through the TEX
+    // unit's register on its merged fill and texel port (VX_tex_core).
     for (uint32_t i = 0; i < kTcacheNumReqs; ++i) {
-      tex_core_->tcache_req_out.at(i).bind(tcache->core_req_in.at(i));
+      snprintf(sname, 100, "%s-tex-req%u", name.c_str(), i);
+      auto req_reg = DelayBuffer<MemReq>::Create(sname, 1);
+      tex_core_->tcache_req_out.at(i).bind(&req_reg->In);
+      req_reg->Out.bind(tcache->core_req_in.at(i));
       tcache->core_rsp_out.at(i)->bind(&tex_core_->tcache_rsp_in.at(i));
     }
 #endif

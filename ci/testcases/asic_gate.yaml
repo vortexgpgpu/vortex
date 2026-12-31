@@ -3,12 +3,12 @@
 # list. Fmax must meet the build's clock (1 GHz) and cell area its budget
 # (ci/baselines/synthesis/yosys/<group>.json).
 #
-# Sibling of the fpga_gate (fpga_gate.yaml): the same builds, the same
+# Sibling of logic_gate's Beacon platforms: the same builds, the same
 # discipline -- golden baseline, hard threshold, results re-recorded only by
-# the update command (X-EV-1) -- over the open-source flow instead of Vivado.
-# LUT/BRAM/DSP have no ASIC meaning; standard-cell area and SRAM area do. The
-# two gates synthesize the same hw/unittest/*/VX_*_top.sv wrappers at the same
-# resolved configuration, so a divergence between them is a finding.
+# the update command (X-EV-1). LUT/BRAM/DSP have no ASIC meaning;
+# standard-cell area and SRAM area do. Both measure the same
+# hw/unittest/*/VX_*_top.sv wrappers at the same resolved configuration, so a
+# divergence between them is a finding.
 #
 # This file holds only the case that runs the gate; the build list, its
 # configurations and budgets are logic_gate.yaml's.

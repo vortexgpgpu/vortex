@@ -10,7 +10,8 @@ that quietly costs timing closure or area cannot land green.
 Four backends, one gate. Everything that is not "how do I drive the tool and
 what does it call its numbers" is shared:
 
-  --tool=xilinx       Vivado synthesis + place-and-route   -> ci/fpga_gate.py    (platform vivado)
+  --tool=xilinx       Vivado synthesis + place-and-route   -> no platform: the FPGA gate builds
+                                                            whole images (ci/fpga_image_gate.py)
   --tool=yosys        Yosys + OpenSTA on an ASIC PDK       -> ci/asic_gate.py    (platform yosys)
   --tool=beacon       logic levels per RTL unit, no synthesis -> ci/logic_gate.py (platform fpga)
   --tool=beacon_asic  Beacon's cell stages on ASAP7       -> ci/logic_gate.py (platform asic)

@@ -24,8 +24,10 @@ VX_CFG_OWN_DIR := 1
 endif
 
 ifneq ($(VX_CFG_OWN_DIR),)
-# The runtime is built from CONFIGS and the caller's build knobs (RUNTIME_ARGS).
-VORTEX_RT_LIB := $(VORTEX_RT_LIB)/cfg/$(call vx_cfg_digest,XLEN=$(XLEN) CONFIGS=$(CONFIGS) SIM_TOOL=$(SIM_TOOL) DEBUG=$(DEBUG) PERF=$(PERF) SCOPE=$(SCOPE) SAIF=$(SAIF))
+# The runtime is built from the CONFIGS it reads (vx_sim_configs, config.mk)
+# and the caller's build knobs (RUNTIME_ARGS): apps whose CONFIGS differ only in
+# defines their kernels read share one runtime and simulator.
+VORTEX_RT_LIB := $(VORTEX_RT_LIB)/cfg/$(call vx_cfg_digest,XLEN=$(XLEN) CONFIGS=$(call vx_sim_configs,$(CONFIGS)) SIM_TOOL=$(SIM_TOOL) DEBUG=$(DEBUG) PERF=$(PERF) SCOPE=$(SCOPE) SAIF=$(SAIF))
 $(shell mkdir -p $(VORTEX_RT_LIB))
 # The kernel library sees CONFIGS only when the caller exported them.
 ifneq ($(VX_CONFIGS_EXPORTED),)
