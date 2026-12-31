@@ -601,45 +601,63 @@ module VX_tex_core import VX_gpu_pkg::*; import VX_tex_pkg::*; #(
         .fill_req_k     (fill_req_k),
         .fill_req_ready (fill_req_ready),
         .fill_rsp_valid (fill_rsp_valid),
-        .fill_rsp_k     (cache_bus_if[0].rsp_data.tag.value[TEX_DESC_FILL_K_BITS-1:0]),
-        .fill_rsp_data  (cache_bus_if[0].rsp_data.data)
+        .fill_rsp_k     (tcache_req_if.rsp_data.tag.value[TEX_DESC_FILL_K_BITS-1:0]),
+        .fill_rsp_data  (tcache_req_if.rsp_data.data)
     );
     // a head waits until its row is resolved
     assign d_ok = desc_resolved;
 
-    // request: the fill word first (a registered output, so VX_tex_mem's
-    // ready is one AND on an early signal). A texel request the port has
-    // shown and not yet sent stays selected until it fires, so a fill word
-    // arriving meanwhile cannot replace it under valid.
+    // request: the fill word first. A texel request the merge has shown and
+    // not yet sent stays selected until it fires, so a fill word arriving
+    // meanwhile cannot replace it under valid. The merge is this unit's logic,
+    // so the port leaves through its own register (VX_tex_mem's request
+    // scheduler leaves its output to it).
+    VX_mem_bus_if #(
+        .DATA_SIZE (TCACHE_WORD_SIZE),
+        .TAG_WIDTH (TCACHE_TAG_WIDTH)
+    ) tcache_req_if();
+
     reg tmem_hold_q;
     wire sel_fill = fill_req_valid && ~tmem_hold_q;
     always_ff @(posedge clk) begin
         if (reset) begin
             tmem_hold_q <= 1'b0;
         end else begin
-            tmem_hold_q <= tmem_bus_if[0].req_valid && ~sel_fill && ~cache_bus_if[0].req_ready;
+            tmem_hold_q <= tmem_bus_if[0].req_valid && ~sel_fill && ~tcache_req_if.req_ready;
         end
     end
-    assign cache_bus_if[0].req_valid        = fill_req_valid || tmem_bus_if[0].req_valid;
-    assign cache_bus_if[0].req_data.rw     = ~sel_fill && tmem_bus_if[0].req_data.rw;
-    assign cache_bus_if[0].req_data.addr   = sel_fill ? fill_req_addr : tmem_bus_if[0].req_data.addr;
-    assign cache_bus_if[0].req_data.data   = tmem_bus_if[0].req_data.data;
-    assign cache_bus_if[0].req_data.byteen = sel_fill ? '1 : tmem_bus_if[0].req_data.byteen;
-    assign cache_bus_if[0].req_data.attr   = sel_fill ? '0 : tmem_bus_if[0].req_data.attr;
-    assign cache_bus_if[0].req_data.tag.uuid  = sel_fill ? '0 : tmem_bus_if[0].req_data.tag.uuid;
-    assign cache_bus_if[0].req_data.tag.value = sel_fill ? {1'b1, (TCACHE_TAG_ID_BITS-1)'(fill_req_k)}
-                                                         : {1'b0, (TCACHE_TAG_ID_BITS-1)'(tmem_bus_if[0].req_data.tag.value)};
-    assign tmem_bus_if[0].req_ready = cache_bus_if[0].req_ready && ~sel_fill;
-    assign fill_req_ready = cache_bus_if[0].req_ready && sel_fill;
+    assign tcache_req_if.req_valid        = fill_req_valid || tmem_bus_if[0].req_valid;
+    assign tcache_req_if.req_data.rw     = ~sel_fill && tmem_bus_if[0].req_data.rw;
+    assign tcache_req_if.req_data.addr   = sel_fill ? fill_req_addr : tmem_bus_if[0].req_data.addr;
+    assign tcache_req_if.req_data.data   = tmem_bus_if[0].req_data.data;
+    assign tcache_req_if.req_data.byteen = sel_fill ? '1 : tmem_bus_if[0].req_data.byteen;
+    assign tcache_req_if.req_data.attr   = sel_fill ? '0 : tmem_bus_if[0].req_data.attr;
+    assign tcache_req_if.req_data.tag.uuid  = sel_fill ? '0 : tmem_bus_if[0].req_data.tag.uuid;
+    assign tcache_req_if.req_data.tag.value = sel_fill ? {1'b1, (TCACHE_TAG_ID_BITS-1)'(fill_req_k)}
+                                                       : {1'b0, (TCACHE_TAG_ID_BITS-1)'(tmem_bus_if[0].req_data.tag.value)};
+    assign tmem_bus_if[0].req_ready = tcache_req_if.req_ready && ~sel_fill;
+    assign fill_req_ready = tcache_req_if.req_ready && sel_fill;
+
+    VX_mem_bus_slice #(
+        .DATA_SIZE   (TCACHE_WORD_SIZE),
+        .TAG_WIDTH   (TCACHE_TAG_WIDTH),
+        .REQ_OUT_BUF (3),
+        .RSP_OUT_BUF (0)
+    ) tcache_req_reg (
+        .clk        (clk),
+        .reset      (reset),
+        .bus_in_if  (tcache_req_if),
+        .bus_out_if (cache_bus_if[0])
+    );
 
     // response: a fill word to the D stage's aligner (always ready)
-    wire rsp_fill = cache_bus_if[0].rsp_data.tag.value[TCACHE_TAG_ID_BITS-1];
-    assign fill_rsp_valid = cache_bus_if[0].rsp_valid && rsp_fill;
-    assign tmem_bus_if[0].rsp_valid = cache_bus_if[0].rsp_valid && ~rsp_fill;
-    assign tmem_bus_if[0].rsp_data.data = cache_bus_if[0].rsp_data.data;
-    assign tmem_bus_if[0].rsp_data.tag.uuid  = cache_bus_if[0].rsp_data.tag.uuid;
-    assign tmem_bus_if[0].rsp_data.tag.value = cache_bus_if[0].rsp_data.tag.value[TEX_MEM_ID_BITS-1:0];
-    assign cache_bus_if[0].rsp_ready = rsp_fill || tmem_bus_if[0].rsp_ready;
+    wire rsp_fill = tcache_req_if.rsp_data.tag.value[TCACHE_TAG_ID_BITS-1];
+    assign fill_rsp_valid = tcache_req_if.rsp_valid && rsp_fill;
+    assign tmem_bus_if[0].rsp_valid = tcache_req_if.rsp_valid && ~rsp_fill;
+    assign tmem_bus_if[0].rsp_data.data = tcache_req_if.rsp_data.data;
+    assign tmem_bus_if[0].rsp_data.tag.uuid  = tcache_req_if.rsp_data.tag.uuid;
+    assign tmem_bus_if[0].rsp_data.tag.value = tcache_req_if.rsp_data.tag.value[TEX_MEM_ID_BITS-1:0];
+    assign tcache_req_if.rsp_ready = rsp_fill || tmem_bus_if[0].rsp_ready;
 
     VX_tex_mem #(
         .INSTANCE_ID (`SFORMATF(("%s-mem", INSTANCE_ID))),
