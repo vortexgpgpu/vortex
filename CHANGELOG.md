@@ -609,13 +609,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **Every NVIDIA and AMD part profile holds its part's register-file bytes** (`profiles/`). NUM_RV_REGS=256 (64 on
+- **The NVIDIA and AMD part profiles hold their part's register-file bytes** (`profiles/`). NUM_RV_REGS=256 (64 on
   gtx480, Fermi's 63) and GPR_ROWS = the part's register bytes per SM / (threads x XLEN/8) / collectors: 256 rows at
-  ISSUE_WIDTH 4 (a100, h100 and h200*, v100, rtx2060, rtx5080, gtx1080, keplertitan, mi300x), 512 on p100, 256 on gtx480.
-  *Why:* only a100/h100 modelled a register file, matched by count, which at XLEN 64 is twice the part's bytes; the
-  others held a full 64-register set for every warp (v100: 4,096 warp registers against the part's 2,048 of 32 bits).
-  A kernel of R registers is now resident as a 2R-register kernel on the part (sources: whitepapers, CUDA compute-capability
-  table, occupancy calculator; CDNA3 ISA guide and ROCm specifications).
+  ISSUE_WIDTH 4 (v100, rtx2060, rtx5080, gtx1080, gtx980, keplertitan, mi300x and their children), 512 on p100, 256 on
+  gtx480. *Why:* they held a full 64-register set for every warp (v100: 4,096 warp registers against the part's 2,048 of
+  32 bits). A kernel of R registers is now resident as a 2R-register kernel on the part (sources: whitepapers, CUDA
+  compute-capability table, occupancy calculator; CDNA3 ISA guide and ROCm specifications). a100, h100 and the h200
+  profiles stay count-matched (512 rows) until #1098 packs tensor fragments, so tensor kernels keep the part's occupancy.
+- **fullgpu64 and fullgpu32 run kernels at 256 registers per thread** in the 512 rows they had, so occupancy is per kernel
+  and the register file does not grow.
 - **The planner sizes rtlsim shards for the 130-minute cell interrupt** (`SHARD_BUDGET_S` 72 min, was 90 for 170), weighs an
   unmeasured case's sim build, and records a cold run's builds as cold. *Why:* nightly-rtlsim-64's first run lost 3 cells to
   their interrupt: unrecorded cases planned at 120 s with free 10-57 min builds. Runtimes re-recorded from both rtlsim legs.

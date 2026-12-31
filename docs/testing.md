@@ -69,7 +69,7 @@ The regression, kernel, graphics and MPI makefiles compile kernels with `-mllvm 
 
 ### Register-file occupancy
 
-`VX_CFG_GPR_ROWS` sizes each operand collector's register file. By default it holds a full register set for every warp slot, so every warp is resident at any register count. A smaller file keeps resident only the warps whose sets fit at the running kernel's count, as a GPU's register file does ([register_file.md](designs/register_file.md)); the part profiles model the parts' register-file bytes that way (`h100` and `a100`: 256 KB in 256 rows of 64-bit registers per collector, 4, 8, 16 or 32 warps at 256, 128, 64 or 32 registers per thread):
+`VX_CFG_GPR_ROWS` sizes each operand collector's register file. By default it holds a full register set for every warp slot, so every warp is resident at any register count. A smaller file keeps resident only the warps whose sets fit at the running kernel's count, as a GPU's register file does ([register_file.md](designs/register_file.md)); the `h100` and `a100` profiles model the parts' 64K-register file that way (8, 16, 32 or 64 warps at 256, 128, 64 or 32 registers per thread):
 
     $ ./ci/blackbox.sh --driver=simx --profile=h100 --app=sgemm
     $ CONFIGS="-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=2048" ./ci/blackbox.sh --driver=simx --app=kernel_regs --warps=16

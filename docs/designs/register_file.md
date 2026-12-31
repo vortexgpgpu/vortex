@@ -39,9 +39,8 @@ at that count. An H100 or A100 SM has 65,536 32-bit registers: 64 warps of a
 registers, and the compiler's register budget sets the trade.
 
 Vortex gives a thread up to `VX_CFG_NUM_RV_REGS` registers (64 by default,
-256 on the NVIDIA and AMD part profiles). A register file that held that many
-for every warp slot would cost 16 times the part's file on the `h100` and
-`a100` profiles.
+256 on the NVIDIA and AMD part profiles, 64 on Fermi's `gtx480`). A register file that held that many
+for every warp slot would cost 8 times the part's file on those profiles.
 `VX_CFG_GPR_ROWS` sizes the file instead, and the core keeps resident only
 the warps whose register sets fit at the running kernel's count.
 
@@ -63,33 +62,42 @@ the warps whose register sets fit at the running kernel's count.
 | `VX_CFG_NUM_RV_REGS` | 64 | registers per thread: 32, 64, 128 or 256 |
 | `VX_CFG_GPR_ROWS` | `NUM_RV_REGS × ⌈warps per issue slice / NUM_OPCS⌉` | warp-register rows per collector; a multiple of `GPR_ALIGN = max(4, NUM_GPR_BANKS)` and at least `NUM_RV_REGS` (a `VX_config.toml` rule; the dispatcher also asserts both at elaboration) |
 
-The part profiles size the file to the part's bytes. The `h100` and `a100`
-profiles (and `h200`, `h200s`, `h200g2`, which extend `h100`) model the
-part's 256 KB register file (65,536 32-bit registers): `NUM_WARPS` 64,
-`ISSUE_WIDTH` 4, `NUM_OPCS` 1, `NUM_RV_REGS` 256, `GPR_ROWS` 256. A Vortex
-register is XLEN bits, 64 on those profiles, twice the part's, so the file
-holds 256 KB / (32 lanes × 8 B) = 1,024 warp registers over 4 collectors.
-Every other NVIDIA profile takes its part's file the same way, and `mi300x`
-its SIMD's 128 KB of VGPRs; at XLEN 32 the count and the bytes match.
-Resident warps by the kernel's register count:
+The `h100` and `a100` profiles (and `h200`, `h200s`, `h200g2`, which extend
+`h100`) model the part's 64K-register file: `NUM_WARPS` 64, `ISSUE_WIDTH` 4,
+`NUM_OPCS` 1, `NUM_RV_REGS` 256, `GPR_ROWS` 512 (65,536 / 32 lanes = 2,048
+warp registers over 4 collectors). Resident warps by the kernel's register
+count:
 
-| registers per thread (named) | sets per collector | resident warps, Vortex `h100`/`a100` | H100/A100 at that count | H100/A100 at twice the count (the same bytes) |
-|---:|---:|---:|---:|---:|
-| 32 | 8 | 32 | 64 | 32 |
-| 64 | 4 | 16 | 32 | 16 |
-| 96 | 2 | 8 | 20 | 8 |
-| 128 | 2 | 8 | 16 | 8 |
-| 160 | 1 | 4 | 12 | - |
-| 192, 224 | 1 | 4 | 8 | - |
-| 256 (part: 255) | 1 | 4 | 8 | - |
+| registers per thread (named) | sets per collector | resident warps, Vortex `h100`/`a100` | H100/A100 at that count |
+|---:|---:|---:|---:|
+| 32 | 16 | 64 | 64 |
+| 64 | 8 | 32 | 32 |
+| 96 | 5 | 20 | 20 |
+| 128 | 4 | 16 | 16 |
+| 160 | 3 | 12 | 12 |
+| 192, 224 | 2 | 8 | 8 |
+| 256 (part: 255) | 2 | 8 | 8 |
 
-The part's columns are its occupancy (65,536 registers in 4 partitions of
-16,384, allocated per warp in 256-register units; CUDA Occupancy
-Calculator, compute capability 8.0 and 9.0). A kernel of R 64-bit registers
-holds the bytes of a 2R-register kernel on the part, and is resident as one.
-Tensor kernels, whose fragments pack two 32-bit values per register (#1098),
-name half the registers and get back the part's occupancy. The
-register-count step is 32 because the note counts whole windows.
+The last column is the part's occupancy at the same registers per thread
+(65,536 registers in 4 partitions of 16,384, allocated per warp in
+256-register units; CUDA Occupancy Calculator, compute capability 8.0 and
+9.0). These two profiles match the part's register count: a Vortex register
+is XLEN bits, 64 on those profiles, so their files hold twice the part's
+256 KB. They stay count-matched until #1098 packs tensor fragments two 32-bit
+values per register, and then take the part's bytes like the other part
+profiles. The register-count step is 32 because the note counts whole
+windows.
+
+Every other part profile holds its part's register-file bytes: `GPR_ROWS` =
+register bytes per SM / (threads × XLEN/8) / (`ISSUE_WIDTH` × `NUM_OPCS`).
+A 64K-register NVIDIA SM at XLEN 64 is 1,024 warp registers, 256 rows at
+`ISSUE_WIDTH` 4 (512 on `p100` at 2); `gtx480` (Fermi, 32K registers, 63 per
+thread) is 256 rows at 64 registers; `mi300x` and `mi300a` (CDNA3, 128 KB of
+VGPRs per SIMD, 512 32-bit VGPRs per lane) are 256 rows at 256 registers. A
+kernel of R 64-bit registers holds the bytes of a 2R-register kernel on the
+part and is resident as one: on `v100` 32, 16 or 8 warps at 32, 64 or 128
+registers, the part's occupancy at 64, 128 or 255 of its 32-bit registers,
+and 4 at 256. At XLEN 32 the count and the bytes match.
 
 ![Occupancy on the h100 and a100 profiles](../assets/img/register_file_occupancy.svg)
 
@@ -285,17 +293,16 @@ boundary and a register's bank is its number's low bits whatever the base (a
 
 Occupancy is `min(NUM_WARPS, (GPR_ROWS / R) · NC)` warps; fewer resident
 warps hide less memory latency. Snapshot, 2026-12-26 (SimX, one core,
-`sgemm` built for 64 registers), on the earlier count-matched `h100` and
-`a100` files (512 rows): 32 warps were resident at 64 registers instead of
-the 64 of a full file, and `sgemm` took 8 % to 16 % more cycles. The
-byte-matched files (256 rows) keep 16 at that count. The default
-configurations have full files, so occupancy never drops there.
+`sgemm` built for 64 registers): on the `h100` and `a100` profiles 32 warps
+are resident at 64 registers instead of the 64 of a full file, and `sgemm`
+takes 8 % to 16 % more cycles, the part's own occupancy at that count. The
+default configurations have full files, so occupancy never drops there.
 
 ## 5. What are its limits?
 
 - **One count per image.** The note is per linked image, so every kernel of
   an image takes the count of the one that names the most registers.
-- **Images without a note take the whole set**: 4 warps on the `h100` and
+- **Images without a note take the whole set**: 8 warps on the `h100` and
   `a100` profiles. Images built with toolchain v3.0.14 or later carry one.
 - **One layout per core at a time.** Kernels of different register counts
   never run together on a core; the command processor serializes launches.
