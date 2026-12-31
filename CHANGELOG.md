@@ -276,6 +276,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **At XLEN 64 the tensor library packs two fragment words per register** (#1098): WMMA pairs along K or M, WGMMA along M.
+  *Why:* half the fragment registers; SimX sim_tensor/sim_parts at XLEN 64: instructions -11 to -36%, sgemm_tcu 2x2 on
+  a100/h100/h200s 16 -> 20 resident warps. XLEN 32 images are byte-identical. Needs the packed SimX/RTL and toolchain.
 - **The nightly legs alternate rtlsim and simx** (20:07 rtlsim-64, 22:07 simx-64, 00:07 rtlsim-32, 02:07 simx-32), and
   `ci/wall_budget.py` plans each leg beside the previous one's tail. *Why:* rtlsim-64's 154 min ran into rtlsim-32.
 - **A PR and a push plan their simulators from the diff alone, with no simx/rtlsim floor**
