@@ -94,7 +94,8 @@ tests:
     touches: [hw/rtl/libs/VX_mem_scheduler.sv, hw/unittest/mem_scheduler]
   # The DXA row-packing arbiter behind its registered worker buffers against a
   # cycle model of its group rule, under random beats and output stalls: the
-  # same ready, valid and write every cycle, and every beat written once. Five
+  # same ready, valid and write every cycle, and every beat written once, with
+  # some inputs holding their beat so that it goes only as a partner. Five
   # inputs and two parts a row, then six inputs (groups of four and two) and
   # four parts a row.
   - id: hw-dxa-lmem-arb
@@ -107,7 +108,8 @@ tests:
   # The DXA worker row buffer against a cycle model of its rule under random
   # tile-row beats, gaps and output stalls: the same ready, valid and write
   # every cycle, the rows written equal to the beats applied in order, writes
-  # in input order, and merges, hold expiries and full rows all exercised.
+  # in input order, and merges, hold expiries, full rows, early row ends and
+  # held heads taken as partners all exercised.
   # Two entries and a hold of 4 cycles, then of 1, then three entries.
   - id: hw-dxa-row-buf
     via: script
