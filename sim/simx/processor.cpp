@@ -228,15 +228,22 @@ ProcessorImpl::ProcessorImpl()
 
 #ifdef VX_CFG_VM_ENABLE
   // Device-level walker: every cluster's L2-TLB miss link folds through the
-  // mux into one shared Ptw whose PTE fetches ride the LLC.
+  // mux into one shared Ptw whose PTE fetches ride the LLC. The mux is the
+  // RTL's device arbiter, registered both ways; with one cluster that
+  // arbiter is a wire and the cluster's link binds to the walker directly.
   dev_ptw_ = Ptw::Create("dev-ptw");
-  dev_ptw_mux_ = PtwMux::Create("dev-ptwmux", VX_CFG_NUM_CLUSTERS);
-  for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
-    clusters_.at(i)->ptw_req_out().bind(&dev_ptw_mux_->ReqIn.at(i));
-    dev_ptw_mux_->RspOut.at(i).bind(&clusters_.at(i)->ptw_rsp_in());
+  if constexpr (VX_CFG_NUM_CLUSTERS > 1) {
+    dev_ptw_mux_ = PtwMux::Create("dev-ptwmux", VX_CFG_NUM_CLUSTERS);
+    for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
+      clusters_.at(i)->ptw_req_out().bind(&dev_ptw_mux_->ReqIn.at(i));
+      dev_ptw_mux_->RspOut.at(i).bind(&clusters_.at(i)->ptw_rsp_in());
+    }
+    dev_ptw_mux_->ReqOut.bind(&dev_ptw_->ReqIn);
+    dev_ptw_->RspOut.bind(&dev_ptw_mux_->RspIn);
+  } else {
+    clusters_.at(0)->ptw_req_out().bind(&dev_ptw_->ReqIn);
+    dev_ptw_->RspOut.bind(&clusters_.at(0)->ptw_rsp_in());
   }
-  dev_ptw_mux_->ReqOut.bind(&dev_ptw_->ReqIn);
-  dev_ptw_->RspOut.bind(&dev_ptw_mux_->RspIn);
   // PTE fetches ride the LLC: the single cluster's L2 when that L2 is the
   // LLC (PTW_ON_L2), the L3's dedicated client slot otherwise.
   if constexpr (PTW_ON_L2 != 0) {

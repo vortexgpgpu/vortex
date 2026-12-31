@@ -90,6 +90,8 @@ private:
     uint8_t  leaf_level = 0;
     bool     fault = false;
     uint64_t start_cycle = 0;
+    uint64_t act_at = 0;  // first cycle the walker's registered state acts
+    uint64_t idle_at = 0; // first cycle an idle walker takes a dispatch
   };
 
   struct WcEntry {
@@ -98,12 +100,35 @@ private:
     uint64_t table_ppn = 0;
   };
 
+  // A PTE response held in the PTE port's response register.
+  struct PteStage {
+    bool valid = false;
+    uint32_t wid = 0;
+    MemRsp rsp;
+  };
+
+  // A walk-cache write, landing at the end of the cycle that made it.
+  struct WcWrite {
+    bool valid = false;
+    uint64_t tag = 0;
+    uint64_t table_ppn = 0;
+  };
+
+  // With several walkers, the PTE port arbiter's response output and the
+  // result arbiter's output are registered (the RTL's VX_mem_bus_arb
+  // RSP_OUT_BUF and rsp_arb OUT_BUF of 2); with one walker both are wires.
+  static constexpr uint32_t RSP_BUF = (VX_CFG_PTW_NUM_WALKERS > 1) ? 1 : 0;
+
   void on_pte_response(Walker& w, const MemRsp& rsp);
   void raise_fault(const Walker& w);
 
   std::unique_ptr<SATP_t> satp_;
   std::vector<Walker>     walkers_;
   std::vector<WcEntry>    walk_cache_;
+  PteStage pte_stage_;
+  WcWrite wc_write_;
+  uint32_t mem_rr_ = 0;
+  uint32_t rsp_rr_ = 0;
   FaultInfo               fault_;
   PerfStats               perf_;
 

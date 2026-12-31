@@ -627,6 +627,20 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A Xilinx image keeps the memory bank count its profile sets** (`gen_platform.py`). *Why:* the card's count was
   appended too, and the tools disagreed on which one won. `u55c_gate`, at 2 banks, failed elaboration with 8 AXI ports
   against the GPU's 2.
+- **SimX's cycle counter runs until the RTL's busy falls, four cycles after the core drains.** *Why:* the RTL's busy
+  sees the last commit through four registers, so every launch counted 4 cycles more on rtlsim than on SimX.
+- **rtlsim starts the host only after the caches' post-reset initialization.** *Why:* the first launch waited 6 cycles
+  on the caches' tag sweep, which no host sees (default configuration: demo 4,567 → 4,561 on rtlsim); the `fullgpu64`
+  sim_gate image starts after the sweep and does not move.
+- **SimX's cluster TLB drains a fill one requester a cycle, as `VX_tlb_l2`'s miss station.** The entry stays joinable
+  while it drains; each port's response arbiter takes a hit or a drained response into a 2-entry buffer. *Why:* SimX
+  answered every requester at the fill and freed the entry: sgemm −0.79 % → +0.22 % from rtlsim, vecadd −2.31 % → −0.97 %.
+- **SimX's page-table walker keeps the RTL's walker cycles.** A PTE response, the walker's next state and its result
+  are registered as in `VX_ptw`, a freed walker takes a walk a cycle later, one cluster skips the device mux. *Why:* walks
+  ran 3 cycles short per level; vm tlb-concurrent −12.69 % → −0.16 % from rtlsim.
+- **SimX's L1 MMU drain waits for the lane, as the RTL's `drain_ready`.** A replay pops when the lane's output stage takes
+  it, a kill when its 2-entry kill buffer has room; until then the pointer holds, and one token drains a cycle. *Why:* the
+  unbounded replay and kill queues freed entries early; sim_gate r256-sgemm −1.61 % → −1.21 % from rtlsim.
 - **The ASIC gate's late schedule run stops on a night the 04:00 dispatch gated** (`asic_gate.yml`). *Why:* GitHub
   decides the schedule run while the workflow is still armed and creates it 6-8 h later. Every armed night it
   synthesized the same master again on 6 hosted slots, and could disarm a workflow that a later push had re-armed.
