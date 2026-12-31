@@ -14,7 +14,7 @@ SRCS := $(SRC_DIR)/main.cpp
 
 # Cycles a lone head waits, and entries; `make clean` between values.
 ROW_HOLD ?= 4
-ROW_DEPTH ?= 3
+ROW_DEPTH ?= 2
 CXXFLAGS += -DROW_HOLD=$(ROW_HOLD) -DROW_DEPTH=$(ROW_DEPTH)
 PARAMS += -GHOLD=$(ROW_HOLD) -GDEPTH=$(ROW_DEPTH)
 

@@ -17,7 +17,7 @@
 // 8-byte rows, 4-bit row addresses, {last, bar} completion bits, and a 3-bit
 // meta whose low 2 bits (the core) must match for a beat to join.
 module VX_dxa_row_buf_top #(
-    parameter DEPTH = 3,
+    parameter DEPTH = 2,
     parameter HOLD  = 4
 ) (
     input  wire        clk,
