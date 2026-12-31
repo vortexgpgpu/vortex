@@ -612,7 +612,7 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
 		stride     = lsu_args.stride;
     data_shift = 32 * lsu_args.src_word;
     if (is_write && lsu_args.width > 3)
-			std::abort();
+      std::abort();
 #ifdef LSU_WIDE_ENABLE
     if (lsu_args.wide) {
       slots = (4 * lsu_args.wide) / data_bytes;
@@ -677,9 +677,9 @@ void LsuUnit::compute_addrs(uint32_t b, instr_trace_t* trace) {
         e.data >>= data_shift;
       }
       if (is_cas) {
-				e.amo_cmp = trace->src_data[2][t].u64;
-			}
-			if (pair) {
+        e.amo_cmp = trace->src_data[2][t].u64;
+      }
+      if (pair) {
 				// the operand is the rs2 pair; the comparand was staged by AMO_CMP
 				e.data = (uint64_t)(uint32_t)rs2_data[t].u
 				       | ((uint64_t)(uint32_t)trace->src_data[2][t].u << 32);
