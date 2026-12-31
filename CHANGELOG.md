@@ -633,6 +633,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A U55C image build that fails with implementation checkpoints resumes from its last Vivado step**, at most twice; a
+  third failure moves `prj.runs` to `<tree>.failed.<date>`. Only a finished image's tree is deleted. *Why:* a failed build
+  read as done, so the next run rebuilt it from scratch and the one after deleted its 4 h placed checkpoint.
 - **The planner sizes rtlsim shards for the 130-minute cell interrupt** (`SHARD_BUDGET_S` 72 min, was 90 for 170), weighs an
   unmeasured case's sim build, and records a cold run's builds as cold. *Why:* nightly-rtlsim-64's first run lost 3 cells to
   their interrupt: unrecorded cases planned at 120 s with free 10-57 min builds. Runtimes re-recorded from both rtlsim legs.

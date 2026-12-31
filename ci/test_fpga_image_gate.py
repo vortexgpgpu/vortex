@@ -1,6 +1,7 @@
 """Unit tests for ci/fpga_image_gate.py: what it builds, when it refuses to
 build, and its verdicts. Nothing here builds an image or touches the card."""
 
+import glob
 import json
 import os
 import re
@@ -156,9 +157,12 @@ def test_build_state(tmp_path, image):
     assert state("2r", stamp="h", rtl="r0", dcp=True) == "interrupted"
     assert state("3", stamp="other", dcp=True) == "foreign"
     assert state("4", dcp=True) == "foreign"
-    # nothing to resume: another configuration's image, a failed build, an early stop
+    # must-fail: a failed build that kept its checkpoints resumes, even marked DONE
+    assert state("6", stamp="h", dcp=True, done=True) == "interrupted"
+    # nothing to resume: another configuration's image, a failed build without
+    # checkpoints, an early stop
     assert state("5", stamp="other", xclbin=True, done=True) == "stale"
-    assert state("6", stamp="h", dcp=True, done=True) == "stale"
+    assert state("6n", stamp="h", done=True) == "stale"
     assert state("7", stamp="h") == "stale"
 
 
@@ -325,9 +329,14 @@ def test_an_interrupt_waits_for_the_tools_and_leaves_them_resumable(tmp_path, mo
     failed = fig.build_dir(str(tmp_path / "t3"), FOLD)
     os.makedirs(failed)
     _mark(failed, FOLD, "impl_1", "place_design")
+    kept = fig.build_dir(str(tmp_path / "t4"), FOLD)
+    os.makedirs(kept)
+    _mark(kept, FOLD, "impl_1", "place_design")
+    open(os.path.join(kept, fig.FLOWS["foldsim"]["runs"], "x_placed.dcp"), "w").close()
     errors = fig.stop_builds([(FLAT, bdir, "l1", _Proc(rc=-2)),
                               (FOLD, done, "l2", _Proc(rc=0)),
-                              (dict(FOLD, id="f3"), failed, "l3", _Proc(rc=1))])
+                              (dict(FOLD, id="f3"), failed, "l3", _Proc(rc=1)),
+                              (dict(FOLD, id="f4"), kept, "l4", _Proc(rc=1))])
     # killed by the signal: no DONE, resumable
     assert errors["flat"] == "the image build was interrupted; the next run resumes it from " \
         "vpl.impl.phys_opt_design"
@@ -336,6 +345,73 @@ def test_an_interrupt_waits_for_the_tools_and_leaves_them_resumable(tmp_path, mo
     # workloads, or a failure that stands rather than resuming every night
     assert errors["fold"] == "" and os.path.exists(os.path.join(done, fig.DONE))
     assert "build failed (exit 1)" in errors["f3"] and os.path.exists(os.path.join(failed, fig.DONE))
+    # one that failed with checkpoints stays resumable from its last finished step
+    assert errors["f4"].endswith("the next run resumes it from vpl.impl.phys_opt_design")
+    assert not os.path.exists(os.path.join(kept, fig.DONE))
+
+
+def _failing(tmp_path, image):
+    """An interrupted build of configuration h whose placed checkpoint is kept."""
+    tree = str(tmp_path)
+    bdir = fig.build_dir(tree, image)
+    os.makedirs(bdir)
+    fig.write_stamp(bdir, "h", "abc", "r1", "t1", tree + ".src@abc")
+    os.makedirs(tree + ".src@abc")
+    _mark(bdir, image, "impl_1", "opt_design")
+    _mark(bdir, image, "impl_1", "place_design")
+    open(os.path.join(bdir, fig.FLOWS[image["flow"]]["runs"], "x_placed.dcp"), "w").close()
+    return tree, bdir
+
+
+@pytest.mark.parametrize("image", [FLAT, FOLD], ids=["flat", "fold"])
+def test_a_build_failing_with_checkpoints_resumes_up_to_the_cap(tmp_path, sources, monkeypatch,
+                                                              image):
+    nights = iter(range(1000, 2000, 100))
+    monkeypatch.setattr(fig.time, "time", lambda: next(nights))  # one resume a night
+    tree, bdir = _failing(tmp_path, image)
+    runs = os.path.dirname(os.path.join(bdir, fig.FLOWS[image["flow"]]["runs"]))
+    # must-fail: each failure that keeps its checkpoints is resumed by the next
+    # run from the step after the last one finished, never built from scratch
+    for _ in range(fig.MAX_FAILED_RESUMES):
+        error, log, proc, resumed = fig.start_build(tree, image, 32, "h", ("new", "r2", "t1"),
+                                                    None, False)
+        assert error == "" and resumed == "vpl.impl.phys_opt_design"
+        proc.rc = 1
+        assert "the next run resumes it" in fig.finish_build(image, bdir, log, proc)
+        assert fig.build_state(bdir, image, "h", "r2", "t1") == "interrupted"
+    # past the cap the runs move to a dated directory beside the tree, kept,
+    # and the failure stands: the tree is not resumed again
+    error, log, proc, resumed = fig.start_build(tree, image, 32, "h", ("new", "r2", "t1"),
+                                                None, False)
+    proc.rc = 1
+    error = fig.finish_build(image, bdir, log, proc)
+    kept = glob.glob(bdir + ".failed.*")
+    assert len(kept) == 1 and kept[0] in error and not os.path.exists(runs)
+    assert os.path.exists(os.path.join(kept[0], "impl_1", "x_placed.dcp"))
+    assert fig.build_state(bdir, image, "h", "r2", "t1") == "stale"
+
+
+@pytest.mark.parametrize("image", [FLAT, FOLD], ids=["flat", "fold"])
+def test_only_a_finished_image_is_deleted(tmp_path, sources, image):
+    tree = str(tmp_path)
+    bdir = fig.build_dir(tree, image)
+    prev = bdir + fig.PREVIOUS
+    # the previous tree holds a failed build: a new build moves it to a dated
+    # directory rather than deleting it
+    os.makedirs(os.path.join(prev, "_x"))
+    open(os.path.join(prev, "_x", "x_synth.dcp"), "w").close()
+    _gate(_built(tree, image, "r1"), "old")
+    fig.start_build(tree, image, 32, "h", ("new", "r2", "t1"), None, False)
+    kept = glob.glob(prev + ".2*")
+    assert len(kept) == 1 and os.path.exists(os.path.join(kept[0], "_x", "x_synth.dcp"))
+    assert fig.read_stamp(prev)["sha"] == "old"
+    # a previous tree whose image finished is deleted
+    open(os.path.join(bdir, fig.DONE), "w").close()
+    os.makedirs(os.path.dirname(os.path.join(bdir, fig.FLOWS[image["flow"]]["image"])))
+    open(os.path.join(bdir, fig.FLOWS[image["flow"]]["image"]), "w").close()
+    _gate(bdir, "new")
+    fig.start_build(tree, image, 32, "h", ("newer", "r3", "t1"), None, False)
+    assert fig.read_stamp(prev)["sha"] == "new" and glob.glob(prev + ".2*") == kept
 
 
 def test_builds_finish_in_the_order_they_return(tmp_path, monkeypatch):
