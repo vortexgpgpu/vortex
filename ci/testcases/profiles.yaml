@@ -74,6 +74,6 @@ tests:
      sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml]}
 - {id: titanv, env: {PROFILE: titanv}}
 - {id: titanx, env: {PROFILE: titanx}}
-# The U55C card image's machine (fpga_gate direct mode): one core already.
-- {id: u55c, env: {PROFILE: u55c}}
+# The fpga_gate's flat U55C image (ci/testcases/fpga_gate.yaml images:).
+- {id: u55c_gate, env: {PROFILE: u55c_gate}, xlen: [32]}
 - {id: v100, env: {PROFILE: v100}}

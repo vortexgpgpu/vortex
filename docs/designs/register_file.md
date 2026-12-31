@@ -38,9 +38,15 @@ at that count. An H100 or A100 SM has 65,536 32-bit registers: 64 warps of a
 32-register kernel, 8 of a 255-register one. A kernel trades occupancy for
 registers, and the compiler's register budget sets the trade.
 
-Vortex gives a thread up to `VX_CFG_NUM_RV_REGS` registers (64 by default,
-256 on the `h100` and `a100` profiles). A register file that held that many
-for every warp slot would cost 8 times the part's file on those profiles.
+Vortex gives a thread up to `VX_CFG_NUM_RV_REGS` registers (64 by default;
+256 on the NVIDIA and AMD part profiles and on `fullgpu64`/`fullgpu32`; 64 on
+Fermi's `gtx480`, the part's count). A register file that held that many for
+every warp slot would cost, in the part's bytes, 16 times on the 64-warp
+NVIDIA profiles (`v100`, `p100`, Pascal, Maxwell, Kepler: 4,096 rows per
+collector against 256), 12 times on `rtx5080` (48 warps), 8 times on
+`rtx2060`, `rtx2060s` and `t4` (32 warps) and on `mi300x` and `mi300a`, and
+6 times on `gtx480`; on `a100` and `h100` it is 8 times their count-matched
+512 rows.
 `VX_CFG_GPR_ROWS` sizes the file instead, and the core keeps resident only
 the warps whose register sets fit at the running kernel's count.
 
@@ -81,9 +87,23 @@ count:
 The last column is the part's occupancy at the same registers per thread
 (65,536 registers in 4 partitions of 16,384, allocated per warp in
 256-register units; CUDA Occupancy Calculator, compute capability 8.0 and
-9.0). A Vortex register is XLEN bits, 64 on those profiles, but the count of
-registers, not their width, sets occupancy. The register-count step is 32
-because the note counts whole windows.
+9.0). These two profiles match the part's register count: a Vortex register
+is XLEN bits, 64 on those profiles, so their files hold twice the part's
+256 KB. They stay count-matched until #1098 packs tensor fragments two 32-bit
+values per register, and then take the part's bytes like the other part
+profiles. The register-count step is 32 because the note counts whole
+windows.
+
+Every other part profile holds its part's register-file bytes: `GPR_ROWS` =
+register bytes per SM / (threads × XLEN/8) / (`ISSUE_WIDTH` × `NUM_OPCS`).
+A 64K-register NVIDIA SM at XLEN 64 is 1,024 warp registers, 256 rows at
+`ISSUE_WIDTH` 4 (512 on `p100` at 2); `gtx480` (Fermi, 32K registers, 63 per
+thread) is 256 rows at 64 registers; `mi300x` and `mi300a` (CDNA3, 128 KB of
+VGPRs per SIMD, 512 32-bit VGPRs per lane) are 256 rows at 256 registers. A
+kernel of R 64-bit registers holds the bytes of a 2R-register kernel on the
+part and is resident as one: on `v100` 32, 16 or 8 warps at 32, 64 or 128
+registers, the part's occupancy at 64, 128 or 255 of its 32-bit registers,
+and 4 at 256. At XLEN 32 the count and the bytes match.
 
 ![Occupancy on the h100 and a100 profiles](../assets/img/register_file_occupancy.svg)
 
@@ -246,7 +266,8 @@ boundary and a register's bank is its number's low bits whatever the base (a
   `fullgpu64`, 512 rows per collector against the full 2048 cost 88 LUTs
   and 204 flip-flops in the core, and put the bank address at 3 logic
   levels (read) and 5 (write) instead of 1; the operand collector's deepest
-  path stays 11 (Beacon `core_r256`, XLEN 64, 2026-12-28). On that FPGA the
+  path stays 11 (Beacon, XLEN 64, 2026-12-28; the gate builds the packed
+  file as `core` and the 64-register full file as `core_r64`). On that FPGA the
   two files map to the same block RAMs, since a bank's 2048-bit row, not its
   depth, sets their count.
 
@@ -314,7 +335,7 @@ default configurations have full files, so occupancy never drops there.
 | `parity-gpr-fit` | `core.yaml` (`GPR_ROWS=64`, 8 warps) | the runtime's fit from the register-file caps, the active CTAs, and the refusal of a CTA one warp larger (`tests/regression/occupancy`) |
 | `parity-gpr-wspawn` | `core.yaml` (`GPR_ROWS=128`, 16 warps) | `vx_start` and `vx_spawn_threads` spawn only resident warps |
 | the `h100` and `a100` profile cases | [`profiles.yaml`](../../ci/testcases/profiles.yaml) | `vecadd` and `sgemm` on one SM of each profile |
-| `r256-sgemm`, `r256-wgmma-int8` | [`sim_variants.yaml`](../../ci/testcases/sim_variants.yaml) (`sim_gate`: fullgpu64 at 256 registers, `GPR_ROWS=512`) | SimX against RTL cycles, and RTL cycles against their baseline, with packed sets, the resident-warp bound and the sectored scoreboard table |
+| the `sim_gate` suites | [`sim_simt.yaml`](../../ci/testcases/sim_simt.yaml), [`sim_tensor.yaml`](../../ci/testcases/sim_tensor.yaml), [`sim_variants.yaml`](../../ci/testcases/sim_variants.yaml) (fullgpu64: 256 registers, `GPR_ROWS=512`) | SimX against RTL cycles, and RTL cycles against their baseline, with packed sets, the resident-warp bound and the sectored scoreboard table |
 | `hw-scoreboard` | [`unittest.yaml`](../../ci/testcases/unittest.yaml), `hw/unittest/scoreboard` | `VX_scoreboard_table` against a reference model under random issue and writeback, every cycle: busy bits and sectored tables, wide loads, and a table small enough to fill |
 | `test_footer_regs_range` | [`tests/runtime/test_module_kernel.cpp`](../../tests/runtime/test_module_kernel.cpp) | the `regs` field range and the device-count check |
 

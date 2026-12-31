@@ -8,7 +8,7 @@ path of the CIRCT netlist the Xilinx flow elaborates, as Vivado counts them on
 DEVICE's family, and beacon-estimate-area its LUTs, flip-flops, distributed
 and block RAM and DSPs, without running Vivado. A unit that gets one level
 deeper than its baseline fails, by name, and a resource more than 5% larger,
-in seconds -- where ci/fpga_gate.py finds the Fmax or area it costs the next
+in seconds -- where ci/asic_gate.py finds the Fmax or area it costs the next
 night. The
 gating machinery is shared with the synthesis gates and lives in
 ci/synth_gate.py; this entry point only pins the tool.

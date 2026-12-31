@@ -70,6 +70,23 @@ if {$SDC_FILE ne "" && [file exists $SDC_FILE]} {
   read_sdc $SDC_FILE
 }
 
+# sta_split.py: the slews a child unit's own run measured on the pins of its
+# interface logic whose drivers the model left out. OpenSTA carries the worst
+# slew over all of a cell's inputs to its output, so a side input's slew moves
+# the delay of the path through the cell's other pins.
+set SLEW_ANNOTATE [getenv SLEW_ANNOTATE]
+if {$SLEW_ANNOTATE ne ""} {
+  set fh [open $SLEW_ANNOTATE r]
+  while {[gets $fh line] >= 0} {
+    lassign $line name rise fall
+    set p [get_pins -quiet [list $name]]
+    if {$p eq ""} { puts stderr "FATAL: SLEW_ANNOTATE: no pin $name"; exit 1 }
+    set_assigned_transition -rise -max $rise $p
+    set_assigned_transition -fall -max $fall $p
+  }
+  close $fh
+}
+
 # IMPORTANT: do NOT propagate virtual clocks
 # If you use set_propagated_clock, restrict to real on-chip clocks, e.g.:
 # set_propagated_clock [get_clocks core_clk]
@@ -179,6 +196,19 @@ if {[has_cmd report_power]} {
 
 # sta_split.py: each violated endpoint and its slack, so the design's TNS
 # counts an endpoint timed at two levels once, at its worse slack.
+set SLEW_PINS [getenv SLEW_PINS]
+if {$SLEW_PINS ne ""} {
+  set in [open $SLEW_PINS r]
+  set fh [open [getenv SLEW_OUT] w]
+  while {[gets $in name] >= 0} {
+    set p [get_pins -quiet [list $name]]
+    if {$p eq ""} { puts stderr "FATAL: SLEW_PINS: no pin $name"; exit 1 }
+    puts $fh [list $name [get_property $p slew_max_rise] [get_property $p slew_max_fall]]
+  }
+  close $in
+  close $fh
+}
+
 set ENDPOINTS_OUT [getenv ENDPOINTS_OUT]
 if {$ENDPOINTS_OUT ne ""} {
   set fh [open $ENDPOINTS_OUT w]

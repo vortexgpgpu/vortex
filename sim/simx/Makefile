@@ -233,6 +233,13 @@ $(OBJ_DIR)/sim_common/%.o: $(SIM_COMMON_DIR)/%.cpp $(CONFIG_FILE)
 	@mkdir -p $(@D)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+# dram_sim.cpp includes Ramulator's spdlog, which the third_party build fetches.
+# Compiled before it, the object binds the host's spdlog, and no depfile can
+# record a header that later appears earlier in the search path.
+$(OBJ_DIR)/sim_common/dram_sim.o: | $(THIRD_PARTY_DIR)/ramulator/libramulator.so
+$(THIRD_PARTY_DIR)/ramulator/libramulator.so:
+	$(error $@ is missing: build third_party first)
+
 # build source object files
 $(OBJ_DIR)/%.o: $(SRC_DIR)/%.cpp $(CONFIG_FILE)
 	@mkdir -p $(@D)
