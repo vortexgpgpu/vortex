@@ -26,8 +26,12 @@ and the processor, and the image's workloads run on the U55C.
 
 One card run at a time: the gate refuses to start while another xrt run holds
 the card. An interrupted build is never restarted, since a plain make deletes
-the checkpoints a resume needs: the gate reports it, and --resume-from <vpl
-step> continues it in place, after copying its prj.runs aside.
+the checkpoints a resume needs: the gate continues it in place from the vpl
+step after the last one its Vivado runs finished, after copying its prj.runs
+aside; --resume-from <vpl step> names the step instead. A SIGINT (the
+workflow's deadline, a Ctrl-C) reaches make, v++ and Vivado together: the gate
+waits for them to stop rather than killing make, and reports the build as
+interrupted, to be resumed by the next run.
 
 Profile mode (a Foldsim image of a reference part on the U55C) is off until a
 Foldsim U55C image has run on the card; --profile-mode errors.
@@ -44,12 +48,14 @@ See docs/designs/continuous_integration.md 3.5.
 """
 
 import argparse
+import glob
 import hashlib
 import importlib.util
 import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -63,8 +69,10 @@ TARGET = "hw"
 FLOW = os.path.join("hw", "syn", "xilinx", "xrt")
 PREFIX = "fpga_image"
 BASELINES = os.path.join("ci", "baselines", "fpga_image")
-# The XRT flow's interrupted-build checkpoints (the U55C skill's resume steps).
-IMPL_RUNS = os.path.join("_x", "link", "vivado", "vpl", "prj", "prj.runs", "impl_1")
+# The XRT flow's Vivado runs: the synthesis runs, and the implementation run
+# whose checkpoints an interrupted build resumes from.
+PRJ_RUNS = os.path.join("_x", "link", "vivado", "vpl", "prj", "prj.runs")
+IMPL_RUNS = os.path.join(PRJ_RUNS, "impl_1")
 TIMING_REPORT = os.path.join("bin", "impl_1_hw_bb_locked_timing_summary_routed.rpt")
 XCLBIN = os.path.join("bin", "vortex_afu.xclbin")
 STAMP = ".fpga_image_config"
@@ -72,6 +80,18 @@ PERF = re.compile(r"^PERF: instrs=(\d+), cycles=(\d+), IPC=", re.M)
 # The vpl steps a build resumes from (v++ --from_step).
 RESUME_STEPS = ("vpl.synth", "vpl.impl", "vpl.impl.opt_design", "vpl.impl.place_design",
                 "vpl.impl.phys_opt_design", "vpl.impl.route_design")
+# The step to resume from after each implementation step, latest first. Vivado
+# writes <run>/.<step>.end.rst once the step's checkpoint is on disk, so a step
+# interrupted midway runs again and its half-written checkpoint is never read.
+# Past routing the build routes again: route_design is the latest step above.
+IMPL_RESUME = (("route_design", "vpl.impl.route_design"),
+               ("phys_opt_design", "vpl.impl.route_design"),
+               ("place_design", "vpl.impl.phys_opt_design"),
+               ("opt_design", "vpl.impl.place_design"),
+               ("init_design", "vpl.impl.opt_design"))
+# How long an interrupted build's tools get to stop: fpga_gate.yml's timeout
+# sends SIGKILL 2 minutes after its SIGINT.
+STOP_WAIT_S = 90
 # What holds the card: another workload on it, or another image gate.
 CARD_USERS = ("blackbox.sh --driver=xrt", "fpga_image_gate")
 
@@ -193,8 +213,23 @@ def configure_tree(tree, profile, xlen):
                     "--xlen=%d" % xlen, "--profile=" + profile], cwd=tree, check=True)
 
 
+def resume_step(bdir):
+    """The vpl step an interrupted build resumes from: the one after the last
+    implementation step it finished, vpl.impl or vpl.synth for a run that
+    began and finished none, None when no Vivado run began."""
+    impl = os.path.join(bdir, IMPL_RUNS)
+    for step, resume in IMPL_RESUME:
+        if os.path.exists(os.path.join(impl, ".%s.end.rst" % step)):
+            return resume
+    if os.path.exists(os.path.join(impl, ".vivado.begin.rst")):
+        return "vpl.impl"
+    if glob.glob(os.path.join(bdir, PRJ_RUNS, "*_synth_1", ".vivado.begin.rst")):
+        return "vpl.synth"
+    return None
+
+
 def build_state(bdir, image_hash):
-    """`built` (a bitstream of this configuration), `interrupted` (checkpoints
+    """`built` (a bitstream of this configuration), `interrupted` (Vivado runs
     of a build of it that never finished), `stale` (another configuration's
     tree) or `absent`."""
     if not os.path.isdir(bdir):
@@ -208,7 +243,7 @@ def build_state(bdir, image_hash):
     if os.path.exists(os.path.join(bdir, XCLBIN)):
         return "built"
     runs = os.path.join(bdir, IMPL_RUNS)
-    if os.path.isdir(runs) and any(f.endswith(".dcp") for f in os.listdir(runs)):
+    if resume_step(bdir) or (os.path.isdir(runs) and any(f.endswith(".dcp") for f in os.listdir(runs))):
         return "interrupted"
     return "absent"
 
@@ -223,9 +258,9 @@ def build_error(state, resume_from, run_only, bdir):
         return ("%s holds another configuration's build: remove it, the gate never "
                 "deletes a build tree" % bdir)
     if state == "interrupted" and not resume_from:
-        return ("%s holds an interrupted build: resume it with --resume-from <vpl step> "
-                "(%s), a plain make would delete its checkpoints"
-                % (bdir, ", ".join(RESUME_STEPS)))
+        return ("%s holds an interrupted build whose last finished step is unknown: resume "
+                "it with --resume-from <vpl step> (%s), a plain make would delete its "
+                "checkpoints" % (bdir, ", ".join(RESUME_STEPS)))
     if resume_from and state != "interrupted":
         return "--resume-from needs an interrupted build of this configuration (%s is %s)" \
             % (bdir, state)
@@ -246,26 +281,47 @@ def build(tree, image, image_hash, args):
     """Build the image (or reuse it); return (error or '', log path)."""
     bdir = build_dir(tree, image)
     log = bdir + ".log"
-    error = build_error(build_state(bdir, image_hash), args.resume_from, args.run_only, bdir)
-    if error or (os.path.exists(os.path.join(bdir, XCLBIN)) and not args.resume_from):
+    state = build_state(bdir, image_hash)
+    resume = args.resume_from or (resume_step(bdir) if state == "interrupted" else None)
+    error = build_error(state, resume, args.run_only, bdir)
+    if error or (os.path.exists(os.path.join(bdir, XCLBIN)) and not resume):
         return error, log
-    if args.resume_from:
+    if resume:
         # The checkpoints the resume reads, kept should it fail.
         runs = os.path.dirname(os.path.join(bdir, IMPL_RUNS))
         shutil.copytree(runs, "%s.%d" % (runs, int(time.time())))
     os.makedirs(bdir, exist_ok=True)
     with open(os.path.join(bdir, STAMP), "w") as fh:
         fh.write(image_hash + "\n")
-    print("building %s (log %s)" % (bdir, log), flush=True)
+    print("building %s%s (log %s)" % (bdir, " from " + resume if resume else "", log), flush=True)
     with open(log, "a") as fh:
-        rc = subprocess.call(["make", "-C", os.path.join(tree, FLOW), "all"],
-                             stdout=fh, stderr=subprocess.STDOUT,
-                             env=build_env(image, args.resume_from))
+        proc = subprocess.Popen(["make", "-C", os.path.join(tree, FLOW), "all"],
+                                stdout=fh, stderr=subprocess.STDOUT, env=build_env(image, resume))
+        try:
+            rc = proc.wait()
+        except KeyboardInterrupt:
+            return interrupted(proc, bdir), log
     # With FREQ_SCALING=0 a kernel clock miss fails make after the bitstream
     # is written; clock_check() then gives the TIMING verdict.
     if rc and not os.path.exists(os.path.join(bdir, XCLBIN)):
         return "the image build failed (exit %d); see %s" % (rc, log), log
     return "", log
+
+
+def interrupted(proc, bdir):
+    """Wait for an interrupted build's tools to stop, and say where the next
+    run resumes it. The SIGINT reached make, v++ and Vivado in one process
+    group; killing make (what subprocess.call does) would leave Vivado writing
+    a checkpoint until the group's SIGKILL."""
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        proc.wait(timeout=STOP_WAIT_S)
+    except subprocess.TimeoutExpired:
+        pass
+    step = resume_step(bdir)
+    if not step:
+        return "the image build was interrupted before a Vivado run began"
+    return "the image build was interrupted; the next run resumes it from %s" % step
 
 
 def clock_check(bdir, clock_mhz):

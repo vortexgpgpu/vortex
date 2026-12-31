@@ -276,6 +276,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **The ASIC and FPGA gates and every weekly run fail at 7 h of run wall** ([CI §4](docs/designs/continuous_integration.md));
+  PR, push and nightly legs keep 3 h. ASIC runs 4 shards of 345 min beside a leg's 16 cells; an interrupted image build
+  resumes next run from its last Vivado step. *Why:* they run once a night or week; core_simt timed out at 130 min.
 - **`tmem::lane_coords()` gives a TMEM fragment's lane -> (row, col) map** (`vx_umma.h`); `sgemm_tcu_umma` and
   `flashattention4` use it in place of hand-written maps. *Why:* hand-moved fragments then follow a layout change
   (#1098's XLEN 64 packing) without kernel edits. Instruction counts are unchanged in every CI configuration.

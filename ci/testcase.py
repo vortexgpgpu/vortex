@@ -1432,7 +1432,7 @@ def cmd_drivers(args):
 
 
 # The opt-in tier `long` (long_tier.yml) runs weekly, every case in one run:
-# a weekly run has no wall budget, each job keeps its 3 h. Its hosted jobs take
+# a weekly run has a 7 h wall budget, each job its own. Its hosted jobs take
 # at most LONG_HOSTED_SLOTS of the 20 slots every workflow shares.
 LONG_TIER = "long"
 LONG_HOSTED_SLOTS = 14

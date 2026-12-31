@@ -9,10 +9,10 @@
 # the build plus the case's own `timeout:`, which is what bounds the job.
 #
 # A weekly run, every case of the tier (about 77 runner-hours) in one: a weekly
-# run has no wall budget (VX_CI_WEEKLY, ci/run_deadline.py), each job keeps its
-# 3 h. Its hosted jobs take at most 14 of the 20 slots every workflow shares
-# (testcase.py LONG_HOSTED_SLOTS), on Saturday afternoon, when pull requests
-# are fewest. A case whose build's lint was measured over a hosted runner's
+# run has the 7 h wall budget (VX_CI_WEEKLY, ci/run_deadline.py), each job its
+# 175 minutes. Its hosted jobs take at most 14 of the 20 slots every workflow
+# shares (testcase.py LONG_HOSTED_SLOTS), on Saturday afternoon, when pull
+# requests are fewest. A case whose build's lint was measured over a hosted runner's
 # 16 GB (lint_self_hosted) runs on the self-hosted machine the FPGA gate uses;
 # the others run hosted.
 #
@@ -87,9 +87,9 @@ jobs:
         with:
           submodules: recursive
 
-      # No workflow runs more than 3 h: a job that starts late stops here, and
-      # `left` bounds what follows (ci/run_deadline.py).
-      - name: Check the run's 3 h budget
+      # The run's 7 h budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 7 h budget
         id: deadline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -118,7 +118,8 @@ jobs:
           if [[ -z "$PROFILE" ]]; then make tests -s; fi
 
       # -m long opts the tier in (conftest skips an opt-in case otherwise); the
-      # node id selects the one case.
+      # node id selects the one case. The case stops where the run's budget
+      # ends (the deadline step); the job's timeout bounds it otherwise.
       - name: Run
         env:
           CASE_ID: ${{ matrix.id }}
@@ -127,7 +128,8 @@ jobs:
         run: |
           cd build$XLEN
           chmod -R +x .
-          VX_XLEN=$XLEN python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
+          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 5 ))
+          VX_XLEN=$XLEN timeout -s INT -k 2m ${LIMIT}m python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
             -m long --strict-markers -v --junitxml="$GITHUB_WORKSPACE/junit-long-${CASE_ID}-$XLEN.xml"
 
       - uses: actions/upload-artifact@v4

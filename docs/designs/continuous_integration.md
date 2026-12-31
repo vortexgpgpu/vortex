@@ -421,10 +421,10 @@ wide-lane fsim build and whose fault is not XLEN-specific, as the case's
 The profile smoke tests separately run vecadd and sgemm.
 `.github/workflows/long_tier.yml` runs one job per case, with the case's
 profile set before configure and its own timeout, every case each Saturday
-(14:07 UTC) in one run. A weekly run has no wall budget, only its jobs' 3 h
-each: a workflow whose one automatic trigger is a weekly cron sets
-`VX_CI_WEEKLY=true`, and `ci/run_deadline.py` then stops no job for the run's
-age (`ci/test_workflow_budget.py` skips its chain of `needs`). The tier's hosted
+(14:07 UTC) in one run. A weekly run has a 7 h wall budget (§4): a workflow
+whose one automatic trigger is a weekly cron sets `VX_CI_WEEKLY=true`, which
+`ci/run_deadline.py` counts the run's age against, and each case stops where
+the budget ends. The tier's hosted
 jobs take at most 14 of the 20 slots (`testcase.py` `LONG_HOSTED_SLOTS`). A
 case whose build's lint was measured over a hosted runner's 16 GB
 (`lint_self_hosted`) runs on the self-hosted runner with the FPGA gate's
@@ -796,19 +796,24 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 
 ## 4. Workflows
 
-**No workflow runs more than 3 h.** Each job states `timeout-minutes` ≤ 180, and along any chain of `needs` the
-timeouts add up to ≤ 180. A job over 30 min first runs `ci/run_deadline.py`, which stops it once the run has spent its
-budget (a job that waited for a runner) and bounds the job's own command by what is left. A case's `timeout` fits the
-job that runs its tier. `ci/test_workflow_budget.py` enforces all four. A workflow scheduled only weekly is exempt from
-the run's limit, not its jobs'. A gate or tier that cannot fit is split or loses coverage; it does not get a longer
-timeout.
+**Every run fails at its wall budget: 3 h, or 7 h for a gate that runs once a night on its own and for a weekly
+run.** A pull request, a push and a `ci.yml` nightly leg have 180 min. `asic_gate.yml`, `fpga_gate.yml` and every
+weekly run (a `ci.yml` weekly leg, `long_tier.yml`, the scheduled `apptainer-ci.yml`) have 420 min. Each job states
+`timeout-minutes` within its workflow's budget, and within GitHub's 360 min on a hosted runner; along any chain of
+`needs` the timeouts add up to at most the budget. A job over 30 min first runs `ci/run_deadline.py`, which stops it
+once the run has spent its budget (a job that waited for a runner) and bounds the job's own command by what is left:
+the two gates pass `--budget 420`, a weekly run sets `VX_CI_WEEKLY=true`, and every other run takes the default 180. A
+case's `timeout` fits the job that runs its tier. `ci/test_workflow_budget.py` enforces all of it. A gate or tier that
+cannot fit is split or loses coverage; it does not get a longer timeout.
 
 **Every plan fits the budget too.** `ci/wall_budget.py` estimates each run `ci.yml` can make from the planner's own
 jobs and the recorded runtimes: plan, setup and build (20 min), then the jobs in matrix order on the 20 hosted slots,
 each paying 3 min around its cases; a cell's cases end 20 min before the budget (its deadline step's reserve and the
 pytest margin). It checks a push and a pull request at their largest (an indeterminate diff: every driver at the
-event's tiers) and each nightly leg, and that no escalation plans every tier; it fails on any plan over 160 min. A
-weekly leg is reported, not failed: a weekly run has no run budget, only its jobs' 3 h each.
+event's tiers) and each leg, and that no escalation plans every tier; it fails on a nightly plan over 160 min or a
+weekly leg over 400. The ASIC nightly holds 4 of the 20 slots from 04:00 for up to 7 h, so a run that can overlap it
+is checked on the 16 left: a push or a pull request at any hour, `nightly-simx-32` (02:07, until 05:07 at the latest)
+and the Sunday weekly legs. Its shards take only the slots a leg's 16 cells leave.
 The planner lists the jobs longest first, as GitHub starts them in matrix order.
 
 ![ci.yml](../assets/img/ci_workflow.svg)
@@ -922,8 +927,8 @@ the run's `runtimes` artifact, and a sharded cell downloads it before `pytest
 GitHub can evict it while the shards wait in the queue, which takes hours on a
 busy day, and a shard that read another table would split its cell
 differently from its siblings. A cell's
-pytest is interrupted at 170 minutes, before the job's 180-minute timeout, so it
-still writes its junit report and a shard that ran too long records what it
+pytest is interrupted at 130 minutes at most (less when the run's budget has
+less left), before the job's timeout, so it still writes its junit report and a shard that ran too long records what it
 finished. A failed case only raises its recorded time: a case that fails in
 seconds says nothing about how long it runs when it passes, and recording that
 time would plan its cell as if it did.
@@ -1032,8 +1037,7 @@ hours apart, clear of `asic_gate` (04:00) and `sim_parts` (05:00). Together
 they plan every case the single weekly run did (`ci/test_wall_budget.py`). A
 dispatch's `xlen` input narrows it to one build tree; its concurrency group carries its inputs, so two legs on one commit
 never replace each other. A weekly leg (a cron on one day of the week) dispatches with `weekly=true`, which sets
-`VX_CI_WEEKLY`: its deadline steps stop no job for the run's age (`ci/run_deadline.py`), and each job keeps its own
-timeout. GitHub can deliver a cron hours late (the 02:07 leg arrived at 09:20 on 2026-12-30), and a late leg would
+`VX_CI_WEEKLY`: its run budget is 7 h rather than 3 (`ci/run_deadline.py`), and each job keeps its own timeout. GitHub can deliver a cron hours late (the 02:07 leg arrived at 09:20 on 2026-12-30), and a late leg would
 share the slots with the next leg and the default branch's runs. A leg delivered more than `LEG_DEADLINE_S` (60 min)
 after its cron is therefore not dispatched: the dispatch step warns and the next night's leg runs the same cases. The
 deadline is at most the shortest gap between two legs (`ci/wall_budget.py`). A late leg capped at the 4 slots a master
@@ -1156,9 +1160,16 @@ what is gated is master's head. It has two modes, one run at a time either way:
 | `components` | `ci/fpga_gate.py`: Vivado out of context on the `vivado` builds of `logic_gate.yaml` | nightly |
 | `image` | `ci/fpga_image_gate.py`: the `u55c` profile as the native XRT image, built at 300 MHz with `FREQ_SCALING=0`, then the `image:` workloads on the U55C, their card cycles against `ci/baselines/fpga_image/u55c.json` | weekly |
 
-The image gate never restarts a build: an interrupted one is reported, and
-the dispatch input `resume_from` (`--resume-from <vpl step>`) continues it
-with `--from_step` after copying its `prj.runs` aside. It refuses to start
+A run fails at 7 h (`timeout-minutes: 420`); an image build can take longer
+(the October U55C builds took 19-20 h). The image gate never restarts a
+build. The run's deadline interrupts it with SIGINT, which reaches make, v++
+and Vivado together; the gate waits for them to stop rather than killing
+make, and reports a build error naming the step it resumes from. The next run
+continues it with `--from_step` from the step after the last one Vivado
+finished (its `<run>/.<step>.end.rst` marker, written once the step's
+checkpoint is on disk), after copying its `prj.runs` aside; the dispatch input
+`resume_from` (`--resume-from <vpl step>`) names the step instead. A build
+error records no SHA, so the next weekly dispatch resumes it. It refuses to start
 while another xrt run holds the card, and every refusal exits 2, a build
 error, so the run is not recorded as a verdict. Its verdicts are
 `BUILD-FAIL`, `TIMING` (the kernel clock check), `RUN-FAIL`, `FAIL` (cycles
@@ -1187,9 +1198,11 @@ only when the runner is up and no gate run is queued or in progress.
 ### 4.5 `asic_gate.yml`
 
 Nightly, on hosted runners. It needs no license and no dedicated machine;
-what it needs is time — from a minute to over an hour per design — so its
-builds, the `yosys` builds of `logic_gate.yaml`, **fan out over six shards,
-packed by measured time**.
+what it needs is time — from a minute to hours per design — so its
+builds, the `yosys` builds of `logic_gate.yaml`, **fan out over four shards,
+packed by measured time**. The run's budget is 7 h (`--budget 420`): `plan`
+(25 min), a shard of at most 355 min (a hosted job stops at 360) and `report`
+(10 min).
 
 | job | does |
 |---|---|
@@ -1200,11 +1213,15 @@ packed by measured time**.
 The packing is longest first onto the least-loaded shard, by each build's
 `build_time_s` in the last run's joined report (`ci/last_report.py`), else
 by the per-DUT estimate. A long design runs alone and the short ones share
-the rest. Six shards, the matrix's `max-parallel`, all start at once, so no
-shard waits for a slot an earlier one frees. A shard's peak memory is its
+the rest. Four shards, the matrix's `max-parallel`, all start at once, so no
+shard waits for a slot an earlier one frees. Four is what the 20 hosted slots
+leave beside a `ci.yml` leg's 16 cells (the run overlaps `nightly-simx-32`
+and, on Sunday, the weekly legs; §4), and it gives the longest build,
+`core_simt`, a shard of its own: the 2026-12-30 builds that finished took
+207 min together, `core_simt` timed out at the old 130-minute shard limit. A shard's peak memory is its
 largest build's. Each build gets its own gate invocation, report and
-`--timeout`: the job's time still left, less the estimates of the builds
-after it, so a hung build cannot starve them. A build its shard has no time
+`--timeout`: the shard's 345 minutes still left, less the estimates of the
+builds after it, so a hung build cannot starve them. A build its shard has no time
 left to start is reported as a build error, and a build that errored weighs
 a whole shard the next night.
 
@@ -1215,7 +1232,7 @@ qualifying pushes, and a disabled workflow's schedule never fires:
 |---|---|
 | arm | `ci.yml`'s `plan` job enables it on a push to master that touches `hw/`, `profiles/`, the configuration TOMLs, `VERSION`, `ci/gen_config.py`, the gate's scripts, `logic_gate.yaml`, `asic_gate.yaml` or baselines, or the workflow; an indeterminate diff arms it too. The diff runs from the newest earlier master push whose run reached the arming step: a push whose run a newer one replaced while waiting (§4.1) never armed, so its changes stay in the diff. It does not run from the last green commit: a red master would re-arm the same inputs on every push |
 | disarm | the nightly run disables it as its first step, so a push that lands while it synthesizes re-arms the next night. The nightly is the 04:00 dispatch with `nightly=true` from `ci/schedule_dispatch.sh` (§4.1; GitHub delivers the schedule hours late), or the schedule as the fallback; a hand dispatch, without the input, leaves it armed. GitHub decides the schedule run at 04:00, while the workflow is still armed, and creates it hours late: when the night's dispatch (named `ASIC Gate nightly`) exists, that run stops before it disarms or synthesizes (`schedules.py --asic-nightly-done`) |
-| retry | a build error, or a build that did not run (`NOT-RUN`: the run's 3 h budget expired while its shard queued), re-enables it; a pass or a regression is a verdict, and its run is the record. A build that did not run is reported apart, as a warning, never as a regression; a run in which no build ran fails its report job |
+| retry | a build error, or a build that did not run (`NOT-RUN`: the run's 7 h budget expired while its shard queued), re-enables it; a pass or a regression is a verdict, and its run is the record. A build that did not run is reported apart, as a warning, never as a regression; a run in which no build ran fails its report job |
 
 A quiet night creates no run. A manual run needs the workflow enabled first
 (`gh workflow enable asic_gate.yml`).

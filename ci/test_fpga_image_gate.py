@@ -84,6 +84,72 @@ def test_build_state(tmp_path):
     assert fig.build_state(_tree(tmp_path / "3", "h", xclbin=True), "h") == "built"
     assert fig.build_state(_tree(tmp_path / "4", "h", dcp=True), "h") == "interrupted"
     assert fig.build_state(_tree(tmp_path / "5", "h"), "h") == "absent"
+    # must-fail: synthesis interrupted before implementation began read as
+    # absent, and a plain make would have deleted its runs
+    synth = _tree(tmp_path / "6", "h")
+    _mark(synth, "my_rm_synth_1", "vivado", end=False)
+    assert fig.build_state(synth, "h") == "interrupted"
+
+
+def _mark(bdir, run, step, end=True):
+    d = os.path.join(bdir, fig.PRJ_RUNS, run)
+    os.makedirs(d, exist_ok=True)
+    for edge in ("begin", "end") if end else ("begin",):
+        open(os.path.join(d, ".%s.%s.rst" % (step, edge)), "w").close()
+
+
+def test_a_build_resumes_after_its_last_finished_step(tmp_path):
+    bdir = _tree(tmp_path, "h")
+    assert fig.resume_step(bdir) is None
+    _mark(bdir, "ulp_auto_cc_0_synth_1", "vivado", end=False)
+    assert fig.resume_step(bdir) == "vpl.synth"
+    _mark(bdir, "impl_1", "vivado", end=False)
+    assert fig.resume_step(bdir) == "vpl.impl"
+    for step, resume in reversed(fig.IMPL_RESUME):
+        _mark(bdir, "impl_1", step)
+        assert fig.resume_step(bdir) == resume
+    # a step that began and never ended runs again
+    _mark(bdir, "impl_1", "post_route_phys_opt_design", end=False)
+    assert fig.resume_step(bdir) == "vpl.impl.route_design"
+    assert {r for _, r in fig.IMPL_RESUME} <= set(fig.RESUME_STEPS)
+
+
+class _Make:
+    """A make the deadline's SIGINT interrupts: its first wait raises."""
+    seen = []
+
+    def __init__(self, argv, env=None, **kw):
+        self.env, self.waits = env, 0
+        _Make.seen.append(self)
+
+    def wait(self, timeout=None):
+        self.waits += 1
+        if self.waits == 1:
+            raise KeyboardInterrupt
+        return 130
+
+
+def test_the_next_run_resumes_an_interrupted_build(tmp_path, monkeypatch):
+    tree = str(tmp_path)
+    bdir = fig.build_dir(tree, IMAGE)
+    os.makedirs(bdir)
+    with open(os.path.join(bdir, fig.STAMP), "w") as fh:
+        fh.write("h\n")
+    _mark(bdir, "impl_1", "opt_design")
+    _mark(bdir, "impl_1", "place_design")
+    monkeypatch.setattr(fig.subprocess, "Popen", _Make)
+    monkeypatch.setattr(fig.signal, "signal", lambda *a: None)
+    args = type("A", (), {"resume_from": None, "run_only": False})()
+    error, _ = fig.build(tree, IMAGE, "h", args)
+    make = _Make.seen[-1]
+    assert make.env["VPP_FLAGS"] == "--from_step vpl.impl.phys_opt_design"
+    # the interrupt waits for the tools, never kills make
+    assert make.waits == 2
+    assert error == "the image build was interrupted; the next run resumes it from " \
+        "vpl.impl.phys_opt_design"
+    # its runs copied aside before the resume
+    assert any(n.startswith("prj.runs.")
+               for n in os.listdir(os.path.join(bdir, os.path.dirname(fig.PRJ_RUNS))))
 
 
 def test_the_gate_never_restarts_or_deletes_a_build():

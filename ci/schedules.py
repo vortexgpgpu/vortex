@@ -25,10 +25,11 @@ import os
 import subprocess
 import sys
 
-# Each nightly leg fits ci/wall_budget.py's budget on the hosted slots; a
-# weekly leg (a cron on one day of the week) has no run budget, only its
-# jobs' 3 h each (ci/run_deadline.py VX_CI_WEEKLY). The legs are staggered so none competes with another, nor with asic_gate (04:00) and
-# sim_parts (05:00). The nightly legs run the simx and rtlsim cases a push or
+# Each leg fits ci/wall_budget.py's budget on the hosted slots: 3 h for a
+# nightly leg, 7 h for a weekly one (a cron on one day of the week;
+# ci/run_deadline.py VX_CI_WEEKLY). The legs are staggered so none competes
+# with another nor with sim_parts (05:00); one that can overlap asic_gate
+# (04:00) is checked on the slots its shards leave. The nightly legs run the simx and rtlsim cases a push or
 # pull request does not (tiers full and nightly), one driver and XLEN each; the
 # weekly legs run every other driver and the host cells at every tier, with
 # all of rtl-lint, and the smoke tier of simx and rtlsim, which takes in the
