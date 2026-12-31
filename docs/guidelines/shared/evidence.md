@@ -27,14 +27,14 @@ Why: principle 4.
 Check: the `simx-rtl-lockstep` evidence check; the `sim_gate` check.
 
 ### X-EV-4 · SHOULD · Beacon first for RTL that can move timing; synthesis only to confirm
-- A change to a pipeline, arbiter, queue, interface or datapath runs `ci/logic_gate.py -b <dut> --against-rev HEAD` after each edit, on every DUT it reaches (`--tool beacon_asic` for the ASIC flow).
+- A change to a pipeline, arbiter, queue, interface or datapath runs `ci/logic_gate.py -b <dut> --against-rev HEAD` after each edit, on every DUT it reaches, with `--tool beacon_asic`, the ASIC flow, first: its Fmax and area are the ones a decision rests on. The default `beacon` (FPGA) run is secondary.
 - Iterate on `<build>/beacon_diff.txt` until nothing fails. `beacon paths` shows a deep unit's paths op by op.
 - Run synthesis once per change, on the DUTs whose depth moved, and feed the result back with `beacon validate`.
 - A change that only the whole GPU assembles (cluster, socket, L2) also runs the `gpu` group (`ci/logic_gate.py -b gpu -j 1`).
 - Beacon does not see wires, placement or congestion; a change that moves those still needs synthesis.
 
 Why: Beacon finds a deeper path in minutes, where the nightly `fpga_gate` finds it hours later.
-Check: the `logic_gate` CI cell, which runs whenever `sim_gate`'s rtlsim cells run.
+Check: the `logic_gate` CI cell, which runs on every diff that reaches the RTL, the configuration or its flow.
 
 ### X-EV-5 · MUST · A red `logic_gate` is fixed or justified
 - A unit that got deeper, or a design whose area grew past 5 %, is a regression: it is fixed or proven inherent per [B-3](../../bug_fixes.md#6-performance-and-area-regressions), and only then re-recorded per X-EV-1.
@@ -53,7 +53,7 @@ Why: silent gaps in evidence are how regressions land.
 Check: review against the PR template.
 
 ### X-EV-8 · MUST · An added mechanism shows its own gain and cost
-- A change that adds hardware structure for cycles, bandwidth or Fmax — a port, an engine, a replica, a buffer, a queue, a bank or a lane — measures that structure alone, built and not built: cycles on the `sim_gate` cases it targets (or Fmax and depth, for a timing structure), and Beacon area and depth (`beacon` and `beacon_asic`).
+- A change that adds hardware structure for cycles, bandwidth or Fmax — a port, an engine, a replica, a buffer, a queue, a bank or a lane — measures that structure alone, built and not built: cycles on the `sim_gate` cases it targets (or Fmax and depth, for a timing structure), and Beacon area and depth. `beacon_asic` gives the cost to weigh, with `sram_area_um2` for the memories; `beacon` (FPGA) is reported beside it.
 - Both sides run on a configuration that builds the structure. A gain measured where its generate branch is not built does not count.
 - A change that adds several mechanisms gives one row per mechanism. A shared delta is not split by argument.
 - The not-built side may be a temporary local edit; it need not stay in the tree.

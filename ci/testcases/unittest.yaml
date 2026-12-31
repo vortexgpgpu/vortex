@@ -182,6 +182,13 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gen_config.py"
     touches: [ci/gen_config.py, ci/test_gen_config.py, VX_config.toml]
+  # hw/scripts/gen_platform.py's make fragment: the card's memory shape is the
+  # default, and CONFIGS that set their own (a profile) keep it.
+  - id: ci-gen-platform
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gen_platform.py"
+    touches: [hw/scripts/gen_platform.py, hw/syn/xilinx/platforms, ci/test_gen_platform.py]
   # ci/record_runtimes.py: what a run's junit reports record into the table the
   # planner splits cells with; a failed case never lowers its time.
   - id: ci-record-runtimes
@@ -332,6 +339,22 @@ tests:
     xlen: [32]
     run: TOOLDIR="$(sed -n 's/^TOOLDIR ?= //p' config.mk)" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_blackbox.py"
     touches: [hw/syn/yosys, ci/test_yosys_blackbox.py]
+  # One price for a RAM and its second port in the Yosys, Beacon and Synopsys
+  # area estimates (hw/syn/yosys/sram_cost.py, hw/syn/synopsys/sram_area.tcl).
+  - id: ci-sram-cost
+    via: script
+    tier: nightly
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_sram_cost.py"
+    touches: [hw/syn/yosys/sram_cost.py, hw/syn/yosys/run_synth.sh, hw/syn/synopsys/sram_area.tcl, ci/synth_gate.py, ci/test_sram_cost.py]
+  # hw/syn/yosys/sta_split.py times a hierarchical netlist one unique unit at a
+  # time and matches whole-design OpenSTA's worst slack and TNS (toy Liberty).
+  - id: ci-sta-split
+    via: script
+    tier: nightly
+    xlen: [32]
+    run: TOOLDIR="$(sed -n 's/^TOOLDIR ?= //p' config.mk)" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_sta_split.py"
+    touches: [hw/syn/yosys, ci/test_sta_split.py]
   # The gate-level SAIF scripts: saif_filter.py (instance slice, re-root, the
   # Vivado read_saif rewrite of a netlist SAIF), saif_netlist.py (netlist
   # preparation, refusal of encrypted IP and of DSP48E2 pins the Verilator
@@ -437,6 +460,13 @@ tests:
     via: script
     run: "make -C hw/unittest/cache_mshr run"
     touches: [hw/rtl/cache/VX_cache_mshr.sv, hw/unittest/cache_mshr]
+  # The fullgpu64 one-core L1 data cache (RV64 geometry): SimX and the RTL take
+  # the same port traffic and must log the same events cycle for cycle.
+  - id: cache-port-replay
+    via: script
+    xlen: [64]
+    run: "make -C tests/unittest/cache_port_replay run"
+    touches: [hw/rtl/cache, hw/rtl/libs/VX_stream_arb.sv, hw/rtl/libs/VX_stream_buffer.sv, hw/unittest/cache, sim/common/simobject.h, sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_ports.h, tests/unittest/cache_port_replay]
   - id: cache-lazy-fair
     via: script
     run: "make -C tests/unittest/cache_lazy_fair run-simx run-rtl"

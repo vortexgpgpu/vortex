@@ -263,6 +263,18 @@ tests:
     drivers: [simx, rtlsim]
     shape: {threads: 8}
     args: "-n1"
+  # The Makefile's default arguments (-n32) at 1024 harts: fullgpu64 on one
+  # core, the L2 the point of coherence, so .aq/.rl atomics fence. Each
+  # contended counter costs a round of every contending hart per update; the
+  # suite holds a word to 2048 updates. Without that bound lrsc_counter_aqrl
+  # alone ran about 330 M cycles and the case timed out.
+  - id: defaults-1024harts
+    app: amo
+    drivers: [simx]
+    xlen: [64]
+    env: {PROFILE: fullgpu64}
+    configs: "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1"
+    timeout: 3600
   # Multi-core AMO across a shared cache hierarchy (atomics resolve at the LLC).
   # 4x L1 -> 1x L2 (multi-core base configuration).
   - id: mc-l2

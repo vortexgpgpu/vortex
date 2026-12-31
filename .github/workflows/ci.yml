@@ -35,7 +35,7 @@ on:
         description: "RTL engine of the rtlsim, xrtsim and opaesim cases: fsim or verilator (blank = the repository variable VX_SIM_TOOL, else fsim)"
         default: ""
       weekly:
-        description: "true for a weekly leg (ci/schedules.py): no 3 h run budget, each job keeps its own"
+        description: "true for a weekly leg (ci/schedules.py): a 7 h run budget rather than 3 h"
         default: "false"
       leg:
         description: "the scheduled leg dispatching this run (ci/schedules.py), which names the run; blank for a hand dispatch"
@@ -46,8 +46,8 @@ on:
 # GitHub's name (a blank run-name).
 run-name: ${{ github.event.inputs.leg && format('CI leg {0}', github.event.inputs.leg) || '' }}
 
-# A weekly leg has no run budget, only its jobs' 3 h each: the deadline steps
-# stop no job for the run's age (ci/run_deadline.py). Every other run keeps it.
+# A weekly leg's run budget is 7 h (ci/run_deadline.py); every other run
+# keeps 3 h.
 env:
   VX_CI_WEEKLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}
 
@@ -191,18 +191,15 @@ jobs:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          # Driver/tier policy by event (workflow_dispatch overrides).
-          case "$EVENT" in
-            pull_request)      DRIVERS="simx,rtlsim"; TIER="smoke" ;;
-            push)              DRIVERS="simx"; TIER="smoke" ;;
-            workflow_dispatch) DRIVERS="$IN_DRIVERS"; TIER="$IN_TIER" ;;
-            *)                 DRIVERS="simx"; TIER="smoke" ;;
-          esac
-          # Change-aware driver escalation: simx is a separate C++ model and cannot
-          # exercise the RTL, so a change under hw/rtl, hw/dpi, sim/rtlsim|xrtsim|
-          # opaesim, or vendored RTL must force the matching sim driver in even on a
-          # push (which is otherwise simx-only). The diff selects the sim_gate
-          # suites too, and what of rtl-lint runs: all of it for a change that
+          # Driver/tier policy by event (workflow_dispatch overrides). A pull
+          # request and a push plan no driver of their own: the diff plans
+          # them, at the smoke tier, through testcase.py's path table
+          # (_PATH_ROWS: a docs-only diff runs no test cell; software runs
+          # simx and rtlsim on the cases it reaches; the RTL runs rtlsim, the
+          # logic gate and the sim_gate suites; a build file, this workflow
+          # among them, runs every smoke case of both; the harness or a file no
+          # row names runs every driver). The diff
+          # selects what of rtl-lint runs too: all of it for a change that
           # reaches the RTL or this planner (or an indeterminate one); only the
           # builds new since the base for a change to the test cases alone
           # (testcase.py lint-scope); else none. A run of every tier lints all
@@ -210,6 +207,12 @@ jobs:
           # indeterminate diff: every driver at the event's tiers and all of
           # rtl-lint. A toolchain cache miss alone (evicted) only rebuilds the
           # cache: the same prebuilt release tests the same.
+          case "$EVENT" in
+            pull_request)      DRIVERS=""; TIER="smoke" ;;
+            push)              DRIVERS=""; TIER="smoke" ;;
+            workflow_dispatch) DRIVERS="$IN_DRIVERS"; TIER="$IN_TIER" ;;
+            *)                 DRIVERS="simx"; TIER="smoke" ;;
+          esac
           #
           # A push plans each cell (category x driver x xlen, and each rtl-lint
           # shard) from the newest commit where that cell passed
@@ -220,7 +223,7 @@ jobs:
           # (or an API failure) has an indeterminate diff and is planned as
           # one. A pull request plans from its base.
           F=""; LINT=""
-          if [ "$EVENT" = "push" ] && [ -n "$DRIVERS" ]; then
+          if [ "$EVENT" = "push" ]; then
             python3 ci/testcase.py cell-keys --tier="$TIER" > "$RUNNER_TEMP/cell_keys.json"
             python3 ci/last_green.py --repo "$GITHUB_REPOSITORY" --branch "$REF_NAME" \
               --branch "$DEFAULT_BRANCH" --want "$RUNNER_TEMP/cell_keys.json" --red "$RUNNER_TEMP/cell_red.json" \
@@ -230,19 +233,12 @@ jobs:
             # a red one, which runs whole until it passes.
             F="--cell-bases=$RUNNER_TEMP/cell_bases.json --cell-red=$RUNNER_TEMP/cell_red.json"
             LINT="--cell-bases=$RUNNER_TEMP/cell_bases.json"
-          elif [ "$EVENT" = "pull_request" ] && [ -n "$DRIVERS" ]; then
-            ESC=$(python3 ci/testcase.py drivers --changed-from="$PR_BASE" || echo ALL)
-            if [ "$ESC" = "ALL" ]; then
-              echo "indeterminate diff -> full driver coverage"; DRIVERS=""
-            elif [ -n "$ESC" ]; then
-              DRIVERS=$(printf '%s\n' "$DRIVERS" "$ESC" | tr ',' '\n' | grep . | sort -u | paste -sd,)
-              echo "RTL-affecting change -> drivers=$DRIVERS"
-            fi
-            # The cases whose touches the diff reaches, and those without
-            # touches (testcase.py path_selected); the sim_gate suites it
-            # touches, whole.
-            F="--changed-from=$PR_BASE"
-            [ -n "$TIER" ] && F="$F --gate-changed-from=$PR_BASE"
+          elif [ "$EVENT" = "pull_request" ]; then
+            echo "drivers from the diff: $(python3 ci/testcase.py drivers --changed-from="$PR_BASE" || echo ALL)"
+            # The drivers the diff plans, the cases whose touches it reaches
+            # and those without touches (testcase.py path_selected), the
+            # sim_gate suites it plans or touches, whole.
+            F="--changed-from=$PR_BASE --gate-changed-from=$PR_BASE --drivers-from-diff"
             LINT="--changed-from=$PR_BASE"
           fi
           if [ -z "$TIER" ]; then
@@ -261,7 +257,8 @@ jobs:
           echo "cells_cold=$cells_cold" >> "$GITHUB_OUTPUT"
           echo "rtl_lint_matrix=$lint" >> "$GITHUB_OUTPUT"
           echo "rtl-lint: $lint"
-          [ "$cells" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
+          # A red rtl-lint shard runs again even when no cell is planned.
+          [ "$cells" = "[]" ] && [ "$lint" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
           # full toolchain (SST build + gem5) only when a cell needs sst or gem5
           if echo "$cells" | grep -qE '"needs": \[[^]]*"(sst|gem5)"'; then echo "profile=full" >> "$GITHUB_OUTPUT"; else echo "profile=lite" >> "$GITHUB_OUTPUT"; fi
 
@@ -509,9 +506,9 @@ jobs:
         with:
           # --changed-from reads the base's test cases from history
           fetch-depth: ${{ matrix.from && '0' || '1' }}
-      # No workflow runs more than 3 h: a job that starts late stops here, and
-      # `left` bounds what follows (ci/run_deadline.py).
-      - name: Check the run's 3 h budget
+      # The run's wall budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's wall budget
         id: deadline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -529,7 +526,7 @@ jobs:
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .
-          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # The limit is what the run's budget leaves (the deadline step),
           # at most 130 min of the job's 140.
           LEFT=${{ steps.deadline.outputs.left }}
           LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
@@ -545,7 +542,7 @@ jobs:
   # ---------------------------------------------------------------------------
   tests:
     needs: [plan, setup, build]
-    if: needs.plan.outputs.run == 'true'
+    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.cells != '[]'
     # A cell planned without the smoke tier names its tiers, and one on another
     # engine than fsim names it: ci/last_green.py counts a passing cell as one
     # that ran the smoke cases at least, on fsim.
@@ -599,9 +596,9 @@ jobs:
           # trees, whose .git files point into an uncached .git/modules).
           fetch-depth: ${{ matrix.category == 'logic_gate' && github.event_name == 'pull_request' && '0' || '1' }}
           submodules: ${{ matrix.category == 'logic_gate' && github.event_name == 'pull_request' && 'recursive' || 'false' }}
-      # No workflow runs more than 3 h: a job that starts late stops here, and
-      # `left` bounds what follows (ci/run_deadline.py).
-      - name: Check the run's 3 h budget
+      # The run's wall budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's wall budget
         id: deadline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -725,12 +722,14 @@ jobs:
       - name: Run cell
         env:
           CELL_CASES: ${{ matrix.cases }}
-          # A store saved on these fsim tools: the cell's sim builds are warm,
-          # and ci/record_runtimes.py records them (conftest's store_warm).
+          # A store saved on these fsim tools, at HEAD's RTL (setup's verdict):
+          # the cell's sim builds are warm, and ci/record_runtimes.py records
+          # them (conftest's store_warm). A store saved before an RTL change
+          # recompiles the changed classes, so its builds are cold ones.
           # VX_PLAN_BUILDS: the sim builds the plan weighed, so --shard
           # splits the cell as it did.
           VX_PLAN_BUILDS: ${{ matrix.builds }}
-          VX_STORE_WARM: ${{ startsWith(steps.fsim_store.outputs.cache-matched-key, format('fsim-store-{0}-{1}-', runner.os, needs.setup.outputs.fsim_tools)) && '1' || '0' }}
+          VX_STORE_WARM: ${{ needs.setup.outputs.builds != 'cold' && startsWith(steps.fsim_store.outputs.cache-matched-key, format('fsim-store-{0}-{1}-', runner.os, needs.setup.outputs.fsim_tools)) && '1' || '0' }}
         run: |
           cd build${{ matrix.xlen }}
           chmod -R +x .
@@ -746,7 +745,7 @@ jobs:
           # Interrupted before the job's timeout, pytest still writes the junit
           # report, so the runtimes job records the cases a too-long shard did
           # finish and the next plan splits it; a cancelled job records nothing.
-          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # The limit is what the run's budget leaves (the deadline step),
           # at most 130 min of the job's 140.
           LEFT=${{ steps.deadline.outputs.left }}
           LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
@@ -880,7 +879,7 @@ jobs:
   # ---------------------------------------------------------------------------
   stores:
     needs: [plan, setup, tests]
-    if: ${{ !cancelled() && needs.plan.outputs.run == 'true' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    if: ${{ !cancelled() && needs.plan.outputs.run == 'true' && needs.plan.outputs.cells != '[]' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     runs-on: ubuntu-22.04
     permissions:
       actions: write

@@ -30,6 +30,7 @@ never expanded here (build32/ and build64/ are separate trees).
 
 import argparse
 import copy
+import functools
 import glob
 import json
 import math
@@ -93,11 +94,10 @@ OPT_IN_TIERS = {"fpga", "asic", "timing_gpu", "apps", "long", "parts"}
 
 # A driverless case's `trigger`: the planner selector it is planned with, and
 # the driver whose cells it follows (None: none). `rtl` runs whenever the RTL is
-# exercised (the rtlsim cells: every pull request, a push whose diff forces
-# rtlsim in), and _DRIVER_PATHS also forces it in by itself for the gates' own
-# inputs. `profile` (the SimX build of every hardware profile) follows no
-# driver: it runs only when _DRIVER_PATHS forces it in, or in a run that
-# selects every driver.
+# exercised (the rtlsim cells a run plans), and _PATH_ROWS also plans it by
+# itself for the gate's own inputs. `profile` (the SimX build of every hardware
+# profile) follows no driver: it runs only when _PATH_ROWS plans it, or in a run
+# that selects every driver.
 TRIGGERS = {"rtl": "rtlsim", "profile": None}
 
 # The RTL engine (SIM_TOOL, sim/common.mk) of the drivers that simulate the RTL
@@ -132,9 +132,9 @@ PARITY_DRIVERS = VALID_DRIVERS | {"foldsim"}
 # ci/record_runtimes.py from the run's junit reports. A cell whose recorded total
 # is split into shards balanced on them, under two budgets. SHARD_BUDGET_S
 # holds a shard's cases with each sim build at what the run will pay for it
-# (PLAN_BUILDS), so no shard runs into the 170-minute interrupt of its pytest
-# (ci.yml): the same cases run up to 1.8x slower on one runner than on another,
-# so a shard is planned 1.8x under it. SHARD_RUN_BUDGET_S holds the cases' own
+# (PLAN_BUILDS), so no shard runs into the CELL_INTERRUPT_S interrupt of its
+# pytest (ci.yml's Run cell): the same cases run up to 1.8x slower on one runner
+# than on another, so a shard is planned 1.8x under it. SHARD_RUN_BUDGET_S holds the cases' own
 # time, the job's length once the class store is warm, as it is on every run
 # after the first: the longest job bounds a run's wall time.
 RUNTIMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtimes.json")
@@ -146,7 +146,8 @@ RUNTIMES_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "runtim
 # so it splits its cell as the plan did.
 PLAN_BUILDS = os.environ.get("VX_PLAN_BUILDS") or "warm"
 PLAN_BUILD_KINDS = ("warm", "cold")
-SHARD_BUDGET_S = 90 * 60
+CELL_INTERRUPT_S = 130 * 60
+SHARD_BUDGET_S = int(CELL_INTERRUPT_S / 1.8)
 SHARD_RUN_BUDGET_S = 60 * 60
 # Weight of a case with no recorded time (new, or not yet run on that xlen).
 DEFAULT_CASE_S = 120
@@ -677,57 +678,162 @@ def execute_capture(argv, env_extra=None, cwd=None, timeout=None):
 # but needs no pytest or build env, so the ci.yml plan job can call it.
 # --------------------------------------------------------------------------- #
 
-# A changed file under one of these prefixes FORCES the listed sim driver(s)
-# into the run regardless of the event tier — the RTL is shared by every sim
-# backend and simx (a separate C++ model) cannot exercise it, so an RTL change
-# with simx-only coverage is effectively untested. rtlsim is the cheapest driver
-# that elaborates the RTL; AFU/host-surface paths additionally need xrt/opae.
-_DRIVER_PATHS = [
-    ("hw/rtl/afu/", ("rtlsim", "xrt", "opae", "kria")),
-    ("hw/rtl/display/", ("rtlsim", "kria")),
-    ("hw/rtl/", ("rtlsim",)),
-    ("hw/dpi/", ("rtlsim",)),
-    ("sim/rtlsim/", ("rtlsim",)),
-    ("sim/xrtsim/", ("xrt", "kria")),
-    ("sim/kriasim/", ("kria",)),
-    ("sim/common/video_sink", ("kria",)),
-    ("sim/opaesim/", ("opae",)),
-    # The RTL engines' build rules and the Verilator flags (and lint) every
-    # driver build takes.
-    ("sim/engine.mk", ("rtlsim", "xrt", "opae")),
-    ("sim/common.mk", ("rtlsim", "xrt", "opae")),
-    ("third_party/cvfpu/", ("rtlsim",)),
-    # Config inputs regenerate the RTL parameters, so exercise the RTL too, and
-    # can break a hardware profile's build.
-    ("VX_config.toml", ("rtlsim", "profile")),
-    ("profiles/", ("rtlsim", "profile")),
-    ("VX_types.toml", ("rtlsim",)),
-    ("vortex_opae.toml", ("opae",)),
-    # The logic gate's DUT wrappers, flows, spec and baselines: its cases
-    # (trigger: rtl) without the rtlsim cells.
-    ("hw/unittest/", ("rtl",)),
-    ("hw/syn/xilinx/", ("rtl",)),
-    ("hw/syn/yosys/", ("rtl",)),
-    ("hw/syn/libs/", ("rtl",)),
-    ("ci/synth_gate.py", ("rtl",)),
-    ("ci/logic_gate.py", ("rtl",)),
-    ("ci/testcases/logic_gate.yaml", ("rtl",)),
-    ("ci/baselines/synthesis/beacon", ("rtl",)),
-    # Every hardware profile's SimX build and its kernels (trigger: profile).
-    ("sim/simx/", ("profile",)),
-    ("ci/testcases/profiles.yaml", ("profile",)),
+# A pull request and a push plan their drivers from the diff alone, at the
+# smoke tier: each changed file plans what the rows below give it, a file
+# under _NO_TEST nothing, and a file no row names every driver and every case
+# (fail-safe). Every row whose prefix a file starts with applies. A row gives
+# driver markers and triggers (the names `matrix --drivers` selects cells by),
+# SIM_GATE for every sim_gate suite whole on both engines (their parity
+# compares them), `rtl` for the logic gate, `profile` for every hardware
+# profile's SimX build, each path-scaled to the cases the diff reaches
+# (path_selected). Whatever the rows give, a case whose touches or own paths
+# the diff reaches is planned on its own driver (_reached); a row of no
+# markers plans those cases alone. A build file runs every smoke case of
+# simx and rtlsim, the sim_gate suites among them, and the harness every case
+# runs through every smoke case (_reaches_every_case). The third field marks an RTL input: what
+# of rtl-lint a diff needs (lint_scope).
+SIM_GATE = "sim_gate"
+_RTL = ("rtlsim", "rtl", SIM_GATE)
+_CONFIG = ("simx", "rtlsim", "rtl", SIM_GATE, "profile")
+_CASES = ()
+_PATH_ROWS = [
+    # The RTL: its simulator, the logic gate and the sim_gate suites. The AFU
+    # and the display are the host surfaces of the xrt, opae and kria shells.
+    ("hw/rtl/afu/", _RTL + ("xrt", "opae", "kria"), True),
+    ("hw/rtl/display/", _RTL + ("kria",), True),
+    ("hw/rtl/", _RTL, True),
+    ("hw/dpi/", _RTL, True),
+    ("sim/rtlsim/", _RTL, True),
+    ("third_party/cvfpu/", _RTL, True),
+    ("hw/scripts/", _RTL, True),
+    ("sim/xrtsim/", ("xrt", "kria"), True),
+    ("sim/kriasim/", ("kria",), True),
+    ("sim/common/video_sink", ("kria",), True),
+    ("sim/opaesim/", ("opae",), True),
+    ("vortex_opae.toml", ("opae",), True),
+    # The RTL engines' build rules and the Verilator flags every driver build
+    # takes (and a build file besides).
+    ("sim/engine.mk", ("rtlsim", "xrt", "opae"), True),
+    ("sim/common.mk", ("rtlsim", "xrt", "opae"), True),
+    # The fsim engine CI runs rtlsim on (VX_SIM_TOOL).
+    ("sim/foldsim/", ("rtlsim", SIM_GATE), False),
+    # The SimX model, and every hardware profile built on it.
+    ("sim/simx/", ("simx", SIM_GATE, "profile"), False),
+    # What both models are built from.
+    ("sim/common/", ("simx", "rtlsim", SIM_GATE), False),
+    # The configuration regenerates both models' parameters.
+    ("VX_config.toml", _CONFIG, True),
+    ("VX_types.toml", _CONFIG, True),
+    ("profiles/", _CONFIG, True),
+    # The software the cases run: both engines, on the cases it reaches; a
+    # sim_gate suite when a case of it is reached (_gate_ok).
+    ("sw/", ("simx", "rtlsim"), False),
+    ("tests/", ("simx", "rtlsim"), False),
+    # The logic gate's DUT wrappers, flows and baselines.
+    ("hw/syn/", ("rtl",), False),
+    ("hw/unittest/", ("rtl",), False),
+    ("ci/synth_gate.py", ("rtl",), False),
+    ("ci/logic_gate.py", ("rtl",), False),
+    ("ci/baselines/synthesis/beacon/", ("rtl",), False),
+    ("ci/baselines/synthesis/beacon_asic/", ("rtl",), False),
+    ("ci/baselines/sim_gate/", (SIM_GATE,), False),
+    # A catalog file, the planner, the workflows and the scripts with unit
+    # tests of their own: the cases that name them.
+    ("ci/testcases/", _CASES, False),
+    (".github/workflows/", _CASES, False),
+    ("ci/test_", _CASES, False),
+    ("ci/runtimes.json", _CASES, False),
+    ("ci/wall_budget.py", _CASES, False),
+    ("ci/schedules.py", _CASES, False),
+    ("ci/schedule_dispatch.sh", _CASES, False),
+    ("ci/cache_store.py", _CASES, False),
+    ("ci/run_deadline.py", _CASES, False),
+    ("ci/last_green.py", _CASES, False),
+    ("ci/last_report.py", _CASES, False),
+    ("ci/record_runtimes.py", _CASES, False),
+    ("ci/smoke_budget.py", _CASES, False),
+    ("ci/change_impact.py", _CASES, False),
+    ("ci/gate_ledger.py", _CASES, False),
+    ("ci/fpga_gate.py", _CASES, False),
+    ("ci/asic_gate.py", _CASES, False),
+    ("ci/fpga_image_gate.py", _CASES, False),
+    ("ci/fpga_gate_dispatch.sh", _CASES, False),
+    ("ci/decl_before_use.py", _CASES, False),
 ]
+
+# Files no test reads: a diff of only these plans no test cell (ci.yml's
+# boundaries job still runs). An allowlist: anything else is planned. The
+# FPGA and ASIC gates' baselines are read by their own workflows alone.
+_NO_TEST_PREFIXES = ("docs/", "LICENSE", "miscs/apptainer/", "ci/baselines/synthesis/xilinx/",
+                     "ci/baselines/synthesis/yosys/", "ci/baselines/fpga_image/")
+_NO_TEST_SUFFIXES = (".md", ".png", ".svg", ".jpg", ".jpeg", ".gif", ".pdf")
+
+# Build files: every smoke case of simx and rtlsim, with no path scaling.
+_BUILD_FILES = ("Makefile.in", "configure", "config.mk.in", "VERSION", "ci/regression.sh.in",
+                ".github/workflows/ci.yml")
+_BUILD_PREFIXES = ("ci/toolchain", ".github/actions/")
+# Make files a row plans on its own: the logic gate's flows.
+_BUILD_EXEMPT = ("hw/syn/", "hw/unittest/")
+
+
+def _no_test(f):
+    return f.startswith(_NO_TEST_PREFIXES) or f.endswith(_NO_TEST_SUFFIXES)
+
+
+def _build_file(f):
+    """A file every build reads: the top-level and the drivers' Makefiles and
+    make includes, configure, the toolchain installers and pin, the workflow
+    and action that build and run every cell. A test app's
+    own Makefile (tests/<suite>/<app>/Makefile) is not: path-scaling keeps
+    its cases (own_paths)."""
+    if f in _BUILD_FILES or f.startswith(_BUILD_PREFIXES) or re.fullmatch(r"ci/\w+_install\.sh\.in", f):
+        return True
+    if os.path.basename(f) != "Makefile" and not f.endswith(".mk"):
+        return False
+    if f.startswith(_BUILD_EXEMPT):
+        return False
+    return not (f.startswith("tests/") and f.count("/") >= 3 and os.path.basename(f) == "Makefile")
+
+
+def path_rows(f):
+    """[(markers, rtl input)] of the rows naming the file `f`."""
+    return [(tuple(driver_marker(d) for d in drvs), rtl) for prefix, drvs, rtl in _PATH_ROWS
+            if f.startswith(prefix)]
+
+
+def _reaches_every_case(changed):
+    """Whether the diff reaches every case it plans: a build file, the
+    harness, or a file no row names."""
+    return _reaches_every(tuple(changed))
+
+
+@functools.lru_cache(maxsize=None)
+def _reaches_every(changed):
+    return any(f in HARNESS_PATHS or _build_file(f) or (not _no_test(f) and not path_rows(f))
+               for f in changed)
 
 
 def drivers_for_changes(changed):
-    """Driver markers and triggers a diff forces in (path->driver escalation):
-    the names `matrix --drivers` selects cells by."""
+    """The driver markers and triggers the files `changed` plan (SIM_GATE
+    among them), or None for every driver: the harness, a file no row names."""
+    out = _drivers_of(tuple(changed))
+    return None if out is None else set(out)
+
+
+@functools.lru_cache(maxsize=None)
+def _drivers_of(changed):
     out = set()
     for f in changed:
-        for prefix, drvs in _DRIVER_PATHS:
-            if f.startswith(prefix):
-                out.update(driver_marker(d) for d in drvs)
-    return out
+        if _no_test(f):
+            continue
+        rows = path_rows(f)
+        if f in HARNESS_PATHS or not (rows or _build_file(f)):
+            return None
+        if _build_file(f):
+            out.update(("simx", "rtlsim", SIM_GATE))
+        for markers, _ in rows:
+            out.update(markers)
+    return frozenset(out)
 
 
 def _toolchain_rev(ref):
@@ -788,7 +894,7 @@ def own_paths(case):
         rel = os.path.relpath(d, _ROOT) if d else "."
         if rel != ".":
             own.append(rel + "/")
-    own += [t for t in _RUN_SCRIPT.findall(getattr(case, "run", "") or "")
+    own += [os.path.normpath(t) for t in _RUN_SCRIPT.findall(getattr(case, "run", "") or "")
             if os.path.isfile(os.path.join(_ROOT, t))]
     return [p for p in own if p]
 
@@ -797,22 +903,35 @@ def path_selected(case, changed):
     """Path-scaling: whether the diff `changed` (None: indeterminate) keeps
     `case`. Only a case that declares `touches` is subject to it; one with
     none has no path opinion and always runs, as does every case when the diff
-    is indeterminate or reaches the harness. A change to the case's own
-    sources (own_paths) counts as touched."""
+    is indeterminate or reaches every case (a build file, the harness, a file
+    no row names: _reaches_every_case). A change to the case's own sources
+    (own_paths) counts as touched."""
     if changed is None or not case.touches:
         return True
-    if any(f in HARNESS_PATHS for f in changed):
-        return True
+    return _reaches_every_case(changed) or _reached(case, changed)
+
+
+def _reached(case, changed):
+    """Whether the diff `changed` reaches `case` itself: its touches or its
+    own sources (own_paths). Such a case is planned on its own driver
+    whatever the rows plan."""
     own = own_paths(case)
     return _touched(case, changed) or any(f == p or (p.endswith("/") and f.startswith(p))
                                           for p in own for f in changed)
 
 
+def _gate_suite(case):
+    return case.category in SIM_GATE_SUITES + (SIM_GATE_VARIANTS,)
+
+
 def _driver_ok(case, drivers):
     """Whether a run of `drivers` (None: every driver) plans `case`. A triggered
     case is planned with its trigger's driver, or by name; a driverless case
-    without one runs in its category's host cell, planned by the name `host`."""
+    without one runs in its category's host cell, planned by the name `host`.
+    SIM_GATE plans every sim_gate suite's cases on both engines."""
     if drivers is None:
+        return True
+    if SIM_GATE in drivers and _gate_suite(case) and case.marker_driver in ("simx", "rtlsim"):
         return True
     if case.trigger:
         return case.trigger in drivers or TRIGGERS.get(case.trigger) in drivers
@@ -828,25 +947,46 @@ def _tier_ok(case, tiers):
     return not tiers or case.tier in tiers
 
 
+def _gate_forced(changed):
+    """Whether the diff (None: indeterminate) plans every sim_gate suite."""
+    if changed is None:
+        return True
+    drivers = drivers_for_changes(changed)
+    return drivers is None or SIM_GATE in drivers
+
+
 def _gate_ok(case, gate_changed):
     """A sim_gate suite runs when the diff touches its cases (each suite's
-    `touches` names the shared code too, so a change to it runs them all); an
-    indeterminate diff (None) runs every suite."""
-    return (gate_changed is None or case.category not in SIM_GATE_SUITES + (SIM_GATE_VARIANTS,)
-            or _touched(case, gate_changed))
+    `touches` names the shared code too, so a change to it runs them all) or
+    their catalog file, and whole when a row plans SIM_GATE; an indeterminate
+    diff (None) runs every suite."""
+    return (not _gate_suite(case) or _gate_forced(gate_changed) or _touched(case, gate_changed)
+            or case.source in gate_changed)
+
+
+def _scaled_out(case, changed):
+    """Whether path-scaling drops `case`: a suite SIM_GATE plans runs whole."""
+    return not path_selected(case, changed) and not (_gate_suite(case) and _gate_forced(changed))
 
 
 def _filter(cases, args):
+    """The cases a run plans from one diff. With --drivers-from-diff (a pull
+    request) the diff plans the drivers too (drivers_for_changes)."""
     drivers = set(args.drivers.split(",")) if getattr(args, "drivers", None) else None
     tiers = set(args.tier.split(",")) if getattr(args, "tier", None) else None
     changed = _changed_files(args.changed_from) if getattr(args, "changed_from", None) else None
     gate_ref = getattr(args, "gate_changed_from", None)
     gate_changed = _changed_files(gate_ref) if gate_ref and set(gate_ref) - set("0") else None
+    if getattr(args, "drivers_from_diff", False):
+        drivers = None if changed is None else drivers_for_changes(changed)
+    from_diff = getattr(args, "drivers_from_diff", False) and changed is not None
     out = []
     for c in cases:
-        if not _driver_ok(c, drivers) or not _tier_ok(c, tiers):
+        if not _tier_ok(c, tiers):
             continue
-        if not path_selected(c, changed):
+        if not (_driver_ok(c, drivers) or (from_diff and _reached(c, changed))):
+            continue
+        if _scaled_out(c, changed):
             continue
         if not _gate_ok(c, gate_changed):
             continue
@@ -926,16 +1066,19 @@ class CellBases:
 
 def cell_planned(case, drivers, changed, red=False):
     """Whether a push plans `case` in a cell whose base diff is `changed`
-    (None: indeterminate). `drivers` is the event's floor, planned whatever the
-    diff; the diff adds the drivers it forces in (drivers_for_changes), and
-    selects the sim_gate suites it touches, and the cases whose touches it
-    reaches (path_selected) but in a red cell, which runs whole until it
-    passes. An indeterminate diff plans every driver, every suite and every
-    case."""
-    if changed is None:
+    (None: indeterminate). `drivers` are planned whatever the diff (a push
+    plans none); the diff adds the drivers it plans (drivers_for_changes),
+    the sim_gate suites it plans or touches, the cases whose touches it
+    reaches (path_selected), and on its own driver a case it reaches
+    (_reached). A red cell runs whole, whatever its diff, until it passes. An
+    indeterminate diff, or a file no row names, plans every driver, every
+    suite and every case."""
+    if changed is None or red:
         return True
-    return (_driver_ok(case, set(drivers or ()) | drivers_for_changes(changed)) and _gate_ok(case, changed)
-            and (red or path_selected(case, changed)))
+    diff = drivers_for_changes(changed)
+    planned = None if diff is None else set(drivers or ()) | diff
+    return ((_driver_ok(case, planned) or _reached(case, changed)) and _gate_ok(case, changed)
+            and not _scaled_out(case, changed))
 
 
 def _cell_changes(args):
@@ -1139,8 +1282,25 @@ def case_costs(case_ids, xlen):
         g = groups[i] = sim_group(i, x)
         builds[g] = build[g] if g in build else \
             max(builds.get(g, 0), obuild.get(ogroup.get(i), 0))
+        if g not in build and ogroup.get(i) not in obuild and i not in run and i not in orun:
+            builds[g] = max(builds[g], _default_build(x, i.rpartition(":")[2]))
         cuts[g] = max(builds[g], held.get(g, 0))
     return runs, groups, builds, cuts
+
+
+_DEFAULT_BUILD = {}
+
+
+def _default_build(xlen, driver):
+    """The build of a sim no run has measured, for a case no run has timed:
+    the upper quartile of the builds `xlen` records for `driver`'s cases (at
+    PLAN_BUILDS), 0 with fewer than 4 recorded. Such a case would otherwise
+    plan its build as free, where an RTL engine's build can take an hour."""
+    key = (RUNTIMES_FILE, int(xlen), PLAN_BUILDS, driver)
+    if key not in _DEFAULT_BUILD:
+        paid = [b for i, b in load_builds(xlen).items() if i.rpartition(":")[2] == driver and b]
+        _DEFAULT_BUILD[key] = statistics.quantiles(paid, n=4)[-1] if len(paid) >= 4 else 0
+    return _DEFAULT_BUILD[key]
 
 
 def _lpt(weight, bins):
@@ -1300,6 +1460,10 @@ def cmd_matrix(args):
     # --builds=cold weighs each sim build at its cold cost (PLAN_BUILDS), and
     # each job carries `builds` so its shard splits the cell the same way.
     global PLAN_BUILDS
+    if getattr(args, "drivers_from_diff", False) and (
+            not getattr(args, "changed_from", None) or getattr(args, "drivers", None)
+            or getattr(args, "cell_bases", None)):
+        sys.exit("matrix: --drivers-from-diff takes --changed-from, without --drivers or --cell-bases")
     PLAN_BUILDS = getattr(args, "builds", None) or PLAN_BUILDS
     xfilter = {int(x) for x in args.xlen.split(",")} if getattr(args, "xlen", None) else None
     tier = getattr(args, "tier", None) or ""
@@ -1398,9 +1562,9 @@ def cmd_select(args):
 
 
 def cmd_drivers(args):
-    """Execution drivers a diff forces in (path->driver escalation). Prints 'ALL'
-    when the diff is indeterminate (zero/empty/missing base) so the caller falls
-    back to full driver coverage rather than under-testing."""
+    """The drivers and triggers a diff plans (_PATH_ROWS; besides them, the
+    cases it reaches on their own drivers). Prints 'ALL' when the diff is
+    indeterminate (zero/empty/missing base) or names a file no row does."""
     ref = getattr(args, "changed_from", None)
     if not ref or set(ref) <= set("0"):
         print("ALL")
@@ -1409,13 +1573,15 @@ def cmd_drivers(args):
     if changed is None:
         print("ALL")
         return 0
-    print(",".join(sorted(drivers_for_changes(changed))))
+    drivers = drivers_for_changes(changed)
+    print("ALL" if drivers is None else ",".join(sorted(drivers)))
     return 0
 
 
 # The opt-in tier `long` (long_tier.yml) runs weekly, every case in one run:
-# a weekly run has no wall budget, each job keeps its 3 h. Its hosted jobs take
-# at most LONG_HOSTED_SLOTS of the 20 slots every workflow shares.
+# a weekly run has a 7 h wall budget, each job its own. Its hosted jobs take
+# at most LONG_HOSTED_SLOTS of the 20 slots every workflow shares, in a window
+# no ci.yml leg, ASIC nightly or sim_parts run meets (ci/wall_budget.py).
 LONG_TIER = "long"
 LONG_HOSTED_SLOTS = 14
 
@@ -1426,9 +1592,22 @@ def long_runner(case):
     return "self-hosted" if case.lint_self_hosted else "hosted"
 
 
+def long_cost(job):
+    """Seconds a long-tier job runs its case: the case's time and its sim's
+    build, cold (no store reaches a long-tier job), as the planner weighs them."""
+    global PLAN_BUILDS
+    held, PLAN_BUILDS = PLAN_BUILDS, "cold"
+    try:
+        runs, groups, builds, _ = case_costs([job["node"]], job["xlen"])
+    finally:
+        PLAN_BUILDS = held
+    return runs[job["node"]] + builds[groups[job["node"]]]
+
+
 def long_plan(cases, ids=None):
     """{runner: [job]} of the long-tier (case, xlen) runs, those of `ids` (case
-    ids without category and driver) when given."""
+    ids without category and driver) when given, longest first: GitHub starts
+    a matrix in its order, so the long jobs do not trail the run."""
     jobs = {r: [] for r in LINT_RUNNERS}
     for c in sorted((c for c in cases if c.tier == LONG_TIER), key=lambda c: c.id):
         cid = c.id.split(":")[1]
@@ -1437,6 +1616,8 @@ def long_plan(cases, ids=None):
         for x in c.xlens:
             jobs[long_runner(c)].append({"id": cid, "node": c.id, "xlen": x,
                                          "profile": c.env.get("PROFILE", "")})
+    for r in jobs:
+        jobs[r].sort(key=lambda j: -long_cost(j))
     return jobs
 
 
@@ -1541,8 +1722,9 @@ def cmd_lint_scope(args):
 
 def lint_scope(changed):
     """cmd_lint_scope's answer for the files `changed` (None: indeterminate)."""
-    engines = {driver_marker(d) for d in ENGINE_DRIVERS}
-    if changed is None or drivers_for_changes(changed) & engines or "ci/testcase.py" in changed:
+    if changed is None or drivers_for_changes(changed) is None or any(
+            f.startswith(_BUILD_PREFIXES) or re.fullmatch(r"ci/\w+_install\.sh\.in", f)
+            or any(rtl for _, rtl in path_rows(f)) for f in changed):
         return "full"
     if any(f.startswith("ci/testcases/") or _test_makefile(f) for f in changed):
         return "changed"
@@ -2093,6 +2275,34 @@ def cmd_rtl_lint(args):
     return 1 if failed else 0
 
 
+def lint_path_rows(cases):
+    """Warnings for the smoke cases the diff cannot scale: one without
+    `touches`, which every diff that plans its driver runs, and one with an
+    own path no _PATH_ROWS row names, a change to which plans every smoke
+    case; and a row of no markers that no case names, which plans nothing."""
+    out = []
+    for c in cases:
+        if c.tier != "smoke":
+            continue
+        if not c.touches:
+            out.append("{}: smoke case without touches -- every diff that plans its "
+                       "driver runs it".format(c.id))
+        for p in own_paths(c):
+            if not (_no_test(p) or p in HARNESS_PATHS or _build_file(p) or path_rows(p)):
+                out.append("{}: own path {} matches no row of _PATH_ROWS -- a change to it "
+                           "plans every smoke case".format(c.id, p))
+    return out
+
+
+def lint_case_rows(cases):
+    """Warnings for the rows of no markers (_CASES) that no smoke case names
+    by its touches or own paths: a change to them plans nothing."""
+    names = [p for c in cases if c.tier == "smoke" for p in list(c.touches) + own_paths(c)]
+    return ["_PATH_ROWS row {} plans nothing: no smoke case touches or runs it".format(prefix)
+            for prefix, drvs, _ in _PATH_ROWS
+            if not drvs and not any(n.startswith(prefix) or prefix.startswith(n) for n in names)]
+
+
 def cmd_lint(args):
     cases = load_all()
     errors, seen = [], {}
@@ -2235,6 +2445,8 @@ def cmd_lint(args):
     import config_lint
     errors.extend(config_lint.errors(root))
     errors.extend(lint_profiles(cases, root))
+    for w in lint_path_rows(cases) + lint_case_rows(cases):
+        sys.stderr.write("LINT WARNING: " + w + "\n")
     if errors:
         for e in errors:
             sys.stderr.write("LINT ERROR: " + e + "\n")
@@ -2255,6 +2467,9 @@ def main(argv=None):
     m.add_argument("--changed-from", dest="changed_from")
     m.add_argument("--gate-changed-from", dest="gate_changed_from",
                    help="plan only the sim_gate suites whose touches[] hit the diff from this ref")
+    m.add_argument("--drivers-from-diff", dest="drivers_from_diff", action="store_true",
+                   help="with --changed-from: the drivers the diff plans (testcase.py _PATH_ROWS),"
+                        " none for a diff of docs alone")
     m.add_argument("--cell-bases", dest="cell_bases",
                    help="JSON {cell key: base} (ci/last_green.py): plan each cell from its own base,"
                         " with --drivers the drivers planned whatever the diff")
@@ -2282,7 +2497,7 @@ def main(argv=None):
     s.add_argument("--changed-from", dest="changed_from")
     s.set_defaults(func=cmd_select)
 
-    d = sub.add_parser("drivers", help="drivers a diff forces in (path->driver)")
+    d = sub.add_parser("drivers", help="drivers a diff plans (_PATH_ROWS)")
     d.add_argument("--changed-from", dest="changed_from")
     d.set_defaults(func=cmd_drivers)
 

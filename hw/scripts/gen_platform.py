@@ -214,8 +214,14 @@ def emit_mk(c: Card) -> str:
     lines.append(f"PLATFORM_HOST_REFUSE := {' '.join(c.host_refuse)}")
     lines.append(f"PLATFORM_HOST_REFUSE_WHY := {c.host_refuse_why}")
 
-    lines.append(f"{ov}CONFIGS += -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS={c.banks} "
-                 f"-DVX_CFG_PLATFORM_MEMORY_ADDR_WIDTH={c.addr_width}")
+    # The card's memory shape is the default: a configuration that sets its own
+    # (a profile using fewer channels) keeps it. Both values would reach the
+    # tools, and they do not agree on which one wins.
+    for key, value in (("VX_CFG_PLATFORM_MEMORY_NUM_BANKS", c.banks),
+                       ("VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH", c.addr_width)):
+        lines += [f"ifeq ($(filter -D{key}=%,$(CONFIGS)),)",
+                  f"{ov}CONFIGS += -D{key}={value}",
+                  "endif"]
     if c.base:
         lines.append(f"{ov}CONFIGS += -DPLATFORM_MEMORY_OFFSET={verilog_offset(c.base)}")
     if not c.interleave:

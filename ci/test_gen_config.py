@@ -69,9 +69,8 @@ def test_tfr_fpga_latency_takes_the_normalize_cycle_at_every_width(threads, fedp
 
 
 @pytest.mark.parametrize("shared", ["MULTI_REQ_ENABLE", "STORE_MERGE_ENABLE"])
-@pytest.mark.parametrize("option", ["WR_ROW_ENABLE", "TCU_RDPORT_ENABLE"])
-def test_lmem_exclusive_engines(shared, option):
-    flags = f"-DVX_CFG_LMEM_{option}"
+def test_lmem_exclusive_engines(shared):
+    flags = "-DVX_CFG_LMEM_WR_ROW_ENABLE"
     gc.resolve_config(VX_CONFIG, flags, xlen=32)
     with pytest.raises(ValueError, match=f"LMEM_{shared}"):
         gc.resolve_config(VX_CONFIG, flags + f" -DVX_CFG_LMEM_{shared}", xlen=32)

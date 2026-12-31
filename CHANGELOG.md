@@ -9,6 +9,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **[Split STA](docs/synthesis_analysis.md#split-sta-sta_split) (`STA_SPLIT`, on).** A Yosys netlist that kept units is timed
+  one unique unit at a time, against its children's interface logic. *Why:* whole-design OpenSTA held 16.7 GB on core_simt.
 - **The nightly legs and the ASIC gate's nightly are dispatched on time from orcas1** (`ci/schedule_dispatch.sh`, every
   15 minutes from the crontab). *Why:* GitHub has created this repository's scheduled runs 6.5-8.5 h late since 12-18,
   past each leg's 60 min starting deadline. `ci_schedule.yml` stays as the fallback, and a slot runs once.
@@ -76,9 +78,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   [row engines](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
 - **LMEM byte merging (`VX_CFG_LMEM_STORE_MERGE_UNIT`).** *Why:* lanes writing separate bytes of one word can share a pass.
   RV32 byte stores took 82.2% fewer RTL cycles with 1-byte units than with 4-byte units.
-  See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
-- **Tensor reads during LMEM writes (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** *Why:* WGMMA can fetch one tile while DXA writes
-  the next. A double-buffered GEMM took 7.6% fewer RTL cycles.
   See [LMEM](docs/designs/lsu_pipeline_design.md#per-block-row-engines).
 - **Grouped L2 links (`VX_CFG_NOC_GROUP_SIZE`, `VX_CFG_NOC_UPLINK_PORTS`).** Sockets share a fixed number of links.
   *Why:* Add sockets without requiring another L2 input for every socket port.
@@ -277,12 +276,31 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **A PR and a push plan their simulators from the diff alone, with no simx/rtlsim floor**
+  ([CI §4.1](docs/designs/continuous_integration.md#selection-by-path)): docs run no test cell, software both engines on what
+  it reaches, a build file every smoke case. *Why:* a docs-only PR built and ran about 95 sim cases.
+- **The ASIC and FPGA gates and every weekly run fail at 7 h of run wall** ([CI §4](docs/designs/continuous_integration.md));
+  PR, push, nightly legs keep 3 h. ASIC: 4 shards of 345 min beside a leg's 16 cells. An interrupted image build resumes
+  from its last Vivado step, reported against the commit it began. *Why:* core_simt timed out at the 130 min shard cap.
+- **The long tier runs Saturdays from 12:00, dispatched on time and longest first,** in a window no leg, ASIC nightly or
+  sim_parts run meets (`ci/wall_budget.py`). *Why:* at 14:07 its 7 h met nightly-rtlsim-64, planned at 155 of 160 min.
+- **`tmem::lane_coords()` gives a TMEM fragment's lane -> (row, col) map** (`vx_umma.h`); `sgemm_tcu_umma` and
+  `flashattention4` use it in place of hand-written maps. *Why:* hand-moved fragments then follow a layout change
+  (#1098's XLEN 64 packing) without kernel edits. Instruction counts are unchanged in every CI configuration.
+- **The guidelines name the ASIC flow as the one that decides Fmax and area** ([principles](docs/guidelines/principles.md),
+  V-TA-1, V-LIB-4, X-EV-4, X-EV-8, review policy); FPGA numbers are secondary. *Why:* the FPGA is a test platform, and a
+  second RAM port is free there but not on an ASIC.
 - **A scheduled leg GitHub delivers over 60 min late is not dispatched** (`ci/schedules.py` `LEG_DEADLINE_S`). *Why:* the
   02:07 leg arrived at 09:20 and shared the 20 slots with a master run, which waited for them; the next night's leg runs
   the same cases.
 - **Graphics drops 40 SimX runs whose SimX coverage other runs hold, and `gfx_raster-7`** (no code reads its tile-size
   knob; `gfx_raster-msaa-1` keeps its build): 8 entries go, 30 narrow; protections as in the coverage entry below
   (measured at 8c3112268). *Why:* a night saves 0.22 runner-h of runs and builds.
+- **`rwin_sweep` drops 2 warps on both drivers and 8 warps on SimX** (112 runs to 88): kept warp counts hold each driver's
+  lines and branches at both XLENs (measured at 8c3112268). *Why:* those points repeat kept ones; a night saves 0.9 runner-h.
+- **Vulkan drops `ff-raster-tex`, `ff-raster-om` and the XLEN-64 legs of four `shader-sparse-vm-*` cases**: kept runs hold
+  their SimX and Mesa lines and branches (measured at 8c3112268). *Why:* each repeats a kept pipeline (`swom_draw3d`,
+  `stage-notex`, `shader-sparse-vm-image` at XLEN 64); a night saves about 0.06 runner-h.
 - **CI runs other than a pull request's start at most 16 test cells at a time** (`ci.yml`, `ci/wall_budget.py`). *Why:* a
   master run or nightly leg held all 20 hosted slots, and pull requests queued behind it. The measured runs keep their wall
   time, because cells start longest first.
@@ -578,6 +596,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Removed
 
+- **The local memory's tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`, added earlier in this release).** No replacement.
+  *Why:* its two-port banks add an estimated 90% to the `h200s` RAM macros for 0% to 19.6% fewer GEMM cycles; see
+  [LMEM](docs/designs/lsu_pipeline_design.md#52-local-path).
 - **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
   illegal instruction; Zfinx and Zdinx replace them: `LW`/`SW` move FP values. *Why:* One register file for integer and FP
   values, so register windows extend a single file; the F/D ISA tests run on x registers.
@@ -588,6 +609,47 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The planner sizes rtlsim shards for the 130-minute cell interrupt** (`SHARD_BUDGET_S` 72 min, was 90 for 170), weighs an
+  unmeasured case's sim build, and records a cold run's builds as cold. *Why:* nightly-rtlsim-64's first run lost 3 cells to
+  their interrupt: unrecorded cases planned at 120 s with free 10-57 min builds. Runtimes re-recorded from both rtlsim legs.
+- **The RTU no longer livelocks when cores share a socket's RTU** (#1089): without the pool each slot group has its own SELECT
+  rotation. *Why:* one shared rotation fell into step with the group pick, so walks retrying on a full box collector took every
+  turn from its entries' holders; rt_raycast hung at 4 cores a socket on SimX and RTL. Case `raytracing: rt_raycast_mc_s4`.
+- **SimX emulates ADD(W), SUB(W), SLL and MUL(W) without signed overflow, word shifts by their low 5 bits, graphics
+  fixed-point shifts without shifting negative values, and unit ports without a downcast to an unbuilt class**. New nightly
+  case `isa:riscv-1-ubsan` runs riscv-1 on an `-O1` UBSan SimX. *Why:* undefined behaviour makes results optimizer-dependent.
+- **`amo`'s contended counters hold a word to 2048 updates** (`tests/regression/amo`). *Why:* an LR/SC or CAS retry loop
+  costs a round of every contending hart per update (c² · iters); at 1024 harts and the Makefile's `-n32`,
+  `lrsc_counter_aqrl` ran ~330 M cycles and looked hung on SimX (#1081). Both models progress; no CI case changes.
+- **The ASIC area estimates charge a RAM for its second port** (`sram_cost.py`, `sram_area.tcl`): 1.9× the single-port RAM, in
+  Yosys, Synopsys and Beacon, whose ASIC run now reports `sram_area_um2`; Yosys prices `SIZE` words, not the next power of
+  two. *Why:* both kinds had one price, so the `lmem` DUT's tensor read port read as free; it adds 90% to its macros.
+- **A Xilinx image keeps the memory bank count its profile sets** (`gen_platform.py`). *Why:* the card's count was
+  appended too, and the tools disagreed on which one won. `u55c_gate`, at 2 banks, failed elaboration with 8 AXI ports
+  against the GPU's 2.
+- **SimX's cycle counter runs until the RTL's busy falls, four cycles after the core drains.** *Why:* the RTL's busy
+  sees the last commit through four registers, so every launch counted 4 cycles more on rtlsim than on SimX.
+- **rtlsim starts the host only after the caches' post-reset initialization.** *Why:* the first launch waited 6 cycles
+  on the caches' tag sweep, which no host sees (default configuration: demo 4,567 → 4,561 on rtlsim); the `fullgpu64`
+  sim_gate image starts after the sweep and does not move.
+- **SimX's cluster TLB drains a fill one requester a cycle, as `VX_tlb_l2`'s miss station.** The entry stays joinable
+  while it drains; each port's response arbiter takes a hit or a drained response into a 2-entry buffer. *Why:* SimX
+  answered every requester at the fill and freed the entry: sgemm −0.79 % → +0.22 % from rtlsim, vecadd −2.31 % → −0.97 %.
+- **SimX's page-table walker keeps the RTL's walker cycles.** A PTE response, the walker's next state and its result
+  are registered as in `VX_ptw`, a freed walker takes a walk a cycle later, one cluster skips the device mux. *Why:* walks
+  ran 3 cycles short per level; vm tlb-concurrent −12.69 % → −0.16 % from rtlsim.
+- **SimX's L1 MMU drain waits for the lane, as the RTL's `drain_ready`.** A replay pops when the lane's output stage takes
+  it, a kill when its 2-entry kill buffer has room; until then the pointer holds, and one token drains a cycle. *Why:* the
+  unbounded replay and kill queues freed entries early; sim_gate r256-sgemm −1.61 % → −1.21 % from rtlsim.
+- **SimX times a fence's flush-token round at the L1 data cache as the RTL does** (`cache.cpp`). *Why:* SimX started the round
+  a cycle before the registered hold, saw the arbiters drain and the banks quiesce early, and answered the forward and the tokens
+  early. `cache_port_replay`'s new `fence` pattern now matches the RTL cycle for cycle (#967).
+- **The RTL load counters leave out fence tokens** (`VX_lsu_mem_path.sv`, `PERF_ENABLE` only). *Why:* a fence's flush
+  token goes out as a read on every lane, so rtlsim counted 32 loads per fence and their round trip in `load_lat`; SimX
+  counts neither (#967).
+- **SimX's cache request crossbar offers a freed tree-buffer slot one cycle later, as the RTL's stream buffers do**
+  (`cache.cpp`). *Why:* SimX refilled a slot the cycle it drained and took core requests a cycle early under bank
+  conflicts. `cache_port_replay` now matches the RTL L1 data cache cycle for cycle (#1085).
 - **`tests/regression/wsync` no longer fails on code layout** (#1087). *Why:* a cold instruction-cache line between the loads
   and the first CSRR let the loads finish first, so pass 0 saw no drain; an untimed warm-up pass, a per-pass baseline and
   load values hidden until after the WSYNC keep the check on WSYNC alone, whatever the compiler's order or layout.
@@ -800,9 +862,6 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   exponent; it now contributes exactly zero. Gated by the `fedp_f8` unit test, built with `-fsanitize=undefined`.
 - **SimX reads WGMMA B from B's tile buffer when A and B share an address.** It told them apart by descriptor base, so B was
   read from A's buffer. Gated as `sgemm_tcu_wg-ab-alias`.
-- **SimX `tc.cp` copies every row with the tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`).** It asks for the rows the port
-  returns. *Why:* With 32-byte bank rows it asked for whole 64-byte blocks, so half the rows stayed zero (case:
-  `umma_ops-cp-rdport`).
 - **DSP and FPNEW tensor cores start with `VX_CFG_TCU_FEDP2K`.** Their latencies count the doubled dot-product width.
   *Why:* One adder level short, they stopped at the latency check at time 0 (8 threads: 42 and 28 cycles for 53 and 35).
 - **Tree PLRU fills a free way first and picks real leaves (RTL and SimX).** With a hole in the set, policy 2 could evict a

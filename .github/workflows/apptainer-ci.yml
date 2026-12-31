@@ -16,9 +16,12 @@ on:
   pull_request:
     paths: [miscs/apptainer/**]
 
+# The weekly run has the 7 h wall budget, a push or pull request 3 h
+# (ci/run_deadline.py VX_CI_WEEKLY).
 env:
   CCACHE_DISABLE: 1
   APPTAINER_VERSION: "1.4.3"
+  VX_CI_WEEKLY: ${{ github.event_name == 'schedule' }}
 
 jobs:
   container:
@@ -26,9 +29,9 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
-      # No workflow runs more than 3 h: a job that starts late stops here, and
-      # `left` bounds what follows (ci/run_deadline.py).
-      - name: Check the run's 3 h budget
+      # The run's wall budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's wall budget
         id: deadline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -47,7 +50,7 @@ jobs:
         if: steps.cache-sif.outputs.cache-hit != 'true'
         run: |
           rm -f miscs/apptainer/vortex.sif
-          # The limit is what the run's 3 h budget leaves less the smoke's
+          # The limit is what the run's budget leaves less the smoke's
           # reserve (the deadline step), at most 35 min of the job's 45.
           LEFT=${{ steps.deadline.outputs.left }}
           LIMIT=$(( LEFT < 40 ? LEFT - 5 : 35 ))
@@ -73,17 +76,18 @@ jobs:
           profile: lite
           prepare: true
 
-  # Build + a representative pytest smoke (regression on simx, xlen 32) inside
-  # the container.
+  # Build + a pytest smoke inside the container: the smoke tier of the
+  # regression cell on simx, xlen 32, as ci.yml plans it. Its nightly cases
+  # are ci.yml's coverage; here they would only outlast the job.
   smoke:
     needs: [container, setup]
     runs-on: ubuntu-22.04
     timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
-      # No workflow runs more than 3 h: a job that starts late stops here, and
-      # `left` bounds what follows (ci/run_deadline.py).
-      - name: Check the run's 3 h budget
+      # The run's wall budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's wall budget
         id: deadline
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,7 +107,7 @@ jobs:
           toolchain: ${{ needs.setup.outputs.toolchain }}
       - name: Build + smoke inside container
         run: |
-          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # The limit is what the run's budget leaves (the deadline step),
           # at most 110 min of the job's 120.
           LEFT=${{ steps.deadline.outputs.left }}
           LIMIT=$(( LEFT < 115 ? LEFT - 5 : 110 ))
@@ -125,7 +129,8 @@ jobs:
               # in the container -- and the smoke never runs those tests.
               make -C tests regression -s
               chmod -R +x .
-              VX_XLEN=32 python3 -m pytest ci -m "regression and simx" --strict-markers -v
+              EXPR=$(python3 ci/testcase.py expr --cell=regression --driver=simx --tier=smoke)
+              VX_XLEN=32 python3 -m pytest ci -m "$EXPR" --strict-markers -v
           EOF
 
   complete:

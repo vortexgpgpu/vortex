@@ -31,7 +31,9 @@ namespace vortex {
 // station. Hits translate in place; misses park in a small VPN-dedup miss
 // station and are resolved by the shared cluster TLB/PTW over the
 // TlbMissOut/TlbFillIn channels, so other requests keep flowing
-// (hit-under-miss). Parked requests replay in arrival order per port.
+// (hit-under-miss). Parked requests replay in arrival order per port; the
+// one-a-cycle drain waits until the request's lane can take it, its output
+// stage for a replay or its kill-response buffer for a kill.
 //
 // Architecture (per port p):
 //   ReqIn[p]  --> [input stage] --> [bypass | TLB lookup | miss station] --> ReqOut[p]
@@ -120,8 +122,13 @@ private:
   bool needs_kill_rsp(const MemReq& req) const;
   int  mshr_find(uint64_t vpn) const;
   int  mshr_alloc(uint64_t vpn);
-  void replay_or_kill(uint32_t port, const MemReq& req, uint64_t ppn,
-                      uint32_t flags, uint32_t level);
+  // How a drain left the selected entry's head request.
+  enum class DrainOutcome {
+    Held,
+    Replayed,
+    Killed,
+  };
+  DrainOutcome drain_parked(uint32_t port, const MemReq &req, const MshrEntry &e);
   TlbAccess access_of(const MemReq& req) const;
   void kill_request(uint32_t port, const MemReq& req);
   void report_fault(uint32_t port, const MemReq &req);
@@ -148,7 +155,6 @@ private:
   uint32_t                        rr_miss_ = 0; // first MSHR entry the next miss issue tries
   uint32_t rr_drain_ = 0;                       // first MSHR entry the next drain selection tries
   int drain_sel_ = -1;                          // the entry this cycle drains, selected last cycle
-  std::vector<std::queue<MemReq>> replay_;   // per-port, drains before new input
   // Per-port input stage, fed from ReqIn, oldest first: a request and the
   // cycle it entered. Reserved to its depth, so it never allocates.
   struct StagedReq {
@@ -157,12 +163,19 @@ private:
   };
   std::vector<std::vector<StagedReq>> stage_;
   std::vector<uint8_t> stage_ready_;         // per-port stage ready as the cycle started
-  std::vector<std::queue<MemRsp>> fault_rsp_;// per-port, kills faulted accesses
+  // Per-port kill-response buffer, answering torn-down accesses ahead of the
+  // cache's replies; at most KILL_BUF_SIZE deep.
+  std::vector<std::queue<MemRsp>> fault_rsp_;
+  std::vector<uint8_t> kill_room_; // per-port kill buffer ready as the cycle started
   // Per-port single slot answering a permission fault on a hit; a lane whose
   // slot is still full stalls its next such fault.
   std::vector<std::optional<MemRsp>> pf_slot_;
   std::deque<std::pair<uint32_t, TlbReq>> reports_; // (client, permission fault) awaiting the walker
   std::vector<bool> client_idle_sent_;              // the level last sent on ClientIdleOut
+
+  // A lane's kill-response buffer holds two. Its ready is a register: the
+  // drain kills into it while it held fewer as the cycle started.
+  static constexpr uint32_t KILL_BUF_SIZE = 2;
 
   // Requests of one VPN that a single miss-station entry can absorb.
   static constexpr size_t MAX_PARKED_PER_ENTRY = 2;

@@ -2,15 +2,18 @@
 # Copyright © 2019-2026
 #
 # Licensed under the Apache License, Version 2.0 (the "License").
-"""ci/wall_budget.py: every CI plan fits three hours of wall time, the
-scheduled legs together run what the single weekly run did, and the checks
-fail on plans that do not fit.
+"""ci/wall_budget.py: every CI plan fits its wall budget (three hours, seven
+for a weekly leg) on the slots the ASIC nightly leaves it, the scheduled legs
+together run what the single weekly run did, and the checks fail on plans that
+do not fit.
 
   python3 -m pytest -p no:xdist ci/test_wall_budget.py
 """
 
 import datetime
+import json
 import os
+import statistics
 import subprocess
 import sys
 import textwrap
@@ -166,7 +169,7 @@ def test_must_fail_a_job_over_the_cells_interrupt(monkeypatch, capsys):
     """Must-fail: a plan whose job outlasts the cell's pytest interrupt (as a
     warm plan's one sim_variants job did on cold stores: 131 min) fails the
     check, on warm or cold builds alike."""
-    monkeypatch.setattr(wb, "plans", lambda: [("push", "", "", "", None, False, wb.CELL_SLOTS)])
+    monkeypatch.setattr(wb, "plans", lambda: [("push", "", "", "", None, False, wb.CELL_SLOTS, wb.SLOTS)])
     monkeypatch.setattr(wb, "_matrix", lambda *a: [])
     for builds in tc.PLAN_BUILD_KINDS:
         monkeypatch.setattr(wb, "job_costs", lambda cells, tier, b=builds: [
@@ -241,8 +244,8 @@ def test_must_fail_a_workflow_cap_the_budget_does_not_model(tmp_path):
 
 def test_a_group_with_a_long_case_does_not_split_into_singletons(monkeypatch):
     """One sim group (a sim_gate image: 47 min cold build) with a 50 min case
-    and five of 12: no split holds the long case and its build within 90
-    minutes, so the budgets stretch to it (long case and build per piece)
+    and five of 12: no split holds the long case and its build within the
+    budget, so the budgets stretch to it (long case and build per piece)
     instead of planning six shards that each pay the build."""
     ids = ["s/long"] + ["s/c{}".format(i) for i in range(5)]
     run = dict({"s/long": 50 * 60}, **{i: 12 * 60 for i in ids[1:]})
@@ -251,6 +254,24 @@ def test_a_group_with_a_long_case_does_not_split_into_singletons(monkeypatch):
     monkeypatch.setattr(tc, "shard_budget", lambda i: tc.SHARD_BUDGET_S)
     n, _ = tc.shard_plan(ids, 64)
     assert n == 3
+
+
+def test_an_unmeasured_case_weighs_a_recorded_build(tmp_path, monkeypatch):
+    """A case no run has timed, whose sim no run has built, weighs its build at
+    the upper quartile of its driver's recorded builds on that XLEN, not as
+    free: an RTL engine's build can take an hour."""
+    path = tmp_path / "runtimes.json"
+    builds = {"core:b{}:rtlsim".format(k): s for k, s in enumerate([30, 60, 600, 3000, 40])}
+    path.write_text(json.dumps({"64": dict.fromkeys(builds, 10), "build": {"64": builds}}))
+    monkeypatch.setattr(tc, "RUNTIMES_FILE", str(path))
+    monkeypatch.setattr(tc, "_RECORDED", {})
+    monkeypatch.setattr(tc, "_case_index", lambda: dict.fromkeys(list(builds) + ["core:new:rtlsim"]))
+    monkeypatch.setattr(tc, "sim_group", lambda i, xlen: i)
+    monkeypatch.setattr(tc, "case_estimates", lambda xlen: {})
+    run, group, build, _ = tc.case_costs(["core:new:rtlsim", "core:b0:rtlsim"], 64)
+    assert run["core:new:rtlsim"] == tc.DEFAULT_CASE_S
+    assert build["core:new:rtlsim"] == statistics.quantiles(builds.values(), n=4)[-1]
+    assert build["core:b0:rtlsim"] == 30
 
 
 def test_a_single_case_over_the_budget_plans_one_shard(monkeypatch):
@@ -264,8 +285,9 @@ def test_a_single_case_over_the_budget_plans_one_shard(monkeypatch):
 
 
 @pytest.mark.parametrize("budget", [tc.SHARD_RUN_BUDGET_S])
-def test_no_shard_holds_more_than_an_hour_of_cases(budget):
+def test_no_shard_holds_more_than_an_hour_of_cases(budget, monkeypatch):
     """The cases of each shard the planner splits, a warm job's length."""
+    monkeypatch.setattr(tc, "PLAN_BUILDS", "warm")
     for c in wb._matrix("", ""):
         if not c.get("shards"):
             continue
@@ -286,13 +308,97 @@ def test_a_weekly_leg_is_one_on_one_day_of_the_week(capsys):
     assert capsys.readouterr().out.strip() == "true"
 
 
-def test_a_weekly_leg_over_the_budget_passes_a_nightly_one_fails(monkeypatch):
-    """A weekly run has no run budget; a nightly one keeps it (must-fail)."""
-    plan = ("schedule everything", "", "", "", "full")
-    monkeypatch.setattr(wb, "plans", lambda: [plan + (True, wb.CELL_SLOTS)])
+def test_a_weekly_leg_has_seven_hours_a_nightly_one_three(monkeypatch):
+    """A weekly run has the long budget, a nightly one 3 h (must-fail both)."""
+    plan = ("schedule smoke", "simx", "smoke", "32", None)
+    monkeypatch.setattr(wb, "wall", lambda jobs, cell_slots, slots: 300 * 60)
+    monkeypatch.setattr(wb, "plans", lambda: [plan + (True, wb.CELL_SLOTS, wb.SLOTS)])
     assert wb.main([]) == 0
-    monkeypatch.setattr(wb, "plans", lambda: [plan + (False, wb.CELL_SLOTS)])
+    monkeypatch.setattr(wb, "plans", lambda: [plan + (False, wb.CELL_SLOTS, wb.SLOTS)])
     assert wb.main([]) == 1
+    monkeypatch.setattr(wb, "wall", lambda jobs, cell_slots, slots: 401 * 60)
+    monkeypatch.setattr(wb, "plans", lambda: [plan + (True, wb.CELL_SLOTS, wb.SLOTS)])
+    assert wb.main([]) == 1
+
+
+def test_a_run_that_can_meet_the_asic_nightly_plans_on_the_slots_it_leaves():
+    cron, asic = wb.asic_nightly()
+    assert cron == "0 4 * * *"
+    legs = {name.split()[1]: slots for name, *_, slots in wb.plans() if name.startswith("schedule ")}
+    # a leg started within its starting deadline: nightly-simx-64 runs until
+    # 04:07 at the latest, nightly-simx-32 until 06:07, the weekly legs on
+    # Sunday morning; the rtlsim legs end before 04:00 or start after 12:00
+    assert legs == {"nightly-rtlsim-64": wb.SLOTS, "nightly-rtlsim-32": wb.SLOTS,
+                    "nightly-simx-64": wb.SLOTS - asic, "nightly-simx-32": wb.SLOTS - asic,
+                    "weekly-integration": wb.SLOTS - asic, "weekly-smoke": wb.SLOTS - asic}
+    assert {slots for name, *_, slots in wb.plans() if not name.startswith("schedule ")} == \
+        {wb.SLOTS - asic}
+    # a leg keeps its cells: the shards take only what the cells leave
+    assert asic <= wb.SLOTS - wb.CELL_SLOTS
+
+
+def test_overlaps_wraps_the_week():
+    # must-fail both ways: a Saturday 23:00 run of 7 h meets Sunday 04:00
+    assert wb.overlaps("0 23 * * 6", wb.LONG_BUDGET_S, "0 4 * * *", wb.LONG_BUDGET_S)
+    assert not wb.overlaps("0 23 * * 6", wb.WALL_BUDGET_S, "0 4 * * *", wb.LONG_BUDGET_S)
+    assert not wb.overlaps("7 22 * * *", wb.WALL_BUDGET_S, "0 4 * * *", wb.LONG_BUDGET_S)
+    # started late within the deadline, the 00:07 leg reaches 04:07
+    assert wb.overlaps("7 0 * * *", wb.WALL_BUDGET_S, "0 4 * * *", wb.LONG_BUDGET_S)
+    assert wb.overlaps("7 2 * * *", wb.WALL_BUDGET_S, "0 4 * * *", wb.LONG_BUDGET_S)
+
+
+def test_the_long_tier_runs_in_a_window_no_leg_asic_or_sim_parts_run_meets():
+    cron, slots = wb.long_weekly()
+    assert cron == schedules.LONG_TIER["cron"] and slots == tc.LONG_HOSTED_SLOTS
+    assert wb.long_errors() == []
+    assert wb.long_wall() <= wb.LONG_BUDGET_S - wb.CASE_RESERVE_S
+    for leg in schedules.LEGS:
+        budget = wb.LONG_BUDGET_S if schedules.weekly(leg) == "true" else wb.WALL_BUDGET_S
+        assert not wb.overlaps(leg["cron"], budget, cron, wb.LONG_BUDGET_S), leg["name"]
+
+
+def test_must_fail_the_long_tier_at_saturday_afternoon_meets_rtlsim_64(monkeypatch):
+    # its slot before the window: Saturday 14:07 runs until 22:07 at the
+    # latest, past nightly-rtlsim-64's 20:07, which then plans on 6 slots
+    monkeypatch.setattr(wb, "long_weekly", lambda path=None: ("7 14 * * 6", tc.LONG_HOSTED_SLOTS))
+    legs = {name.split()[1]: slots for name, *_, slots in wb.plans() if name.startswith("schedule ")}
+    assert legs["nightly-rtlsim-64"] == wb.SLOTS - tc.LONG_HOSTED_SLOTS
+    # and a slot inside the ASIC nightly's window fails the long tier's own check
+    monkeypatch.setattr(wb, "long_weekly", lambda path=None: ("0 10 * * 6", tc.LONG_HOSTED_SLOTS))
+    assert any("asic_gate" in e for e in wb.long_errors())
+
+
+def test_the_long_plan_runs_longest_first():
+    jobs = tc.long_plan(tc.load_all())["hosted"]
+    costs = [tc.long_cost(j) for j in jobs]
+    assert costs == sorted(costs, reverse=True)
+
+
+def test_the_long_tier_slot_is_dispatched_once_within_its_deadline():
+    since = schedules.scheduled_at(schedules.LONG_TIER["cron"], _utc(26, 12, 30))
+    assert since == _utc(26, 12, 0)
+    assert schedules.long_tier_due(_utc(26, 12, 30), [])
+    assert not schedules.long_tier_due(_utc(26, 12, 30), [_run("Long Tier", "2026-12-26T12:01:00Z")])
+    # a schedule run never counts as the dispatch; a late slot is not due
+    assert schedules.long_tier_due(_utc(26, 12, 30), [_run("Long Tier", "2026-12-26T12:01:00Z", "schedule")])
+    assert not schedules.long_tier_due(_utc(26, 13, 30), [])
+    wf = _read(".github", "workflows", "long_tier.yml")
+    assert "schedules.py --long-tier-due" in wf and "inputs.scheduled != 'true'" in wf
+
+
+def test_the_asic_shards_fill_their_matrix_within_a_hosted_job():
+    """The plan packs as many shards as the synth matrix starts at once, each
+    within its job's 6 h, and a build that died last run weighs a whole one."""
+    import re
+    import synth_gate
+    wf = yaml.safe_load(open(wb.ASIC_WORKFLOW))
+    synth = wf["jobs"]["synth"]
+    plan = next(st["run"] for st in wf["jobs"]["plan"]["steps"] if st.get("id") == "q")
+    assert re.search(r"--shards (\d+)", plan)[1] == str(synth["strategy"]["max-parallel"])
+    gate = next(st["run"] for st in synth["steps"] if st.get("id") == "run")
+    cap = int(re.search(r"LEFT - 5 : (\d+) \)\)", gate)[1])
+    assert cap < synth["timeout-minutes"] <= 360
+    assert synth_gate.DIED_WEIGHT == cap * 60
 
 
 def test_ci_yml_lifts_the_run_budget_only_for_a_weekly_dispatch():

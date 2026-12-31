@@ -341,9 +341,7 @@ context.
   spills only a parked trace that holds some (a yielded any-hit or procedural
   lane); spilling one that holds none would free nothing it needs.
 - *Front end:* SELECT picks among groups of `NUM_THREADS` contexts instead of
-  slots (§3.4), with a round-robin per group. One rotation shared by the groups
-  can fall into step with the group rotation, and then the same few contexts
-  of each group win every time.
+  slots (§3.4).
 - *Collector waiters:* a DISPATCH that finds every box-collector entry taken
   parks its context instead of retrying. While an entry is free, one parked
   context a cycle is woken, round-robin, to retry. With 128 walks resident,
@@ -382,7 +380,7 @@ identity instance). All per-context state is a row of context-indexed RAMs
 
 | Stage | Work |
 |---|---|
-| SELECT | pick a ready context (wake bit set) round-robin within a group of `NUM_THREADS` contexts (a slot's, without the pool) chosen the cycle before; issue every context-RAM read |
+| SELECT | pick a ready context (wake bit set) round-robin within a group of `NUM_THREADS` contexts (a slot's, without the pool) chosen the cycle before, each group with a rotation of its own; issue every context-RAM read |
 | ALIGN | capture the RAM outputs; compute the absolute structure address; snapshot the box-collector head |
 | EXEC | byte-align and decode the fetched node, advance the context's state machine (setup, header, node, box feed/collect, stack push/pop, triangle/instance/procedural leaf loops, done), drive one PE or memory request, write the context back |
 
@@ -391,7 +389,9 @@ cycle. SELECT clears a context's wake bit; only its own EXEC or the one event it
 waits on sets it again, so a context is never in two stages and every RAM is a
 plain write-first RAM. Events (memory response, PE result, ray launch) carry
 the context id and set its wake bit. A busy port or a full queue re-arms the
-wake bit to retry: there is no stall network.
+wake bit to retry: there is no stall network. A rotation shared by the groups
+would fall into step with the group pick, and the same few retrying contexts of
+each group would then take every turn from the ones they wait on.
 
 **Node order.** The box collector holds `VX_CFG_RTU_COLL_SIZE` (16 by
 default, shared by the RTL and SimX) node collections in flight; each insertion-sorts its node's hit children by `t` as

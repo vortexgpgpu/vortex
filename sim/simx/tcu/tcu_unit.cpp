@@ -78,7 +78,7 @@ static_assert(VX_CFG_LMEM_LOG_SIZE <= vt::smem_desc_offset_bits,
               "LMEM exceeds the smem descriptor offset field");
 #endif
 
-static constexpr uint64_t kRefillMask = ~uint64_t(LocalMem::TCU_READ_BYTES - 1);
+static constexpr uint64_t kLineMask = ~uint64_t(VX_CFG_MEM_BLOCK_SIZE - 1);
 
 // WGMMA tile-buffer geometry in 32-bit words.
 static constexpr uint32_t kLmemBanks     = VX_CFG_LMEM_NUM_BANKS;
@@ -1636,7 +1636,7 @@ public:
           for (uint32_t e = 0; e < k_elems; ++e) {
             uint64_t off = elem_offset(sd_b, k_elem + e, col, e_bits, xtile_n,
                                        true, req.is_sparse, false);
-            lines.push_back(operand_addr(sd_b, off * e_bits / 8) & kRefillMask);
+            lines.push_back(operand_addr(sd_b, off * e_bits / 8) & kLineMask);
           }
         }
       }
@@ -1700,7 +1700,7 @@ public:
         }
         auto &read = reads.back().addrs;
         for (uint64_t b = 0; b < uint64_t(k_words) * 4; b += 4) {
-          uint64_t line = (start + b) & kRefillMask;
+          uint64_t line = (start + b) & kLineMask;
           if (std::find(read.begin(), read.end(), line) == read.end()) {
             read.push_back(line);
           }
@@ -1717,7 +1717,7 @@ public:
         for (uint32_t e = 0; e < ratio; ++e) {
           uint64_t off = elem_offset(sd_a, row, k_elem + e, e_bits, xtile_n,
                                      false, false, sparse_a);
-          lines.push_back(operand_addr(sd_a, off * e_bits / 8) & kRefillMask);
+          lines.push_back(operand_addr(sd_a, off * e_bits / 8) & kLineMask);
         }
       }
     }
@@ -2007,9 +2007,8 @@ public:
     for (uint32_t r = 0; r < rows; ++r) {
       uint64_t addr = uint64_t(VX_MEM_LMEM_BASE_ADDR) + job.a_base + uint64_t(r) * kCpRowWords * 4;
       TcuTbuf::LmemRead read;
-      // The dedicated port can refill just one row of a larger memory block.
       for (uint32_t port = 0; port < LocalMem::DMA_PORTS; ++port) {
-        read.addrs.push_back((addr + port * LocalMem::TCU_READ_BYTES) & kRefillMask);
+        read.addrs.push_back((addr + port * VX_CFG_MEM_BLOCK_SIZE) & kLineMask);
       }
       reads.push_back(std::move(read));
     }

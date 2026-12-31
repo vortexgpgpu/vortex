@@ -38,7 +38,7 @@ on:
         description: "components: max parallel Vivado builds"
         default: "2"
       resume_from:
-        description: "image: resume an interrupted build from a vpl step (blank = none)"
+        description: "image: the vpl step an interrupted build resumes from (blank = the one after its last finished step)"
         default: ""
 
 # One run at a time, either mode: parallel Vivado runs would oversubscribe the
@@ -51,9 +51,10 @@ concurrency:
 jobs:
   fpga_gate:
     runs-on: [self-hosted, linux, vivado]
-    # No workflow runs more than 3 h (ci/run_deadline.py); an image build
-    # that needs longer fails here.
-    timeout-minutes: 180
+    # The run's wall budget is 7 h (ci/run_deadline.py --budget 420). An
+    # image build that needs longer is interrupted resumable and fails the
+    # run; the next run resumes it from its last finished vpl step.
+    timeout-minutes: 420
     steps:
       - uses: actions/checkout@v4
         with:
@@ -61,13 +62,13 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      # No workflow runs more than 3 h: a job that starts late stops here, and
-      # `left` bounds what follows (ci/run_deadline.py).
-      - name: Check the run's 3 h budget
+      # The run's 7 h budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 7 h budget
         id: deadline
         env:
           GH_TOKEN: ${{ github.token }}
-        run: left=$(python3 ci/run_deadline.py --reserve 0 --need 30) && echo "left=$left" >> "$GITHUB_OUTPUT"
+        run: left=$(python3 ci/run_deadline.py --budget 420 --reserve 0 --need 30) && echo "left=$left" >> "$GITHUB_OUTPUT"
       # The state file is the dispatcher's record of the last gated commit.
       - name: Resolve the gated commit
         id: gate
@@ -99,6 +100,7 @@ jobs:
         env:
           IN_BUILDS: ${{ github.event.inputs.builds }}
           IN_JOBS: ${{ github.event.inputs.jobs }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           source ~/dev/xilinx_setup.sh
@@ -106,9 +108,9 @@ jobs:
           ARGS=()
           for b in ${IN_BUILDS:-}; do ARGS+=(-b "$b"); done
           [ -n "${IN_JOBS:-}" ] && ARGS+=(-j "$IN_JOBS")
-          # The limit is what the run's 3 h budget leaves (the deadline step),
-          # less the steps after this one.
-          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
+          # The limit is what the run's 7 h budget leaves, read again here from
+          # the run's start, less the steps after this one.
+          LIMIT=$(python3 ci/run_deadline.py --budget 420 --reserve 10 --need 1)
           rc=0
           timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_gate_report.json || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
@@ -116,20 +118,24 @@ jobs:
 
       # The image: built (or resumed), its kernel clock held at 300 MHz, its
       # workloads run on the card. The command is the catalog's `image` case.
+      # A build the limit interrupts stops at a step boundary Vivado can
+      # resume from; the gate resumes it in the next run on its own, and
+      # resume_from overrides the step it picks.
       - name: Run the image
         id: image
         if: github.event.inputs.mode == 'image'
         env:
           IN_RESUME: ${{ github.event.inputs.resume_from }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           source ~/dev/xilinx_setup.sh
           CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'image'))")
           ARGS=()
           [ -n "${IN_RESUME:-}" ] && ARGS+=(--resume-from "$IN_RESUME")
-          # The limit is what the run's 3 h budget leaves (the deadline step),
-          # less the steps after this one.
-          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
+          # The limit is what the run's 7 h budget leaves, read again here from
+          # the run's start, less the steps after this one.
+          LIMIT=$(python3 ci/run_deadline.py --budget 420 --reserve 10 --need 1)
           rc=0
           timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_image_report.json || rc=$?
           [ -f fpga_image_report.json ] && python3 ci/fpga_image_gate.py --render fpga_image_report.json >> "$GITHUB_STEP_SUMMARY"
@@ -170,14 +176,21 @@ jobs:
       # Record the SHA once the gate has actually reached a verdict (pass=0 or
       # regression=1), so a red master is not re-synthesized every night — the
       # failed run is the record. An infra/build failure (2) does NOT record, so
-      # the next night's dispatcher retries it.
+      # the next night's dispatcher retries it. An image's verdict is the
+      # commit's its build started from (the report's built_sha), which a
+      # resumed build keeps: the changes since then are not yet gated.
       - name: Record gated SHA
         if: >-
           steps.run.outputs.rc == '0' || steps.run.outputs.rc == '1' ||
           steps.image.outputs.rc == '0' || steps.image.outputs.rc == '1'
         run: |
+          SHA=${{ steps.gate.outputs.sha }}
+          if [ -f fpga_image_report.json ]; then
+            BUILT=$(python3 -c "import json; print(json.load(open('fpga_image_report.json'))['image'].get('built_sha') or '')")
+            SHA=${BUILT:-$SHA}
+          fi
           mkdir -p "$(dirname '${{ steps.gate.outputs.state }}')"
-          echo "${{ steps.gate.outputs.sha }}" > "${{ steps.gate.outputs.state }}"
+          echo "$SHA" > "${{ steps.gate.outputs.state }}"
 
       - uses: actions/upload-artifact@v4
         if: always() && github.event.inputs.mode != 'image'
