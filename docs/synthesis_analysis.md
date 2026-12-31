@@ -435,7 +435,7 @@ Optimization does not cross a unit's boundary: `core_id`, a port, is not propaga
 
 #### Image gate
 
-`ci/fpga_image_gate.py`, the `fpga_gate`, builds the two images in the `images:` block of `ci/testcases/fpga_gate.yaml` in parallel: `flat`, the `u55c_gate` profile through this flow (`TARGET=hw`, U55C, `KERNEL_FREQ=300`, `FREQ_SCALING=0`), and `fold`, `fullgpu64` with the image's `configs` through Foldsim (`hw/syn/foldsim`, `FOLDSIM_FREQ=250`). It checks each kernel clock with `hw/scripts/xilinx_check_kernel_clock.py --no-scaling`, runs the `workloads:` on the card one image after the other, and compares their cycles with `ci/baselines/fpga_image/<image>.json`. Each build tree is `~/.cache/vortex/fpga_image/<image>`, configured at its profile (its `configs` passed as `CONFIGS`), outside the checkout so that a clean keeps its checkpoints.
+`ci/fpga_image_gate.py`, the `fpga_gate`, builds the two images in the `images:` block of `ci/testcases/fpga_gate.yaml` in parallel: `flat`, the `u55c_gate` profile through this flow (`TARGET=hw`, U55C, `KERNEL_FREQ=300`, `FREQ_SCALING=0`, each socket held in one SLR by `slr_floorplan: true`, which sets `USE_SLR_PBLOCKS=1`), and `fold`, `fullgpu64` with the image's `configs` through Foldsim (`hw/syn/foldsim`, `FOLDSIM_FREQ=250`). It checks each kernel clock with `hw/scripts/xilinx_check_kernel_clock.py --no-scaling`, runs the `workloads:` on the card one image after the other, and compares their cycles with `ci/baselines/fpga_image/<image>.json`. Each build tree is `~/.cache/vortex/fpga_image/<image>`, configured at its profile (its `configs` passed as `CONFIGS`), outside the checkout so that a clean keeps its checkpoints.
 
 ```bash
 source ~/dev/xilinx_setup.sh

@@ -5,6 +5,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -45,6 +46,10 @@ def test_spec_errors_name_each_problem():
               "workloads": DOC["workloads"]}
     assert "image flat: missing 'clock_mhz'" in fig.spec_errors(nofreq)
     assert "no workloads" in fig.spec_errors({"images": [FLAT]})
+    plan = lambda **kw: fig.spec_errors(dict(DOC, images=[dict(FLAT, **kw)]))
+    assert plan(slr_floorplan=True) == []
+    assert plan(slr_floorplan="yes") == ["image flat: slr_floorplan is true or false"]
+    assert plan(slr_floorplan=True, flow="foldsim") == ["image flat: slr_floorplan needs the xrt flow"]
 
 
 def test_a_workload_runs_on_the_images_it_names():
@@ -96,6 +101,9 @@ def test_the_identity_moves_with_every_input_but_spacing():
     assert base != fig.config_hash(dict(FLAT, flow="foldsim"), "-DA -DB", 32, "v1")
     assert base != fig.config_hash(FLAT, "-DA -DB", 64, "v1")
     assert base != fig.config_hash(FLAT, "-DA -DB", 32, "v2")
+    # the floorplan builds another netlist; an image without one keeps its identity
+    assert base != fig.config_hash(dict(FLAT, slr_floorplan=True), "-DA -DB", 32, "v1")
+    assert base == fig.config_hash(dict(FLAT, slr_floorplan=False), "-DA -DB", 32, "v1")
     w = DOC["workloads"][0]
     assert fig.workload_hash(base, w) != fig.workload_hash(base, dict(w, args="-n32"))
 
@@ -451,7 +459,7 @@ def test_pending_names_what_a_quiet_night_still_runs(tmp_path):
 
 
 def test_the_rtl_identity_leaves_out_what_reaches_neither_image():
-    sha, rtl, _ = fig.source_identity()
+    sha, rtl, _ = fig.source_identity([FLAT])
     assert len(sha) == 40 and len(rtl.split("-")[0]) == 16
     assert fig.rtl_input("hw/rtl/VX_gpu_pkg.sv") and fig.rtl_input("VX_config.toml")
     assert fig.rtl_input("hw/syn/xilinx/xrt/Makefile") and fig.rtl_input("hw/syn/foldsim/Makefile")
@@ -462,6 +470,41 @@ def test_the_rtl_identity_leaves_out_what_reaches_neither_image():
         script = fh.read()
     m = re.search(r"^NOT_INPUTS='\^hw/\(syn/\(yosys\|synopsys\)\|unittest\)/'$", script, re.M)
     assert m and set(fig.RTL_EXCLUDED) == {"hw/syn/yosys/", "hw/syn/synopsys/", "hw/unittest/"}
+
+
+def test_an_uncommitted_configuration_edit_builds_the_checkout(tmp_path, monkeypatch):
+    repo = tmp_path / "repo"
+    (repo / "hw").mkdir(parents=True)
+    (repo / "ci").mkdir()
+    (repo / "profiles").mkdir()
+    (repo / "hw" / "a.sv").write_text("module a; endmodule\n")
+    shutil.copy(os.path.join(fig.ROOT, "ci", "gen_config.py"), repo / "ci")
+    for name, base in (("base", None), ("gate", "base"), ("other", None)):
+        doc = {"name": name, "sources": "x"}
+        if base:
+            doc["extends"] = base
+        (repo / "profiles" / (name + ".json")).write_text(json.dumps(doc))
+    git = lambda *a: subprocess.run(["git", "-C", str(repo)] + list(a), check=True,
+                                    capture_output=True)
+    git("init", "-q")
+    git("add", ".")
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "c")
+    monkeypatch.setattr(fig, "ROOT", str(repo))
+    monkeypatch.setattr(fig, "toolchain_rev", lambda: "t1")
+    image = dict(FLAT, profile="gate")
+    _, clean, _ = fig.source_identity([image])
+    assert not clean.endswith("-dirty")
+    # another image's profile is no input of this one
+    (repo / "profiles" / "other.json").write_text("{}")
+    assert fig.source_identity([image])[1] == clean
+    # must-fail: an unstaged RTL edit listed first in the status is dirty too
+    (repo / "hw" / "a.sv").write_text("module a; wire w; endmodule\n")
+    assert fig.source_identity([image])[1] == clean + "-dirty"
+    git("checkout", "-q", "--", "hw/a.sv")
+    # must-fail: an edit to the profile it extends reaches the build only from
+    # the checkout, so the tree counts as dirty (the RTL hash itself holds)
+    (repo / "profiles" / "base.json").write_text(json.dumps({"name": "base", "sources": "y"}))
+    assert fig.source_identity([image])[1] == clean + "-dirty"
 
 
 def test_a_copy_aside_keeps_one_restore_point(tmp_path):
@@ -492,6 +535,11 @@ def test_a_resume_passes_from_step_and_holds_the_clock(monkeypatch):
     assert env["FREQ_SCALING"] == "0" and env["KERNEL_FREQ"] == "300"
     assert env["PREFIX"] == "fpga_image_flat" and env["TARGET"] == "hw" and env["XLEN"] == "32"
     assert "VPP_FLAGS" not in fig.build_env(FLAT, 32, None)
+    # the floorplan reaches Vivado's pre-opt hook; nothing leaks in from the caller
+    assert fig.build_env(dict(FLAT, slr_floorplan=True), 32, None)["USE_SLR_PBLOCKS"] == "1"
+    monkeypatch.setenv("USE_SLR_PBLOCKS", "1")
+    assert "USE_SLR_PBLOCKS" not in fig.build_env(FLAT, 32, None)
+    monkeypatch.delenv("USE_SLR_PBLOCKS")
     fold = fig.build_env(FOLD, 64, "vpl.impl.route_design")
     assert fold["FOLDSIM_FREQ"] == "250" and fold["PLATFORM"] == "u55c"
     assert fold["VPP_FLAGS"] == "--from_step vpl.impl.route_design"
@@ -618,7 +666,7 @@ def night(tmp_path, monkeypatch):
     monkeypatch.setenv("XILINX_VITIS", "/x")
     monkeypatch.setattr(fig, "toolchain_rev", lambda: "t1")
     monkeypatch.setattr(fig, "card_busy", lambda: [])
-    monkeypatch.setattr(fig, "source_identity", lambda: ("h1", "r1", "t1"))
+    monkeypatch.setattr(fig, "source_identity", lambda images: ("h1", "r1", "t1"))
     monkeypatch.setattr(fig, "kernel_timing", lambda bdir, image: [0.1, 0.01])
     monkeypatch.setattr(fig, "clock_check", lambda bdir, image: [])
     monkeypatch.setattr(fig, "load_baseline", lambda root, image_id: None)

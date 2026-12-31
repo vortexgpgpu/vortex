@@ -99,6 +99,9 @@ images:
   profile: u55c_gate
   flow: xrt
   platform: xilinx_u55c_gen3x16_xdma_3_202210_1
+  # Each 1-core socket in one SLR: unplaced, the SSI partitioner splits the
+  # cores across SLRs and routing fails at congestion level 7.
+  slr_floorplan: true
   # fpga_gate's clock, the U55C's kernel_mhz.
   clock_mhz: 300
   tolerance: 0.05
