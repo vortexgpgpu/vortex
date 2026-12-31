@@ -264,7 +264,8 @@ boundary and a register's bank is its number's low bits whatever the base (a
   `fullgpu64`, 512 rows per collector against the full 2048 cost 88 LUTs
   and 204 flip-flops in the core, and put the bank address at 3 logic
   levels (read) and 5 (write) instead of 1; the operand collector's deepest
-  path stays 11 (Beacon `core_r256`, XLEN 64, 2026-12-28). On that FPGA the
+  path stays 11 (Beacon, XLEN 64, 2026-12-28; the gate builds the packed
+  file as `core` and the 64-register full file as `core_r64`). On that FPGA the
   two files map to the same block RAMs, since a bank's 2048-bit row, not its
   depth, sets their count.
 
