@@ -24,7 +24,7 @@ so its build only seeds a case with none recorded, and is recorded apart, under
 "build_cold", the last a cold cell measured: the plan of a run whose cells
 will find no store weighs that (testcase.PLAN_BUILDS).
 
-  ci/record_runtimes.py --run 37241939097 [--repo vortexgpgpu/vortex]
+  ci/record_runtimes.py --run 37241939097 [--repo vortexgpgpu/vortex] [--cold]
 
 Needs an authenticated `gh` CLI. Inside CI, a master run records its own times
 from the junit files it downloaded, with no API call:
@@ -177,6 +177,10 @@ def main():
     p.add_argument("--junit-dir", help="read the run's junit-<cell>.xml files "
                    "from this directory instead of downloading them")
     p.add_argument("--sha", help="the run's commit (with --junit-dir)")
+    p.add_argument("--cold", action="store_true",
+                   help="the run's setup planned cold builds: record every build as cold, "
+                   "whatever its reports' store_warm say (a run before ci.yml qualified "
+                   "store_warm with that verdict)")
     args = p.parse_args()
 
     if args.junit_dir:
@@ -184,6 +188,9 @@ def main():
     else:
         sha = gh_api("repos/{}/actions/runs/{}".format(args.repo, args.run))["head_sha"]
         found = run_times(args.repo, args.run)
+    if args.cold:
+        found = [(x, {i: (t, passed, b, False) for i, (t, passed, b, _) in times.items()})
+                 for x, times in found]
     try:
         with open(tc.RUNTIMES_FILE) as fh:
             table = json.load(fh)

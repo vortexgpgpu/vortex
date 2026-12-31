@@ -487,8 +487,9 @@ tests:
   app: sgemm_tcu_wg
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_FEDP2K -DITYPE=lnsf4 -DOTYPE=fp32 -DWGMMA_NRC=8 -DWGMMA_RS -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
   args: -m 64 -n 64 -k 128
-# Two LSU blocks stage the tiles directly, without a DXA writer.
-- id: model_parity-lmem-wgmma-rdport
+# Two LSU blocks stage the tiles with row-engine stores; loads go alone and
+# share the banks with the tensor reads.
+- id: model_parity-lmem-wgmma-wr-row
   driver: rtlsim
   xlen: [32, 64]
   via: blackbox
@@ -497,7 +498,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA
     -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8
-    -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE
+    -DVX_CFG_LMEM_WR_ROW_ENABLE
 # The WGMMA int8 datapath on rtlsim.
 - id: model_parity-wgmma-int8
   driver: rtlsim
@@ -924,23 +925,6 @@ tests:
     -DUMMA_COMMIT_COUNT=33
   expect_fail: true
   fail_match: tc.commit arrival count.*out of range
-# RV32 packs two bank rows into one memory block. Each copy must read both halves.
-# On RV64 eight banks fill a block, so the case runs on RV32 only.
-- id: umma_ops-cp-rdport
-  tier: smoke
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/core/VX_mem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu,
-            sim/simx/mem/local_mem, sim/simx/fragment_layout.h, sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h,
-            tests/regression/umma_ops/]
-  app: umma_ops
-  xlen: [32]
-  args: -m2 -n64 -i64 -c4
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-    -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1
-    -DVX_CFG_LMEM_TCU_RDPORT_ENABLE
 # Warp 0 keeps the op queue full with tc.mma while warp 1 issues one tc.mma
 # and warp 2 one warp MMA: the scalar port takes the blocks in turn, and a
 # warp MMA takes its core as each op starts. A wait for the whole stream trips

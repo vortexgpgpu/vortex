@@ -331,7 +331,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_LMEM_MULTI_REQ_ENABLE` | `false` | Local (shared) memory multi-request: the engine takes the requests of two LSU blocks in one cycle and serves them together, each bank going to the lowest pending lane of either; an atomic goes alone. Builds nothing with one LSU block. |
 | `VX_CFG_LMEM_WR_ROW_ENABLE` | `false` | Let LSU blocks issue stores to disjoint banks in parallel. Builds no extra engines with one LSU block. |
 | `VX_CFG_LMEM_RD_ROW_ENABLE` | `false` | Allow concurrent load passes on per-block engines. Requires LMEM_WR_ROW_ENABLE. Has no effect with one LSU block. |
-| `VX_CFG_LMEM_TCU_RDPORT_ENABLE` | `false` | Give tensor reads a separate port to overlap writes to other rows. Builds no extra port without WGMMA. |
 | `VX_CFG_LMEM_LOG_SIZE` | `clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))` | Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power. |
 | `VX_CFG_LMEM_SIZE` | `pow(2, $VX_CFG_LMEM_LOG_SIZE)` | Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a capacity like 96 KB or 228 KB sets both (LMEM_LOG_SIZE = clog2(LMEM_SIZE)). |
 

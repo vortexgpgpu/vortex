@@ -29,7 +29,7 @@ def table(tmp_path, monkeypatch):
     monkeypatch.setattr(tc, "sim_group", lambda i, xlen: i.split("/")[0])
     monkeypatch.setattr(tc, "case_estimates", lambda xlen: {})
 
-    def record(start, reports, removed=()):
+    def record(start, reports, removed=(), args=()):
         path.write_text(json.dumps(start))
         # the catalog: every case the test names, but those it removed
         named = {i for x, t in start.items() if x.isdigit() for i in t}
@@ -54,7 +54,7 @@ def table(tmp_path, monkeypatch):
             (junit / "junit-dxa-rtlsim-64-{}of{}.xml".format(k + 1, len(reports))).write_text(
                 "<testsuites><testsuite>{}</testsuite></testsuites>".format(body))
         monkeypatch.setattr(sys, "argv", ["record_runtimes.py", "--run", "1",
-                                          "--junit-dir", str(junit)])
+                                          "--junit-dir", str(junit), *args])
         assert rr.main() == 0
         return json.loads(path.read_text())
     return record
@@ -154,6 +154,15 @@ def test_the_last_cold_build_is_the_cold_cost(table):
     t = table({"64": {"a/x": 100}, "build": {"64": {"a/x": 30}}, "build_cold": {"64": {"a/x": 2000}}},
               [[("a/x", 1600, True, 1500, 0)]])
     assert t["build_cold"]["64"]["a/x"] == 1500
+
+
+def test_a_cold_run_records_its_builds_cold_whatever_store_warm_says(table):
+    # the cells restored a store saved before an RTL change (store_warm 1), so
+    # their builds recompiled: --cold keeps them out of the warm cost
+    t = table({"64": {"a/x": 100}, "build": {"64": {"a/x": 30}}},
+              [[("a/x", 2100, True, 2000, 1)]], args=["--cold"])
+    assert t["build"]["64"]["a/x"] == 30
+    assert t["build_cold"]["64"]["a/x"] == 2000
 
 
 def test_a_warm_build_keeps_the_cold_cost(table):

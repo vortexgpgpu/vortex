@@ -279,12 +279,12 @@ rule = "expr: $VX_CFG_LMEM_STORE_MERGE_UNIT == 4 or ($VX_CFG_LMEM_STORE_MERGE_UN
 error = "VX_CFG_LMEM_STORE_MERGE_UNIT is 4, or 1 with VX_CFG_LMEM_STORE_MERGE_ENABLE"
 
 [[check]]
-rule = "expr: not (($VX_CFG_LMEM_WR_ROW_ENABLE or $VX_CFG_LMEM_TCU_RDPORT_ENABLE or $VX_CFG_LMEM_STORE_MERGE_UNIT == 1) and $VX_CFG_LMEM_MULTI_REQ_ENABLE)"
-error = "LMEM_MULTI_REQ_ENABLE cannot share the engine with row engines, a tensor read port or byte merging"
+rule = "expr: not (($VX_CFG_LMEM_WR_ROW_ENABLE or $VX_CFG_LMEM_STORE_MERGE_UNIT == 1) and $VX_CFG_LMEM_MULTI_REQ_ENABLE)"
+error = "LMEM_MULTI_REQ_ENABLE cannot share the engine with row engines or byte merging"
 
 [[check]]
-rule = "expr: not (($VX_CFG_LMEM_WR_ROW_ENABLE or $VX_CFG_LMEM_TCU_RDPORT_ENABLE) and $VX_CFG_LMEM_STORE_MERGE_ENABLE and $VX_CFG_LMEM_STORE_MERGE_UNIT == 4)"
-error = "LMEM row engines and the tensor read port require byte granularity when LMEM_STORE_MERGE_ENABLE is set"
+rule = "expr: not ($VX_CFG_LMEM_WR_ROW_ENABLE and $VX_CFG_LMEM_STORE_MERGE_ENABLE and $VX_CFG_LMEM_STORE_MERGE_UNIT == 4)"
+error = "LMEM row engines require byte granularity when LMEM_STORE_MERGE_ENABLE is set"
 
 [[check]]
 rule = "expr: $VX_CFG_L2_TLB_NUM_PORTS >= 1"
@@ -921,8 +921,6 @@ VX_CFG_LMEM_MULTI_REQ_ENABLE = false
 VX_CFG_LMEM_WR_ROW_ENABLE = false
 # Allow concurrent load passes on per-block engines. Requires LMEM_WR_ROW_ENABLE. Has no effect with one LSU block.
 VX_CFG_LMEM_RD_ROW_ENABLE = false
-# Give tensor reads a separate port to overlap writes to other rows. Builds no extra port without WGMMA.
-VX_CFG_LMEM_TCU_RDPORT_ENABLE = false
 # Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power.
 VX_CFG_LMEM_LOG_SIZE = "expr: clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))"
 # Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a

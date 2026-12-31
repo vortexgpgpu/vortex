@@ -65,9 +65,8 @@ EXCLUDED = {
         "measured_by": "the sim_variants umma cases and the tcu_umma build"},
     "VX_CFG_LMEM_MULTI_REQ_ENABLE": {
         "category": "exclusive",
-        "reason": "the multi-request engine excludes the row engines, the tensor "
-                  "read port and byte merging, the every-feature side the lmem "
-                  "build measures",
+        "reason": "the multi-request engine excludes the row engines and "
+                  "byte merging, the every-feature side the lmem build measures",
         "measured_by": "the lmem_multi build"},
     "VX_CFG_LMEM_WR_ROW_ENABLE": {
         "category": "image",
@@ -82,12 +81,6 @@ EXCLUDED = {
         "reason": "the row read engine needs the row write engine; it turns on with it",
         "measured_by": "the lmem build, the h200 profile builds and cases, the sim_variants "
                        "lmem-rows case and the core and dxa cases"},
-    "VX_CFG_LMEM_TCU_RDPORT_ENABLE": {
-        "category": "image",
-        "reason": "the tensor read port needs byte store merging like the row write "
-                  "engine; it turns on with it",
-        "measured_by": "the lmem build, the h200 profile builds and cases and the dxa and "
-                       "tensor_wg cases"},
     "VX_CFG_BAR_ARRIVE_TX_ENABLE": {
         "category": "image",
         "reason": "arrive.expect_tx barriers; no rule keeps them off, and they turn on in "
@@ -116,8 +109,7 @@ EXCLUDED = {
                        "and the h200 profile builds and cases"},
     "VX_CFG_LMEM_STORE_MERGE_UNIT": {
         "category": "image",
-        "reason": "byte store merging, which the row engines and the tensor read port "
-                  "need; it turns on with them",
+        "reason": "byte store merging, which the row engines need; it turns on with them",
         "measured_by": "the lmem build, the h200 profile builds and cases, the sim_variants "
                        "lmem-rows case and the core cases"},
     "VX_CFG_NOC_GROUP_SIZE": {
