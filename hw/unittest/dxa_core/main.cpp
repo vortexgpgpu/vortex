@@ -17,9 +17,14 @@
 // - tile rows narrower than a bank row share it, and the beats of one bank
 //   row leave as one write;
 // - a tile row as wide as a bank row fills it alone, so the beat of its first
-//   line is written without waiting for the second line.
+//   line is written without waiting for the second line;
+// - a beat that fills a bank row of packed narrow tile rows leaves at once,
+//   as fast as the wide row's;
+// - a multicast writes each receiver's bank row apart, at once, without
+//   holding the last receiver's for more of its row.
 
 #include <iostream>
+#include <algorithm>
 #include <cassert>
 #include <cstdlib>
 #include <cstring>
@@ -141,7 +146,7 @@ static void dcr_write(uint32_t addr, uint32_t value) {
 
 // Descriptor slot 0: a byte tensor of rows `size0` bytes long, `pitch` apart.
 static void set_desc(uint64_t base, uint32_t rank, uint32_t size0, uint32_t size1,
-                     uint32_t pitch, uint32_t tile0, uint32_t tile1) {
+                     uint32_t pitch, uint32_t tile0, uint32_t tile1, uint32_t smem_stride = 0) {
     const uint32_t d = VX_DCR_DXA_DESC_BASE;
     dcr_write(d + VX_DCR_DXA_DESC_BASE_LO_OFF, uint32_t(base));
     dcr_write(d + VX_DCR_DXA_DESC_BASE_HI_OFF, uint32_t(base >> 32));
@@ -153,12 +158,12 @@ static void set_desc(uint64_t base, uint32_t rank, uint32_t size0, uint32_t size
     dcr_write(d + VX_DCR_DXA_DESC_ESTRIDE1_OFF, 1);
     dcr_write(d + VX_DCR_DXA_DESC_TILESIZE01_OFF, tile0 | (tile1 << 16));
     dcr_write(d + VX_DCR_DXA_DESC_CFILL_OFF, 0);
-    dcr_write(d + VX_DCR_DXA_DESC_SMEM_STRIDE_OFF, 0);
+    dcr_write(d + VX_DCR_DXA_DESC_SMEM_STRIDE_OFF, smem_stride);
 }
 
 // dxa_req_data_t, from its LSB: cta_mask, coords[0..4], meta, smem_addr, then
 // wid, uuid and core_id (all 0 here: core 0, warp 0).
-static void issue(uint32_t smem_addr) {
+static void issue(uint32_t smem_addr, uint32_t cta_mask = 1) {
     constexpr uint32_t CTA_MASK_LSB  = 0;
     constexpr uint32_t META_LSB      = VX_CFG_NUM_WARPS + 5 * 32;
     constexpr uint32_t SMEM_ADDR_LSB = META_LSB + 32;
@@ -171,7 +176,7 @@ static void issue(uint32_t smem_addr) {
             byte = uint8_t((byte & ~(1u << (b % 8))) | (((value >> i) & 1) << (b % 8)));
         }
     };
-    set_bits(CTA_MASK_LSB, 1, 1);        // one CTA
+    set_bits(CTA_MASK_LSB, 2, cta_mask); // one CTA, or two for a multicast
     set_bits(META_LSB, 32, 0);           // descriptor slot 0, barrier 0
     set_bits(SMEM_ADDR_LSB, 32, smem_addr);
     dut->dxa_req_valid = 1;
@@ -225,6 +230,9 @@ static void test_narrow_rows() {
     }
 }
 
+// cycles from a line's response to the write of a beat that goes at once
+static uint64_t wide_latency = 0;
+
 // One tile row as wide as a bank row: its first line is written at once.
 static void test_wide_row() {
     const uint64_t gbase = 0x20000;
@@ -236,6 +244,7 @@ static void test_wide_row() {
     const uint64_t t0 = cycle;
     respond(gbase);
     run_idle(32); // half of DXA_ROW_HOLD
+    if (!writes.empty()) wide_latency = writes[0].cycle - t0;
     std::cout << "wide row: " << writes.size() << " write(s) within 32 cycles";
     if (!writes.empty()) std::cout << ", first after " << (writes[0].cycle - t0) << " cycles";
     std::cout << std::endl;
@@ -251,6 +260,80 @@ static void test_wide_row() {
         }
     }
     if (writes[0].addr != smem || writes[1].addr != smem) fail("wide row: unexpected address");
+}
+
+// Answers the reads outstanding, lowest address first, until none is left.
+static void respond_all() {
+    for (int i = 0; i < 100 && !reads.empty(); ++i) {
+        uint64_t lo = reads.front().addr;
+        for (const auto& r : reads) lo = std::min(lo, r.addr);
+        respond(lo);
+        run_idle(4);
+    }
+}
+
+// Eight 32-byte tile rows packed in 256 bytes of memory and of the shared
+// memory: two bank rows of four tile rows each, a read per tile row. The
+// transfer waits for rows (its tile rows are narrower than a bank row), but
+// the beat that fills a row has nothing to wait for: it leaves as fast as the
+// wide row's beat.
+static void test_full_row_beat() {
+    const uint64_t gbase = 0x30000;
+    const uint32_t tile0 = ROW_BYTES / 4, smem = 24 * ROW_BYTES;
+    set_desc(gbase, 2, tile0, 8, tile0, tile0, 8);
+    writes.clear();
+    reads.clear();
+    issue(smem);
+    wait_reads(8);
+    for (uint32_t r = 0; r < 3; ++r) {
+        respond(gbase + (r * tile0) / LINE_BYTES * LINE_BYTES);
+        run_idle(4);
+    }
+    const uint64_t t0 = cycle;
+    respond(gbase + (3 * tile0) / LINE_BYTES * LINE_BYTES);
+    run_idle(32);
+    std::cout << "full-row beat: " << writes.size() << " write(s) before the second row";
+    if (!writes.empty()) std::cout << ", first write " << (writes[0].cycle - t0) << " cycles after its row's last line";
+    std::cout << " (wide row: " << wide_latency << ")" << std::endl;
+    if (writes.empty() || writes[0].cycle - t0 != wide_latency)
+        fail("a beat that fills its bank row must leave as fast as a wide row's beat");
+    if (writes[0].addr != smem) fail("full-row beat: unexpected address");
+    for (uint32_t i = 0; i < ROW_BYTES; ++i) {
+        if (!writes[0].byteen[i] || writes[0].data[i] != pattern(gbase + i))
+            fail("full-row beat: unexpected bytes");
+    }
+    respond_all();
+    run_idle(100);
+    if (writes.empty() || !writes.back().done) fail("full-row beat: the transfer must complete");
+}
+
+// Four 32-byte tile rows multicast to two CTAs: each line's beat is replayed
+// to both receivers' rows, which no later beat of the same receiver reaches
+// before the next line. Both go at once; the second receiver's is not held
+// for more of its row.
+static void test_multicast_row() {
+    const uint64_t gbase = 0x40000;
+    const uint32_t tile0 = ROW_BYTES / 4, smem = 32 * ROW_BYTES;
+    set_desc(gbase, 2, tile0, 4, LINE_BYTES, tile0, 4, 8 * ROW_BYTES);
+    writes.clear();
+    reads.clear();
+    issue(smem, 3);
+    wait_reads(4);
+    respond(gbase);
+    run_idle(32); // half of DXA_ROW_HOLD
+    std::cout << "multicast row: " << writes.size() << " write(s) within 32 cycles" << std::endl;
+    if (writes.size() != 2) fail("a multicast beat must be written to each receiver at once");
+    if (writes[0].addr != smem || writes[1].addr == smem) fail("multicast row: unexpected addresses");
+    for (uint32_t k = 0; k < 2; ++k) {
+        for (uint32_t i = 0; i < ROW_BYTES; ++i) {
+            const bool mine = i < tile0;
+            if (writes[k].byteen[i] != mine || (mine && writes[k].data[i] != pattern(gbase + i)))
+                fail("multicast row: unexpected bytes");
+        }
+    }
+    for (uint32_t r = 1; r < 4; ++r) respond(gbase + r * LINE_BYTES);
+    run_idle(100);
+    if (writes.empty() || !writes.back().done) fail("multicast row: the transfer must complete");
 }
 
 #endif // VX_CFG_DXA_LMEM_ROW
@@ -295,6 +378,8 @@ int main(int argc, char** argv) {
 #if VX_CFG_DXA_LMEM_ROW
     test_narrow_rows();
     test_wide_row();
+    test_full_row_beat();
+    test_multicast_row();
 #endif
 
     std::cout << "PASSED" << std::endl;
