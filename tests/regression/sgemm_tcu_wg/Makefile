@@ -52,4 +52,19 @@ LDFLAGS += $(SOFTFLOAT_LIB)
 
 KERNEL_LIB := vortex2
 
+# The kernel's launch bounds (kernel_regs_for_warps, common.mk): the MCAST
+# CTAs of a launch cluster are co-resident on one core, so their warps fit, as
+# __launch_bounds__ caps nvcc's register count. A CTA is WG_CONS consumer and
+# kProdWG producer warpgroups of ISSUE_WIDTH warps. At XLEN 64 the kernel
+# compiles at 64 registers or more, so a file that holds the cluster only below
+# 64 stops the build.
+# Mirrors: common.h's WG_CONS default and kProdWG.
+CTA_CLUSTER_WARPS = $(shell \
+  nw=$(call vx_cfg_value,VX_CFG_NUM_WARPS); iw=$(call vx_cfg_value,VX_CFG_ISSUE_WIDTH); nwg=$$(( nw / iw )); \
+  c=$(patsubst -DWG_CONS=%,%,$(filter -DWG_CONS=%,$(CONFIGS))); \
+  [ -n "$$c" ] || { [ $$nwg -ge 3 ] && c=2 || c=1; }; \
+  if [ -n "$(findstring -DUSE_DXA=1,$(CONFIGS))" ]; then p=1; else p=$$(( nwg - c < c ? nwg - c : c )); fi; \
+  g=$(patsubst -DMCAST=%,%,$(filter -DMCAST=%,$(CONFIGS))); echo $$(( $${g:-1} * iw * (c + p) )))
+KERNEL_MAX_REGS ?= $(call kernel_regs_for_warps,$(CTA_CLUSTER_WARPS),$(if $(filter 64,$(XLEN)),64))
+
 include ../common.mk

@@ -10,9 +10,10 @@ The directory/file layout of the Vortex codebase is as follows:
 - `ci`: continuous integration scripts
   - `testcases`: declarative test catalog (YAML), executed by the pytest harness
   - `baselines/sim_gate`: golden rtlsim cycle baselines of the `sim_gate` suites
-  - `baselines/synthesis/xilinx`: golden FPGA synthesis baselines for the fpga_gate
+  - `baselines/fpga_image`: golden card cycles of the fpga_gate's U55C images
   - `baselines/synthesis/yosys`: golden ASIC synthesis baselines for the asic_gate
-  - `synth_gate.py`: synthesis-regression gate; `fpga_gate.py`/`asic_gate.py` pin its tool
+  - `synth_gate.py`: synthesis-regression gate; `logic_gate.py`/`asic_gate.py` pin its tool
+  - `fpga_image_gate.py`: the fpga_gate, two whole GPUs built as U55C images and run on the card
   - `blackbox.sh`: universal application launcher for all drivers
   - `regression.sh`: local entry point into the CI catalog
 - `docs`: documentation

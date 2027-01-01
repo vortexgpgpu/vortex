@@ -44,10 +44,13 @@ tests:
 
 # The LMEM row engines: LSU stores and loads take whole bank rows. With store
 # merging on, as in the image, they need VX_CFG_LMEM_STORE_MERGE_UNIT=1.
-# -DLMEM_ROW_ORDER adds the app's row-order phase.
+# -DLMEM_ROW_ORDER adds the app's row-order phase. The block is the whole
+# core (1024 threads), so the kernel is built for the 64 registers at which 32
+# warps fit 512 rows (launch bounds, as __launch_bounds__(1024) caps nvcc's).
 - id: lmem-rows
   app: lmem_access
   args: -n16 -s
+  env: {KERNEL_MAX_REGS: 64}
   configs+: -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1 -DLMEM_ROW_ORDER
   touches: [hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_engine.sv, hw/rtl/mem/VX_lmem_bank.sv,
             hw/rtl/mem/VX_lmem_switch.sv, hw/rtl/core/, sim/simx/mem/local_mem.cpp, sim/simx/mem/local_mem.h,
@@ -86,48 +89,17 @@ tests:
             hw/rtl/interfaces/VX_warp_ctl_if.sv, hw/rtl/libs/VX_mem_scheduler.sv, sim/simx/, VX_config.toml,
             profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
             ci/testcases/sim_variants.yaml, tests/regression/bar_vis/]
-# 256 registers in the image's 512-row file, the A100 and H100 shape: the
-# sets pack at the kernel's register count, the resident warps are what the
-# file holds at it, and the scoreboard keeps its sectored in-flight table.
-# Each case is a suite case of the image (sim_simt sgemm, sim_tensor
-# wgmma-int8) on this file. The sgemm kernel names 64 registers: its sets
-# pack at 64 and all 32 warps stay resident. The tensor kernel keeps its
-# fragments in windowed registers and names all 256: the file holds 8 of its
-# warps, so the CTA takes one consumer warpgroup (WG_CONS=1, 8 warps) in place
-# of the suite's two.
-- id: r256-sgemm
-  app: sgemm
-  args: -n128
-  configs+: -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512
-  touches: [hw/rtl/core/VX_opc_unit.sv, hw/rtl/core/VX_operands.sv, hw/rtl/core/VX_cta_dispatch.sv,
-            hw/rtl/core/VX_scoreboard.sv, hw/rtl/core/VX_scoreboard_table.sv, hw/rtl/core/VX_decode.sv,
-            hw/rtl/core/VX_scheduler.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_kmu.sv,
-            sim/simx/opc_unit, sim/simx/operands, sim/simx/scoreboard, sim/simx/cta_dispatcher,
-            sim/simx/decode.cpp, sim/simx/scheduler, sim/simx/constants.h, sw/runtime/common/,
-            VX_config.toml, profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
-            ci/testcases/sim_variants.yaml, tests/regression/sgemm/, tests/regression/sgemm_tcu_wg/]
-- id: r256-wgmma-int8
-  app: sgemm_tcu_wg
-  args: -m 64 -n 64 -k 64
-  configs+: -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512 -DWG_CONS=1 -DITYPE=int8 -DOTYPE=int32 -DWGMMA_NRC=32 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
-  touches: [hw/rtl/core/VX_opc_unit.sv, hw/rtl/core/VX_operands.sv, hw/rtl/core/VX_cta_dispatch.sv,
-            hw/rtl/core/VX_scoreboard.sv, hw/rtl/core/VX_scoreboard_table.sv, hw/rtl/core/VX_decode.sv,
-            hw/rtl/core/VX_scheduler.sv, hw/rtl/VX_gpu_pkg.sv, hw/rtl/VX_kmu.sv,
-            sim/simx/opc_unit, sim/simx/operands, sim/simx/scoreboard, sim/simx/cta_dispatcher,
-            sim/simx/decode.cpp, sim/simx/scheduler, sim/simx/constants.h, sw/runtime/common/,
-            VX_config.toml, profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
-            ci/testcases/sim_variants.yaml, tests/regression/sgemm/, tests/regression/sgemm_tcu_wg/]
 # Register windows without C, the default build: the fetch word is 8 bytes, so
 # a window write fuses with the instruction after it in its word or is taken
 # alone at the word's upper half, and the trap PC of a fused pair is the
 # instruction's. The image builds C, where every window write is taken alone.
-# Both run 256 registers in the packed 512-row file of the r256 cases: rwin's
+# Both run on the image's 256-register, 512-row file: rwin's
 # hand-written probes (fused and alone window writes, traps under windows,
 # the scoreboard table full at 21 writes in flight) and rp_softmax's compiled
 # window code.
 - id: rvc-off-rwin
   app: rwin
-  configs+: -DVX_CFG_EXT_C_DISABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512
+  configs+: -DVX_CFG_EXT_C_DISABLE
   touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv,
             hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/core/VX_scoreboard.sv, hw/rtl/core/VX_scoreboard_table.sv,
             hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, hw/rtl/VX_gpu_pkg.sv,
@@ -137,7 +109,7 @@ tests:
 - id: rvc-off-softmax
   app: rp_softmax
   args: -r32 -n256
-  configs+: -DVX_CFG_EXT_C_DISABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512
+  configs+: -DVX_CFG_EXT_C_DISABLE
   touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv,
             hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/core/VX_scoreboard.sv, hw/rtl/core/VX_scoreboard_table.sv,
             hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, hw/rtl/VX_gpu_pkg.sv,

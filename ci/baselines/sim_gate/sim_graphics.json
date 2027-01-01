@@ -1,7 +1,7 @@
 {
   "sim_graphics:draw3d-evilskull:rtlsim": {
     "64": {
-      "config_hash": "1c5c0d03a64d1720",
+      "config_hash": "b3a3c61d455990a5",
       "cycles": 156454,
       "instrs": 162130
     },
@@ -12,9 +12,9 @@
   },
   "sim_graphics:om:rtlsim": {
     "64": {
-      "config_hash": "816c5c01dc246dfe",
-      "cycles": 33424,
-      "instrs": 34816
+      "config_hash": "826ee8fe8463e41e",
+      "cycles": 33834,
+      "instrs": 36864
     },
     "app": "gfx_om",
     "args": "-w 128 -h 128 -r whitebox_128.png",
@@ -23,7 +23,7 @@
   },
   "sim_graphics:raster:rtlsim": {
     "64": {
-      "config_hash": "6aeb209563db2252",
+      "config_hash": "24400f8248ebd16a",
       "cycles": 5126,
       "instrs": 2432
     },
@@ -34,7 +34,7 @@
   },
   "sim_graphics:rt_evict:rtlsim": {
     "64": {
-      "config_hash": "34f55c9865bbc8c7",
+      "config_hash": "893a86f97a0107eb",
       "cycles": 42591,
       "instrs": 3200
     },
@@ -45,9 +45,9 @@
   },
   "sim_graphics:rt_nested:rtlsim": {
     "64": {
-      "config_hash": "d5cafdcb305dc8c7",
-      "cycles": 299642,
-      "instrs": 232064
+      "config_hash": "a651b27bae46db02",
+      "cycles": 298749,
+      "instrs": 232096
     },
     "app": "rt_nested",
     "args": "",
@@ -56,7 +56,7 @@
   },
   "sim_graphics:rt_raycast:rtlsim": {
     "64": {
-      "config_hash": "ac734fca41aeb3a7",
+      "config_hash": "919b525107e7b5db",
       "cycles": 36533,
       "instrs": 6192
     },
@@ -67,7 +67,7 @@
   },
   "sim_graphics:tex:rtlsim": {
     "64": {
-      "config_hash": "da266753e030f063",
+      "config_hash": "a3cbcae3ced7d13e",
       "cycles": 11731,
       "instrs": 6272
     },
