@@ -93,11 +93,6 @@ images:
     -DVX_CFG_PLATFORM_CLOCK_RATE=250
   flow: foldsim
   platform: u55c
-  # Workaround: Foldsim's discovery makes VX_fp_rcp a class although its
-  # instances sit under parents of different classes (the RTU in each socket,
-  # the geometry unit in the cluster), which nested folding refuses. Left out,
-  # it folds inside each socket's copy.
-  foldsim_flags: --discover-exclude VX_fp_rcp
   # The kernel clock Foldsim's default flag set times (hw/syn/foldsim).
   clock_mhz: 250
   # A first guess, to be set from the spread of the first recordings.

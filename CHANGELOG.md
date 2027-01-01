@@ -332,8 +332,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   XRT `VX_core`, DUTs `<dut>_OOC`) and read into every instance. *Why:* image B reaches implementation in 34.5 min, not 54.4
   (+0.31 % LUT); opt-in, as the 2-core DUT `vortex` routes 63 ps worse (WNS -0.147 vs -0.084 ns at 300 MHz).
 - **The `fold` U55C image is two sockets of 2 cores** (`ci/testcases/fpga_gate.yaml`, `SOCKET_SIZE=2`), still 4 cores and
-  a 1 MB, 4-bank L2; Foldsim leaves `VX_fp_rcp` out of its classes (the image's `foldsim_flags`). *Why:* with one socket
-  the L2 had a single client; now its arbitration between sockets runs on the card. Its baseline is recorded fresh.
+  a 1 MB, 4-bank L2. *Why:* with one socket the L2 had a single client; now its arbitration between sockets runs on the
+  card. Its baseline is recorded fresh from the card.
 - **The `flat` U55C image is two sockets of one core, each placed in one SLR** (`u55c_gate` `SOCKET_SIZE` 1;
   `slr_floorplan: true` in `fpga_gate.yaml`). *Why:* the 2-core socket (338k LUT, 78 % of an SLR) was split across
   SLRs by the placer, and routing failed at congestion level 7.
