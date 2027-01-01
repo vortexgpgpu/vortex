@@ -212,13 +212,15 @@ $(BUILD_DIR):
 # (read_slang, run_synth.sh). The unique-module elaboration -- YOSYS_HIER and
 # the estimate that chooses it -- reads copies that keep their modport
 # qualifiers (-K), which lets slang keep an interface-ported module a module.
-# The flat flow and the beacon recipe read them without: CIRCT does not lower
-# some modport-qualified interface ports (gen_sources.sh).
+# Everything else reads them without; the beacon recipe must, because CIRCT
+# does not lower some modport-qualified interface ports (gen_sources.sh).
+# `estimate` runs alone, so its -K reaches no other goal's copies.
+$(if $(and $(filter estimate,$(MAKECMDGOALS)),$(filter-out estimate,$(MAKECMDGOALS))),$(error estimate runs alone, not with $(filter-out estimate,$(MAKECMDGOALS))))
 GEN_SOURCES_KEEP_MODPORTS := $(or $(filter 1,$(YOSYS_HIER)),$(filter estimate,$(MAKECMDGOALS)))
 GEN_SOURCES_FLAGS := $(strip $(if $(GEN_SOURCES_KEEP_MODPORTS),-K) -P -F -T$(TOP_LEVEL_ENTITY))
 gen-sources: $(BUILD_DIR)/sources.txt
-# Rewritten only when the flags change, so a directory reused with another
-# YOSYS_HIER or target regenerates its copies.
+# Rewritten only when -K changes (GEN_SOURCES_FLAGS, not CFLAGS), so a
+# directory reused with another YOSYS_HIER or goal regenerates its copies.
 $(BUILD_DIR)/gen_sources.stamp: force-gen-sources | $(BUILD_DIR)
 	@if [ "$$(cat $@ 2>/dev/null)" != "$(GEN_SOURCES_FLAGS)" ]; then echo "$(GEN_SOURCES_FLAGS)" > $@; fi
 force-gen-sources:

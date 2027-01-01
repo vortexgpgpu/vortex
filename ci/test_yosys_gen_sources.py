@@ -11,13 +11,18 @@ gpu_rtx5080: "CIRCT left LLHD ops").
   python3 -m pytest ../ci/test_yosys_gen_sources.py   # from build/
 
 Run from a configured build directory (its hw/syn/yosys/Makefile includes the
-tree's config.mk); `make -n` prints the recipe without running it."""
+tree's config.mk). `make -n` prints a recipe without running it; the stamp
+case runs the sources.txt recipe with a stub gen_sources.sh."""
 
 import os
 import subprocess
+import sys
 import tempfile
 
 import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import synth_gate  # noqa: E402
 
 YOSYS_DIR = os.path.join("hw", "syn", "yosys")
 
@@ -55,20 +60,52 @@ def test_estimate_copies_keep_modports(make_vars):
     assert "-K" in _gen_sources_cmd(*make_vars, target="estimate")
 
 
+def test_estimate_runs_alone():
+    """Its -K would reach the other goals' copies."""
+    with tempfile.TemporaryDirectory() as tmp:
+        r = subprocess.run(["make", "-s", "-n", "-C", YOSYS_DIR, "TOP_LEVEL_ENTITY=Vortex", "estimate", "beacon",
+                            "BUILD_DIR=" + os.path.join(tmp, "b")], capture_output=True, text=True)
+    assert r.returncode != 0 and "estimate runs alone" in r.stderr, r.stdout + r.stderr
+
+
+_STUB = """#!/bin/sh
+# gen_sources.sh stand-in: one copy in -C, the arguments in -O, one call counted.
+for a in "$@"; do
+  case "$a" in -C*) c="${a#-C}" ;; -O*) o="${a#-O}" ;; esac
+done
+mkdir -p "$c" && : > "$c/copy.sv" && echo "$*" > "$o" && echo call >> "$(dirname "$0")/calls"
+"""
+
+
 def test_flag_change_regenerates_the_copies():
     """The copies are keyed on their flags (gen_sources.stamp): a directory
-    reused with another YOSYS_HIER regenerates them, the same flags do not."""
+    reused with another YOSYS_HIER clears and regenerates them, the same flags
+    do not. The real sources.txt recipe runs, with a stub gen_sources.sh."""
     with tempfile.TemporaryDirectory() as tmp:
-        bdir = os.path.join(tmp, "b")
-        stamp = os.path.join(bdir, "gen_sources.stamp")
-        sources = os.path.join(bdir, "sources.txt")
-        _make(stamp, "BUILD_DIR=" + bdir, "YOSYS_HIER=0")
-        with open(sources, "w"):
-            pass
-        os.utime(stamp, (1, 1))
-        _make(stamp, "BUILD_DIR=" + bdir, "YOSYS_HIER=0")
-        assert os.path.getmtime(stamp) < os.path.getmtime(sources), "same flags rewrote the stamp"
-        _make(stamp, "BUILD_DIR=" + bdir, "YOSYS_HIER=1")
-        assert os.path.getmtime(stamp) > os.path.getmtime(sources), "a YOSYS_HIER change kept the stamp"
-        with open(stamp) as fh:
-            assert "-K" in fh.read().split()
+        sdir, bdir = os.path.join(tmp, "s"), os.path.join(tmp, "b")
+        os.mkdir(sdir)
+        with open(os.path.join(sdir, "gen_sources.sh"), "w") as fh:
+            fh.write(_STUB)
+        os.chmod(os.path.join(sdir, "gen_sources.sh"), 0o755)
+        sources, marker = os.path.join(bdir, "sources.txt"), os.path.join(bdir, "src", "marker")
+
+        def run(hier):
+            _make(sources, "BUILD_DIR=" + bdir, "SCRIPT_DIR=" + sdir, "YOSYS_HIER=" + hier)
+            with open(os.path.join(sdir, "calls")) as fh:
+                calls = len(fh.read().split())
+            with open(sources) as fh:
+                return calls, "-K" in fh.read().split()
+
+        assert run("0") == (1, False)
+        assert run("0") == (1, False), "the same flags regenerated the copies"
+        open(marker, "w").close()
+        assert run("1") == (2, True), "a YOSYS_HIER change kept the copies"
+        assert not os.path.exists(marker), "the copies were regenerated over the old ones"
+        assert run("1") == (2, True), "the same flags regenerated the copies"
+
+
+def test_beacon_asic_pins_yosys_hier_off():
+    """BeaconAsic passes YOSYS_HIER=0, so an exported YOSYS_HIER=1 cannot give
+    the beacon recipe -K."""
+    argv = synth_gate.TOOLS["beacon_asic"]._make("d", {"dut": "x", "id": "x", "make_configs": ""}, "beacon")
+    assert argv[-1] == "YOSYS_HIER=0", argv

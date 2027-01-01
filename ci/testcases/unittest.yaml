@@ -224,7 +224,7 @@ tests:
     xlen: [32]
     tier: nightly
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_gen_sources.py"
-    touches: [hw/syn/yosys/Makefile, hw/scripts/gen_sources.sh, ci/test_yosys_gen_sources.py]
+    touches: [hw/syn/yosys/Makefile, hw/scripts/gen_sources.sh, ci/synth_gate.py, ci/test_yosys_gen_sources.py]
   # ci/gate_ledger.py: the gate cells a diff selects, and when a recorded gate
   # result is a pass for HEAD (X-EV-10).
   - id: ci-gate-ledger
