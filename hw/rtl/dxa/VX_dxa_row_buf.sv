@@ -11,8 +11,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// DXA worker row output buffer (DXA_LMEM_ROW): DEPTH registered entries
-// that assemble bank rows from the worker's beats before they are written.
+// DXA worker row output buffer (DXA_LMEM_ROW): two registered entries that
+// assemble bank rows from the worker's beats before they are written.
 //
 // A worker writes one beat per line and bank row it touches; a tile row
 // narrower than a bank row leaves most of the row's bytes unused, and each
@@ -31,7 +31,14 @@
 //
 // The entries stay in place (read and write pointers), so a write is the
 // input under byte enables; ready_in is the free-slot flag, and valid_out
-// and head_out functions of registers only.
+// and head_out functions of registers only. The head's address, data, byte
+// enables, completion and meta come through the read pointer's select.
+//
+// Two entries, no more: a beat merges only while the buffer has a free
+// entry, so with two the newest entry it merges into is a lone head, which
+// goes at once when it holds a completion. With three, the newest entry could
+// sit behind the head holding an earlier transfer's completion, and a
+// merging last beat would write over it.
 
 `include "VX_define.vh"
 
@@ -41,7 +48,7 @@ module VX_dxa_row_buf #(
     parameter DONE_WIDTH  = 1,  // {last, bar}: last is the top bit
     parameter META_WIDTH  = 1,  // carried from the entry's first beat (tag, uuid)
     parameter MATCH_WIDTH = 1,  // low META bits that must match to merge (core)
-    parameter DEPTH       = 2,
+    parameter DEPTH       = 2,  // two only (see above)
     parameter HOLD        = 16
 ) (
     input  wire                     clk,
@@ -50,6 +57,7 @@ module VX_dxa_row_buf #(
     input  wire                     valid_in,
     output wire                     ready_in,
     input  wire [ADDR_WIDTH-1:0]    addr_in,
+    input  wire [ADDR_WIDTH-1:0]    addr_add_in, // added to addr_in: the beat's address is their sum
     input  wire [WORD_SIZE*8-1:0]   data_in,
     input  wire [WORD_SIZE-1:0]     byteen_in,
     input  wire [DONE_WIDTH-1:0]    done_in,
@@ -66,7 +74,7 @@ module VX_dxa_row_buf #(
     output wire [META_WIDTH-1:0]    meta_out
 );
     `STATIC_ASSERT (HOLD >= 1, ("invalid parameter"))
-    `STATIC_ASSERT (DEPTH >= 2, ("invalid parameter"))
+    `STATIC_ASSERT (DEPTH == 2, ("the row buffer keeps completions with two entries only"))
     `STATIC_ASSERT (MATCH_WIDTH <= META_WIDTH, ("invalid parameter"))
 
     localparam AGE_W = `CLOG2(HOLD + 1);
@@ -107,8 +115,26 @@ module VX_dxa_row_buf #(
     wire accept = valid_in && ready_in;
 
     // merge into the newest entry, unless it is the head and may leave
+    // The beat's address is addr_in + addr_add_in. The merge compares the
+    // newest entry's address with the sum without forming it: a + b == c
+    // exactly when each bit of a ^ b ^ c equals the carry into it, and that
+    // carry follows from the bit below alone when the sum is c. The compare
+    // is then a LUT per bit and a reduce, with no carry chain ahead of it.
+    wire [ADDR_WIDTH-1:0] addr_sum = addr_in + addr_add_in;
+    wire [ADDR_WIDTH-1:0] addr_new = addr_r[new_ptr_r];
+    wire [ADDR_WIDTH-1:0] addr_cin;
+    if (ADDR_WIDTH > 1) begin : g_addr_cin
+        wire [ADDR_WIDTH-2:0] a = addr_in[ADDR_WIDTH-2:0];
+        wire [ADDR_WIDTH-2:0] b = addr_add_in[ADDR_WIDTH-2:0];
+        wire [ADDR_WIDTH-2:0] c = addr_new[ADDR_WIDTH-2:0];
+        assign addr_cin = {((a & b) | ((a ^ b) & ~c)), 1'b0};
+    end else begin : g_addr_cin1
+        assign addr_cin = 1'b0;
+    end
+    wire addr_match = ((addr_in ^ addr_add_in ^ addr_new) == addr_cin);
+
     wire merge = accept && ~empty && ~(alone && head_go)
-              && (addr_r[new_ptr_r] == addr_in)
+              && addr_match
               && (meta_r[new_ptr_r][MATCH_WIDTH-1:0] == meta_in[MATCH_WIDTH-1:0]);
 
     wire push = accept && ~merge;
@@ -116,11 +142,30 @@ module VX_dxa_row_buf #(
     // a held head taken as a beat merges into it: the head's bytes leave, and
     // its slot stays, holding the beat alone (a lone head is the newest entry)
     wire refill = take && alone && merge;
-    wire pop    = take && ~refill;
 
-    // a new entry becomes the head: the next one on a pop, the pushed one
-    // when the buffer is empty or its only entry leaves, or a refilled one
-    wire new_head = (pop && ~alone) || (push && (empty || (pop && alone))) || refill;
+    // A new entry becomes the head: the next one on a pop, the pushed one
+    // when the buffer is empty or its only entry leaves, or a refilled one.
+    // Each is formed for both outcomes of the merge's address compare, which
+    // selects last: a merge pushes nothing, and its take pops only a head
+    // with an entry behind it (a lone head taken is refilled).
+    wire pop_m       = take && ~alone;
+    wire pop         = merge ? pop_m : take;
+    wire new_head_m  = take;
+    wire new_head_nm = (take && ~alone) || (accept && (empty || (take && alone)));
+    wire new_head    = merge ? new_head_m : new_head_nm;
+
+    // The count moves by one at most: up on a push the head keeps, down on a
+    // pop that brings nothing in. Both neighbours come from the registers, so
+    // the late take (the arbiter's grant) and merge (the address compare) only
+    // select. A merge accepts, so the buffer was not filled, and it leaves
+    // it not filled; otherwise it is filled when the last free entry takes a
+    // beat the head keeps, or when it was filled and nothing leaves.
+    wire count_up   = ~merge && accept && ~take;
+    wire count_down = merge ? pop_m : (take && ~accept);
+    wire [CNT_W-1:0] count_inc = count_r + CNT_W'(1);
+    wire [CNT_W-1:0] count_dec = count_r - CNT_W'(1);
+    wire last_free  = (count_r == CNT_W'(DEPTH - 1));
+    wire filled_n   = ~merge && ~take && (filled_r || (last_free && accept));
 
     always @(posedge clk) begin
         if (reset) begin
@@ -139,8 +184,8 @@ module VX_dxa_row_buf #(
                 wr_ptr_r  <= next_ptr(wr_ptr_r);
                 new_ptr_r <= wr_ptr_r;
             end
-            count_r  <= count_r + CNT_W'(push) - CNT_W'(pop);
-            filled_r <= (count_r + CNT_W'(push) - CNT_W'(pop)) == CNT_W'(DEPTH);
+            count_r  <= count_up ? count_inc : (count_down ? count_dec : count_r);
+            filled_r <= filled_n;
             if (new_head) begin
                 age_r <= '0;
             end else if (~empty && (age_r != AGE_W'(HOLD))) begin
@@ -156,7 +201,7 @@ module VX_dxa_row_buf #(
         wire [WORD_SIZE-1:0] byte_we = {WORD_SIZE{load_i}} | ({WORD_SIZE{merge_i}} & byteen_in);
         always @(posedge clk) begin
             if (load_i) begin
-                addr_r[i] <= addr_in;
+                addr_r[i] <= addr_sum;
             end
             if (load_i || (merge_i && refill)) begin
                 meta_r[i] <= meta_in;
@@ -191,6 +236,10 @@ module VX_dxa_row_buf #(
     assign meta_out   = meta_r[rd_ptr_r];
 
 `ifdef SIMULATION
+    // the carry-free compare is the compare of the sum
+    `RUNTIME_ASSERT(addr_match == (addr_new == addr_sum), ("%t: *** DXA row buffer address compare mismatch", $time))
+    // the filled flag is the count at the depth
+    `RUNTIME_ASSERT(filled_r == (count_r == CNT_W'(DEPTH)), ("%t: *** DXA row buffer filled flag out of step", $time))
     // a merge never meets a leaving head
     `RUNTIME_ASSERT(~(merge && pop && alone), ("%t: *** DXA row buffer merged into a leaving head", $time))
 `endif

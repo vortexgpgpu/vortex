@@ -12,11 +12,11 @@ CXXFLAGS := -I$(SRC_DIR) -I$(VORTEX_HOME)/hw/unittest/common -I$(SW_COMMON_DIR)
 
 SRCS := $(SRC_DIR)/main.cpp
 
-# Cycles a lone head waits, and entries; `make clean` between values.
+# Cycles a lone head waits; `make clean` between values. The buffer has
+# two entries, its only depth.
 ROW_HOLD ?= 4
-ROW_DEPTH ?= 2
-CXXFLAGS += -DROW_HOLD=$(ROW_HOLD) -DROW_DEPTH=$(ROW_DEPTH)
-PARAMS += -GHOLD=$(ROW_HOLD) -GDEPTH=$(ROW_DEPTH)
+CXXFLAGS += -DROW_HOLD=$(ROW_HOLD)
+PARAMS += -GHOLD=$(ROW_HOLD)
 
 DBG_TRACE_FLAGS :=
 

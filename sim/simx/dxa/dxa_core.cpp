@@ -71,7 +71,10 @@ constexpr uint32_t kOobQueueDepth = 2;
 // buffer for the row arbiter, where beats to the same row merge; the worker
 // sees whether it had room at the start of the cycle, and a beat it adds
 // reaches the arbiter the next cycle.
+// Two entries, as the RTL's, whose completions hold only at that depth: a
+// beat merges only into a lone head, which goes at once with a completion.
 constexpr uint32_t kRowOutDepth = 2;
+static_assert(kRowOutDepth == 2, "the row buffer keeps completions with two entries only");
 // A worker's lone, partly filled row waits up to this many cycles for the
 // worker's next beats to fill it (VX_dxa_row_buf, DXA_ROW_HOLD).
 constexpr uint32_t kRowHold = 64;
@@ -1108,9 +1111,12 @@ private:
     if constexpr (pack_rows) {
       // The newest entry takes a beat to the same row and core, the beat's
       // bytes replacing its own, unless it is a lone head that may leave
-      // this cycle (VX_dxa_row_buf); any other beat queues behind it.
+      // this cycle (VX_dxa_row_buf); any other beat queues behind it. A
+      // beat comes only with a free entry, so the newest entry it can merge
+      // into is a lone head.
+      assert(w.row_out.size() < kRowOutDepth);
       bool merged = false;
-      if ((w.row_out.size() == 1 && !row_go(w)) || w.row_out.size() >= 2) {
+      if (w.row_out.size() == 1 && !row_go(w)) {
         auto &h = w.row_out.back();
         if ((h.core == beat.core) && (h.parts[0].addr == beat.parts[0].addr)) {
           for (uint32_t p = 0; p < DxaCore::LMEM_PORTS_PER_CORE; ++p) {

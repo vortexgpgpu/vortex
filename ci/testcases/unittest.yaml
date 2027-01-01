@@ -129,14 +129,14 @@ tests:
   # every cycle, the rows written equal to the beats applied in order, writes
   # in input order, and merges, hold expiries, full rows, early row ends and
   # held heads taken as partners all exercised.
-  # Two entries and a hold of 4 cycles, then of 1, then three entries.
+  # Its two entries and a hold of 4 cycles, then of 1; every completion
+  # applied written once.
   - id: hw-dxa-row-buf
     via: script
     xlen: [64]
     run: >-
       make -C hw/unittest/dxa_row_buf clean && make -C hw/unittest/dxa_row_buf run &&
-      make -C hw/unittest/dxa_row_buf clean && make -C hw/unittest/dxa_row_buf run ROW_HOLD=1 &&
-      make -C hw/unittest/dxa_row_buf clean && make -C hw/unittest/dxa_row_buf run ROW_DEPTH=3
+      make -C hw/unittest/dxa_row_buf clean && make -C hw/unittest/dxa_row_buf run ROW_HOLD=1
     touches: [hw/rtl/dxa/VX_dxa_row_buf.sv, hw/unittest/dxa_row_buf]
   # The request-pending counter against its definition (empty exactly when no
   # request is held), over the input/output counts the system builds and wider;

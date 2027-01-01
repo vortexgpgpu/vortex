@@ -869,6 +869,8 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     if (DXA_LMEM_PARTS > 1) begin : g_row_buf
         // Row writes: assemble the bank row from this worker's beats.
         wire [DXA_LMEM_DONE_W-1:0] row_done_out;
+        // the buffer forms the address itself (only the trace reads the sum)
+        `UNUSED_VAR (smem_wr_addr)
         VX_dxa_row_buf #(
             .WORD_SIZE   (SMEM_WORD_SIZE),
             .ADDR_WIDTH  (SMEM_ADDR_WIDTH),
@@ -882,7 +884,10 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             .reset      (reset),
             .valid_in   (smem_wr_valid),
             .ready_in   (smem_wr_ready),
-            .addr_in    (smem_wr_addr),
+            // the replay's receiver offset is added in the buffer, whose
+            // merge compares the sum without a carry chain
+            .addr_in    (base_word_addr),
+            .addr_add_in(is_multicast ? beat_offset_r : '0),
             .data_in    (fb_word_data),
             .byteen_in  (fb_word_byteen),
             .done_in    ({smem_wr_attr_last, smem_wr_attr_bar}),

@@ -144,9 +144,12 @@ one that filled every free part. Each part carries its own destination row
 address. A beat completing a transfer goes alone, so a bank write releases
 at most one barrier. Each worker puts its beats in a two-entry registered
 buffer first ([VX_dxa_row_buf](../../hw/rtl/dxa/VX_dxa_row_buf.sv)), so the
-choice starts at registers and the arbiter's ready reaches back into a
-worker only to pop its buffer's head; a beat reaches the LMEM one cycle
-later than without packing. The idle-first dispatch gives the first concurrent copies
+choice starts at its registers, one two-way read select away, and the
+arbiter's ready reaches back into a worker only to pop its buffer's head; a
+beat reaches the LMEM one cycle later than without packing. The write is
+selected as a tree, each group's parts over its own four inputs and then the
+granted group's, so sixteen workers (h200s) cost a group select, not a
+sixteen-way one. The idle-first dispatch gives the first concurrent copies
 to the lowest workers, which share a group. The DXA write counter counts
 worker beats before packing. The LMEM counter counts the resulting
 bank-row writes.
@@ -177,7 +180,10 @@ that writes other parts of a row of the same core: the arbiter sees each
 buffer's head, going or held. A beat that merges into a head as it leaves
 stays in the head's slot as a new entry, so the arbiter's ready does not
 reach the merge. The entries stay in place, so a merge is the input under
-byte enables.
+byte enables. Two entries are the buffer's only depth: a beat merges only
+while an entry is free, so the entry it merges into is a lone head, which
+goes at once when it holds a completion; with a third entry a merging last
+beat could write over an earlier transfer's completion.
 
 A narrow tile row then costs a fraction of a bank cycle instead of a whole
 one (SimX cycles, one SM; "row end" releases a head by its row-end flag and
@@ -208,9 +214,21 @@ cycles in every variant above, and "narrow only" has the DXA busy for fewer
 cycles than without assembly (71,630 against 72,544) with fewer bank-row
 writes (3,659 against 5,199), yet the kernel ends 6,000 cycles later.
 Beacon (the `logic_gate` dxa entry with `DXA_LMEM_ROW=1`, 4 workers)
-measures +2,127 LUTs and no more flip-flops for assembly, with the worker
-buffer at 11 logic levels; the narrow-row compare adds 28 LUTs and 12
-flip-flops and no logic level.
+measures +2,521 LUTs and no more flip-flops for assembly, with the worker
+buffer at 10 logic levels and the row arbiter at 9; the narrow-row compare
+adds 28 LUTs and 12 flip-flops and no logic level. At the shape `h200s`
+ships (16 workers, two ports, `VX_CFG_DXA_PREFER_IDLE`; the `logic_gate`
+entry `dxa_h200s`) it measures +11,713 LUTs (+4.9%), the buffer and the
+arbiter at 10 levels, and the same slowest register as without assembly
+(the worker setup's, 9 levels). There the buffer's merge compares the
+newest entry's address with the beat's base and multicast offset without
+adding them, and its count moves by a select.
+
+The cycles above are one SM's, where the SM's shared-memory writes bound
+the kernel. At the profile's 22 SMs the UMMA cases move by 0.1% and 0.5%
+and `sgemm2_dxa` by -4.0% to +0.5%, although the bank-row writes fall by
+47%: the gain is where one SM writes its shared memory at the port's
+limit.
 
 On one h200s SM (RV64, 16 workers, 128-byte rows, two read ports,
 `VX_CFG_DXA_PREFER_IDLE=0`) the copy bandwidth benchmark `dxa_copy -d2`

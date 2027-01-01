@@ -11,7 +11,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// DXA worker row buffer against a cycle model of its rule: DEPTH entries; a
+// DXA worker row buffer against a cycle model of its rule: two entries; a
 // lone head waits up to HOLD cycles unless it fills the row (seen a cycle
 // late), completes a transfer or its newest beat ends the row; a beat to the same row and core merges into
 // the newest entry, its bytes replacing the entry's, unless that entry is a
@@ -47,7 +47,7 @@ bool sim_trace_enabled() { return trace_en; }
 void sim_trace_enable(bool e) { trace_en = e; }
 
 static constexpr uint32_t kHold = ROW_HOLD;
-static constexpr uint32_t kDepth = ROW_DEPTH;
+static constexpr uint32_t kDepth = 2;
 static constexpr uint32_t kRows = 16;
 static constexpr uint32_t kBeats = 20000;
 
@@ -106,6 +106,7 @@ int main(int argc, char **argv) {
   uint8_t ref[kRows][8] = {}, got[kRows][8] = {};
   uint64_t accepted = 0, written = 0, merges = 0, expiries = 0, fulls = 0, row_ends = 0;
   uint64_t takes = 0, turned = 0; // held heads taken; beats a taken head turned away
+  uint64_t done_in = 0, done_out = 0; // completions applied and written
   uint64_t out_seq_max = 0;
   bool any_out = false;
   uint32_t errors = 0, gap = 0;
@@ -157,6 +158,9 @@ int main(int argc, char **argv) {
         if (++errors > 10) break;
       }
     }
+    // completions are conserved: each one applied is written exactly once
+    // (the RTL's own writes, whatever the model says)
+    if (out_ready && ((sim->out_done >> 1) & 1)) ++done_out;
     bool pop = out_ready;
     bool accept = in_valid && m_ready;
     bool same_row = !q.empty() && q.back().addr == in.addr && (q.back().meta & 3) == (in.meta & 3);
@@ -193,6 +197,7 @@ int main(int argc, char **argv) {
         if ((in.byteen >> b) & 1) ref[in.addr][b] = uint8_t(in.data >> (8 * b));
       todo.pop_front();
       ++accepted;
+      if (in.last()) ++done_in;
       if (merge) {
         Beat &h = q.back();
         for (uint32_t b = 0; b < 8; ++b) {
@@ -234,6 +239,10 @@ int main(int argc, char **argv) {
     std::printf("%lu of %u beats taken, %zu left\n", (unsigned long)accepted, kBeats, q.size());
     ++errors;
   }
+  if (done_out != done_in) {
+    std::printf("%lu completions applied, %lu written\n", (unsigned long)done_in, (unsigned long)done_out);
+    ++errors;
+  }
   if (takes == 0 || turned == 0) {
     std::printf("no held head taken (%lu) or beat turned away by one (%lu): the stimulus misses a case\n",
                 (unsigned long)takes, (unsigned long)turned);
@@ -244,9 +253,9 @@ int main(int argc, char **argv) {
                 (unsigned long)merges, (unsigned long)expiries, (unsigned long)fulls, (unsigned long)row_ends);
     ++errors;
   }
-  std::printf("%lu beats, %lu writes, %lu merges, %lu hold expiries, %lu row ends, %lu full rows, "
+  std::printf("%lu beats, %lu writes, %lu completions, %lu merges, %lu hold expiries, %lu row ends, %lu full rows, "
               "%lu held heads taken, %lu beats turned away\n",
-              (unsigned long)accepted, (unsigned long)written, (unsigned long)merges,
+              (unsigned long)accepted, (unsigned long)written, (unsigned long)done_out, (unsigned long)merges,
               (unsigned long)expiries, (unsigned long)row_ends, (unsigned long)fulls,
               (unsigned long)takes, (unsigned long)turned);
   if (errors) {

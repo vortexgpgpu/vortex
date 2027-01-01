@@ -41,6 +41,13 @@ module VX_dxa_row_buf_top #(
     output wire [1:0]  out_done,
     output wire [2:0]  out_meta
 );
+    // The address goes in as a base and an offset that change every cycle,
+    // so the buffer's carry-free merge compare meets every carry pattern.
+    reg [3:0] off_r;
+    always @(posedge clk) begin
+        off_r <= reset ? 4'd0 : (off_r + 4'd7);
+    end
+
     VX_dxa_row_buf #(
         .WORD_SIZE   (8),
         .ADDR_WIDTH  (4),
@@ -54,7 +61,8 @@ module VX_dxa_row_buf_top #(
         .reset      (reset),
         .valid_in   (in_valid),
         .ready_in   (in_ready),
-        .addr_in    (in_addr),
+        .addr_in    (in_addr - off_r),
+        .addr_add_in(off_r),
         .data_in    (in_data),
         .byteen_in  (in_byteen),
         .done_in    (in_done),
