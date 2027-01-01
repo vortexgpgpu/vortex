@@ -741,7 +741,10 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
     // banks then; no pass issues in a booking cycle. A pass waiting beside a
     // DMA request wins the next cycle's turn (pass_turn_r): in it the pass
     // issues and the DMA request does not book. The turn is decided a cycle
-    // ahead, so pass_en stays a function of the DMA valids and flops.
+    // ahead and registered. The count of turns (pass_yield_r) restarts when
+    // a DMA access goes outside a turn; an access booked before a turn and
+    // going in it leaves the count running. SimX mirrors PASS_BOUND in
+    // local_mem.cpp.
     localparam PASS_BOUND = 4;
     localparam YIELD_W = `CLOG2(PASS_BOUND + 1);
     reg  dma_slot_r;
@@ -758,7 +761,7 @@ module VX_lmem_unit import VX_gpu_pkg::*; #(
         end else begin
             dma_slot_r  <= dma_valid && ~amo_stall && ~pass_turn_r;
             pass_turn_r <= pass_turn_n;
-            if (dma_fire_any) begin
+            if (dma_fire_any && ~pass_turn_r) begin
                 pass_yield_r <= YIELD_W'(pass_turn_n);
             end else if (pass_turn_n) begin
                 pass_yield_r <= pass_yield_r + YIELD_W'(1);

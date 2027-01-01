@@ -348,13 +348,18 @@ protected:
   // A pass ready to go takes the banks before a waiting DMA request, at most
   // PASS_BOUND times in a row (VX_lmem_unit's pass_turn_r): a pass waiting
   // beside a DMA request wins the next cycle's turn, in which it issues and
-  // the DMA request does not book the banks. Returns this cycle's turn.
-  bool dma_arbitrate(bool dma_valid, bool fired, bool pass_wait) {
+  // the DMA request does not book the banks. The count of turns restarts
+  // when a DMA access goes outside a turn; one booked before a turn and going
+  // in it leaves the count running, so the passes get at most PASS_BOUND
+  // cycles in a row. Returns this cycle's turn; `restart` tells whether the
+  // count restarted.
+  bool dma_arbitrate(bool dma_valid, bool fired, bool pass_wait, bool *restart) {
     const bool turn = pass_turn_;
     const bool next = dma_valid && pass_wait && (pass_yield_ < PASS_BOUND);
     dma_slot_ = dma_valid && !turn;
     pass_turn_ = next;
-    if (fired) {
+    *restart = fired && !turn;
+    if (*restart) {
       pass_yield_ = next;
     } else if (next) {
       ++pass_yield_;
@@ -364,10 +369,10 @@ protected:
 
   // An atomic pass issued this cycle stalls the next: the turn decided for
   // it is withdrawn (the RTL decides it with the stall's next count).
-  void dma_turn_withdraw(bool fired) {
+  void dma_turn_withdraw(bool restart) {
     if (stall_cycles_ && pass_turn_) {
       pass_turn_ = false;
-      pass_yield_ = fired ? 0 : (pass_yield_ - 1);
+      pass_yield_ = restart ? 0 : (pass_yield_ - 1);
     }
   }
 
@@ -472,8 +477,10 @@ protected:
 
   // Serve the DMA clients, the cycle after a DMA request was seen. Each client only
   // writes (DXA) or only reads (TCU). The banks are single-ported, so row
-  // writes and row reads alternate.
-  void dma_fire() {
+  // writes and row reads alternate. Returns whether a client was served: a
+  // reading client whose responses are full is not (the RTL's response
+  // buffer holds the read back).
+  bool dma_fire() {
     uint32_t n = config_.dma_clients;
     uint32_t can = 0;      // bit c: client c is served this cycle
     uint32_t is_write = 0; // bit c: client c writes rows
@@ -510,6 +517,7 @@ protected:
         ++perf_stats_.dma_wr_rows;
       }
     }
+    return can != 0;
   }
 
   // The engine's pass has a response slot for each context that responds.
@@ -805,15 +813,12 @@ public:
     }
     const bool stalled = (stall_cycles_ != 0);
     bool can_issue = false;
-    bool fired = false;
+    bool restart = false;
     if (stalled) {
       this->dma_stall_tick(dma_valid, pass_wait);
     } else {
-      fired = dma_slot_;
-      if (fired) {
-        this->dma_fire();
-      }
-      const bool turn = this->dma_arbitrate(dma_valid, fired, pass_wait);
+      const bool fired = dma_slot_ && this->dma_fire();
+      const bool turn = this->dma_arbitrate(dma_valid, fired, pass_wait, &restart);
       can_issue = !dma_valid || turn;
     }
     bool dma_blocked = !stalled && !can_issue;
@@ -884,7 +889,7 @@ public:
       }
     }
     if (!stalled) {
-      this->dma_turn_withdraw(fired);
+      this->dma_turn_withdraw(restart);
     }
     this->send_ready();
   }
@@ -943,14 +948,12 @@ public:
     if (stall_cycles_ != 0) {
       this->dma_stall_tick(dma_valid, pass_wait);
     } else {
-      const bool fired = dma_slot_;
-      if (fired) {
-        this->dma_fire();
-      }
-      const bool turn = this->dma_arbitrate(dma_valid, fired, pass_wait);
+      const bool fired = dma_slot_ && this->dma_fire();
+      bool restart = false;
+      const bool turn = this->dma_arbitrate(dma_valid, fired, pass_wait, &restart);
       if (can_pass && (!dma_valid || turn)) {
         s1_ready = this->issue_pass(e, rsp_count);
-        this->dma_turn_withdraw(fired);
+        this->dma_turn_withdraw(restart);
       } else if (dma_valid && pass_wait) {
         ++perf_stats_.pass_dma_stalls;
       }
