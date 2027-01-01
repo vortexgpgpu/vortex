@@ -150,6 +150,15 @@ endif
 ifeq ($(WIDE),1)
 CONFIGS += -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=32
 endif
+# $(call cta_fits,N) is 1 when a workgroup of N invocations fits one CTA of the
+# configured core: NUM_WARPS x NUM_THREADS as gen_config.py resolves CONFIGS (a
+# part profile's geometry, WIDE's, or VX_config.toml's 4 x 4). vortexpipe runs a
+# larger workgroup on llvmpipe, so a test that pins where a big workgroup runs
+# (EXPECT_ATTRIB, EXPECT_CPU) chooses its expectation with it, defined with `=`
+# so it is read after this file. The resolution runs once, on first use.
+vx_cta_value = $(patsubst -DVX_CFG_$(1)=%,%,$(filter -DVX_CFG_$(1)=%,$(VX_CTA_XCONFIGS)))
+VX_CTA_XCONFIGS = $(eval VX_CTA_XCONFIGS := $$(call vx_xconfigs,$$(CONFIGS) -DVX_CFG_XLEN=$$(XLEN)))$(VX_CTA_XCONFIGS)
+cta_fits = $(shell [ $$(( $(call vx_cta_value,NUM_WARPS) * $(call vx_cta_value,NUM_THREADS) )) -ge $(1) ] && echo 1)
 # Applied after the test's own CONFIGS (a ray-tracing test adds the RTU before it
 # includes this file), so the knob removes the unit whoever asked for it.
 ifeq ($(NO_RTU),1)

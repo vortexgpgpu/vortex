@@ -11,6 +11,10 @@
  *   2. workgroup 128  -- exceeds it, so vortexpipe falls back to llvmpipe
  *   3. workgroup 4    -- runs on Vortex again
  *
+ * On a core whose CTA holds 128 invocations (maxComputeWorkGroupSize[0] >= 128,
+ * a part profile's) dispatch 2 runs on Vortex as well, and the PASS line says
+ * the three ran on the device.
+ *
  * Correct result is i+3. The middle dispatch is the subject: llvmpipe executes
  * on the CPU and writes the host allocation directly, without any of the
  * gallium transfers a driver could interpose on. A driver that keeps a device
@@ -682,6 +686,7 @@ main(int argc, char **argv)
    }
    printf("local_size_x=%u big=%u (device max=%u)\n",
           local_size, big_size, dev_max_x);
+   const int big_on_device = big_size <= dev_max_x;
 
    /* --- compute pipeline (→ vortexpipe create_compute_state) ------ */
    VkSpecializationMapEntry sme = {
@@ -823,8 +828,10 @@ main(int argc, char **argv)
              "being re-uploaded after work ran on the CPU)\n", fails, N);
       return 1;
    }
-   printf("PASSED (%u elements, device/llvmpipe/device: data[i] = i + 3 -- the "
-          "fallback's write was visible to the dispatch after it; one capture "
-          "segment across device/llvmpipe/device draws is continuous)\n", N);
+   printf("PASSED (%u elements, %s: data[i] = i + 3 -- %s; one capture "
+          "segment across device/llvmpipe/device draws is continuous)\n", N,
+          big_on_device ? "device/device/device" : "device/llvmpipe/device",
+          big_on_device ? "the 128-wide dispatch fits the device's workgroup"
+                        : "the fallback's write was visible to the dispatch after it");
    return 0;
 }
