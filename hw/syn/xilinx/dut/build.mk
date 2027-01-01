@@ -25,6 +25,10 @@ FPU_IP            = $($(DUT)_IP)
 # The catalog's defines go under the caller's, so a build's own flags win
 # (config.mk folds the profile under both; common.mk merges them without one).
 override CONFIGS := $($(DUT)_CFG) $(CONFIGS)
+# The catalog's replicated modules, built out of context with OOC=1
+# (common.mk).
+OOC ?= 0
+OOC_UNITS ?= $(if $(filter 1,$(OOC)),$($(DUT)_OOC))
 
 include ../common.mk
 
@@ -35,8 +39,6 @@ include ../common.mk
 # may read.
 export EXTRA_CLOCKS := $($(DUT)_CLOCKS)
 export BLACKBOX := $($(DUT)_BLACKBOX)
-OOC ?= 0
-OOC_UNITS ?= $(if $(filter 1,$(OOC)),$($(DUT)_OOC))
 BEACON_MEM_MODE := $(or $($(DUT)_BEACON_MEM),off)
 BEACON_BLACKBOX := $($(DUT)_BEACON_BLACKBOX)
 

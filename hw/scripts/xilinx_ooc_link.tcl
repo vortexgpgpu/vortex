@@ -44,16 +44,37 @@ proc ooc_link {pairs} {
     }
 }
 
-# The file the background build of the netlists writes its exit status to
-# (xilinx_ooc_build.sh); the link waits for it.
-proc ooc_wait {done} {
-    set t0 [clock seconds]
-    while {![file exists $done]} { after 10000 }
-    set fh [open $done r]
-    set rc [string trim [read $fh]]
+proc ooc_read {path} {
+    set fh [open $path r]
+    set text [string trim [read $fh]]
     close $fh
+    return $text
+}
+
+# The background build of the netlists (xilinx_ooc_build.sh --background)
+# writes its pid to build.pid and, when it ends, its exit status to build.rc;
+# the link waits for the status. A build that died without one, or that runs
+# past OOC_WAIT_MAX_S (default 4 h), fails the link.
+proc ooc_wait {dir} {
+    set done $dir/build.rc
+    set max 14400
+    if {[info exists ::env(OOC_WAIT_MAX_S)]} { set max $::env(OOC_WAIT_MAX_S) }
+    set t0 [clock seconds]
+    while {![file exists $done]} {
+        if {![file exists $dir/build.pid]} {
+            error "\[OOC\] no out-of-context build was started: no $dir/build.pid"
+        }
+        if {[catch {exec kill -0 [ooc_read $dir/build.pid]}] && ![file exists $done]} {
+            error "\[OOC\] the out-of-context build died without a status: see $dir/build.log"
+        }
+        if {[clock seconds] - $t0 > $max} {
+            error "\[OOC\] the out-of-context build still runs after $max s (OOC_WAIT_MAX_S): see $dir/build.log"
+        }
+        after 10000
+    }
+    set rc [ooc_read $done]
     if {$rc ne "0"} {
-        error "\[OOC\] out-of-context synthesis failed (status $rc): see [file dirname $done]/build.log"
+        error "\[OOC\] out-of-context synthesis failed (status $rc): see $dir/build.log"
     }
     puts "INFO: \[OOC\] waited [expr {[clock seconds] - $t0}] s for the out-of-context netlists"
 }
@@ -76,11 +97,9 @@ proc ooc_rewrite_run_outputs {} {
 # (build.rc).
 if {[info exists ::env(OOC_DIR)] && [string trim $::env(OOC_DIR)] ne ""} {
     set ooc_dir $::env(OOC_DIR)
-    set fh [open $ooc_dir/units.txt r]
-    set ooc_units [string trim [read $fh]]
-    close $fh
+    set ooc_units [ooc_read $ooc_dir/units.txt]
     if {$ooc_units ne ""} {
-        ooc_wait $ooc_dir/build.rc
+        ooc_wait $ooc_dir
         set pairs {}
         foreach u $ooc_units { lappend pairs ${u}__ooc=$ooc_dir/$u.edf }
         ooc_link $pairs

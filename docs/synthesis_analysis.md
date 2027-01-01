@@ -418,8 +418,8 @@ Key variables:
 | `SYNTH_MAX_THREADS` | 4 | Threads of the kernel's synthesis run (vpl caps every synthesis run at 1) |
 | `OOC` | `0` | `1` synthesizes `VX_core` once and reads it into every instance (`hw` only); `0` builds the kernel whole |
 | `OOC_UNITS` | `VX_core` with `OOC=1` | The replicated modules to synthesize once, overriding `OOC` |
+| `OOC_MIN_INSTANCES` | 2 | A module with fewer instances is built whole |
 | `OOC_CACHE_DIR` | `~/.cache/vortex/ooc/<part>` | Their netlists, kept by the hash of their sources |
-| `IMPL_REFERENCE` | - | Routed checkpoint of an earlier build of the design (`<build>/_x/link/vivado/vpl/prj/prj.runs/impl_1/level0_wrapper_routed.dcp`), for incremental implementation |
 
 The module interface check (every module boundary registered, `MODULE_INTERFACE_CHECK=error|warn|off`) elaborates the kernel beside v++ and logs to `<build dir>/interface_check.log`; a failure stops v++ and fails the build.
 
@@ -428,8 +428,8 @@ The module interface check (every module boundary registered, `MODULE_INTERFACE_
 Vivado optimizes every instance of a module again, even when all of them are the same module. The flow synthesizes each module of `OOC_UNITS` once, out of context, and reads its netlist into every instance:
 
 1. `hw/scripts/ooc_wrap.py` elaborates the kernel and gives each module `M` a wrapper `M__ooc` with a plain port per signal of `M`'s ports, its interfaces built at the parameters the parent gives them. An interface port of a synthesis top takes the interface's default parameters, so `M` itself cannot be the top. It checks that every instance is the same module: parameters and port widths.
-2. `hw/scripts/xilinx_ooc_build.sh` synthesizes each `M__ooc` in the background while the kernel is packaged and synthesized with `M` a black box.
-3. The kernel's post-synthesis hook reads the netlist (EDIF) into every instance (`update_design -from_file`, `hw/scripts/xilinx_ooc_link.tcl`), then writes the run's checkpoint again. The checkpoint is whole: implementation and reports see a complete netlist, as in the flat flow.
+2. `hw/scripts/xilinx_ooc_build.sh` synthesizes each `M__ooc` in the background while the kernel is packaged and synthesized with `M` a black box. A module inside another one of `OOC_UNITS` is counted, checked and linked inside one instance of it.
+3. The kernel's post-synthesis hook waits for that build, failing when it fails, dies or takes longer than `OOC_WAIT_MAX_S` (4 h), then reads the netlist (EDIF) into every instance (`update_design -from_file`, `hw/scripts/xilinx_ooc_link.tcl`), then writes the run's checkpoint again. The checkpoint is whole: implementation and reports see a complete netlist, as in the flat flow.
 
 Optimization does not cross a unit's boundary: `core_id`, a port, is not propagated into the core as a constant, and shift registers do not pack across it. The flow is opt-in: measured 2026-12-31 on Vivado 2024.2, on the 2-core DUT `vortex` at 300 MHz it synthesizes +0.7 % LUT and routes 63 ps worse (WNS -0.147 ns against -0.084 ns flat), while on image B it reaches implementation 37 % sooner with the same post-phys_opt WNS; the default builds flat.
 

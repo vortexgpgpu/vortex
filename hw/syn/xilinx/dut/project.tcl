@@ -255,9 +255,7 @@ proc run_setup {} {
   #set_property STEPS.WRITE_BITSTREAM.TCL.PRE ${script_dir}/pre_bitstream_hook.tcl  [get_runs impl_1]
   #set_property STEPS.WRITE_BITSTREAM.TCL.POST  ${script_dir}/post_bitstream_hook.tcl [get_runs impl_1]
 
-  # No update_compile_order: the sources compile in the order added, which
-  # gen_sources.sh makes valid (packages, interfaces, then modules), and
-  # Vivado's own ordering takes 20-35 min on the largest DUTs.
+  update_compile_order -fileset sources_1
 }
 
 proc run_synthesis {} {

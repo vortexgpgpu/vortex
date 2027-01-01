@@ -37,7 +37,8 @@ from the elaborated design (pyslang):
                           linked into its netlist after it).
   <out>/units.txt         the modules so split, outermost first: a module
                           with fewer than --min-instances instances (default
-                          1) is left whole.
+                          1) is left whole. An inner module's instances are
+                          counted inside one instance of its outer module.
 
 Every instance of M must be the same module: the same parameters and the same
 widths on every port signal, else the netlist of one would be wrong for
@@ -86,8 +87,10 @@ def elaborate(top, args, files):
 
 
 def instances_of(root, names):
-    """Every instance of each named module, in elaboration order. The walk
-    stops at a named module: a later one inside it is its inner module."""
+    """The instances each named module's netlist is read into, in elaboration
+    order: those outside every other named module, and those inside the first
+    instance of the named module that holds them, as that one's netlist is
+    read into every other instance of it."""
     found = {n: [] for n in names}
 
     def walk(scope):
@@ -97,9 +100,8 @@ def instances_of(root, names):
                 n = m.definition.name
                 if n in found:
                     found[n].append(m)
-                    inner = set(names) - {n}
-                    if inner:
-                        walk_inner(m.body, inner)
+                    if len(found[n]) == 1:
+                        walk(m.body)
                     continue
                 walk(m.body)
             elif k == SK.GenerateBlock:
@@ -107,19 +109,6 @@ def instances_of(root, names):
                     walk(m)
             elif k in (SK.GenerateBlockArray, SK.InstanceArray):
                 walk(m)
-
-    def walk_inner(scope, inner):
-        for m in scope:
-            k = m.kind
-            if k == SK.Instance:
-                if m.definition.name in inner and not found[m.definition.name]:
-                    found[m.definition.name].append(m)
-                walk_inner(m.body, inner)
-            elif k == SK.GenerateBlock:
-                if not m.isUninstantiated:
-                    walk_inner(m, inner)
-            elif k in (SK.GenerateBlockArray, SK.InstanceArray):
-                walk_inner(m, inner)
 
     for top in root.topInstances:
         walk(top.body)

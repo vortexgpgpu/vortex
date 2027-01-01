@@ -14,7 +14,12 @@
 
 # Out-of-context netlists of replicated modules, all at once.
 #
-#   xilinx_ooc_build.sh <ooc dir> <part> <cache dir>
+#   xilinx_ooc_build.sh [--background] <ooc dir> <part> <cache dir>
+#
+# --background returns at once and builds beside the caller: its output goes
+# to <ooc dir>/build.log, its pid to build.pid, and its exit status, when it
+# ends, to build.rc, which the post-synthesis link waits for
+# (xilinx_ooc_link.tcl).
 #
 # <ooc dir> holds ooc_wrap.py's wrappers and lists; its units.txt names the
 # modules, outermost first, and may be empty. Each module's netlist is
@@ -24,6 +29,17 @@
 # the cache. Every module after one is an inner module of it.
 
 set -u
+if [ "${1:-}" = "--background" ]; then
+    shift
+    dir=$1
+    rm -f "$dir/build.rc" "$dir/build.pid"
+    {
+        "$0" "$@" > "$dir/build.log" 2>&1
+        echo $? > "$dir/build.rc.tmp" && mv "$dir/build.rc.tmp" "$dir/build.rc"
+    } < /dev/null > /dev/null 2>&1 &
+    echo $! > "$dir/build.pid"
+    exit 0
+fi
 dir=$1 part=$2 cache=$3
 mapfile -t units < "$dir/units.txt" || exit 1
 tool_dir=$(cd "$(dirname "$0")" && pwd)
@@ -46,14 +62,17 @@ build() {
     inner=""
     for v in "${units[@]:$((i + 1))}"; do inner+="${v}__ooc "; done
     k=$(key "$u")
+    # A netlist gets its name only when whole: the link reads <module>.edf.
+    rm -f "$dir/$u.edf"
     if [ -n "$cache" ] && [ -f "$cache/$u-$k.edf" ]; then
-        cp "$cache/$u-$k.edf" "$dir/$u.edf"
+        cp "$cache/$u-$k.edf" "$dir/$u.partial.edf" && mv "$dir/$u.partial.edf" "$dir/$u.edf" || return 1
         echo "$u: cached ($k)"
         return 0
     fi
     "$vivado" -mode batch -nojournal -log "$dir/$u.log" \
         -source "$tool_dir/xilinx_ooc_synth.tcl" \
-        -tclargs "${u}__ooc" "$part" "$dir/sources_$u.txt" "$dir/$u.edf" "$inner" > /dev/null || {
+        -tclargs "${u}__ooc" "$part" "$dir/sources_$u.txt" "$dir/$u.partial.edf" "$inner" > /dev/null &&
+        mv "$dir/$u.partial.edf" "$dir/$u.edf" || {
         echo "$u: synthesis failed, see $dir/$u.log"
         return 1
     }
