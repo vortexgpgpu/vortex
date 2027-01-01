@@ -1,8 +1,9 @@
 #!/bin/bash
-# Dispatcher for the FPGA gate (.github/workflows/fpga_gate.yml), run nightly
-# from cron on the host of the self-hosted Vivado runner:
-#
-#   0 3 * * *  <clone>/ci/fpga_gate_dispatch.sh >> ~/.cache/vortex/fpga_gate_dispatch.log 2>&1
+# Dispatcher for the FPGA gate (.github/workflows/fpga_gate.yml), run by
+# ci/schedule_dispatch.sh every 15 minutes on the host of the self-hosted
+# Vivado runner. It goes on only within the gate's slot (ci/schedules.py
+# FPGA_GATE, read in UTC, whatever the host's time zone): its 12 h run then
+# meets neither sim_parts nor the long tier, which share the runner.
 #
 # GitHub cannot condition a schedule on the repository, so the workflow has no
 # schedule of its own. This dispatches it when no gate run is queued or
@@ -33,6 +34,8 @@ NOT_INPUTS='^hw/(syn/(yosys|synopsys)|unittest)/'
 log() {
     echo "$(date -u +%FT%TZ) fpga_gate_dispatch: $*"
 }
+
+python3 "$CLONE/ci/schedules.py" --slot-due fpga-gate > /dev/null || exit 0
 
 # A run nobody can pick up waits in the queue until GitHub cancels it.
 if ! pgrep -x Runner.Listener > /dev/null; then

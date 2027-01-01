@@ -17,8 +17,10 @@
 # longer. The deadline interrupts its build at a step Vivado resumes from, and
 # the next run resumes it on its own (a 20 h image takes two nights). A
 # finished image is reused until the RTL it was built from changes. The
-# workflow has no schedule of its own: cron on the runner's host runs
-# ci/fpga_gate_dispatch.sh nightly, which dispatches it when no gate run is
+# workflow has no schedule of its own: ci/schedule_dispatch.sh, from cron on
+# the runner's host, runs ci/fpga_gate_dispatch.sh, which within the gate's
+# slot (ci/schedules.py FPGA_GATE, 10:00 UTC Sunday to Friday, clear of the
+# runner's other jobs) dispatches it when no gate run is
 # queued or running and master received an RTL update since the last gated
 # commit (the state file below), or an image is still owed (an interrupted
 # build, or a built image whose workloads never ran). It gates origin/master;

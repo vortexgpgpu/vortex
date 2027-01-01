@@ -9,11 +9,13 @@ dispatches ci.yml with, and the dispatcher that runs them on time.
   python3 ci/schedules.py --cron "<cron>" --due   # exit 1 past the deadline
   python3 ci/schedules.py --dispatch [--cron "<cron>"] [--dry-run]
   python3 ci/schedules.py --asic-nightly-done   # exit 0 when it ran today
+  python3 ci/schedules.py --slot-due sim-parts|long-tier|fpga-gate   # exit 0 when due
 
 GitHub delivers this repository's crons hours late, so ci/schedule_dispatch.sh
 runs --dispatch from a crontab on orcas1 every 15 minutes: each leg whose slot
-is due and not yet dispatched is dispatched, and the ASIC gate's nightly when
-it is armed. ci_schedule.yml's crons stay as the fallback, each dispatching
+is due and not yet dispatched is dispatched, the ASIC gate's nightly when
+it is armed, sim_parts and the long tier, and the FPGA gate's dispatcher
+(ci/fpga_gate_dispatch.sh) within its slot. ci_schedule.yml's crons stay as the fallback, each dispatching
 its own leg the same way, so whichever path comes first dispatches a slot and
 the other finds it done.
 """
@@ -57,6 +59,15 @@ LEG_DEADLINE_S = 60 * 60
 LEG_REPEAT_S = 20 * 60 * 60
 
 
+def days(dow):
+    """The days of the week (0 = Sunday) a cron's day-of-week field names:
+    `*`, a day, or a range `a-b`."""
+    if dow == "*":
+        return list(range(7))
+    first, _, last = dow.partition("-")
+    return list(range(int(first), int(last or first) + 1))
+
+
 def scheduled_at(cron, now):
     """The newest time at or before `now` (UTC) that `cron` names: minute,
     hour and day of week (0 = Sunday), as ci_schedule.yml's crons use."""
@@ -64,7 +75,7 @@ def scheduled_at(cron, now):
     for back in range(8):
         day = (now - datetime.timedelta(days=back)).replace(hour=int(hour), minute=int(minute),
                                                             second=0, microsecond=0)
-        if day <= now and (dow == "*" or day.isoweekday() % 7 == int(dow)):
+        if day <= now and day.isoweekday() % 7 in days(dow):
             return day
     raise ValueError("cron '{}' names no time in the past week".format(cron))
 
@@ -82,6 +93,14 @@ ASIC_GATE = {"name": "asic-gate", "cron": "0 4 * * *", "workflow": "asic_gate.ym
 # the legs, the ASIC nightly and sim_parts; long_tier.yml's schedule is the
 # fallback, run only within the deadline and when no dispatch ran.
 LONG_TIER = {"name": "long-tier", "cron": "0 12 * * 6", "workflow": "long_tier.yml"}
+# sim_parts' nightly slot, dispatched on time too: its jobs share the
+# self-hosted runner with the FPGA gate, whose window must not meet it.
+SIM_PARTS = {"name": "sim-parts", "cron": "0 5 * * *", "workflow": "sim_parts.yml"}
+# The FPGA gate's slot, in which ci/fpga_gate_dispatch.sh may dispatch it: its
+# 12 h run meets neither sim_parts' night nor the long tier's Saturday, whose
+# self-hosted jobs share its runner (ci/wall_budget.py), so no run on Saturday.
+FPGA_GATE = {"name": "fpga-gate", "cron": "0 10 * * 0-5", "workflow": "fpga_gate.yml"}
+SLOTS_BY_NAME = {s["name"]: s for s in (SIM_PARTS, LONG_TIER, FPGA_GATE)}
 REPO = os.environ.get("GITHUB_REPOSITORY", "vortexgpgpu/vortex")
 
 
@@ -126,12 +145,17 @@ def asic_nightly_dispatched(since, runs):
                and _created(r) >= since for r in runs)
 
 
-def long_tier_due(now, runs):
-    """Whether the long tier's weekly slot is due at `now`: within the
-    deadline, and none of its dispatched `runs` since the slot."""
-    since = scheduled_at(LONG_TIER["cron"], now)
-    return due(LONG_TIER["cron"], now) and not any(
+def slot_due(slot, now, runs):
+    """Whether `slot` is due at `now`: within the deadline, and none of its
+    workflow's dispatched `runs` since the slot."""
+    since = scheduled_at(slot["cron"], now)
+    return due(slot["cron"], now) and not any(
         r["event"] == "workflow_dispatch" and _created(r) >= since for r in runs)
+
+
+def long_tier_due(now, runs):
+    """Whether the long tier's weekly slot is due at `now`."""
+    return slot_due(LONG_TIER, now, runs)
 
 
 def _gh(*args):
@@ -146,7 +170,8 @@ def _runs_since(workflow, since):
 
 def dispatch(now, crons=None, dry_run=False):
     """Dispatch what is due at `now`: the legs of `crons` (every leg when
-    None), and with every leg the ASIC gate's nightly and the long tier."""
+    None), and with every leg the ASIC gate's nightly, the long tier and
+    sim_parts. The FPGA gate's dispatcher checks its own slot."""
     candidates = [l for l in LEGS if (crons is None or l["cron"] in crons) and due(l["cron"], now)]
     if candidates:
         since = min(scheduled_at(l["cron"], now) for l in candidates) - \
@@ -166,11 +191,12 @@ def dispatch(now, crons=None, dry_run=False):
             if not dry_run:
                 _gh("workflow", "run", ASIC_GATE["workflow"], "-R", REPO, "--ref", "master",
                     "-f", "nightly=true")
-    if crons is None and due(LONG_TIER["cron"], now):
-        if long_tier_due(now, _runs_since(LONG_TIER["workflow"], scheduled_at(LONG_TIER["cron"], now))):
-            print("dispatch the long tier")
+    for slot in (LONG_TIER, SIM_PARTS):
+        if crons is None and due(slot["cron"], now) and \
+                slot_due(slot, now, _runs_since(slot["workflow"], scheduled_at(slot["cron"], now))):
+            print("dispatch " + slot["name"])
             if not dry_run:
-                _gh("workflow", "run", LONG_TIER["workflow"], "-R", REPO, "--ref", "master",
+                _gh("workflow", "run", slot["workflow"], "-R", REPO, "--ref", "master",
                     "-f", "scheduled=true")
     return 0
 
@@ -195,6 +221,8 @@ def main(argv=None):
                    help="exit 0 when the ASIC gate's nightly was dispatched since today's slot")
     g.add_argument("--long-tier-due", action="store_true",
                    help="exit 0 when the long tier's slot is due and no dispatch ran since it")
+    g.add_argument("--slot-due", choices=sorted(SLOTS_BY_NAME),
+                   help="exit 0 when the slot is due and no dispatch of its workflow ran since it")
     g.add_argument("--dispatch", action="store_true",
                    help="dispatch each due leg not yet dispatched, and the armed ASIC gate's nightly")
     p.add_argument("--dry-run", action="store_true", help="with --dispatch: print, dispatch nothing")
@@ -202,10 +230,11 @@ def main(argv=None):
     now = datetime.datetime.now(datetime.timezone.utc)
     if args.dispatch:
         return dispatch(now, [args.cron] if args.cron else None, args.dry_run)
-    if args.long_tier_due:
-        since = scheduled_at(LONG_TIER["cron"], now)
-        ok = long_tier_due(now, _runs_since(LONG_TIER["workflow"], since))
-        print("the long tier's slot of {} is {}".format(since.strftime("%FT%RZ"), "due" if ok else "not due"))
+    if args.long_tier_due or args.slot_due:
+        slot = SLOTS_BY_NAME[args.slot_due] if args.slot_due else LONG_TIER
+        since = scheduled_at(slot["cron"], now)
+        ok = due(slot["cron"], now) and slot_due(slot, now, _runs_since(slot["workflow"], since))
+        print("{}'s slot of {} is {}".format(slot["name"], since.strftime("%FT%RZ"), "due" if ok else "not due"))
         return 0 if ok else 1
     if args.asic_nightly_done:
         since = scheduled_at(ASIC_GATE["cron"], now)

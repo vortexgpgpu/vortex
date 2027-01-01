@@ -1259,8 +1259,11 @@ by `asic_gate` (Yosys) and `logic_gate` (Beacon).
 
 GitHub cannot condition a schedule on the repository: a cron workflow that
 checks for changes leaves an empty run behind on every quiet night. So the
-workflow has **no schedule**. Cron on the runner's host runs
-[`ci/fpga_gate_dispatch.sh`](../../ci/fpga_gate_dispatch.sh) nightly; it
+workflow has **no schedule**. `ci/schedule_dispatch.sh` (cron on the
+runner's host, every 15 min) runs
+[`ci/fpga_gate_dispatch.sh`](../../ci/fpga_gate_dispatch.sh), which goes on
+only within the gate's slot, 10:00 UTC Sunday to Friday (`schedules.FPGA_GATE`,
+read in UTC whatever the host's time zone), and
 dispatches when the runner is up, no gate run is queued or in progress, and
 either master received an RTL update since the last gated commit (the state
 file `fpga_gate.<repo>.sha`) or an image is still owed
@@ -1268,6 +1271,17 @@ file `fpga_gate.<repo>.sha`) or an image is still owed
 run resumes, or a built image whose workloads never ran. So an image that
 needs 20 h takes two nights, each run ending at its 12 h cap, and a night
 with no new RTL still resumes it.
+
+**The runner is shared**, one job at a time: `sim_parts.yml` nightly from
+05:00 UTC (dispatched on time, `schedules.SIM_PARTS`: GitHub delivered its cron
+at 11:30-14:00, into the gate's window), the long tier's `lint_self_hosted`
+cases on Saturdays from 12:00, and `logic_gate.yml`'s `gpu` and `split` groups
+on demand. A gate run starts within an hour of its slot and ends by 23:00, so
+it meets neither sim_parts (05:00-09:00 at the latest) nor the long tier (12:00
+to 20:00; so no gate run on Saturday); `ci/wall_budget.py` checks both
+windows. A `gpu` or `split` dispatch waits for the gate's run, up to 12 h, and
+its 3 h deadline step stops it once it has waited 2.5 h: dispatch it outside
+10:00-23:00 UTC, Sunday to Friday.
 
 | behavior | detail |
 |---|---|
