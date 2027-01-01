@@ -652,6 +652,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The u55c images pass the module-interface check again** (V-IF-2): the cache cluster widens before its arbiter register,
   VX_mem_wrsp, the TEX core and Vortex_gpu's display DCR split register their requests. *Why:* image B's gen_xo stopped on
   1310 unregistered boundary nets. Case `fpga_gate: interface`.
+- **Functional SimX counts an admission-joined write in the write-back bound at the pipe exit the kernel applies**
+  (`sim_latency()`). *Why:* `tex_aniso_ff` on rtx5080 at 4 SMs asserted "write-back bound count below zero": the
+  one-cycle functional pipe released the write at join+4, before its count at join+10. Timed SimX is unchanged.
 - **`make clean` removes the SimX runtime's objects** (`sw/runtime/obj`), and CI's build job checks that it leaves no
   `.o`; `dram_sim.o` waits for the Ramulator build. *Why:* a `dram_sim.o` compiled before third_party fetched spdlog held
   the host's fmt, survived `make clean`, and `libsimx.so` failed to link on an undefined `fmt::v9` symbol.

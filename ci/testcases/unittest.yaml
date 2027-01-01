@@ -552,6 +552,12 @@ tests:
     via: script
     run: "make -C tests/unittest/cache_lookup_order run"
     touches: [sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_lookup_order]
+  # Functional SimX (one-cycle pipe): a store that joins a pending fill's chain
+  # at admission keeps the write-back bound at or above zero.
+  - id: cache-wb-join
+    via: script
+    run: "make -C tests/unittest/cache_wb_join run"
+    touches: [sim/common/simobject.h, sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_wb_join]
   - id: cache-queue-boundaries
     via: script
     run: "make -C tests/unittest/cache_queues run"
