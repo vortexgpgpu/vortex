@@ -46,9 +46,9 @@
 #                                 SSI partitioner runs unless a design is known to
 #                                 need spreading, and a floorplan can only hurt a
 #                                 design that already places and routes)
-#   SLR_PBLOCKS_FILL_CEILING=f   per-SLR LUT fill cap, 0..1 (default 0.85 — the
-#                                 remaining ~15% is left for the Xilinx static
-#                                 shell / platform IP that also lands in the SLR)
+#   SLR_PBLOCKS_FILL_CEILING=f   per-SLR LUT fill cap, 0..1 of the kernel's share
+#                                 (default 0.60: placed CLB fill runs about 1.4x
+#                                 LUT fill, so 0.60 keeps an SLR near 85 % CLB)
 #   SLR_PBLOCKS_HARD_CEILING=f   per-SLR BRAM/DSP/URAM fill cap, 0..1 (default 0.95)
 #   SLR_PBLOCKS_ANCHOR=i         index of the anchor SLR (default: the middle one)
 #   SLR_PBLOCKS_FORCE=1          apply even if a guardrail rejects (debug only)
@@ -59,9 +59,9 @@
 #                                 out register-bounded to every core. Every
 #                                 compute atom talks to these, and only the
 #                                 middle SLR is adjacent to every other SLR.
-#   compute atoms (bin-packed)  : one atom per socket (its cores + private L1s,
-#                                 kept whole so the unregistered core<->L1 path
-#                                 never crosses an SLR); the cluster's graphics
+#   compute atoms (bin-packed)  : one atom per socket, whole (its cores, L1s and
+#                                 extension units, so no path inside it crosses
+#                                 an SLR); the cluster's graphics
 #                                 block whole (geometry, raster, OM and their
 #                                 caches), so a unit added to it is placed with
 #                                 it; and each other extension core BUNDLED WITH
@@ -75,14 +75,19 @@
 # and first-fit packs the design into a corner once the anchor has claimed one
 # SLR's BRAM.
 #
+# Logic the platform already placed in an SLR's pblock (the HBM path in the
+# memory SLR) is charged to that SLR before any atom is packed.
+#
 # SLR crossings. Module interfaces are registered by their owner (V-IF-2), so a
 # net between two blocks placed on adjacent SLRs runs from a flip-flop to
 # flip-flops. Those registers are marked USER_SLL_REG, which places them in the
 # Laguna TX/RX flops at the boundary: the crossing costs no fabric routing on
-# either side and no added latency. The crossing count per boundary is checked
-# against its SLLs, and every crossing whose endpoint is not a flip-flop data
-# pin is listed by name in slr_crossings.rpt (an interface V-IF-2 leaves
-# unregistered).
+# either side and no added latency. The TX flops are spread over the
+# boundary's Laguna columns, round-robin by control set, a site's worth at a
+# time, so no column carries a whole bus. The crossing count per boundary is
+# checked against its SLLs, and every crossing whose endpoint is not a
+# flip-flop data pin (an interface V-IF-2 leaves unregistered, such as a
+# ready) is listed with its fanout in slr_crossings.rpt.
 
 # Resources budgeted, in report order. LUT is soft logic; the rest are hard
 # blocks and share the hard-block ceiling.
@@ -149,9 +154,9 @@ proc slr_fail {msg} {
     error "SLR-PBLOCKS: $msg USE_SLR_PBLOCKS=1 asked for a floorplan, so the run stops here rather than fall back to the automatic SSI partitioner."
 }
 
-# Record cells as claimed by an atom or the anchor, with their LUT count.
-proc slr_claim {cell lut} {
-    set ::SLR_CLAIMED([get_property NAME $cell]) $lut
+# Record a cell as claimed by an atom or the anchor, with its footprint.
+proc slr_claim {cell foot} {
+    set ::SLR_CLAIMED([get_property NAME $cell]) $foot
 }
 
 # True if a hierarchical name is a claimed cell or lies under one.
@@ -175,7 +180,7 @@ proc slr_unclaimed {cl cl_total frac} {
         if {[slr_is_claimed $n]} { continue }
         set lut [lindex [slr_foot $k] 0]
         foreach c [array names ::SLR_CLAIMED] {
-            if {[string first "${n}/" $c] == 0} { incr lut -$::SLR_CLAIMED($c) }
+            if {[string first "${n}/" $c] == 0} { incr lut -[lindex $::SLR_CLAIMED($c) 0] }
         }
         if {$lut > $frac * $cl_total} { lappend out [list $n $lut] }
     }
@@ -229,9 +234,140 @@ proc slr_region_of {name} {
 
 proc slr_is_ff {ref} { return [string match {FD[CPRS]E} $ref] }
 
+# Free Laguna sites of SLR index s on its edge toward SLR index t, as a dict
+# column X -> sites. An end SLR has Laguna on one edge only; a middle SLR's
+# sites split at the midpoint of their rows. Sites are taken from the SLR's
+# platform pblock when it holds Laguna, so none belongs to the static shell.
+proc slr_laguna_columns {slrs s t} {
+    set slr [lindex $slrs $s]
+    set sites [get_sites -quiet -of_objects $slr -filter {SITE_TYPE == LAGUNA && IS_USED == 0}]
+    set pb [get_pblocks -quiet "pblock_dynamic_[get_property NAME $slr]"]
+    if {$pb ne ""} {
+        set inpb [get_sites -quiet -of_objects $pb -filter {SITE_TYPE == LAGUNA}]
+        if {[llength $inpb]} {
+            array set member {}
+            foreach x $inpb { set member([get_property NAME $x]) 1 }
+            set keep {}
+            foreach x $sites { if {[info exists member([get_property NAME $x])]} { lappend keep $x } }
+            set sites $keep
+        }
+    }
+    set ys {}
+    foreach x $sites {
+        if {[regexp {LAGUNA_X(\d+)Y(\d+)} [get_property NAME $x] -> cx cy]} { lappend ys $cy }
+    }
+    if {[llength $ys] == 0} { return {} }
+    set ys [lsort -integer $ys]
+    set mid [expr {([lindex $ys 0] + [lindex $ys end]) / 2.0}]
+    set last [expr {[llength $slrs] - 1}]
+    set cols [dict create]
+    foreach x $sites {
+        if {![regexp {LAGUNA_X(\d+)Y(\d+)} [get_property NAME $x] -> cx cy]} { continue }
+        if {$s != 0 && $s != $last && (($t > $s) != ($cy > $mid))} { continue }
+        dict lappend cols $cx $x
+    }
+    return $cols
+}
+
+# The control set of a flip-flop: its clock, enable and set/reset nets.
+proc slr_control_set {cell} {
+    set key {}
+    foreach f {{REF_PIN_NAME == C} {REF_PIN_NAME == CE}
+               {REF_PIN_NAME == R || REF_PIN_NAME == S || REF_PIN_NAME == CLR || REF_PIN_NAME == PRE}} {
+        lappend key [get_property -quiet NAME [get_nets -quiet -of_objects [get_pins -quiet -of_objects $cell -filter $f]]]
+    }
+    return [join $key |]
+}
+
+# Place the TX flops of each boundary direction in its Laguna columns:
+# flops sharing a control set fill a site together, and sites are taken from
+# the columns in turn, so a bus spreads over the whole boundary. tx is a list
+# of {cell source_slr_index dest_slr_index}.
+proc slr_laguna_assign {slrs tx} {
+    set groups [dict create]
+    foreach e $tx {
+        lassign $e c s t
+        dict lappend groups "$s,$t" $c
+    }
+    dict for {dir cells} $groups {
+        lassign [split $dir ,] s t
+        set from [get_property NAME [lindex $slrs $s]]
+        set to [get_property NAME [lindex $slrs $t]]
+        set cols [slr_laguna_columns $slrs $s $t]
+        if {[dict size $cols] == 0} {
+            slr_fail "REJECT — no free Laguna site on $from toward $to."
+            return
+        }
+        set xs [lsort -integer [dict keys $cols]]
+        # The TX flop BELs of a Laguna site; a flop left to the placer inside
+        # a LOCed site may land on an RX BEL, so each gets its BEL.
+        set bels {}
+        foreach b [get_bels -quiet -of_objects [lindex [dict get $cols [lindex $xs 0]] 0] -filter {NAME =~ */TX_REG*}] {
+            lappend bels [lindex [split [get_property NAME $b] /] end]
+        }
+        set bels [lsort -dictionary $bels]
+        set per_site [llength $bels]
+        if {$per_site == 0} {
+            slr_fail "REJECT — no TX flop BEL found in the Laguna sites of $from."
+            return
+        }
+        set sets [dict create]
+        foreach c $cells { dict lappend sets [slr_control_set $c] $c }
+        foreach x $xs { set next($x) 0 ; set used($x) 0 }
+        set ci 0
+        set placed 0
+        dict for {cs members} $sets {
+            for {set i 0} {$i < [llength $members]} {incr i $per_site} {
+                set chunk [lrange $members $i [expr {$i + $per_site - 1}]]
+                set site ""
+                for {set k 0} {$k < [llength $xs]} {incr k} {
+                    set x [lindex $xs [expr {($ci + $k) % [llength $xs]}]]
+                    set col [dict get $cols $x]
+                    if {$next($x) < [llength $col]} {
+                        set site [lindex $col $next($x)]
+                        incr next($x)
+                        incr used($x) [llength $chunk]
+                        set ci [expr {($ci + $k + 1) % [llength $xs]}]
+                        break
+                    }
+                }
+                if {$site eq ""} {
+                    slr_fail "REJECT — $from has too few free Laguna sites toward $to for [llength $cells] TX flop(s)."
+                    return
+                }
+                set where {}
+                foreach c $chunk b [lrange $bels 0 [expr {[llength $chunk] - 1}]] {
+                    lappend where $c "[get_property NAME $site]/$b"
+                }
+                place_cell $where
+                incr placed [llength $chunk]
+            }
+        }
+        set line {}
+        foreach x $xs { lappend line "X$x [expr {$used($x)}]/[expr {$per_site * [llength [dict get $cols $x]]}]" }
+        puts "SLR-PBLOCKS: Laguna $from->$to : $placed TX flop(s), [dict size $sets] control set(s), per column: [join $line {, }]"
+    }
+}
+
+# The largest fanout among the nets the LUT loads of a crossing drive: where a
+# combinational crossing ends up (a wide enable shows here).
+proc slr_downstream_fanout {loads} {
+    set m 0
+    foreach p $loads {
+        set lc [get_cells -quiet -of_objects $p]
+        if {[get_property -quiet PRIMITIVE_GROUP $lc] ne "LUT"} { continue }
+        foreach n [get_nets -quiet -of_objects [get_pins -quiet -of_objects $lc -filter {DIRECTION == OUT}]] {
+            set f [expr {[get_property -quiet FLAT_PIN_COUNT $n] - 1}]
+            if {$f > $m} { set m $f }
+        }
+    }
+    return $m
+}
+
 # Find the nets between regions on different SLRs, mark their flip-flop
-# endpoints USER_SLL_REG, check the count per boundary against its SLLs, and
-# write every crossing with a non-flip-flop endpoint to slr_crossings.rpt.
+# endpoints USER_SLL_REG and spread the TX flops over the Laguna columns, check
+# the count per boundary against its SLLs, and write every crossing with a
+# non-flip-flop endpoint to slr_crossings.rpt.
 # regions: {label slr_index {cell ...}} per atom and the anchor.
 proc slr_crossings {slrs regions} {
     set nslr [llength $slrs]
@@ -241,7 +377,7 @@ proc slr_crossings {slrs regions} {
         foreach c [lindex $r 2] { lappend ps "[get_property NAME $c]/" }
         lappend ::SLR_REGION_PREFIXES $ps
     }
-    for {set b 0} {$b < $nslr - 1} {incr b} { set cross($b) 0 ; set laguna($b) 0 }
+    for {set b 0} {$b < $nslr - 1} {incr b} { set cross($b) 0 }
     set two_hop 0
     set broadcast 0
     set to_glue 0
@@ -300,38 +436,42 @@ proc slr_crossings {slrs regions} {
                     if {$fan > $::SLR_BROADCAST_FANOUT} { incr broadcast ; continue }
                     set ok_drv [slr_is_ff $dref]
                     set rloads $remote($ls)
-                    set ok_loads 1
+                    set bad {}
                     foreach p $rloads {
-                        set lc [get_cells -quiet -of_objects $p]
-                        set lref [get_property REF_NAME $lc]
+                        set lref [get_property REF_NAME [get_cells -quiet -of_objects $p]]
                         set pin [get_property REF_PIN_NAME $p]
-                        if {![slr_is_ff $lref] || $pin ne "D"} {
-                            set ok_loads 0
-                            lappend gaps "[get_property NAME $n] : $dname ($dref) -> [get_property NAME $p] ($lref.$pin)"
-                        }
+                        if {![slr_is_ff $lref] || $pin ne "D"} { lappend bad "[get_property NAME $p] ($lref.$pin)" }
                     }
-                    if {!$ok_drv} {
-                        lappend gaps "[get_property NAME $n] : driver $dname ($dref) is not a flip-flop"
+                    if {!$ok_drv || [llength $bad]} {
+                        set down [slr_downstream_fanout $rloads]
+                        set what [expr {$ok_drv ? "" : " not a flip-flop"}]
+                        set to [expr {[llength $bad] ? " -> [join [lrange $bad 0 2] {, }][expr {[llength $bad] > 3 ? { ...} : {}}]" : ""}]
+                        lappend gaps [list $down "[get_property NAME $n] fanout $fan, downstream fanout $down : $dname ($dref)$what$to"]
                     }
-                    # A Laguna TX flop drives only its SLL; an RX flop is the
-                    # SLL's only load.
+                    # One end of an SLL may sit in a Laguna flop, not both: the
+                    # driver when it drives only the SLL (TX), else the load
+                    # when it is the SLL's only load (RX).
                     if {$ok_drv && !$local && [array size remote] == 1} {
-                        lappend tx $dcell
-                        incr laguna($lo)
+                        lappend tx [list $dcell $sidx $ls]
+                    } elseif {![llength $bad] && $fan == 1} {
+                        lappend rx [get_cells -quiet -of_objects [lindex $rloads 0]]
                     }
-                    if {$ok_loads && $fan == 1} { lappend rx [get_cells -quiet -of_objects [lindex $rloads 0]] }
                 }
             }
         }
         incr ri
     }
 
-    if {[llength $tx]} { set_property USER_SLL_REG TRUE $tx }
+    set txc {}
+    foreach e $tx { lappend txc [lindex $e 0] }
+    if {[llength $txc]} { set_property USER_SLL_REG TRUE $txc }
     if {[llength $rx]} { set_property USER_SLL_REG TRUE $rx }
+    slr_laguna_assign $slrs $tx
 
+    set gaps [lsort -integer -index 0 -decreasing $gaps]
     set rpt [open "slr_crossings.rpt" w]
-    puts $rpt "# SLR crossings whose endpoint is not a flip-flop data pin (V-IF-2 gaps)"
-    foreach g $gaps { puts $rpt $g }
+    puts $rpt "# SLR crossings whose endpoint is not a flip-flop data pin (V-IF-2 gaps), widest downstream fanout first"
+    foreach g $gaps { puts $rpt [lindex $g 1] }
     close $rpt
 
     set over 0
@@ -339,14 +479,14 @@ proc slr_crossings {slrs regions} {
         set cap [slr_sll_capacity $slrs $b]
         set lo [get_property NAME [lindex $slrs $b]]
         set hi [get_property NAME [lindex $slrs [expr {$b + 1}]]]
-        puts [format "SLR-PBLOCKS: crossings %s-%s : %d nets / %d SLLs = %.1f%% (%d Laguna TX pairs)" \
-            $lo $hi $cross($b) $cap [expr {$cap > 0 ? 100.0 * $cross($b) / $cap : 0.0}] $laguna($b)]
+        puts [format "SLR-PBLOCKS: crossings %s-%s : %d nets / %d SLLs = %.1f%%" \
+            $lo $hi $cross($b) $cap [expr {$cap > 0 ? 100.0 * $cross($b) / $cap : 0.0}]]
         if {$cap == 0 || $cross($b) > $cap} { set over 1 }
     }
-    puts "SLR-PBLOCKS: USER_SLL_REG on [llength $tx] TX and [llength $rx] RX flip-flop(s)"
+    puts "SLR-PBLOCKS: USER_SLL_REG on [llength $txc] TX and [llength $rx] RX flip-flop(s)"
     puts "SLR-PBLOCKS: $two_hop net(s) cross two boundaries, $broadcast broadcast net(s) over $::SLR_BROADCAST_FANOUT loads, $to_glue load(s) in logic no pblock holds"
-    puts "SLR-PBLOCKS: [llength $gaps] crossing endpoint(s) not a flip-flop data pin (slr_crossings.rpt)"
-    foreach g [lrange $gaps 0 49] { puts "SLR-PBLOCKS:   $g" }
+    puts "SLR-PBLOCKS: [llength $gaps] crossing(s) with an endpoint that is not a flip-flop data pin (slr_crossings.rpt)"
+    foreach g [lrange $gaps 0 49] { puts "SLR-PBLOCKS:   [lindex $g 1]" }
     if {[llength $gaps] > 50} { puts "SLR-PBLOCKS:   ... [expr {[llength $gaps] - 50}] more in slr_crossings.rpt" }
     if {$over} {
         slr_fail "REJECT — the SLR crossings exceed a boundary's SLLs."
@@ -358,7 +498,7 @@ proc slr_pblocks_run {} {
     if {!([info exists ::env(USE_SLR_PBLOCKS)] && $::env(USE_SLR_PBLOCKS) eq "1")} {
         return
     }
-    set ceil 0.85
+    set ceil 0.60
     if {[info exists ::env(SLR_PBLOCKS_FILL_CEILING)]} {
         set ceil $::env(SLR_PBLOCKS_FILL_CEILING)
     }
@@ -421,7 +561,7 @@ proc slr_pblocks_run {} {
             if {[info exists anchor_seen($n)]} { continue }
             set anchor_seen($n) 1
             set f [slr_foot $c]
-            slr_claim $c [lindex $f 0]
+            slr_claim $c $f
             lappend anchor_cells $c
             set anchor_foot [slr_foot_add $anchor_foot $f]
         }
@@ -444,26 +584,18 @@ proc slr_pblocks_run {} {
         set cl_total [lindex [slr_foot $cl] 0]
         set acc 0
 
-        # sockets (cores + private L1s), whole.
+        # sockets, whole.
         foreach s [cells_re "[slr_re_escape $clp]/g_sockets(\\\[\[0-9\]+\\\]\\.|_\[0-9\]+_)socket"] {
-            set g {}
-            foreach c [cells_re "[slr_re_escape [get_property NAME $s]]/g_cores(\\\[\[0-9\]+\\\]\\.|_\[0-9\]+_)core"] { lappend g $c }
-            foreach c [cells_re "[slr_re_escape [get_property NAME $s]]/(icache|dcache)"]                { lappend g $c }
-            if {[llength $g] == 0} { set g [list $s] }
-            set f {0 0 0 0}
-            foreach c $g {
-                set fc [slr_foot $c]
-                slr_claim $c [lindex $fc 0]
-                set f [slr_foot_add $f $fc]
-            }
-            lappend atoms [list "socket:[get_property NAME $s]" $f $g]
+            set f [slr_foot $s]
+            slr_claim $s $f
+            lappend atoms [list "socket:[get_property NAME $s]" $f [list $s]]
             incr acc [lindex $f 0]
         }
 
         # the graphics block, whole: every graphics unit and its cache.
         foreach gx [cells_re "[slr_re_escape $clp]/graphics"] {
             set f [slr_foot $gx]
-            slr_claim $gx [lindex $f 0]
+            slr_claim $gx $f
             lappend atoms [list "graphics:[get_property NAME $gx]" $f [list $gx]]
             incr acc [lindex $f 0]
         }
@@ -485,13 +617,13 @@ proc slr_pblocks_run {} {
                 if {[string first "${clp}/" $cn] != 0 || [slr_is_claimed $cn]} { continue }
                 set g [list $core]
                 set f [slr_foot $core]
-                slr_claim $core [lindex $f 0]
+                slr_claim $core $f
                 if {$cachere ne ""} {
                     foreach ch [get_cells -quiet -hierarchical -regexp $cachere] {
                         set hn [get_property NAME $ch]
                         if {[string first "${clp}/" $hn] != 0 || [slr_is_claimed $hn]} { continue }
                         set fh [slr_foot $ch]
-                        slr_claim $ch [lindex $fh 0]
+                        slr_claim $ch $fh
                         lappend g $ch
                         set f [slr_foot_add $f $fh]
                     }
@@ -511,7 +643,7 @@ proc slr_pblocks_run {} {
             incr acc [lindex $f 0]
             if {[info exists anchor_seen($n)]} { continue }
             set anchor_seen($n) 1
-            slr_claim $ch [lindex $f 0]
+            slr_claim $ch $f
             lappend anchor_cells $ch
             set anchor_foot [slr_foot_add $anchor_foot $f]
         }
@@ -590,6 +722,34 @@ proc slr_pblocks_run {} {
     foreach r $::SLR_RES {
         incr FILL($anchor_nm,$r) [lindex $anchor_foot $ri]
         incr ri
+    }
+
+    # Logic the platform already holds in an SLR's pblock, less any atom under
+    # it, is that SLR's before any atom is packed.
+    foreach slr $slrs {
+        set nm [get_property NAME $slr]
+        set pb [get_pblocks -quiet "pblock_dynamic_${nm}"]
+        if {$pb eq ""} { continue }
+        set pre {0 0 0 0}
+        foreach c [get_cells -quiet -of_objects $pb] {
+            set n [get_property NAME $c]
+            if {[slr_is_claimed $n]} { continue }
+            set f [slr_foot $c]
+            foreach k [array names ::SLR_CLAIMED] {
+                if {[string first "${n}/" $k] == 0} {
+                    set neg {}
+                    foreach x $::SLR_CLAIMED($k) { lappend neg [expr {-$x}] }
+                    set f [slr_foot_add $f $neg]
+                }
+            }
+            set pre [slr_foot_add $pre $f]
+        }
+        set ri 0
+        foreach r $::SLR_RES {
+            incr FILL($nm,$r) [lindex $pre $ri]
+            incr ri
+        }
+        puts "SLR-PBLOCKS: platform logic already in $nm = [slr_fmt $pre]"
     }
 
     # The anchor is pinned, not packed, so nothing else would ever test it: it
