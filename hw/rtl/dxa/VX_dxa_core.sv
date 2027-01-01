@@ -157,6 +157,7 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .ATTR_WIDTH  (DXA_LMEM_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
     ) worker_smem_bus_if[`VX_CFG_NUM_DXA_CORES]();
+    wire [`VX_CFG_NUM_DXA_CORES-1:0] worker_smem_head;
 
 `ifdef PERF_ENABLE
     dxa_perf_t worker_dxa_perf [`VX_CFG_NUM_DXA_CORES];
@@ -178,7 +179,8 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             .req_if         (worker_req_if[i]),
             .xfer_idle      (worker_xfer_idle[i]),
             .gmem_bus_if    (worker_gmem_bus_if[i]),
-            .smem_bus_if    (worker_smem_bus_if[i])
+            .smem_bus_if    (worker_smem_bus_if[i]),
+            .smem_head      (worker_smem_head[i])
         );
     end
 
@@ -274,9 +276,11 @@ module VX_dxa_core import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             .clk        (clk),
             .reset      (reset),
             .bus_in_if  (worker_smem_bus_if),
+            .head_in    (worker_smem_head),
             .bus_out_if (smem_bus_if)
         );
     end else begin : g_lmem_arb
+        `UNUSED_VAR (worker_smem_head)
         VX_mem_bus_arb #(
             .NUM_INPUTS  (`VX_CFG_NUM_DXA_CORES),
             .NUM_OUTPUTS (1),

@@ -89,15 +89,20 @@ protected:
   };
 
   static constexpr uint32_t S0_SIZE = 2;
+  // Passes a waiting DMA request lets go before it takes the banks.
+  static constexpr uint32_t PASS_BOUND = 4;
 
   struct Engine {
     std::deque<Request> s0;
     bool        s1_valid = false;
     Request     s1;
     BitVector<> pending;
-    // the next pass's bank winners are known: a pass that leaves lanes
-    // pending is followed by a cycle that finds the next ones
+    // the next pass's bank winners are known: S0 finds the lanes the first
+    // pass leaves, so the second pass follows at once; a later pass that
+    // leaves lanes pending is followed by a cycle that finds the next ones
     bool        ready = false;
+    // the request in S1 made a pass
+    bool replayed = false;
     std::deque<RspEntry> rsp_queue;
     // response slots of the last cycle's pass that it had nothing to answer for
     uint32_t    rsp_empty = 0;
@@ -132,6 +137,8 @@ protected:
   uint32_t sel2_block_ = 0;
   std::vector<bool> ready_sent_; // per block, the level last sent on ReqReadyOut
   bool dma_slot_;     // a DMA request was seen the cycle before
+  bool pass_turn_;    // a pass waiting beside a DMA request has this cycle
+  uint32_t pass_yield_; // turns a waiting DMA request gave since its last access
   bool dma_rd_first_; // the shared port's round-robin choice
   mutable PerfStats perf_stats_;
 
@@ -338,6 +345,48 @@ protected:
     return false;
   }
 
+  // A pass ready to go takes the banks before a waiting DMA request, at most
+  // PASS_BOUND times in a row (VX_lmem_unit's pass_turn_r): a pass waiting
+  // beside a DMA request wins the next cycle's turn, in which it issues and
+  // the DMA request does not book the banks. The count of turns restarts
+  // when a DMA access goes outside a turn; one booked before a turn and going
+  // in it leaves the count running, so the passes get at most PASS_BOUND
+  // cycles in a row. Returns this cycle's turn; `restart` tells whether the
+  // count restarted.
+  bool dma_arbitrate(bool dma_valid, bool fired, bool pass_wait, bool *restart) {
+    const bool turn = pass_turn_;
+    const bool next = dma_valid && pass_wait && (pass_yield_ < PASS_BOUND);
+    dma_slot_ = dma_valid && !turn;
+    pass_turn_ = next;
+    *restart = fired && !turn;
+    if (*restart) {
+      pass_yield_ = next;
+    } else if (next) {
+      ++pass_yield_;
+    }
+    return turn;
+  }
+
+  // An atomic pass issued this cycle stalls the next: the turn decided for
+  // it is withdrawn (the RTL decides it with the stall's next count).
+  void dma_turn_withdraw(bool restart) {
+    if (stall_cycles_ && pass_turn_) {
+      pass_turn_ = false;
+      pass_yield_ = restart ? 0 : (pass_yield_ - 1);
+    }
+  }
+
+  // An atomic stall's cycle: no DMA booking and no turn, except that its last
+  // cycle decides the next cycle's turn (the RTL's stall count reaches zero).
+  void dma_stall_tick(bool dma_valid, bool pass_wait) {
+    --stall_cycles_;
+    dma_slot_ = false;
+    pass_turn_ = (stall_cycles_ == 0) && dma_valid && pass_wait && (pass_yield_ < PASS_BOUND);
+    if (pass_turn_) {
+      ++pass_yield_;
+    }
+  }
+
   bool dma_client_pending(uint32_t c) const {
     for (uint32_t p = 0; p < DMA_PORTS; ++p) {
       if (!simobject_->DmaInputs.at(c * DMA_PORTS + p).empty()) {
@@ -428,8 +477,10 @@ protected:
 
   // Serve the DMA clients, the cycle after a DMA request was seen. Each client only
   // writes (DXA) or only reads (TCU). The banks are single-ported, so row
-  // writes and row reads alternate.
-  void dma_fire() {
+  // writes and row reads alternate. Returns whether a client was served: a
+  // reading client whose responses are full is not (the RTL's response
+  // buffer holds the read back).
+  bool dma_fire() {
     uint32_t n = config_.dma_clients;
     uint32_t can = 0;      // bit c: client c is served this cycle
     uint32_t is_write = 0; // bit c: client c writes rows
@@ -466,6 +517,7 @@ protected:
         ++perf_stats_.dma_wr_rows;
       }
     }
+    return can != 0;
   }
 
   // The engine's pass has a response slot for each context that responds.
@@ -549,13 +601,12 @@ protected:
       return true;
     }
     ++perf_stats_.bank_stalls;
-    // A pair of contexts that each go in one pass on their own leaves only the
-    // second's lanes, whose winners are known: the next pass follows at once.
-    // Otherwise the next cycle finds the next winners.
-    bool known = (r.n > 1);
-    for (uint32_t c = 0; c < r.n; ++c) {
-      known = known && r.ctx[c].one_pass;
-    }
+    // The second pass's winners are known from S0, so it follows the first at
+    // once (with a pair of contexts that each go in one pass on their own,
+    // they are the second's lanes). After a later pass the next cycle finds
+    // the next winners.
+    bool known = !e.replayed;
+    e.replayed = true;
     e.ready = known;
     return false;
   }
@@ -682,6 +733,8 @@ public:
       , sel_block_(0)
       , ready_sent_(config.num_blocks, false)
       , dma_slot_(false)
+      , pass_turn_(false)
+      , pass_yield_(0)
       , dma_rd_first_(false) {
     VX_ASSERT(config.dma_clients <= 32, "a DMA client mask holds 32 clients, not " << config.dma_clients);
     engine_.pending = BitVector<>(config.num_lanes * MAX_CTX);
@@ -722,6 +775,8 @@ public:
     pair_ = false;
     sel2_block_ = 0;
     dma_slot_ = false;
+    pass_turn_ = false;
+    pass_yield_ = 0;
     dma_rd_first_ = false;
     for (uint32_t b = 0; b < config_.num_blocks; ++b) {
       ready_sent_.at(b) = this->req_ready(b);
@@ -750,17 +805,23 @@ public:
 
   void tick_rows() {
     uint64_t now = SimPlatform::instance().cycles();
-    const bool can_issue = !stall_cycles_ && !this->dma_pending();
-    bool dma_blocked = !stall_cycles_ && !can_issue;
-    if (stall_cycles_) {
-      --stall_cycles_;
-      dma_slot_ = false;
-    } else {
-      if (dma_slot_) {
-        this->dma_fire();
-      }
-      dma_slot_ = !can_issue;
+    const bool dma_valid = this->dma_pending();
+    bool pass_wait = false;
+    for (uint32_t b = 0; b < rows_.size(); ++b) {
+      const auto &e = rows_.at(b);
+      pass_wait |= e.s1_valid && e.ready && this->pass_has_credit(e, e.rsp_queue.size() + rsp_regs_.at(b).valid);
     }
+    const bool stalled = (stall_cycles_ != 0);
+    bool can_issue = false;
+    bool restart = false;
+    if (stalled) {
+      this->dma_stall_tick(dma_valid, pass_wait);
+    } else {
+      const bool fired = dma_slot_ && this->dma_fire();
+      const bool turn = this->dma_arbitrate(dma_valid, fired, pass_wait, &restart);
+      can_issue = !dma_valid || turn;
+    }
+    bool dma_blocked = !stalled && !can_issue;
 
     const uint32_t count = config_.num_blocks;
     const uint32_t start = first_;
@@ -821,10 +882,14 @@ public:
         e.s1_valid = true;
         e.pending = e.s1.ctx[0].req.mask;
         e.ready = true;
+        e.replayed = false;
       }
       if (s0_ready && !simobject_->ReqIn.at(b).empty()) {
         this->take(e, b);
       }
+    }
+    if (!stalled) {
+      this->dma_turn_withdraw(restart);
     }
     this->send_ready();
   }
@@ -878,18 +943,18 @@ public:
     if (e.s1_valid && !e.ready) {
       e.ready = true;
     }
+    const bool dma_valid = this->dma_pending();
+    const bool pass_wait = can_pass && this->pass_has_credit(e, rsp_count);
     if (stall_cycles_ != 0) {
-      --stall_cycles_;
-      dma_slot_ = false;
+      this->dma_stall_tick(dma_valid, pass_wait);
     } else {
-      bool dma_valid = this->dma_pending();
-      if (dma_slot_) {
-        this->dma_fire();
-      }
-      dma_slot_ = dma_valid;
-      if (can_pass && !dma_valid) {
+      const bool fired = dma_slot_ && this->dma_fire();
+      bool restart = false;
+      const bool turn = this->dma_arbitrate(dma_valid, fired, pass_wait, &restart);
+      if (can_pass && (!dma_valid || turn)) {
         s1_ready = this->issue_pass(e, rsp_count);
-      } else if (dma_valid && can_pass && this->pass_has_credit(e, rsp_count)) {
+        this->dma_turn_withdraw(restart);
+      } else if (dma_valid && pass_wait) {
         ++perf_stats_.pass_dma_stalls;
       }
     }
@@ -908,6 +973,7 @@ public:
         }
       }
       e.ready = true;
+      e.replayed = false;
       if (e.s1.n > 1 && e.s1.ctx[0].one_pass && e.s1.ctx[1].one_pass) {
         e.s1.split = (this->select_pass(e.s1, e.pending) != e.pending);
       }

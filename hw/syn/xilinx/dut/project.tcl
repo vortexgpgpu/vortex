@@ -100,6 +100,10 @@ proc run_setup {} {
     set ::krnl_name $top_module
     set ::build_dir $project_name
     uplevel #0 [list source "${tool_dir}/xilinx_elab_check.tcl"]
+    # The gate alone (make <dut>-ifcheck): a violation already exited non-zero.
+    if {[info exists ::env(ELAB_CHECK_ONLY)] && $::env(ELAB_CHECK_ONLY) eq "1"} {
+      exit 0
+    }
   }
 
   source "${tool_dir}/parse_vcs_list.tcl"

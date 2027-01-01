@@ -83,6 +83,11 @@ else
 	MAX_JOBS=$(JOBS) OPT_LEVEL=$(OPT_LEVEL) TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -source $(SRC_DIR)/project.tcl -tclargs $(TOP_LEVEL_ENTITY) $(DEVICE) project_1/sources.txt $(SRC_DIR)/project.xdc
 endif
 
+# The module-interface registration gate alone (project.tcl, full-system tops
+# only): the FPU IP, the -rtl elaboration and the check, no synthesis.
+ifcheck: project_1/sources.txt
+	ELAB_CHECK_ONLY=1 MAX_JOBS=$(JOBS) FPU_IP=project_1/ip TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -source $(SRC_DIR)/project.tcl -tclargs $(TOP_LEVEL_ENTITY) $(DEVICE) project_1/sources.txt $(SRC_DIR)/project.xdc
+
 # Re-run power analysis on an existing post-implementation checkpoint.
 # Requires SAIF_FILE=<path>.  Does not rebuild the design.
 # Example: make power SAIF_FILE=/path/to/trace.saif SAIF_INST=TOP.rtlsim_shim.vortex
@@ -199,4 +204,4 @@ else
 	@echo "RESUME is defined, skipping clean."
 endif
 
-.PHONY: all gen-sources build beacon clean power
+.PHONY: all gen-sources build ifcheck beacon clean power

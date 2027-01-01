@@ -21,6 +21,7 @@ all:
 	$(MAKE) -C kmu
 	$(MAKE) -C dxa_core
 	$(MAKE) -C dxa_lmem_arb
+	$(MAKE) -C dxa_row_buf
 	$(MAKE) -C tcu_unit
 	$(MAKE) -C cp_arbiter
 	$(MAKE) -C cp_engine
@@ -90,6 +91,7 @@ run:
 	$(MAKE) -C kmu run
 	$(MAKE) -C dxa_core run
 	$(MAKE) -C dxa_lmem_arb run
+	$(MAKE) -C dxa_row_buf run
 	$(MAKE) -C tcu_unit run
 	$(MAKE) -C cp_arbiter run
 	$(MAKE) -C cp_engine run
@@ -524,6 +526,7 @@ clean:
 	$(MAKE) -C kmu clean
 	$(MAKE) -C dxa_core clean
 	$(MAKE) -C dxa_lmem_arb clean
+	$(MAKE) -C dxa_row_buf clean
 	$(MAKE) -C tcu_unit clean
 	$(MAKE) -C tcu_uops clean
 	$(MAKE) -C cp_arbiter clean
