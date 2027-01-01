@@ -150,6 +150,19 @@ tests:
       make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run &&
       make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=6 ARB_PARTS=4
     touches: [hw/rtl/dxa/VX_dxa_lmem_arb.sv, hw/unittest/dxa_lmem_arb]
+  # The DXA row arbiter against a behavioural reference of its rule, on random
+  # inputs driven inside the SV top, so it runs at the 16 inputs the real
+  # shapes use (the harness above packs inputs into 64-bit ports): each input's
+  # ready, the output valid and the write must agree every cycle, over a sparse
+  # and a dense (mostly paired) mix. Sixteen inputs and two parts a row, then
+  # five (a last group of one).
+  - id: hw-dxa-lmem-arb-eq
+    via: script
+    xlen: [64]
+    run: >-
+      make -C hw/unittest/dxa_lmem_arb_eq clean && make -C hw/unittest/dxa_lmem_arb_eq run &&
+      make -C hw/unittest/dxa_lmem_arb_eq clean && make -C hw/unittest/dxa_lmem_arb_eq run ARB_INPUTS=5
+    touches: [hw/rtl/dxa/VX_dxa_lmem_arb.sv, hw/unittest/dxa_lmem_arb_eq]
   # The same two row cases as dxa-row-wait, on the RTL DXA core.
   - id: hw-dxa-core-rows
     via: script
