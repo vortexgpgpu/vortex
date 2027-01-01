@@ -104,6 +104,11 @@ main(int argc, char **argv)
    const char *vs_path = argc > 1 ? argv[1] : "devcaps.vert.spv";
    const char *fs_path = argc > 2 ? argv[2] : "devcaps.frag.spv";
    const bool expect_refusal = argc > 3 && !strcmp(argv[3], "--expect-refusal");
+   /* Mesa opens the log file only when it first logs: a run that logs nothing
+    * (a full-featured device, e.g. the rtx5080 profile) leaves the file as the
+    * last run in this directory wrote it -- after a NO_A=1 run, a stale refusal
+    * that fails the default check. Start from no file. */
+   remove(LOG);
    setenv("MESA_LOG_FILE", LOG, 1);
    vkm_t m;
    int n = vkm_instance(&m, "vortexpipe-devcaps");

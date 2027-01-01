@@ -586,7 +586,10 @@ full-speed architectural runs (conformance suites, ISA bring-up). Model code
 is the same ([C-SIM-8](guidelines/cpp/simx_modelling.md)); what changes for
 a model:
 
-- every latency above one cycle becomes one; latency 0 keeps its meaning;
+- every latency above one cycle becomes one; latency 0 keeps its meaning. A
+  model that tracks its own arrival cycles (a count due when a packet would
+  leave a pipe) computes them with `sim_latency(latency)`, the latency
+  `arrive()` applies, so its bookkeeping and its ports agree in both kernels;
 - ports never fill: `full()` is always `false`, and `capacity()` is nominal
   (2³⁰), so a credit counter sized from it never gates;
 - results are bit-identical for every `SIMX_MT` thread count;
