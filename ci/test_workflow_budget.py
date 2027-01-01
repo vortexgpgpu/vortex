@@ -1,10 +1,10 @@
-"""Every run fits its wall budget: 3 hours, or 7 for a gate that runs once a
-night on its own and for a weekly run.
+"""Every run fits its wall budget: 3 hours, 7 for the ASIC gate and a weekly
+run, 12 for the FPGA gate.
 
 A pull request, a push and a ci.yml nightly leg have 180 minutes; asic_gate.yml
-and fpga_gate.yml (LONG_BUDGET_WORKFLOWS, which pass --budget 420 to their
-deadline steps) and a workflow that runs only weekly (its one automatic trigger
-a weekly cron, which says so to its deadline steps: VX_CI_WEEKLY) have 420.
+and a workflow that runs only weekly (its one automatic trigger a weekly cron,
+which says so to its deadline steps: VX_CI_WEEKLY) have 420, fpga_gate.yml 720
+(GATE_BUDGETS: the gates pass theirs as --budget to their deadline steps).
 Every job states its timeout-minutes, within its workflow's budget and, on a
 hosted runner, within GitHub's 360; along any chain of `needs` the timeouts add
 up to at most the budget, so no run outlasts it by its jobs' own limits. A job
@@ -29,8 +29,9 @@ import testcase as tc
 ROOT = change_impact.ROOT
 BUDGET = run_deadline.BUDGET_MIN
 LONG_BUDGET = run_deadline.LONG_BUDGET_MIN
-# The nightly gates of their own, at the long budget
-LONG_BUDGET_WORKFLOWS = ("asic_gate.yml", "fpga_gate.yml")
+FPGA_BUDGET = run_deadline.FPGA_BUDGET_MIN
+# The nightly gates of their own, each at its budget
+GATE_BUDGETS = {"asic_gate.yml": LONG_BUDGET, "fpga_gate.yml": FPGA_BUDGET}
 # GitHub stops a job on a hosted runner at 6 hours
 HOSTED_JOB_MAX = 360
 WORKFLOWS = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml")))
@@ -114,9 +115,18 @@ def weekly_only(path):
 
 def budget(path):
     """A workflow's run budget, minutes."""
-    if weekly_only(path) or os.path.basename(path) in LONG_BUDGET_WORKFLOWS:
-        return LONG_BUDGET
-    return BUDGET
+    if os.path.basename(path) in GATE_BUDGETS:
+        return GATE_BUDGETS[os.path.basename(path)]
+    return LONG_BUDGET if weekly_only(path) else BUDGET
+
+
+def test_only_the_fpga_gate_has_twelve_hours():
+    wf = lambda name: os.path.join(ROOT, ".github", "workflows", name)
+    assert budget(wf("fpga_gate.yml")) == 720
+    assert budget(wf("asic_gate.yml")) == budget(wf("long_tier.yml")) == 420
+    assert budget(wf("ci.yml")) == 180
+    # must-fail: the ASIC gate's job at the FPGA gate's budget
+    assert chain_minutes({"g": {"timeout-minutes": FPGA_BUDGET}})["g"] > budget(wf("asic_gate.yml"))
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
@@ -141,9 +151,9 @@ def deadline_budgets(path):
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
 def test_a_deadline_step_counts_its_workflows_budget(path):
-    """A long-budget gate passes --budget 420 to each deadline step; a weekly
+    """A gate passes its budget as --budget to each deadline step; a weekly
     workflow's come from VX_CI_WEEKLY, and every other keeps the default."""
-    want = LONG_BUDGET if os.path.basename(path) in LONG_BUDGET_WORKFLOWS else None
+    want = GATE_BUDGETS.get(os.path.basename(path))
     assert set(deadline_budgets(path)) <= {want}, "%s: deadline budgets %s, not %s" % (
         path, deadline_budgets(path), want)
 
@@ -194,10 +204,11 @@ def bounds_from_the_run_start(step):
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
-def test_a_seven_hour_run_bounds_its_work_from_the_run_start(path):
-    """A long-budget run fails at its 7 h, not 7 h and its jobs' setup: every
-    step that bounds its work does so from the deadline read where it starts."""
-    if budget(path) != LONG_BUDGET:
+def test_a_long_run_bounds_its_work_from_the_run_start(path):
+    """A run over 3 h fails at its budget, not its budget and its jobs' setup:
+    every step that bounds its work does so from the deadline read where it
+    starts."""
+    if budget(path) == BUDGET:
         pytest.skip("a 3 h run's cells keep their margin (CASE_RESERVE_S)")
     for name, job in jobs(path).items():
         for st in job.get("steps", []):
@@ -252,8 +263,8 @@ def test_every_case_timeout_fits_its_job():
 
 
 def test_the_old_limits_fail_the_check():
-    # must-fail: the timeouts before this rule (the FPGA gate's 720 min, the
-    # tests job's 180 behind a 30 min build) break it
+    # must-fail: the timeouts before this rule (a 720 min job on a 7 h
+    # budget, the tests job's 180 behind a 30 min build) break it
     assert chain_minutes({"g": {"timeout-minutes": 720}})["g"] > LONG_BUDGET
     old = {"build": {"timeout-minutes": 30}, "tests": {"timeout-minutes": 180, "needs": "build"}}
     assert chain_minutes(old)["tests"] > BUDGET

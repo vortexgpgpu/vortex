@@ -320,17 +320,19 @@ class Spec:
         make-run case and a blackbox case with the same (driver, configs) share
         one sim build. xlen is implicit in the ambient tree.
         """
-        return (self.driver, self.configs, self.sim_tool())
+        return (self.driver, build_configs(self.configs), self.sim_tool())
 
     def sim_signature(self, xlen):
         """What a run of this case compiles its sim with, or None if it builds
         none. Wider than build_key(): a blackbox run rebuilds the sim from its
         full flag set (configs plus the shape and extra flags), so two cases with
-        equal configs but different shapes still rebuild between them.
+        equal configs but different shapes still rebuild between them. Configs
+        that differ only in what the build does not read (build_configs) share
+        one build, as the builds' stamps and directories do.
         """
         if not self.needs_sim:
             return None
-        configs = _subst(self.configs, xlen)
+        configs = build_configs(_subst(self.configs, xlen))
         if self.via == "blackbox":
             return (self.driver, configs, tuple(_shape_flags(self.shape)), self.flags,
                     self.sim_tool())
@@ -393,6 +395,45 @@ class Spec:
             # run through a shell so multi-step `cmd1 && cmd2` scripts work.
             return ["bash", "-c", _subst(self.run, xlen)], env
         raise ValueError("unknown via: {!r}".format(self.via))
+
+
+_BUILD_CONFIGS = {}
+_VX_CONFIG = []
+
+
+def _source_root():
+    """The Vortex source tree. configure copies ci/ into a build tree, which
+    holds no sources; its config.mk records the source tree as VORTEX_HOME."""
+    if os.path.isfile(os.path.join(_ROOT, "VX_config.toml")):
+        return _ROOT
+    try:
+        with open(os.path.join(_ROOT, "config.mk")) as fh:
+            for line in fh:
+                m = re.match(r"\s*VORTEX_HOME\s*[?:]?=\s*(\S+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    raise FileNotFoundError("no VX_config.toml in {} and no VORTEX_HOME in its config.mk"
+                            .format(_ROOT))
+
+
+def build_configs(configs):
+    """The CONFIGS a simulator or runtime build compiles with, and keys its
+    stamp and its directory on, for a case's `configs`: merged as the test
+    Makefiles merge them (gen_config.merge_configs), then the flags the build
+    reads in one order (sim_defines.build_configs, the function the builds'
+    vx_sim_configs runs). Memoized per configs string."""
+    if configs not in _BUILD_CONFIGS:
+        import gen_config
+        import sim_defines
+        home = _source_root()
+        if not _VX_CONFIG:
+            _VX_CONFIG.append(gen_config._load_config(os.path.join(home, "VX_config.toml")))
+        cfg = _VX_CONFIG[0]
+        merged = gen_config.merge_configs(None, configs, cfg.enums, gen_config.bool_knobs(cfg))
+        _BUILD_CONFIGS[configs] = sim_defines.build_configs(merged, home)
+    return _BUILD_CONFIGS[configs]
 
 
 def _subst(text, xlen):
@@ -754,7 +795,6 @@ _PATH_ROWS = [
     ("ci/smoke_budget.py", _CASES, False),
     ("ci/change_impact.py", _CASES, False),
     ("ci/gate_ledger.py", _CASES, False),
-    ("ci/fpga_gate.py", _CASES, False),
     ("ci/asic_gate.py", _CASES, False),
     ("ci/fpga_image_gate.py", _CASES, False),
     ("ci/fpga_gate_dispatch.sh", _CASES, False),
@@ -764,8 +804,8 @@ _PATH_ROWS = [
 # Files no test reads: a diff of only these plans no test cell (ci.yml's
 # boundaries job still runs). An allowlist: anything else is planned. The
 # FPGA and ASIC gates' baselines are read by their own workflows alone.
-_NO_TEST_PREFIXES = ("docs/", "LICENSE", "miscs/apptainer/", "ci/baselines/synthesis/xilinx/",
-                     "ci/baselines/synthesis/yosys/", "ci/baselines/fpga_image/")
+_NO_TEST_PREFIXES = ("docs/", "LICENSE", "miscs/apptainer/", "ci/baselines/synthesis/yosys/",
+                     "ci/baselines/fpga_image/")
 _NO_TEST_SUFFIXES = (".md", ".png", ".svg", ".jpg", ".jpeg", ".gif", ".pdf")
 
 # Build files: every smoke case of simx and rtlsim, with no path scaling.
@@ -1850,7 +1890,8 @@ _VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
 # A register-file variant: the registers per thread and the rows that hold
 # them. Above 128 registers the scoreboard keeps a sectored in-flight table,
 # and fewer rows than a full set per warp pack the sets by the kernel's count
-# and bound the resident warps; the image, at 64 registers, builds neither.
+# and bound the resident warps. The image builds both (256 registers in 512
+# rows); a variant takes another file, such as the full file at 64.
 _VARIANT_CHOICES |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 _VARIANT_KNOBS |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 
@@ -2070,7 +2111,8 @@ def rtl_lint_set(cases, xlen, root=None):
         menv = dict(env)
         if toks:
             menv["CONFIGS"] = " ".join(toks)
-        key = ("sim/" + _DRIVER_TO_SIMDIR[drv], tuple(sorted(menv.items())))
+        key_env = dict(menv, CONFIGS=build_configs(menv["CONFIGS"])) if toks else menv
+        key = ("sim/" + _DRIVER_TO_SIMDIR[drv], tuple(sorted(key_env.items())))
         points.setdefault(key, cid)
     return points
 

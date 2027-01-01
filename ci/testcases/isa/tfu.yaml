@@ -64,7 +64,7 @@ tests:
   app: tfu
   args: -n2048 -r256 -tsinpi
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8
-# 16 threads serialized onto the 1 lane, the fpga_gate shape (~532k cycles).
+# 16 threads serialized onto the 1 lane, the 1-lane shape (~532k cycles).
 - id: parity-tfu-nt16
   driver: rtlsim
   xlen: [32]

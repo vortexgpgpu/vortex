@@ -31,7 +31,11 @@ These aggregate targets also run under `make -j`. An app whose `CONFIGS` differ
 from the caller's builds its runtime under `sw/runtime/cfg/<digest>` (and its
 kernel library under `sw/kernel/cfg/<digest>` when the caller exports `CONFIGS`),
 so apps of different configurations never share a simulator, and apps of one
-configuration build it once, under a lock (`tests/config_dir.mk`).
+configuration build it once, under a lock (`tests/config_dir.mk`). The digest,
+and the simulator's and runtime's config stamps, cover only the flags those
+builds read (`ci/sim_defines.py`): every flag but a `-D` that only kernel and
+test sources name, and no RTL, simulator or runtime source. A define only the app's kernel reads
+(`-DITYPE=bf16`), or the same flags in another order, reuses the simulator.
 
 You can also run regression applications in parallel from a configured build tree.
 The script accepts `simx`, `rtlsim`, or `rtl` (alias for `rtlsim`) and writes

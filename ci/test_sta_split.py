@@ -11,7 +11,11 @@ model (ILM); the worst slack and the TNS must equal the flat netlist's:
   time with the wrong slew);
 - a mid register whose net loads both mid cells and leaf cells (the ILM must
   keep every load, across the alias flatten puts between the two);
-- a leaf output that the top consumes.
+- a leaf output that the top consumes;
+- a high-fanout leaf net on the side input of the gates an input path takes:
+  OpenSTA carries the worst slew over a cell's inputs to its output, and the
+  ILM drops that net's driver, or keeps it only as a load with part of its
+  own load gone, so the slew there comes from the leaf's own run.
 
 Needs yosys with the slang frontend and OpenSTA ($TOOLDIR/{yosys,sta}/bin, or
 YOSYS/STA, or PATH).
@@ -30,8 +34,15 @@ SYN = ROOT / "hw/syn/yosys"
 
 DESIGN = """
 module leaf(input clk, input [7:0] a, b, output [7:0] y, output logic [7:0] q);
-  logic [7:0] q1, q2;
-  always_ff @(posedge clk) begin q1 <= a * b; q2 <= q1 * q1 + q2; q <= q2 ^ q1; end
+  logic [7:0] q1, q2, q4, q5;
+  // en loads many cells inside leaf, so its slew is large; the input paths
+  // through q4's gates see it on their side input.
+  wire en = q2[0] ^ q1[7];
+  always_ff @(posedge clk) begin
+    q1 <= a * b; q2 <= q1 * q1 + q2; q <= q2 ^ q1 ^ q5;
+    q4 <= (a + 8'd3) & {8{en}};
+    q5 <= q5 * {8{en}} + {q5[3:0], 4'b0} * {8{en}} + q4;
+  end
   assign y = q2 + a;
 endmodule
 module mid(input clk, input [7:0] a, output logic [7:0] o, output [7:0] z);
@@ -149,8 +160,9 @@ class SplitMatchesFlat(unittest.TestCase):
         script = ("read_liberty -lib {l}; read_slang --top top --best-effort-hierarchy "
                   "--disable-instance-caching=false {d}/t.sv; hierarchy -top top; proc; opt; "
                   "techmap; opt; dfflibmap -liberty {l}; abc -g NAND,NOR; opt_clean; "
-                  "techmap -map {d}/map.v; opt_clean -purge; "
-                  "write_verilog -noattr -noexpr {d}/hier.v; flatten; hierarchy -top top; "
+                  "techmap -map {d}/map.v; opt_clean -purge; rename -enumerate; "
+                  "write_verilog -noattr -noexpr {d}/hier.v; write_rtlil {d}/hier.il; "
+                  "flatten; hierarchy -top top; "
                   "write_verilog -noattr -noexpr {d}/flat.v").format(l=lib, d=d)
         p = subprocess.run([YOSYS, "-q", "-p", script], capture_output=True, text=True)
         assert p.returncode == 0, p.stdout + p.stderr
@@ -159,11 +171,15 @@ class SplitMatchesFlat(unittest.TestCase):
         cls.flat = subprocess.run(
             [STA, str(SYN / "run_sta.tcl")], capture_output=True, text=True,
             env=dict(env, TOP="top", NETLIST=str(d / "flat.v"), RPT_DIR=str(d / "flat")))
-        (d / "split").mkdir()
-        cls.split = subprocess.run(
-            ["python3", str(SYN / "sta_split.py"), "--netlist", str(d / "hier.v"), "--top", "top",
-             "--sta", STA, "--yosys", YOSYS, "--tcl", str(SYN / "run_sta.tcl"),
-             "--rpt-dir", str(d / "split")], capture_output=True, text=True, env=env)
+        # The ILMs cut from the Verilog netlist, and from the RTLIL one.
+        cls.split = {}
+        for run, extra in (("split", []), ("split_il", ["--rtlil", str(d / "hier.il")])):
+            (d / run).mkdir()
+            cls.split[run] = subprocess.run(
+                ["python3", str(SYN / "sta_split.py"), "--netlist", str(d / "hier.v"),
+                 "--top", "top", "--sta", STA, "--yosys", YOSYS,
+                 "--tcl", str(SYN / "run_sta.tcl"), "--rpt-dir", str(d / run)] + extra,
+                capture_output=True, text=True, env=env)
 
     @classmethod
     def tearDownClass(cls):
@@ -171,25 +187,29 @@ class SplitMatchesFlat(unittest.TestCase):
 
     def ran(self):
         self.assertEqual(self.flat.returncode, 0, self.flat.stdout[-3000:])
-        self.assertEqual(self.split.returncode, 0, self.split.stdout[-3000:])
+        for run, p in self.split.items():
+            self.assertEqual(p.returncode, 0, run + ": " + p.stdout[-3000:])
 
     def test_hierarchy_was_kept(self):
         self.ran()
-        report = (self.tmp / "split/sta_split.rpt").read_text()
-        self.assertRegex(report, r"leaf\S*\s+4\s")
-        self.assertRegex(report, r"mid\S*\s+2\s")
+        for run in self.split:
+            report = (self.tmp / run / "sta_split.rpt").read_text()
+            self.assertRegex(report, r"leaf\S*\s+4\s", run)
+            self.assertRegex(report, r"mid\S*\s+2\s", run)
 
     def test_worst_slack_equals_flat(self):
         self.ran()
         flat = number(self.tmp / "flat/worst_slack.rpt", "worst slack")
-        split = number(self.tmp / "split/worst_slack.rpt", "worst slack")
         self.assertLess(flat, 0, "the design must violate, or the comparison proves nothing")
-        self.assertAlmostEqual(split, flat, places=4)
+        for run in self.split:
+            split = number(self.tmp / run / "worst_slack.rpt", "worst slack")
+            self.assertAlmostEqual(split, flat, places=4, msg=run)
 
     def test_tns_equals_flat(self):
         self.ran()
-        self.assertAlmostEqual(number(self.tmp / "split/tns.rpt", "tns"),
-                               number(self.tmp / "flat/tns.rpt", "tns"), places=3)
+        for run in self.split:
+            self.assertAlmostEqual(number(self.tmp / run / "tns.rpt", "tns"),
+                                   number(self.tmp / "flat/tns.rpt", "tns"), places=3, msg=run)
 
 
 if __name__ == "__main__":

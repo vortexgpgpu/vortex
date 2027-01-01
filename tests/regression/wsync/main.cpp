@@ -83,6 +83,7 @@ int main(int argc, char* argv[]) {
 
   kernel_arg.num_threads = static_cast<uint32_t>(num_threads);
   kernel_arg.iterations = iterations;
+  kernel_arg.warmup = 1;
 
   std::cout << "warp size: " << kernel_arg.num_threads << std::endl;
   std::cout << "iterations: " << kernel_arg.iterations << std::endl;

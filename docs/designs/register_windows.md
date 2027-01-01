@@ -257,7 +257,7 @@ rules:
 ### 2.8 Building kernels for the register count
 
 `VX_CFG_NUM_RV_REGS` is a hardware knob like any other: set it in `CONFIGS`
-or a profile (the H100, H200 and A100 profiles use 256), and every flow
+or a profile (the NVIDIA and AMD part profiles and fullgpu use 256; gtx480, Fermi, 64), and every flow
 compiles kernels for it.
 
 | flow | where the count comes from | what rebuilds on a change |
@@ -525,11 +525,10 @@ and 17.39 %. Over every suite (regression, OpenCL, HIP, Vulkan) the sum is
 
 These cases check results on both drivers. Instruction and cycle agreement
 between SimX and rtlsim is gated by `check: sim_gate`. The suites' image runs
-window code at its 64 registers with C, and the `sim_variants` cases
-`r256-sgemm` and `r256-wgmma-int8` run it at 256, in a packed 512-row file.
+window code at 256 registers with C, in fullgpu64's packed 512-row file.
 The fused front end, the default build without C, is gated by the
 `sim_variants` cases `rvc-off-rwin` (the `rwin` probes) and `rvc-off-softmax`
-(`rp_softmax`), at 256 registers in the same file.
+(`rp_softmax`), on the same file.
 
 The `tests/regression/rp_*` kernels are register-pressure workloads whose cost
 is set by how much state fits in registers: `rp_bigmul` (Montgomery
@@ -565,7 +564,7 @@ includes window writes (decode consumes them).
 
 | knob | default | meaning |
 |---|---|---|
-| `VX_CFG_NUM_RV_REGS` | 64 (256 in the H100, H200 and A100 profiles) | registers per thread: 32, 64, 128 or 256 |
+| `VX_CFG_NUM_RV_REGS` | 64 (256 in the NVIDIA and AMD part profiles and fullgpu; 64 in gtx480) | registers per thread: 32, 64, 128 or 256 |
 
 Windows have no knob of their own: every build with more than 32 registers
 has them. The default, 64, gives the default register file the rows of the
@@ -583,7 +582,7 @@ values share the 32 x registers (Zfinx), so a kernel with many live FP
 values spills where the same kernel at 64 registers does not. The tensor core
 and the wide and matrix loads and stores, whose register groups sit above
 `x31`, are not built. Kernels that keep more state
-live, and the `h100` and `a100` profiles, set 128 or 256 (§2.8); how many
+live, and the part profiles, set 128 or 256 (§2.8); how many
 warps a smaller register file then keeps resident is in
 [register_file.md](register_file.md).
 
