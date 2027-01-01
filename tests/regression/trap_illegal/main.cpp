@@ -36,7 +36,7 @@ const char* probe_names[] = {
   "custom-1 funct3=6 funct2=1", "custom-1 funct3=7 funct2=3",
   "custom-0 funct7=2 funct3=3", "custom-0 funct7=2 funct3=4", "sparse WMMA",
   "fixed-register vx_wmma", "fixed-register vx_wgmma", "vx_wmma format 6",
-  "vx_wmma C/D at x21", "vx_wmma A at x12", "vx_wmma C/D at x28", "vx_wmma C/D at x0",
+  "vx_wmma C/D at x21", "vx_wmma A at x12", "vx_wmma C/D at x28", "vx_wmma A at x30", "vx_wmma C/D at x0",
   "vx_wmma B at x0", "MMA funct3=2", "vx_wgmma rs1=1", "vx_wgmma 16-register C/D at x8",
   "vx_wgmma cd_nregs=3", "vx_wgmma in a UMMA build", "vx_tmem_ld of 8 at x28", "vx_tmem_st of 8 at x25",
   "vx_ldm shape 6", "vx_stm shape 7", "vx_flw.d f1", "vx_flw.q f2",
@@ -139,8 +139,9 @@ int main(int argc, char** argv) {
   int errors = 0;
   for (int i = 0; i < NUM_PROBES; ++i) {
     const probe_t& p = out.probes[i];
+    // At XLEN 64 a dense vx_wmma's C/D group is 4 registers: at x28 it is legal.
     bool traps = (i != PROBE_WFI) && (i != PROBE_FS_OFF_FADD) && (i != PROBE_FS_OFF_FFLAGS)
-              && probe_runs(i, isa);
+              && !(i == PROBE_WMMA_C_X28 && xlen == 64) && probe_runs(i, isa);
     int64_t expected = !traps ? -1
                      : (i == PROBE_ECALL_MCAUSE) ? CAUSE_ECALL_MMODE
                      : CAUSE_ILLEGAL_INSTR;
