@@ -281,6 +281,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **At XLEN 64 the tensor library packs two fragment words per register** (#1098): WMMA pairs along K or M, WGMMA along M.
+  *Why:* half the fragment registers; SimX sim_tensor/sim_parts at XLEN 64: instructions -11 to -36%, sgemm_tcu 2x2 on
+  a100/h100/h200s 16 -> 20 resident warps. XLEN 32 images are byte-identical. Needs the packed SimX/RTL and toolchain.
 - **An FPGA gate run fails at 12 h, was 7** (`fpga_gate.yml`, `run_deadline.FPGA_BUDGET_MIN`); the ASIC gate and weekly
   runs keep 7 h, every other run 3 h. Provisional: it is set again from the first green image's wall time. *Why:* the
   U55C images build in about 10 h, so a 7 h run always ended in an interrupted build.

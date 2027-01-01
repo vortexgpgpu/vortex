@@ -327,14 +327,12 @@ module VX_tcu_block import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 `endif
                  ;
     wire is_setup_uop = is_wgmma && !core_execute_if.data.header.wb;
-    wire needs_setup =
-        `ifdef VX_CFG_TCU_FEDP2K
-            is_wgmma && !core_execute_if.data.op_args.tcu.a_from_smem
+    // a dense uop with A in registers takes the B descriptor in a setup uop
+    // under FEDP2K and with packed registers (XLEN 64), as VX_tcu_uops
+    wire needs_setup = (1'(TCU_FEDP2K_EN) || 1'(MTX_PACKED))
+            && is_wgmma && !core_execute_if.data.op_args.tcu.a_from_smem
         `ifdef VX_CFG_TCU_SPARSE_ENABLE
             && (core_execute_if.data.op_type != INST_TCU_WGMMA_SP)
-        `endif
-        `else
-            1'b0
         `endif
             ;
     wire setup_fire; // the core takes a setup micro-op

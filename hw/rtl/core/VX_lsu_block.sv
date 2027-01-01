@@ -911,18 +911,33 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end
 
     // store data formatting
+`ifdef VX_CFG_XLEN_64
+`ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+    // A store's bytesel names the word of rs2 it sends: the high word for a
+    // packed fragment word at offset 4 (VX_uop_packld), else the register.
+    wire st_hi_word = execute_if.data.header.bytesel[2];
+`else
+    wire st_hi_word = 1'b0;
+`endif
+`endif
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_data
+    `ifdef VX_CFG_XLEN_64
+        wire [`VX_CFG_XLEN-1:0] st_data = st_hi_word ? `VX_CFG_XLEN'(execute_if.data.rs2_data[i][63:32])
+                                                     : execute_if.data.rs2_data[i];
+    `else
+        wire [`VX_CFG_XLEN-1:0] st_data = execute_if.data.rs2_data[i];
+    `endif
         always @(*) begin
-            mem_req_data[i] = execute_if.data.rs2_data[i];
+            mem_req_data[i] = st_data;
             case (req_align[i])
-                1: mem_req_data[i][`VX_CFG_XLEN-1:8]  = execute_if.data.rs2_data[i][`VX_CFG_XLEN-9:0];
-                2: mem_req_data[i][`VX_CFG_XLEN-1:16] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-17:0];
-                3: mem_req_data[i][`VX_CFG_XLEN-1:24] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-25:0];
+                1: mem_req_data[i][`VX_CFG_XLEN-1:8]  = st_data[`VX_CFG_XLEN-9:0];
+                2: mem_req_data[i][`VX_CFG_XLEN-1:16] = st_data[`VX_CFG_XLEN-17:0];
+                3: mem_req_data[i][`VX_CFG_XLEN-1:24] = st_data[`VX_CFG_XLEN-25:0];
             `ifdef VX_CFG_XLEN_64
-                4: mem_req_data[i][`VX_CFG_XLEN-1:32] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-33:0];
-                5: mem_req_data[i][`VX_CFG_XLEN-1:40] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-41:0];
-                6: mem_req_data[i][`VX_CFG_XLEN-1:48] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-49:0];
-                7: mem_req_data[i][`VX_CFG_XLEN-1:56] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-57:0];
+                4: mem_req_data[i][`VX_CFG_XLEN-1:32] = st_data[`VX_CFG_XLEN-33:0];
+                5: mem_req_data[i][`VX_CFG_XLEN-1:40] = st_data[`VX_CFG_XLEN-41:0];
+                6: mem_req_data[i][`VX_CFG_XLEN-1:48] = st_data[`VX_CFG_XLEN-49:0];
+                7: mem_req_data[i][`VX_CFG_XLEN-1:56] = st_data[`VX_CFG_XLEN-57:0];
             `endif
                 default:;
             endcase
