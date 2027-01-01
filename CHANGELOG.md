@@ -281,6 +281,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **At XLEN 64 the tensor library packs two fragment words per register** (#1098): WMMA pairs along K or M, WGMMA along M.
+  *Why:* half the fragment registers; SimX sim_tensor/sim_parts at XLEN 64: instructions -11 to -36%, sgemm_tcu 2x2 on
+  a100/h100/h200s 16 -> 20 resident warps. XLEN 32 images are byte-identical. Needs the packed SimX/RTL and toolchain.
 - **An FPGA gate run fails at 12 h, was 7** (`fpga_gate.yml`, `run_deadline.FPGA_BUDGET_MIN`); the ASIC gate and weekly
   runs keep 7 h, every other run 3 h. Provisional: it is set again from the first green image's wall time. *Why:* the
   U55C images build in about 10 h, so a 7 h run always ended in an interrupted build.
@@ -295,6 +298,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   *Why:* kernels built for 256 registers named every window (fullgpu64 `amo` 256 -> 64 registers, 8 -> 32 resident warps).
 - **fullgpu64 and fullgpu32 run kernels at 256 registers per thread** in the 512 rows they had, so occupancy is per kernel
   and the register file does not grow; the u55c_gate card image keeps its 64-register full file.
+- **[Replicated units](docs/synthesis_analysis.md#replicated-units) can be synthesized once in the Vivado flows** (`OOC=1`:
+  XRT `VX_core`, DUTs `<dut>_OOC`) and read into every instance. *Why:* image B reaches implementation in 34.5 min, not 54.4
+  (+0.31 % LUT); opt-in, as the 2-core DUT `vortex` routes 63 ps worse (WNS -0.147 vs -0.084 ns at 300 MHz).
 - **[XRT](docs/synthesis_analysis.md#xrt-full-platform-flow) platform IP comes from a per-card cache (`IP_CACHE_DIR`),**
   the kernel synthesizes at 4 threads, and the interface check runs beside v++, which it still fails. *Why:* image B
   reached implementation in 70 min, now 54; the 155 IP runs were the long pole, and the check held packaging 4-6 min.

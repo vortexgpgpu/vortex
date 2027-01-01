@@ -25,6 +25,10 @@ FPU_IP            = $($(DUT)_IP)
 # The catalog's defines go under the caller's, so a build's own flags win
 # (config.mk folds the profile under both; common.mk merges them without one).
 override CONFIGS := $($(DUT)_CFG) $(CONFIGS)
+# The catalog's replicated modules, built out of context with OOC=1
+# (common.mk).
+OOC ?= 0
+OOC_UNITS ?= $(if $(filter 1,$(OOC)),$($(DUT)_OOC))
 
 include ../common.mk
 

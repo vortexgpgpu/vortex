@@ -441,6 +441,7 @@ struct IntrLsuArgs {
   uint8_t wide = 0; // a wide load's words per thread (2, 4); width is the slot's (LW, LD)
 #endif
   uint8_t export_mask = 0; // vx_om_export: bit 0 = colour (rs2), bit 1 = depth (rs3)
+  uint8_t src_word = 0;    // a store's data word of rs2 (a packed fragment word, XLEN 64)
 };
 
 inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {

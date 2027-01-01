@@ -1227,6 +1227,17 @@ package VX_gpu_pkg;
         logic [2:0]           reg_off;
     } mtx_ldm_uop_t;
 
+    // At XLEN 64 a dense MMA fragment register holds two 32-bit words (word 0
+    // in bits 31:0), so a fragment takes half the registers. Where a B
+    // register holds two B sub-blocks (NT 2, 8, 32) a WMMA pairs its two words
+    // along K, elsewhere and for the MX formats along M; a WGMMA pairs along M.
+    // Sparse fragments keep one word a register.
+    localparam MTX_PACKED   = (`VX_CFG_XLEN == 64);
+    localparam MTX_KPAIR_OK = (MTX_LG_B_SB == 1);
+    localparam MTX_LG_MP    = (MTX_LG_M > 0) ? (MTX_LG_M - 1) : 0;
+    localparam MTX_LDM_IDX_AM = 3'd6; // packed, two B sub-blocks: M-paired A (MX formats)
+    localparam MTX_LDM_IDX_BM = 3'd7; // packed, two B sub-blocks: M-paired B (MX formats)
+
     function automatic logic mtx_ldm_valid(input logic [2:0] idx);
         case (idx)
             MTX_LDM_IDX_A,
@@ -1235,6 +1246,8 @@ package VX_gpu_pkg;
             MTX_LDM_IDX_C,
             MTX_LDM_IDX_WG_C: return 1'b1;
             MTX_LDM_IDX_B_SP: return 1'(MTX_SYM_SPARSE);
+            MTX_LDM_IDX_AM,
+            MTX_LDM_IDX_BM:   return 1'(MTX_PACKED && MTX_KPAIR_OK);
             default:          return 1'b0;
         endcase
     endfunction
@@ -1403,6 +1416,184 @@ package VX_gpu_pkg;
                 return int'((cn << 1) | g);
             end
         endcase
+    endfunction
+
+    // Packed register offsets (XLEN 64), the operands of a packed MMA step:
+    //   M pairing: A {m', k}, B {k', nb} (nb the B register's row), C per shape;
+    //              word p of A and C is m-step 2m'+p, word q of B k-step 2k'+q.
+    //   K pairing: A {m, k'}, B {n'} + k' + 1, C {m, n' ^ m}; word q of A and B
+    //              is k-step 2k'+q, word s of C n-step 2n'+s.
+    // An operation's three operands meet at most two in one of the four GPR
+    // banks (A at 2 mod 4, B and C at 0 mod 4), and never with K pairing.
+    function automatic logic [2:0] mtx_pa_off_m(input logic [1:0] mp, input logic [1:0] k);
+        return 3'((3'(mp) << MTX_LG_K) + 3'(k));
+    endfunction
+
+    function automatic logic [2:0] mtx_pb_off_m(input logic [1:0] nb, input logic [1:0] kp);
+        return 3'(3'(nb) + (3'(kp) << MTX_LDM_LG_B_ROWS));
+    endfunction
+
+    function automatic logic [2:0] mtx_pc_off_m(input logic [1:0] mp, input logic [1:0] n);
+        if (MTX_KPAIR_OK) begin
+            return 3'(n); // the warp-group C chunk's layout, so one shape moves both
+        end else begin
+            return 3'({mp[0], ~(mp[0] ^ n[0])});
+        end
+    endfunction
+
+    function automatic logic [2:0] mtx_pa_off_k(input logic [1:0] m, input logic [1:0] kp);
+        return 3'((3'(m) << (MTX_LG_K - 1)) + 3'(kp));
+    endfunction
+
+    function automatic logic [2:0] mtx_pb_off_k(input logic [1:0] np, input logic [1:0] kp);
+        return 3'(2'((2'(np) << (MTX_LG_K - 1)) + 2'(kp) + 2'd1));
+    endfunction
+
+    function automatic logic [2:0] mtx_pc_off_k(input logic [1:0] m, input logic [1:0] np);
+        return 3'({m[0], np[0] ^ m[0]});
+    endfunction
+
+    // A packed fragment's vx_ldm/vx_stm uop (XLEN 64). A K-paired register
+    // (B at every NT; A and C with two B sub-blocks), whose two words the
+    // library's interleave puts side by side, moves whole (`dw`: LD/SD); every
+    // other packed register moves one word a uop (`part`: LW/SW of word
+    // `word`, at the address the unpacked word had), all first words before
+    // any second word. The sparse shapes move one word a register, as
+    // unpacked (neither). Shape 6 with imm[3] (AMh) is the WGMMA RS-mode A
+    // fragment, two k-steps; its byte offset is imm[11:4].
+    typedef struct packed {
+        logic                     dw;
+        logic                     part;
+        logic                     word;
+        logic [1:0]               grp;
+        logic [MTX_LDM_COL_W-1:0] col;
+        logic [2:0]               reg_off;
+    } mtx_ldm_puop_t;
+
+    function automatic logic mtx_ldm_amh(input logic [3:0] imm);
+        return 1'(MTX_PACKED && MTX_KPAIR_OK) && (imm[2:0] == MTX_LDM_IDX_AM) && imm[3];
+    endfunction
+
+    function automatic logic mtx_ldm_whole(input logic [2:0] idx);
+        return 1'(MTX_PACKED) && ((idx == MTX_LDM_IDX_B)
+            || (1'(MTX_KPAIR_OK) && ((idx == MTX_LDM_IDX_A) || (idx == MTX_LDM_IDX_C))));
+    endfunction
+
+    function automatic int unsigned mtx_ldm_count_pk(input logic amh, input logic [2:0] idx);
+        int unsigned words;
+        case (idx)
+            MTX_LDM_IDX_A,
+            MTX_LDM_IDX_AM:   words = amh ? (2 * MTX_M_STEPS) : (MTX_M_STEPS * MTX_K_STEPS);
+            MTX_LDM_IDX_A_SP: words = 4;
+            MTX_LDM_IDX_B,
+            MTX_LDM_IDX_B_SP,
+            MTX_LDM_IDX_BM:   words = MTX_NRB;
+            default:          words = 8;
+        endcase
+        return mtx_ldm_whole(idx) ? (words / 2) : words;
+    endfunction
+
+    // The bytesel offset decode gives a fragment access: its uop count, with
+    // bit 1 set (VX_uop_packld): {1, 8 uops} unpacked; {2 uops, 1, 8 uops}
+    // packed.
+    function automatic logic [XLENB_W-1:0] mtx_ldm_cnt_sel(input logic amh, input logic [2:0] idx);
+        if (MTX_PACKED) begin
+            return XLENB_W'({mtx_ldm_count_pk(amh, idx) == 2, 1'b1, mtx_ldm_count_pk(amh, idx) == 8});
+        end else begin
+            return XLENB_W'({1'b1, mtx_ldm_is8(idx)});
+        end
+    endfunction
+
+    function automatic mtx_ldm_puop_t mtx_ldm_uop_pk(input logic amh, input logic [2:0] idx, input logic [2:0] e);
+        mtx_ldm_puop_t u;
+        mtx_ldm_uop_t v;
+        logic [2:0] i, ha;
+        logic w;
+        u = '0;
+        if (idx == MTX_LDM_IDX_A_SP || idx == MTX_LDM_IDX_B_SP) begin
+            v = mtx_ldm_uop(idx, e);
+            u.grp     = v.grp;
+            u.col     = v.col;
+            u.reg_off = v.reg_off;
+        end else if (mtx_ldm_whole(idx)) begin
+            u.dw = 1'b1;
+            case (idx)
+                // e = {k', m}
+                MTX_LDM_IDX_A: begin
+                    i  = e & 3'((1 << MTX_LG_M) - 1);
+                    ha = 3'(e >> MTX_LG_M);
+                    u.grp     = 2'(i);
+                    u.col     = MTX_LDM_COL_W'(ha) << (MTX_LDM_LG_CS_K + 1);
+                    u.reg_off = mtx_pa_off_k(2'(i), 2'(ha));
+                end
+                // e = {k', n}, n the register's row of B
+                MTX_LDM_IDX_B: begin
+                    i  = e & 3'((1 << MTX_LDM_LG_B_ROWS) - 1);
+                    ha = 3'(e >> MTX_LDM_LG_B_ROWS);
+                    u.grp     = 2'(i);
+                    u.col     = MTX_LDM_COL_W'(ha) << (MTX_LDM_LG_CS_K + 1);
+                    u.reg_off = MTX_KPAIR_OK ? mtx_pb_off_k(2'(i), 2'(ha)) : mtx_pb_off_m(2'(i), 2'(ha));
+                end
+                // C, e = {n', m}
+                default: begin
+                    i  = e & 3'((1 << MTX_LG_M) - 1);
+                    ha = 3'(e >> MTX_LG_M);
+                    u.grp     = 2'(i);
+                    u.col     = MTX_LDM_COL_W'(ha) << (MTX_LDM_LG_CS_N + 1);
+                    u.reg_off = mtx_pc_off_k(2'(i), 2'(ha));
+                end
+            endcase
+        end else begin
+            // word w = e / (count / 2), then i = e % (count / 2)
+            u.part = 1'b1;
+            if (mtx_ldm_count_pk(amh, idx) == 8) begin
+                w = e[2];
+                i = {1'b0, e[1:0]};
+            end else if (mtx_ldm_count_pk(amh, idx) == 4) begin
+                w = e[1];
+                i = {2'b0, e[0]};
+            end else begin
+                w = e[0];
+                i = '0;
+            end
+            u.word = w;
+            case (idx)
+                // A: i = {k, m'}, m = 2m' + w; K interleaved but for shape 6
+                MTX_LDM_IDX_A,
+                MTX_LDM_IDX_AM: begin
+                    ha = 3'(i >> MTX_LG_MP);
+                    i  = i & 3'((1 << MTX_LG_MP) - 1);
+                    u.grp     = 2'({i[0], w});
+                    u.col     = (idx == MTX_LDM_IDX_A)
+                              ? ((MTX_LDM_COL_W'(ha >> 1) << (MTX_LDM_LG_CS_K + 1)) | (MTX_LDM_COL_W'(ha[0]) << 2))
+                              : (MTX_LDM_COL_W'(ha) << MTX_LDM_LG_CS_K);
+                    u.reg_off = mtx_pa_off_m(2'(i), 2'(ha));
+                end
+                // BM: i = {k', n}, k = 2k' + w
+                MTX_LDM_IDX_BM: begin
+                    ha = 3'(i >> MTX_LDM_LG_B_ROWS);
+                    i  = i & 3'((1 << MTX_LDM_LG_B_ROWS) - 1);
+                    u.grp     = 2'(i);
+                    u.col     = MTX_LDM_COL_W'({ha[1:0], w}) << MTX_LDM_LG_CS_K;
+                    u.reg_off = mtx_pb_off_m(2'(i), 2'(ha));
+                end
+                // C: i = {n, m'}, m = 2m' + w
+                MTX_LDM_IDX_C: begin
+                    ha = 3'(i >> MTX_LG_MP);
+                    i  = i & 3'((1 << MTX_LG_MP) - 1);
+                    u.grp     = 2'({i[0], w});
+                    u.col     = MTX_LDM_COL_W'(ha) << MTX_LDM_LG_CS_N;
+                    u.reg_off = mtx_pc_off_m(2'(i), 2'(ha));
+                end
+                // warp-group C, i = n: register n holds rows 0 and 1
+                default: begin
+                    u.grp     = 2'(w);
+                    u.col     = MTX_LDM_COL_W'(i) << MTX_LDM_LG_CS_N;
+                    u.reg_off = i;
+                end
+            endcase
+        end
+        return u;
     endfunction
 
     /////////////////////////////// TENSOR UNIT ///////////////////////////////

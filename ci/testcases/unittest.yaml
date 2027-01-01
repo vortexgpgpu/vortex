@@ -76,6 +76,15 @@ tests:
     needs: [beacon]
     run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/circt/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ram_fold.py"
     touches: [hw/scripts/ram_fold.py, ci/test_ram_fold.py]
+  # hw/scripts/ooc_wrap.py: a design split for out-of-context synthesis (the
+  # stub, the black box, the plain-port wrapper) simulates as the whole one
+  # (Verilator from the toolchain, pyslang).
+  - id: ci-ooc-wrap
+    via: script
+    xlen: [32]
+    needs: [pyslang]
+    run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/verilator/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ooc_wrap.py"
+    touches: [hw/scripts/ooc_wrap.py, ci/test_ooc_wrap.py]
   # sw/kernel/scripts/vxbin.py: the register record from the compiler's
   # .note.vortex notes (maxima over the linked objects, no note no record), and
   # the FP register model (Zfinx, F/D, none) from Tag_RISCV_arch or the float
@@ -478,7 +487,9 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_filter.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_netlist.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_ports.py"
     touches: [hw/scripts/saif_filter.py, hw/scripts/saif_netlist.py, hw/scripts/saif_ports.py, ci/test_saif_filter.py, ci/test_saif_netlist.py, ci/test_saif_ports.py]
-  # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
+  # The TCU and vx_ldm/vx_stm micro-op expanders against SimX's fragment layout
+  # (tcu_uops). VX_tcu_unit with a sparse micro-op between packed ones, at
+  # PE_RATIO 1, 2 and 4 (run-tcu-unit-interleave). VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
   # against each datapath's reference: native TFR against the TfrFedp reference
   # model, DPI against its discrete mul/add. Then the native FEDP's
   # fp8 and block-scaled (MX/NVFP4) formats against the same model. The `hw`
@@ -486,7 +497,8 @@ tests:
   - id: hw-tcu-unit
     via: script
     run: "make -C hw/unittest run-tcu-unit"
-    touches: [hw/rtl/tcu, hw/dpi, hw/unittest/tcu_unit, hw/unittest/tcu_fedp, sw/common/fedp.h]
+    touches: [hw/rtl/tcu, hw/dpi, hw/unittest/tcu_unit, hw/unittest/tcu_fedp, sw/common/fedp.h,
+      hw/unittest/tcu_uops, hw/rtl/core/VX_uop_packld.sv, sim/simx/fragment_layout.h]
   # Same native-TFR formats with the multipliers mapped onto DSP48 (USE_DSP=1) —
   # the FPGA-synthesis path, off by default in sim. Bit-identical to LUT by
   # contract, so a mismatch is a DSP-packing bug.
@@ -517,6 +529,12 @@ tests:
     via: script
     run: "make -C tests/unittest/wmma_decode run"
     touches: [sim/simx/decode.cpp, sim/simx/decode.h, tests/unittest/wmma_decode]
+  # vx_ldm/vx_stm uops against the tensor core's operand layout, packed at XLEN 64.
+  - id: simx-ldm-layout
+    tier: full
+    via: script
+    run: "make -C tests/unittest/ldm_layout run"
+    touches: [sim/simx/fragment_layout.h, tests/unittest/ldm_layout]
   # TCU_LD's metadata load: every lane written once with its own word before
   # the result releases, through responses in order, split and reversed.
   - id: hw-tcu-agu

@@ -2,8 +2,8 @@
   "sim_parts:a100-sgemm_tcu:rtlsim": {
     "64": {
       "config_hash": "8e4645ba51038a85",
-      "cycles": 47761,
-      "instrs": 155136
+      "cycles": 32720,
+      "instrs": 105472
     },
     "app": "sgemm_tcu",
     "args": "-m 256 -n 256 -k 256",
@@ -13,8 +13,8 @@
   "sim_parts:h100-sgemm_tcu_wg-dxa:rtlsim": {
     "64": {
       "config_hash": "2f15c292ac6f61a5",
-      "cycles": 48913,
-      "instrs": 40556
+      "cycles": 48491,
+      "instrs": 31340
     },
     "app": "sgemm_tcu_wg",
     "args": "-m 256 -n 256 -k 128",
@@ -57,8 +57,8 @@
   "sim_parts:v100-sgemm_tcu:rtlsim": {
     "64": {
       "config_hash": "892f79044997f31f",
-      "cycles": 59807,
-      "instrs": 155136
+      "cycles": 41548,
+      "instrs": 105472
     },
     "app": "sgemm_tcu",
     "args": "-m 256 -n 256 -k 256",
