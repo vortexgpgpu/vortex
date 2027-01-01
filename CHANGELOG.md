@@ -9,6 +9,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **The nightly FPGA gate checks every full-system module boundary first** (`ci/interface_gate.sh`, V-IF-2 on `Vortex_gpu`,
+  fullgpu64 at one core with and without L2, ~11 min each). *Why:* nothing elaborated the full system ahead of the images, so
+  an unregistered request first failed in image B's gen_xo (1342 nets on master 3c03c8a1c).
+- **[Unique-module Yosys flow](docs/synthesis_analysis.md#unique-module-flow-yosys_hier), for the builds too big to fit flat.**
+  Each unique module is elaborated once, and the units that save the most are mapped and timed once. *Why:* core_simt,
+  fpu_block and tcu_fedp ran out of memory or time on a hosted runner flat; now they peak at 10.8 GB or less, area within 0.6 %.
 - **[Split STA](docs/synthesis_analysis.md#split-sta-sta_split) (`STA_SPLIT`, on).** A Yosys netlist that kept units is timed
   one unique unit at a time, against its children's interface logic. *Why:* whole-design OpenSTA held 16.7 GB on core_simt.
 - **The nightly legs and the ASIC gate's nightly are dispatched on time from orcas1** (`ci/schedule_dispatch.sh`, every
@@ -26,9 +32,8 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[RTU front-end lanes](docs/designs/ray_tracing_architecture.md#411-front-end-lanes-vx_cfg_rtu_fe_width).** Width 2
   (`VX_CFG_RTU_FE_WIDTH`, with the pool and a BVH scene) runs two banked walker pipelines, each with its own box PE. *Why:* one
   walk step per cycle bounds fused walks; RTL at 1 SM runs 1.70–1.94× fewer cycles per ray for +24.5% LUT and +41 BRAM.
-- **sim_gate at 256 registers (`sim_variants`: `r256-sgemm`, `r256-wgmma-int8`).** fullgpu64 at 256 registers in its
-  512-row file: packed sets, the resident-warp bound and the sectored scoreboard table. *Why:* no gate compared SimX
-  with the RTL above 64 registers.
+- **sim_gate at 256 registers.** Every sim_gate case runs fullgpu64 at 256 registers in its 512-row file: packed sets,
+  the resident-warp bound and the sectored scoreboard table. *Why:* no gate compared SimX with the RTL above 64 registers.
 - **Descriptor-mode depth compare (`VX_CFG_TEX_DESC_CMP_ENABLE`, default on).** A `vx_tex_cmp` may name the warp's descriptor;
   the compare function rides in three free texstate filter bits. No added state.
   *Why:* shadow samples of any shader stage stay on the TEX unit (texbench `o_cmp`); ≈0 LUT (Beacon tex).
@@ -279,9 +284,41 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **A synthesis or Beacon re-record removes the baseline entries of builds the catalog no longer has** (`ci/synth_gate.py`
+  `--update-baseline`). *Why:* six Yosys entries (core, top, gfx, gfxvm, tcu, tensor) outlived their builds, which
+  nothing gates or re-records, and removing them by hand would edit golden data.
+- **The Vivado DUT flow no longer runs `update_compile_order`** (`hw/syn/xilinx/dut/project.tcl`). *Why:* it took 521 s on
+  the fullgpu64 `cp` DUT (3 s on the default one) and changed nothing synthesis needs: the same list elaborates with
+  or without it, even with an importer listed first (2027-01-01).
+- **A run's wall budget (3 h, 7 h, 12 h) counts from its first job's start, not its creation** (`ci/run_deadline.py`).
+  *Why:* a master push run waited 31 min behind the previous one and 25 min for a runner, and its cells then ran out of
+  the 3 h before their cases began.
+- **At XLEN 64 the tensor library packs two fragment words per register** (#1098): WMMA pairs along K or M, WGMMA along M.
+  *Why:* half the fragment registers; SimX sim_tensor/sim_parts at XLEN 64: instructions -11 to -36%, sgemm_tcu 2x2 on
+  a100/h100/h200s 16 -> 20 resident warps. XLEN 32 images are byte-identical. Needs the packed SimX/RTL and toolchain.
+- **An FPGA gate run fails at 12 h, was 7** (`fpga_gate.yml`, `run_deadline.FPGA_BUDGET_MIN`); the ASIC gate and weekly
+  runs keep 7 h, every other run 3 h. Provisional: it is set again from the first green image's wall time. *Why:* the
+  U55C images build in about 10 h, so a 7 h run always ended in an interrupted build.
+- **The FPGA gate is dispatched at 10:00 UTC, Sunday to Friday, and sim_parts on time at 05:00** (`ci/schedules.py`
+  `FPGA_GATE`, `SIM_PARTS`; `ci/schedule_dispatch.sh`). *Why:* the host's 03:00 PST cron is 11:00 UTC, and GitHub delivered
+  sim_parts at 11:30-14:00; on the shared runner both, and Saturday's long tier, waited past their budgets.
+- **A two-pass LMEM request's second pass follows the first at once** (`VX_lmem_engine`, SimX in lockstep); later passes keep
+  the two-cycle replay. *Why:* `fullgpu64` RTL, one core: `wmma-fp16` 13,432 -> 12,622 cycles, `wmma-sparse` -15%; the
+  multi-request engine's deepest path goes from 9 to 10 levels.
+- **[Toolchain v3.0.17](docs/building_toolchain.md#toolchain-v3017) (`TOOLCHAIN_REV`).** LLVM `25ebd4d80ee7`: window registers
+  cost as x16-x31 per use, packed XLEN 64 tensor fragments (#1098), compile-time fixes; pocl, Mesa, chipStar, libc rebuilt.
+  *Why:* kernels built for 256 registers named every window (fullgpu64 `amo` 256 -> 64 registers, 8 -> 32 resident warps).
+- **fullgpu64 and fullgpu32 run kernels at 256 registers per thread** in the 512 rows they had, so occupancy is per kernel
+  and the register file does not grow; the u55c_gate card image keeps its 64-register full file.
+- **[Replicated units](docs/synthesis_analysis.md#replicated-units) can be synthesized once in the Vivado flows** (`OOC=1`:
+  XRT `VX_core`, DUTs `<dut>_OOC`) and read into every instance. *Why:* image B reaches implementation in 34.5 min, not 54.4
+  (+0.31 % LUT); opt-in, as the 2-core DUT `vortex` routes 63 ps worse (WNS -0.147 vs -0.084 ns at 300 MHz).
 - **[XRT](docs/synthesis_analysis.md#xrt-full-platform-flow) platform IP comes from a per-card cache (`IP_CACHE_DIR`),**
   the kernel synthesizes at 4 threads, and the interface check runs beside v++, which it still fails. *Why:* image B
   reached implementation in 70 min, now 54; the 155 IP runs were the long pole, and the check held packaging 4-6 min.
+- **FPGA image builds default to v++ `--report_level 1`** (`VPP_REPORT_LEVEL`, xrt and foldsim flows). *Why:* level 2's
+  per-step reports run before each step's checkpoint; Vivado 2024.2 segfaulted in the placed timing summary and lost a
+  4 h placement.
 - **The nightly legs alternate rtlsim and simx** (20:07 rtlsim-64, 22:07 simx-64, 00:07 rtlsim-32, 02:07 simx-32), and
   `ci/wall_budget.py` plans each leg beside the previous one's tail. *Why:* rtlsim-64's 154 min ran into rtlsim-32.
 - **A PR and a push plan their simulators from the diff alone, with no simx/rtlsim floor**
@@ -301,6 +338,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A scheduled leg GitHub delivers over 60 min late is not dispatched** (`ci/schedules.py` `LEG_DEADLINE_S`). *Why:* the
   02:07 leg arrived at 09:20 and shared the 20 slots with a master run, which waited for them; the next night's leg runs
   the same cases.
+- **Regression, dxa, tensor_wg and cache drop 47 runs that kept runs hold** (14 entries removed, 15 narrowed): regression on
+  measured SimX and RTL coverage (at 7e34bcd18), the rest as exact duplicates or a sibling's knobs on the same driver and
+  XLEN; ordering, coherence, timing and parity cases stay. *Why:* a night saves 2.3 h on rtlsim-64, 2.9 runner-h in all.
 - **Graphics drops 40 SimX runs whose SimX coverage other runs hold, and `gfx_raster-7`** (no code reads its tile-size
   knob; `gfx_raster-msaa-1` keeps its build): 8 entries go, 30 narrow; protections as in the coverage entry below
   (measured at 8c3112268). *Why:* a night saves 0.22 runner-h of runs and builds.
@@ -331,6 +371,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A CI pull request, and each push cell, run only the cases their diff reaches** (`path_selected`, pytest `--cases`).
   Cases without `touches`, red cells and `sim_gate` suites run whole. *Why:* `touches` went unused; over the last 15
   merges a PR planned 144 runner-h instead of 176, and a push 47 instead of 59.
+- **[fpga_gate builds two whole U55C images and runs them on the card](docs/designs/continuous_integration.md#44-fpga_gateyml)**:
+  `fold` (fullgpu64, 4 cores, Foldsim, 250 MHz), `flat` (`u55c_gate`, XRT, 300 MHz), dispatched nightly on an RTL change
+  or an unfinished build, which the next run resumes; a finished image is rebuilt when its RTL changes. *Why:* a unit
+  synthesized out of context says little about a whole GPU closing on the card; Yosys and Beacon measure units.
 - **Only a new toolchain forces every CI driver** (`testcase.py`, `ci.yml`). A `TOOLCHAIN_REV` that differs from the
   base's is an indeterminate diff; a cache miss alone rebuilds the cache and plans as usual. *Why:* GitHub evicts the
   cache after 7 idle days, and each eviction escalated a push to every driver though the same release was rebuilt.
@@ -392,7 +436,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Sectored scoreboard](docs/designs/register_file.md#37--scoreboard).** At 256 registers a warp tracks writes in flight in
   12 entries of 8 registers; up to 128, busy bits. The table is sized from the register count, with no knob. *Why:* 241 um^2
   per warp against 337 for 256 busy bits (ASAP7), same rtlsim cycles; the bits were about 90% of the 256-register area.
-- **[Toolchain v3.0.15](docs/building_toolchain.md#toolchain-v3015) (`TOOLCHAIN_REV`).** LLVM with register windows,
+- **Toolchain v3.0.15 (`TOOLCHAIN_REV`).** LLVM with register windows,
   register groups, the register note and an issue-slot scheduling model; frontends for Zfinx. *Why:* SimX geomean cycles vs
   master at 64 registers: -4.6 % (x32) and -3.1 % (x64) on the regression suite, -8.7 % and -5.5 % on OpenCL.
 - **MX formats need the DPI or TFR FEDP in the RTL.** `VX_tcu_pe` refuses MX with the DSP or FPNEW FEDP at elaboration.
@@ -610,6 +654,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The local memory's tensor read port (`VX_CFG_LMEM_TCU_RDPORT_ENABLE`, added earlier in this release).** No replacement.
   *Why:* its two-port banks add an estimated 90% to the `h200s` RAM macros. *Cost:* `h200s` UMMA GEMMs take 19% to 25% more
   cycles, WGMMA with A in registers 8.5% to 8.9%; see [LMEM](docs/designs/lsu_pipeline_design.md#52-local-path).
+- **Vivado component synthesis (`ci/fpga_gate.py`, the `vivado` platform of `logic_gate.yaml`, its baselines in
+  `ci/baselines/synthesis/xilinx`) and the `u55c` profile, replaced by `u55c_gate`.** *Why:* the fpga_gate is the two
+  images; the component builds stay measured by `asic_gate` (Yosys) and `logic_gate` (Beacon).
 - **The F and D extensions: f registers, FP loads and stores (`FLW` to `FSH`) and FP-integer moves (`FMV.*`).** They raise
   illegal instruction; Zfinx and Zdinx replace them: `LW`/`SW` move FP values. *Why:* One register file for integer and FP
   values, so register windows extend a single file; the F/D ISA tests run on x registers.
@@ -620,6 +667,36 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The configuration refuses fewer TCU blocks than issue slots** (`VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH`), which
+  VX_tcu_unit and SimX assert. *Why:* the block-count check accepted any divisor, so a Verilator lint of fullgpu64 at one
+  block elaborated a TCU LSU tag one bit too wide (WIDTHTRUNC); the RTL assert fires only in a run. Case `ci-gen-config`.
+- **gen_sources.sh lists every package after the packages it imports** (`hw/scripts/package_order.py`), and fails on a
+  cycle. *Why:* it listed them in directory (hash) order, so an importer came first when the disk's order said so: the RTL
+  tree's list put `VX_raster_pkg` before `VX_om_pkg`, and firesim reordered `VX_trace_pkg` by hand. Case `ci-gen-sources`.
+- **A push run of an older commit no longer deletes master's toolchain cache** (`ci/cache_store.py prune`): only the head's
+  run prunes, and never the toolchain the head's VERSION pins. *Why:* on 12-31 #1137's push run deleted the v3.0.17 entry
+  #1141 had just saved, and every cell of that night's simx-64 leg failed at setup.
+- **The u55c images pass the module-interface check again** (V-IF-2): the cache cluster widens before its arbiter register,
+  VX_mem_wrsp, the TEX core and Vortex_gpu's display DCR split register their requests. *Why:* image B's gen_xo stopped on
+  1310 unregistered boundary nets. Case `fpga_gate: interface`.
+- **Functional SimX counts an admission-joined write in the write-back bound at the pipe exit the kernel applies**
+  (`sim_latency()`). *Why:* `tex_aniso_ff` on rtx5080 at 4 SMs asserted "write-back bound count below zero": the
+  one-cycle functional pipe released the write at join+4, before its count at join+10. Timed SimX is unchanged.
+- **A waiting LMEM DMA request no longer holds off every LSU pass** (`VX_lmem_unit`, SimX in lockstep): a ready pass goes first,
+  at most 4 turns in a row (`PASS_BOUND`). *Why:* tensor refills starved the loads: fullgpu64 RTL `wgmma-fp16` 31,146 -> 26,916,
+  WGMMA RS -4.9%; DXA writes now wait, `sgemm2_dxa -n64` +2.6% ([LSU](docs/designs/lsu_pipeline_design.md#52-local-path)).
+- **`make clean` removes the SimX runtime's objects** (`sw/runtime/obj`), and CI's build job checks that it leaves no
+  `.o`; `dram_sim.o` waits for the Ramulator build. *Why:* a `dram_sim.o` compiled before third_party fetched spdlog held
+  the host's fmt, survived `make clean`, and `libsimx.so` failed to link on an undefined `fmt::v9` symbol.
+- **The NVIDIA and AMD part profiles hold their part's register-file bytes** (`profiles/`): NUM_RV_REGS=256 (64 on gtx480),
+  GPR_ROWS = register bytes per SM / (threads x XLEN/8) / collectors; a100, h100, h200 stay count-matched until #1098. *Why:*
+  every warp held a full 64-register set, 2 to 6 times the part's bytes (v100: 2x its register count, 4x its bytes).
+- **Beacon ASIC builds `gpu_full32/64` and `gpu_rtx5080` again**: hw/syn/yosys keeps modports (`gen_sources.sh -K`) for
+  `YOSYS_HIER=1` and `make estimate` only, and regenerates its copies when that changes. *Why:* since #1132 the beacon recipe
+  read modport-qualified copies, on which CIRCT left `llhd.sig` ops (BUILD-FAIL). Nightly `unittest: ci-yosys-gen-sources`.
+- **A U55C image build that fails with implementation checkpoints resumes from its last Vivado step**, at most twice; a
+  third failure moves `prj.runs` to `<tree>.failed.<date>`. Only a finished image's tree is deleted. *Why:* a failed build
+  read as done, so the next run rebuilt it from scratch and the one after deleted its 4 h placed checkpoint.
 - **The planner sizes rtlsim shards for the 130-minute cell interrupt** (`SHARD_BUDGET_S` 72 min, was 90 for 170), weighs an
   unmeasured case's sim build, and records a cold run's builds as cold. *Why:* nightly-rtlsim-64's first run lost 3 cells to
   their interrupt: unrecorded cases planned at 120 s with free 10-57 min builds. Runtimes re-recorded from both rtlsim legs.

@@ -319,6 +319,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     for (uint32_t it = 0; it < kMixIters; ++it) {
       wctx::mma_sync(fC, fA, fB, fC);
     }
+    #pragma unroll
     for (uint32_t r = 0; r < wctx::fragment_acc::NR; ++r) {
       mix_ok &= (fC.data[r] == c0);
     }
@@ -343,6 +344,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     // before register 0.
     const auto at0 = tm::lane_coords<tm::LANE_PER_THREAD>(0, t);
     auto pRowC = reinterpret_cast<float*>(pChunkC + at0.row * N + at0.col);
+    #pragma unroll
     for (uint32_t r = 0; r < ctx::fragment_acc::NR; ++r) {
       const auto at = tm::lane_coords<tm::LANE_PER_THREAD>(r, t);
       const int32_t drow = int32_t(at.row) - int32_t(at0.row);

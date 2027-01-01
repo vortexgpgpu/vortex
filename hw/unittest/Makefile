@@ -21,6 +21,7 @@ all:
 	$(MAKE) -C kmu
 	$(MAKE) -C dxa_core
 	$(MAKE) -C dxa_lmem_arb
+	$(MAKE) -C dxa_row_buf
 	$(MAKE) -C tcu_unit
 	$(MAKE) -C cp_arbiter
 	$(MAKE) -C cp_engine
@@ -90,6 +91,7 @@ run:
 	$(MAKE) -C kmu run
 	$(MAKE) -C dxa_core run
 	$(MAKE) -C dxa_lmem_arb run
+	$(MAKE) -C dxa_row_buf run
 	$(MAKE) -C tcu_unit run
 	$(MAKE) -C cp_arbiter run
 	$(MAKE) -C cp_engine run
@@ -390,7 +392,28 @@ run-tcu:
 # 8 threads (4x2) fp16 on DPI.
 TCU_UNIT_TFR := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_TF32_ENABLE
 TCU_UNIT_DPI := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_DPI
-run-tcu-unit:
+# The TCU and vx_ldm/vx_stm micro-op expanders against SimX's fragment layout
+# and micro-op order (packed 64-bit fragments at XLEN 64): M pairing at 4 and
+# 16 threads, K pairing at 8 and 32, each with and without the doubled-K FEDP.
+TCU_UOPS_CASES := 4 8 8:-DVX_CFG_TCU_FEDP2K=1 16:-DVX_CFG_TCU_FEDP2K=1 32 32:-DVX_CFG_TCU_FEDP2K=1
+tcu_uops_cfg = -DVX_CFG_NUM_THREADS=$(word 1,$(subst :, ,$(1))) -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_MX_ENABLE $(word 2,$(subst :, ,$(1)))
+
+run-tcu-uops:
+	$(foreach c,$(TCU_UOPS_CASES),$(MAKE) -C tcu_uops clean && $(MAKE) -C tcu_uops run CONFIGS="$(call tcu_uops_cfg,$(c))" &&) true
+
+# An unpacked micro-op between packed ones: a sparse WMMA, one pass,
+# ahead of every odd dense one, which at XLEN 64 takes two. The slice and pass
+# state must not depend on the micro-ops before it, at PE_RATIO 1, 2 and 4, on
+# M pairing (4 and 16 threads) and K pairing (8, also with FEDP2K). At XLEN 32
+# every micro-op is unpacked, and the same runs check dense after sparse.
+TCU_UNIT_IL := $(TCU_UNIT_DPI) -DVX_CFG_TCU_SPARSE_ENABLE
+TCU_UNIT_IL_CASES := 4:1 4:2 4:4 8:1 8:2 8:4 16:1 16:2 16:4 8:1:-DVX_CFG_TCU_FEDP2K=1
+tcu_unit_il_cfg = $(TCU_UNIT_IL) -DVX_CFG_NUM_THREADS=$(word 1,$(subst :, ,$(1))) -DVX_CFG_TCU_PE_RATIO=$(word 2,$(subst :, ,$(1))) $(word 3,$(subst :, ,$(1)))
+
+run-tcu-unit-interleave:
+	$(foreach c,$(TCU_UNIT_IL_CASES),$(MAKE) -C tcu_unit clean && $(MAKE) -C tcu_unit CONFIGS="$(call tcu_unit_il_cfg,$(c))" && $(MAKE) -C tcu_unit run CONFIGS="$(call tcu_unit_il_cfg,$(c))" OPTS="--fmt=2 --ulp=0 --no-trace --tests=100 --interleave" &&) true
+
+run-tcu-unit: run-tcu-uops run-tcu-unit-interleave
 	$(MAKE) -C tcu_umma run-widths
 	$(MAKE) -C tcu_unit protocol
 	$(MAKE) -C tcu_unit clean
@@ -503,7 +526,9 @@ clean:
 	$(MAKE) -C kmu clean
 	$(MAKE) -C dxa_core clean
 	$(MAKE) -C dxa_lmem_arb clean
+	$(MAKE) -C dxa_row_buf clean
 	$(MAKE) -C tcu_unit clean
+	$(MAKE) -C tcu_uops clean
 	$(MAKE) -C cp_arbiter clean
 	$(MAKE) -C cp_engine clean
 	$(MAKE) -C cp_launch clean

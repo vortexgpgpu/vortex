@@ -48,10 +48,32 @@ static constexpr bool kFedp2K = false;
 // A tensor op's sparse step covers fedpK compressed A words (UMMA builds with
 // FEDP2K), as Blackwell's sparse tcgen05.mma; a warp WGMMA_SP uop covers tcK.
 static constexpr bool kSpFullK = (wg_cfg::sp_k_mult > 1);
-// Dense FEDP2K RS uops read A from both rs1 and rs2, so they carry the B
-// descriptor in a leading setup uop.
+// Dense RS uops read A from both rs1 and rs2 with FEDP2K (the two K halves)
+// or with packed registers (the two m-steps of a K half), so they carry the
+// B descriptor in a leading setup uop.
 static constexpr bool wgmma_needs_setup(bool is_a_smem, bool is_sparse) {
-  return kFedp2K && !is_a_smem && !is_sparse;
+  return (kFedp2K || frag::kPacked) && !is_a_smem && !is_sparse;
+}
+
+// A dense WGMMA uop covers both m-steps with packed registers.
+static constexpr bool wgmma_packed(bool is_sparse) {
+  return frag::kPacked && !is_sparse;
+}
+
+// Pairing of a packed WMMA's passes: along K where a B register holds two
+// sub-blocks, so A, B and C each pair adjacent words and a FEDP2K pass takes
+// both k-steps; along M for the other shapes and for a block-scaled format,
+// whose scales follow the k-step.
+static constexpr frag::pair_t wmma_pair(uint32_t fmt_s, bool is_sparse) {
+  if (!frag::kPacked || is_sparse) {
+    return frag::pair_t::none;
+  }
+  if (frag::kKPairOk && !vt::mx_scale_format(fmt_s)) {
+    // Without FEDP2K a uop takes one k-step of the K-paired registers, both
+    // C words in two independent passes (kn), so no pass waits on another.
+    return kFedp2K ? frag::pair_t::k : frag::pair_t::kn;
+  }
+  return frag::pair_t::m;
 }
 
 #if defined(VX_CFG_TCU_UMMA_ENABLE) && !defined(VX_CFG_TCU_WGMMA_ENABLE)
@@ -121,6 +143,23 @@ static constexpr uint32_t kAStripeReadsSp = a_stripe_reads(cfg::tcM * cfg::tcK);
 // Zfinx: a 32-bit word sits in an x register sign-extended to XLEN.
 inline uint64_t sext_word(uint32_t value) {
   return uint64_t(int64_t(int32_t(value)));
+}
+
+// Word w of each lane of a packed operand, as a one-word operand.
+static RegDataVec packed_word(const RegDataVec &v, uint32_t w) {
+  RegDataVec r(v.size());
+  for (size_t i = 0; i < v.size(); ++i) {
+    r[i].u64 = sext_word(uint32_t(v[i].u64 >> (32 * w)));
+  }
+  return r;
+}
+
+// One packed result from the two words' results.
+static void pack_words(RegDataVec &rd, const RegDataVec &w0, const RegDataVec &w1) {
+  rd.resize(w0.size());
+  for (size_t i = 0; i < w0.size(); ++i) {
+    rd[i].u64 = (uint64_t(w1[i].u32) << 32) | w0[i].u32;
+  }
 }
 
 static inline uint8_t unpack_u8(uint32_t word, uint32_t idx) {
@@ -1032,7 +1071,8 @@ public:
       // A compute uop holds its input while its leading output slices go
       // through the FEDP array, under the admission conditions of its fire,
       // and leaves with the last one.
-      if (kPeRatio > 1 && !is_tj_op && !tpuArgs.is_setup_uop && slices_.at(b) + 1 < kPeRatio) {
+      uint32_t uop_slices = kPeRatio * this->uop_passes(tcu_type, tpuArgs.fmt_s);
+      if (uop_slices > 1 && !is_tj_op && !tpuArgs.is_setup_uop && slices_.at(b) + 1 < uop_slices) {
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
         bool tbuf_ready = !tcu_is_wgmma(tcu_type) || ((wgmma_ready >> b) & 1u);
 #else
@@ -1060,7 +1100,7 @@ public:
         slices_.at(b) = 0;
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
         this->commit_accept(b, tcu_type, *trace);
-        if (tcu_is_wgmma(tcu_type) && !tpuArgs.is_setup_uop && tpuArgs.step_m == wg_cfg::m_steps - 1) {
+        if (tcu_is_wgmma(tcu_type) && !tpuArgs.is_setup_uop && tpuArgs.step_m == (wgmma_packed(tcu_type == TcuType::WGMMA_SP) ? 0u : wg_cfg::m_steps - 1)) {
           b_reqs_.at(b).passed = true;
         }
 #endif
@@ -2837,6 +2877,88 @@ public:
             const RegDataVec& rs3_data,
             RegDataVec& rd_data,
             bool is_sparse) {
+    auto pair = wmma_pair(fmt_s, is_sparse);
+    if (pair == frag::pair_t::none) {
+      this->wmma_word(wid, fmt_s, fmt_d, step_m, step_n, step_k,
+                      rs1_data, rs2_data, rs3_data, rd_data, is_sparse);
+      return;
+    }
+    RegDataVec d[2];
+    if (pair == frag::pair_t::kn) {
+      // K-paired registers, one k-step: A and B word k[0]; pass s is C word
+      // s, n-step 2n'+s (B sub-block s).
+      auto a = packed_word(rs1_data, step_k & 1);
+      auto b = packed_word(rs2_data, step_k & 1);
+      for (uint32_t s = 0; s < 2; ++s) {
+        auto c = packed_word(rs3_data, s);
+        d[s].assign(rd_data.size(), reg_data_t{});
+        this->wmma_word(wid, fmt_s, fmt_d, step_m, 2 * step_n + s, step_k,
+                        a, b, c, d[s], false);
+      }
+    } else if (pair == frag::pair_t::m) {
+      // Pass p is m-step 2m'+p: A and C word p, B word k[0].
+      auto b = packed_word(rs2_data, step_k & 1);
+      for (uint32_t p = 0; p < 2; ++p) {
+        auto a = packed_word(rs1_data, p);
+        auto c = packed_word(rs3_data, p);
+        d[p].assign(rd_data.size(), reg_data_t{});
+        this->wmma_word(wid, fmt_s, fmt_d, 2 * step_m + p, step_n, step_k,
+                        a, b, c, d[p], false);
+      }
+    } else {
+      // C word s is n-step 2n'+s; A and B word q is k-step 2k'+q.
+      RegDataVec a[2] = {packed_word(rs1_data, 0), packed_word(rs1_data, 1)};
+      RegDataVec b[2] = {packed_word(rs2_data, 0), packed_word(rs2_data, 1)};
+      for (uint32_t s = 0; s < 2; ++s) {
+        uint32_t n = 2 * step_n + s;
+        auto c = packed_word(rs3_data, s);
+        d[s].assign(rd_data.size(), reg_data_t{});
+        // FEDP2K only (wmma_pair): both k-steps in one pass over the
+        // FEDP's two K halves.
+        this->wmma_wide(wid, fmt_s, fmt_d, step_m, n, step_k, a, b, c, d[s]);
+      }
+    }
+    pack_words(rd_data, d[0], d[1]);
+  }
+
+  // A K-paired dense step on a FEDP2K array: k-step 2k' in the low K half,
+  // 2k'+1 in the high half.
+  void wmma_wide(uint32_t wid, uint32_t fmt_s, uint32_t fmt_d,
+                 uint32_t step_m, uint32_t step_n, uint32_t step_kp,
+                 const RegDataVec (&a)[2], const RegDataVec (&b)[2],
+                 const RegDataVec &rs3_data, RegDataVec &rd_data) {
+    static_assert(!kFedp2K || kFedpWords == 2 * cfg::tcK, "FEDP2K holds two WMMA K steps");
+    uint32_t a_off = (step_m % cfg::a_sub_blocks) * cfg::a_block_size;
+    uint32_t b_off = (step_n % cfg::b_sub_blocks) * cfg::b_block_size;
+    reg_data_t a_tile[cfg::tcM * kFedpWords] = {};
+    reg_data_t b_tile[cfg::tcM * cfg::tcN * kFedpWords] = {};
+    for (uint32_t h = 0; h < 2; ++h) {
+      for (uint32_t i = 0; i < cfg::tcM; ++i) {
+        for (uint32_t z = 0; z < cfg::tcK; ++z) {
+          a_tile[i * kFedpWords + h * cfg::tcK + z] = a[h].at(a_off + i * cfg::tcK + z);
+          for (uint32_t j = 0; j < cfg::tcN; ++j) {
+            b_tile[(i * cfg::tcN + j) * kFedpWords + h * cfg::tcK + z] = b[h].at(b_off + j * cfg::tcK + z);
+          }
+        }
+      }
+    }
+    fedp_tile(wid, step_m, step_n, step_kp, fmt_s, fmt_d,
+              a_tile, b_tile, rs3_data, rd_data,
+              false, kFedpWords, kFedpWords,
+              cfg::k_steps * cfg::tcK);
+  }
+
+  void wmma_word(uint32_t wid,
+                 uint32_t fmt_s,
+                 uint32_t fmt_d,
+                 uint32_t step_m,
+                 uint32_t step_n,
+                 uint32_t step_k,
+                 const RegDataVec &rs1_data,
+                 const RegDataVec &rs2_data,
+                 const RegDataVec &rs3_data,
+                 RegDataVec &rd_data,
+                 bool is_sparse) {
     if (is_sparse) {
       if (!vt::sparse_format_supported(fmt_s)) {
         std::cout << "Error: WMMA_SP unsupported input format: "
@@ -2940,6 +3062,22 @@ public:
       return;
     }
 
+    if (wgmma_packed(is_sparse)) {
+      // Pass p is m-step p: C word p, and in RS mode A word p of rs1 (and
+      // with FEDP2K of rs2, the other K half).
+      RegDataVec d[2];
+      for (uint32_t p = 0; p < 2; ++p) {
+        auto a1 = is_a_smem ? rs1_data : packed_word(rs1_data, p);
+        auto a2 = is_a_smem ? rs2_data : packed_word(rs2_data, p);
+        auto c = packed_word(rs3_data, p);
+        d[p].assign(rd_data.size(), reg_data_t{});
+        this->mma_lmem(wid, fmt_s, fmt_d, 2 * step_m + p, step_n, step_k,
+                       a1, a2, c, d[p], is_sparse, is_a_smem, xtile_n);
+      }
+      pack_words(rd_data, d[0], d[1]);
+      __unused(b_desc);
+      return;
+    }
     this->mma_lmem(wid, fmt_s, fmt_d, step_m, step_n, step_k,
                    rs1_data, rs2_data, rs3_data, rd_data,
                    is_sparse, is_a_smem, xtile_n);
@@ -3061,6 +3199,26 @@ public:
               a_tile, b_tile, rs3_data, rd_data,
               is_sparse, k_words, k_words,
               wg_cfg::k_steps * wg_cfg::fedpK);
+  }
+
+  // FEDP passes of a compute uop: a packed uop runs one per word of its
+  // result (a K-paired one, FEDP2K only, both k-steps in each).
+  static uint32_t uop_passes(TcuType tcu_type, uint32_t fmt_s) {
+    bool is_sparse = tcu_is_sparse(tcu_type);
+    if (tcu_is_wmma(tcu_type)) {
+      switch (wmma_pair(fmt_s, is_sparse)) {
+      case frag::pair_t::m:
+      case frag::pair_t::kn:
+      case frag::pair_t::k:
+        return 2;
+      default:
+        return 1;
+      }
+    }
+    if (tcu_is_wgmma(tcu_type)) {
+      return wgmma_packed(is_sparse) ? 2 : 1;
+    }
+    return 1;
   }
 
   const PerfStats& perf_stats() const {
@@ -3587,7 +3745,15 @@ uint32_t TcuUopGen::uop_count(const Instr& instr) {
     uint32_t mma_steps = (wmma::sym_sparse && is_sparse)
                        ? (wmma::m_steps * wmma::n_steps * wmma::k_steps)
                        : (wmma::m_steps * wmma::n_steps * k_count);
-    return mma_steps;
+    switch (wmma_pair(std::get<IntrTcuArgs>(instr.get_args()).fmt_s, is_sparse)) {
+    case frag::pair_t::m:
+    case frag::pair_t::kn:
+      return mma_steps / 2;
+    case frag::pair_t::k:
+      return mma_steps / 4;
+    default:
+      return mma_steps;
+    }
   }
 
 #ifdef VX_CFG_TCU_WGMMA_ENABLE
@@ -3596,7 +3762,7 @@ uint32_t TcuUopGen::uop_count(const Instr& instr) {
     bool needs_setup = wgmma_needs_setup(args.is_a_smem, is_sparse);
     uint32_t nrc = (args.cd_nregs == 0) ? 8 : (args.cd_nregs == 1) ? 16 : 32;
     uint32_t k_count = is_sparse ? std::max(1u, wg_cfg::k_steps / 2) : wg_cfg::k_steps;
-    uint32_t mma_uops = k_count * nrc;
+    uint32_t mma_uops = k_count * (wgmma_packed(is_sparse) ? (nrc / 2) : nrc);
     return mma_uops + needs_setup;
   }
 #endif
@@ -3683,6 +3849,50 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
           }
         }
         uop_instr->set_tmask(tmask);
+      } else if (wmma_pair(fmt_s, is_sparse) == frag::pair_t::m) {
+        // Packed, passes along M: k outer, then n, then m' (the pass pair).
+        constexpr uint32_t mp_count = wmma::m_steps / 2;
+        uint32_t k = mma_idx / (wmma::n_steps * mp_count);
+        uint32_t rem = mma_idx % (wmma::n_steps * mp_count);
+        uint32_t n = rem / mp_count;
+        uint32_t mp = rem % mp_count;
+        uint32_t reg_rs3 = rc_base + frag::pc_off_m(mp, n);
+        uop_instr->set_op_type(TcuType::WMMA);
+        uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, mp, n, k, 0, 0, 0, 0, 0, 0});
+        uop_instr->set_dest_reg(reg_rs3, FpRegType);
+        uop_instr->set_src_reg(0, ra_base + frag::pa_off_m(mp, k), FpRegType);
+        uop_instr->set_src_reg(1, rb_base + frag::pb_off_m(n >> frag::kLgBSb, k / 2), FpRegType);
+        uop_instr->set_src_reg(2, reg_rs3, FpRegType);
+      } else if (wmma_pair(fmt_s, is_sparse) == frag::pair_t::kn) {
+        // Packed K-paired registers, one k-step a uop: k outer, then n' (a B
+        // register's sub-block pair), then m.
+        constexpr uint32_t np_count = wmma::n_steps / 2;
+        uint32_t k = mma_idx / (np_count * wmma::m_steps);
+        uint32_t rem = mma_idx % (np_count * wmma::m_steps);
+        uint32_t np = rem / wmma::m_steps;
+        uint32_t m = rem % wmma::m_steps;
+        uint32_t reg_rs3 = rc_base + frag::pc_off_k(m, np);
+        uop_instr->set_op_type(TcuType::WMMA);
+        uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, m, np, k, 0, 0, 0, 0, 0, 0});
+        uop_instr->set_dest_reg(reg_rs3, FpRegType);
+        uop_instr->set_src_reg(0, ra_base + frag::pa_off_k(m, k / 2), FpRegType);
+        uop_instr->set_src_reg(1, rb_base + frag::pb_off_k(np, k / 2), FpRegType);
+        uop_instr->set_src_reg(2, reg_rs3, FpRegType);
+      } else if (wmma_pair(fmt_s, is_sparse) == frag::pair_t::k) {
+        // Packed, passes along K: k' outer, then n' (a B register's sub-block
+        // pair), then m.
+        constexpr uint32_t np_count = wmma::n_steps / 2;
+        uint32_t kp = mma_idx / (np_count * wmma::m_steps);
+        uint32_t rem = mma_idx % (np_count * wmma::m_steps);
+        uint32_t np = rem / wmma::m_steps;
+        uint32_t m = rem % wmma::m_steps;
+        uint32_t reg_rs3 = rc_base + frag::pc_off_k(m, np);
+        uop_instr->set_op_type(TcuType::WMMA);
+        uop_instr->set_args(IntrTcuArgs{0, 0, fmt_s, fmt_d, m, np, kp, 0, 0, 0, 0, 0, 0});
+        uop_instr->set_dest_reg(reg_rs3, FpRegType);
+        uop_instr->set_src_reg(0, ra_base + frag::pa_off_k(m, kp), FpRegType);
+        uop_instr->set_src_reg(1, rb_base + frag::pb_off_k(np, kp), FpRegType);
+        uop_instr->set_src_reg(2, reg_rs3, FpRegType);
       } else {
         // Standard k-major triple loop (dense or non-sym sparse)
         uint32_t mn = wmma::m_steps * wmma::n_steps;
@@ -3751,18 +3961,28 @@ Instr::Ptr TcuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
       uint32_t mn = compute_total / k_count;
       uint32_t k = mma_idx / mn;
       uint32_t rem = mma_idx % mn;
-      uint32_t n = rem / m_steps;
-      uint32_t m = rem % m_steps;
+      // A packed uop covers both m-steps: its C register is the pair's.
+      bool packed = wgmma_packed(is_sparse);
+      uint32_t m_count = packed ? 1 : m_steps;
+      uint32_t n = rem / m_count;
+      uint32_t m = rem % m_count;
       // vx_wgmma names the first register of its C/D group
       const uint32_t rc_base = macro_instr.get_dest_reg().idx;
-      uint32_t r = rc_base + n * m_steps + m;
+      uint32_t r = rc_base + n * m_count + m;
 
       bool first = (mma_idx == 0);
       bool last  = (uop_index == (total - 1));
       uop_instr->set_args(IntrTcuArgs{is_a_smem ? 1u : 0u, cd_nregs,
                                       fmt_s, fmt_d, m, n, k, first ? 1u : 0u, last ? 1u : 0u, 0, 0, 0, 0});
       uop_instr->set_dest_reg(r, FpRegType);
-      if (!is_a_smem) {
+      if (!is_a_smem && packed) {
+        // Packed A: register k holds both m-steps of K half k. With FEDP2K a
+        // uop reads both halves (k_steps is 1).
+        const uint32_t ra_base = FP_IMPLICIT_BASE + 24;
+        uop_instr->set_src_reg(0, ra_base + (kFedp2K ? 0 : k), FpRegType);
+        if (kFedp2K)
+          uop_instr->set_src_reg(1, ra_base + 1, FpRegType);
+      } else if (!is_a_smem) {
         // A in registers: its fragments sit at the implicit FP base + 24
         const uint32_t ra_base = FP_IMPLICIT_BASE + 24;
         uint32_t rs1_off = is_sparse ? m : (m * a_reg_k_steps + k);

@@ -135,8 +135,9 @@ VX_CFG_EXT_LDST_MATRIX_ENABLE = false
 # vx_rpfx are illegal instructions, and the TCU and the wide and matrix loads
 # and stores, whose register groups sit above x31, are not built.
 # The default register file (VX_CFG_GPR_ROWS) holds this many rows for every
-# warp. The default is 64, two windows; kernels that keep more state live, and
-# the tensor profiles, set 128 or 256.
+# warp. The default is 64, two windows. The NVIDIA and AMD part profiles and
+# fullgpu64/fullgpu32 set 256 (gtx480 64, its part's count) in a smaller file
+# (VX_CFG_GPR_ROWS), so the warps resident follow the kernel's register count.
 # Kernels are compiled for this count (-riscv-vortex-max-regs), and the loader
 # refuses a kernel that names more registers than the device has.
 VX_CFG_NUM_RV_REGS = 64
@@ -483,8 +484,12 @@ VX_CFG_NUM_SFU_LANES = "expr: $VX_CFG_SIMD_WIDTH"
 VX_CFG_NUM_SFU_BLOCKS = 1
 
 [[check]]
-rule = "expr: $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_ALU_BLOCKS == 0 and $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_LSU_BLOCKS == 0 and $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_SFU_BLOCKS == 0 and (not $VX_CFG_EXT_F_ENABLED or $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_FPU_BLOCKS == 0) and (not $VX_CFG_EXT_TCU_ENABLED or $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_TCU_BLOCKS == 0)"
+rule = "expr: $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_ALU_BLOCKS == 0 and $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_LSU_BLOCKS == 0 and $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_SFU_BLOCKS == 0 and (not $VX_CFG_EXT_F_ENABLED or $VX_CFG_ISSUE_WIDTH % $VX_CFG_NUM_FPU_BLOCKS == 0)"
 error = "Each execution unit's block count must divide VX_CFG_ISSUE_WIDTH: its lane dispatch spreads the issue slots evenly over the blocks"
+
+[[check]]
+rule = "expr: not $VX_CFG_EXT_TCU_ENABLED or $VX_CFG_NUM_TCU_BLOCKS == $VX_CFG_ISSUE_WIDTH"
+error = "The tensor core takes one TCU block per issue slot: VX_CFG_NUM_TCU_BLOCKS must equal VX_CFG_ISSUE_WIDTH"
 
 [lsu]
 # Lanes per LSU block, and the number of local-memory banks; must divide SIMD_WIDTH.

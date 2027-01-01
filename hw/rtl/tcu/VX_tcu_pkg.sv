@@ -70,8 +70,10 @@ package VX_tcu_pkg;
     // outputs in turn, column slices first.
     localparam TCU_PE_M = TCU_TC_M / (`VX_CFG_TCU_PE_RATIO / `MIN(`VX_CFG_TCU_PE_RATIO, TCU_TC_N));
     // A micro-op's control as the array's operand selects decode it: its
-    // op_type above its op_args.
-    localparam TCU_PE_CTRL_W = INST_OP_BITS + INST_ARGS_BITS;
+    // op_type above its op_args, and at XLEN 64 its packed word selects
+    // (tcu_pe_sel) below them.
+    localparam TCU_PE_SEL_W  = MTX_PACKED ? 5 : 0;
+    localparam TCU_PE_CTRL_W = INST_OP_BITS + INST_ARGS_BITS + TCU_PE_SEL_W;
 
     // Step counts
     localparam TCU_M_STEPS = MTX_M_STEPS;
@@ -93,8 +95,10 @@ package VX_tcu_pkg;
     localparam TCU_WG_TILE_K = 2 * TCU_TC_K;
 `ifdef VX_CFG_TCU_FEDP2K
     localparam TCU_WG_FEDP_K = 2 * TCU_TC_K;
+    localparam TCU_FEDP2K_EN = 1;
 `else
     localparam TCU_WG_FEDP_K = TCU_TC_K;
+    localparam TCU_FEDP2K_EN = 0;
 `endif
     localparam TCU_WG_TILE_N = (TCU_WG_NR * TCU_NT) / TCU_WG_TILE_M;
 
@@ -384,6 +388,50 @@ package VX_tcu_pkg;
             default:
                 return 1'b0;
         endcase
+    endfunction
+
+    // A packed WMMA's pairing (XLEN 64): its two passes pair along K
+    // where a B register holds two B sub-blocks, along M elsewhere and for
+    // the block-scaled formats, whose scales follow the k-step. The pairing
+    // is the fragments' register layout, so every block-scaled format pairs
+    // along M whether or not this build computes it.
+    function automatic logic tcu_wmma_kpair(input logic [TCU_FMT_WIDTH-1:0] fmt);
+        return 1'(MTX_PACKED && MTX_KPAIR_OK)
+            && !((fmt >= TCU_FMT_WIDTH'(TCU_MXFP8_ID)) && (fmt <= TCU_FMT_WIDTH'(TCU_LNSF4_ID)));
+    endfunction
+
+    // A micro-op's packed selects, decoded ahead of the dispatch
+    // buffer's per-row control copies, so the array reads them from
+    // registers: {takes a result slot, takes one and runs two passes, along
+    // K, A's word when along K, B's word}. A WMMA along K reads A and B word
+    // k[0] (both words at once with FEDP2K); along M, B reads word k[0] and A
+    // the pass's word. A result slot is a compute micro-op's or a WG_COMMIT's.
+    function automatic logic [4:0] tcu_pe_sel(input logic [INST_OP_BITS-1:0] op_type,
+                                              input logic [TCU_FMT_WIDTH-1:0] fmt_s,
+                                              input logic [3:0] step_k,
+                                              input logic wb);
+        logic wm_pk = 1'(MTX_PACKED) && (op_type == INST_TCU_WMMA);
+        logic kpair = wm_pk && tcu_wmma_kpair(fmt_s);
+        logic fedp2k = (TCU_FEDP2K_EN != 0);
+    `ifdef TCU_WARP_WGMMA_ENABLE
+        logic two_pass = wm_pk || (1'(MTX_PACKED) && (op_type == INST_TCU_WGMMA));
+        logic slot = wb || (op_type == INST_TCU_WG_COMMIT);
+    `else
+        logic two_pass = wm_pk;
+        logic slot = wb;
+    `endif
+        return {slot, slot && two_pass, kpair, kpair && step_k[0] && !fedp2k, wm_pk && !(kpair && fedp2k) && step_k[0]};
+    endfunction
+
+    // A micro-op's per-row control copy (VX_tcu_dispatch_buf).
+    function automatic logic [TCU_PE_CTRL_W-1:0] tcu_row_ctrl(input logic [INST_OP_BITS-1:0] op_type,
+                                                              input op_args_t op_args,
+                                                              input logic wb);
+        if (MTX_PACKED) begin
+            return TCU_PE_CTRL_W'({op_type, op_args, tcu_pe_sel(op_type, op_args.tcu.fmt_s, op_args.tcu.step_k, wb)});
+        end else begin
+            return TCU_PE_CTRL_W'({op_type, op_args});
+        end
     endfunction
 
     function automatic int unsigned mx_scale_block_size(input logic [TCU_FMT_WIDTH-1:0] fmt);

@@ -639,6 +639,15 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // past the stripe reads zero).
     localparam A_M_BLOCKS    = (A_STRIPE_WORDS + BLOCK_WORDS_PADDED - 1) / BLOCK_WORDS_PADDED;
     localparam A_M_BLOCKS_SP = (A_STRIPE_WORDS + BLOCK_WORDS_PADDED_SP - 1) / BLOCK_WORDS_PADDED_SP;
+    // A warp's dense WGMMA at XLEN 64 packs its two m-steps in one uop;
+    // a tensor job's steps (UMMA) stay one M block each.
+`ifdef TCU_WARP_WGMMA_ENABLE
+    localparam A_PACKED = MTX_PACKED;
+    `STATIC_ASSERT (!A_PACKED || (TCU_WG_M_STEPS == 2 && A_M_BLOCKS >= 2), ("a packed WGMMA pairs two M blocks"))
+`else
+    localparam A_PACKED = 0;
+`endif
+    `UNUSED_VAR (req_step_m)
     logic [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] rs1_mux;
     always_comb begin
         rs1_mux = '0;
@@ -654,10 +663,20 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     end
                 end
             end else if (lane < int'(A_BLOCK_WORDS)) begin
+                // a packed WGMMA uop takes both M blocks, block m in word m of
+                // each lane: the tensor core's pass m reads it
+                automatic logic [`VX_CFG_XLEN/32-1:0][31:0] pk = '0;
                 for (int m = 0; m < A_M_BLOCKS; ++m) begin
                     automatic int src = m * int'(BLOCK_WORDS_PADDED) + lane;
-                    if (src < int'(A_STRIPE_WORDS) && int'(req_step_m) == m)
+                    if (A_PACKED) begin
+                        if (src < int'(A_STRIPE_WORDS) && m < `VX_CFG_XLEN/32)
+                            pk[m] = storage_rdata[src];
+                    end else if (src < int'(A_STRIPE_WORDS) && int'(req_step_m) == m) begin
                         rs1_mux[lane] = `VX_CFG_XLEN'(storage_rdata[src]);
+                    end
+                end
+                if (A_PACKED) begin
+                    rs1_mux[lane] = pk;
                 end
             end
         end

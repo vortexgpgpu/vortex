@@ -196,6 +196,29 @@ A in registers needs `cd_nregs ≤ 16`; `vx_tensor_wgmma.h` rejects 32 with a
 such an instruction is undefined, and the hardware does not check (the
 compiler never allocates one there).
 
+**Packed fragments at XLEN 64.** A 64-bit register holds two 32-bit fragment
+words, word 0 in bits 31:0 and word 1 in bits 63:32, so every dense fragment
+takes half the registers. Sparse fragments (`vx_wmma_sp`, `vx_wgmma_sp`) and
+UMMA/TMEM transfers stay one word a register, sign-extended. Which two words
+share a register is fixed by the thread count:
+
+| instruction | pairs along | used on | C/D | A | B |
+|---|---|---|---|---|---|
+| `vx_wmma` | K | 32, 8 or 2 threads (two B sub-blocks a register), non-MX formats | 4 | 4 | 4 |
+| `vx_wmma` | M | 16, 4 or 64 threads, and every MX format | 4 | 4 | 4 (32/8/2 threads) or 2 |
+| `vx_wgmma` | M | every shape | `cd_nregs / 2`, first aligned to that count | `x56`, `x57` | shared memory |
+
+The packed offsets inside each group (`mtx_pa_off_m` … `mtx_pc_off_k` in
+[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv), `fragment_layout.h` in SimX)
+keep A at 2 mod 4 and B and C at 0 mod 4, so a micro-op's operands meet at
+most two to a register bank, and never under K pairing. `vx_ldm`/`vx_stm`
+move the packed layout: a fragment whose register words are adjacent in
+memory moves as `LD`/`SD`, and one whose words are rows `m` and `m + 1` moves
+as word loads and stores that write or read only their half of the register.
+At XLEN 64, shape codes 6 and 7 (illegal at XLEN 32) are the MX A and B
+fragments on 32, 8 and 2 threads, and shape 6 with `imm[3]` set is a
+register-A WGMMA fragment (two registers, offset `imm[11:4]`).
+
 `TCU_LD` loads metadata, which is not an architectural register. `rd[4]`
 selects the namespace and the scoreboard tracks each with an extra bit:
 
@@ -415,6 +438,26 @@ offsets are a fixed function of `(m, n, k)` that software shares
 [`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv); §4.2), added to the bases the
 instruction names; a register A fragment starts at `x56`.
 
+At XLEN 64 a dense micro-op computes both words of its C register in two
+FEDP passes, so WMMA and WGMMA emit half the micro-ops (a quarter for a
+K-paired WMMA with `TCU_FEDP2K`, whose passes each take both k-steps on the
+FEDP's two K halves):
+
+| pairing | order (outer → inner) | micro-op steps | pass `p` |
+|---|---|---|---|
+| WMMA, M | `k`, `n`, `m'` | `step_m = 2m'` | m-step `2m' + p`: A and C word `p`, B word `k[0]` |
+| WMMA, K | `k`, `n'`, `m` (with FEDP2K `k'`, `n'`, `m`) | `step_n = 2n'` | n-step `2n' + p` (B sub-block `p`): C word `p`, A and B word `k[0]` (with FEDP2K both, one per K half) |
+| WGMMA | `k`, `n` | `step_m = 0` | m-step `p`: A word `p` (register or A buffer), C word `p` |
+
+The word selects come from registers: the dispatch buffer decodes a WMMA's
+pairing and `k[0]` words (`tcu_pe_sel`) into each FEDP row's control copy,
+and the core's pass register supplies `p`. B's selects are the array's, not
+a row's, since every row reads the same B words.
+
+A register-A WGMMA at XLEN 64 always starts with the setup micro-op, which
+carries the B descriptor (`x11`): its compute micro-ops read A from `x56 + k`,
+and with FEDP2K from `x56` and `x57`.
+
 A micro-op carries `step_m/n/k`, `fmt_s`, `fmt_d`, `cd_nregs`, `a_from_smem`,
 `is_first_uop` / `is_last_uop` (first and last **compute** micro-op; they
 differ from the sequence's ends only when it starts with a setup micro-op,
@@ -606,6 +649,16 @@ its leading slices enter and fires with the last; its result completes
 `FEDP latency + 1` cycles after the fire, and earlier slices wait in one
 register each (`(R − 1) × TC_M × TC_N / R` words).
 
+A packed micro-op (XLEN 64) runs its two passes back to back, `2R` cycles:
+the array takes pass 0's slices, then pass 1's, the micro-op firing with
+pass 1's last slice. Pass 0's results wait in one 32-bit register per
+element, and the result leaves as one 64-bit word per lane (pass 0 in
+word 0). At `R = 1` a packed micro-op is two single-slice passes, two
+cycles; the slice counters then stay at slice 0, so a one-slice micro-op
+between packed ones (a commit, a sparse WMMA or WGMMA) leaves the next
+packed micro-op's pass 0 in step. At `R > 1` they wrap at `R` by their
+width, which is why `R` is a power of two.
+
 Each element is one fused dot-product unit (FEDP), fully pipelined with no
 stall input. `TCU_FEDP_TYPE` selects its backend: the default `TFR` multiplies
 exactly, aligns to the largest exponent, adds as integers and rounds once, in
@@ -632,8 +685,9 @@ slot in a result landing queue, so a completing result always lands:
 | admission stall | holds new micro-ops while a completed result waits, so a chained MMA never queues behind other warps |
 
 A `WG_COMMIT` takes a result slot like a micro-op, carries no data and writes
-no register, so results still leave in order. An fp32 result on a 64-bit
-build is sign-extended into its x register. `VX_lane_gather` returns the result to commit, whose
+no register, so results still leave in order. On a 64-bit build the queue
+holds 64-bit lanes: a packed result carries both words, an unpacked (sparse)
+fp32 or int32 result is sign-extended into its x register. `VX_lane_gather` returns the result to commit, whose
 writeback releases the accumulator in the scoreboard (milestone C).
 
 ### 3.10 ⑩ VX_tcu_wg_bar
@@ -998,7 +1052,7 @@ Derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh): the metadata path
 | `dxa` `sgemm_tcu_wg-dxa-pe2` | asynchronous WGMMA with commit groups at `TCU_PE_RATIO = 2`, 32 accumulator registers |
 | `tensor_sp/`, `tensor_mx` | sparsity, block-scaled formats, both together |
 | `hw-tcu`, `hw-tcu-dsp` (`unittest.yaml`) | FEDP datapath per format, native TFR and DSP mapping, vs a windowed reference |
-| `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` |
+| `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` (both words of packed fragments at XLEN 64); `tcu_uops`: the TCU and `vx_ldm`/`vx_stm` micro-op expanders against SimX's fragment layout and micro-op order |
 | `fpga_gate`, `asic_gate` `tcu`, `tensor` | timing and area |
 
 ## Appendix: SimX model

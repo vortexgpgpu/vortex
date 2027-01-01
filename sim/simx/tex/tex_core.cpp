@@ -96,11 +96,11 @@ constexpr uint32_t kAddrStages = 6;
 constexpr uint32_t kAddrPipeDepth = 1 + kAddrStages;
 // A pass's state: in the address pipeline or in a memory-scheduler entry.
 constexpr uint32_t kSlots = kInflight + kAddrPipeDepth;
-// VX_mem_scheduler.sv (VX_tex_mem.sv's memsched): its request queue's register
-// and its MEM_OUT_BUF register, from a pass's entry to its first tcache read
-// (the tcache port's own register, VX_socket.sv's VX_dcr_flush, is the link's
-// cycle).
-constexpr uint32_t kMemSchedReqRegs = 2;
+// VX_mem_scheduler.sv (VX_tex_mem.sv's memsched): its request queue's register,
+// from a pass's entry to its first tcache read at the port merge; the merged
+// port's register follows (socket.cpp's tex-req link), then the tcache port's
+// own (VX_socket.sv's VX_dcr_flush, the link's cycle).
+constexpr uint32_t kMemSchedReqRegs = 1;
 // The memory scheduler's CORE_OUT_BUF register and VX_tex_mem.sv's response
 // pipe buffer, from a pass's last tap word to the sampler's input.
 constexpr uint32_t kMemRspRegs = 2;

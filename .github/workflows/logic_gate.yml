@@ -141,7 +141,7 @@ jobs:
 
   # The full-GPU builds: ~30 min and 36-43 GB each, run one at a time, which no
   # hosted runner has the memory for; and the split builds at fullgpu64 (group
-  # split), Beacon's read of what fpga_gate and asic_gate synthesize. Manual
+  # split), Beacon's read of what asic_gate synthesizes. Manual
   # dispatch only (group: gpu or split), on the self-hosted machine the FPGA
   # gate uses.
   gpu:

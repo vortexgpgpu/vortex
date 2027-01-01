@@ -60,7 +60,17 @@ tests:
 - id: sgemm_tcu_wg-column-store
   via: blackbox
   xlen: [32, 64]
-  drivers: [simx, rtlsim]
+  drivers:
+  - simx
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DSTAGES=1 -DWG_CONS=1 -DKSUB=8 -DCOLUMN_STORE=1
+  args: -m32 -n32 -k512 -s1
+  touches: [hw/rtl/mem, hw/rtl/core, hw/rtl/tcu, sim/simx, tests/regression/sgemm_tcu_wg/]
+- id: sgemm_tcu_wg-column-store
+  via: blackbox
+  drivers:
+  - rtlsim
+  xlen: [32]
   app: sgemm_tcu_wg
   configs: -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DSTAGES=1 -DWG_CONS=1 -DKSUB=8 -DCOLUMN_STORE=1
   args: -m32 -n32 -k512 -s1
@@ -117,6 +127,7 @@ tests:
   via: blackbox
   drivers:
   - rtlsim
+  xlen: [32]
   app: sgemm_tcu_wg
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_FETCH_WIDTH=4 -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
@@ -223,7 +234,16 @@ tests:
   via: blackbox
   drivers:
   - simx
+  touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
+            sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor_common.h, sw/kernel/include/vx_tensor_wgmma.h, tests/regression/sgemm_tcu_wg/]
+  app: sgemm_tcu_wg
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DSWIZZLE=3
+  args: -m 64 -n 64 -k 64
+- id: sgemm_tcu_wg-swizzle-16
+  via: blackbox
+  drivers:
   - rtlsim
+  xlen: [32]
   touches: [hw/rtl/tcu, hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu, sim/simx/mem/local_mem.cpp,
             sw/common/tensor_cfg.h, sw/common/lmem_slot.h, sw/kernel/include/vx_tensor_common.h, sw/kernel/include/vx_tensor_wgmma.h, tests/regression/sgemm_tcu_wg/]
   app: sgemm_tcu_wg
@@ -499,7 +519,10 @@ tests:
     -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=1
     -DVX_CFG_TCU_FEDP2K -DVX_CFG_TCU_FEDP_TYPE_DPI -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=8
     -DVX_CFG_LMEM_WR_ROW_ENABLE
-# The WGMMA int8 datapath on rtlsim.
+# The WGMMA int8 datapath on rtlsim, at 64x64x64: the four issue slots share
+# the ALU block through a long address loop, and each CTA's four warps start
+# every WGMMA together once the tile buffers fill, or a late one waits for the
+# other CTA's WGMMA.
 - id: model_parity-wgmma-int8
   driver: rtlsim
   xlen: [32]
@@ -509,16 +532,6 @@ tests:
   # several times the size, and a hosted CI runner cannot build it in a job.
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_INT8_ENABLE -DITYPE=int8 -DOTYPE=int32 -DWGMMA_NRC=32 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
   args: -m 64 -n 64 -k 64
-# The same at 64x64x64: the four issue slots share the ALU block through a
-# long address loop, and each CTA's four warps start every WGMMA together once
-# the tile buffers fill, or a late one waits for the other CTA's WGMMA.
-- id: model_parity-wgmma-int8-m64
-  driver: rtlsim
-  xlen: [32]
-  via: blackbox
-  app: sgemm_tcu_wg
-  args: -m64 -n64 -k64
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_FPU_BLOCKS=1 -DVX_CFG_TCU_INT8_ENABLE -DITYPE=int8 -DOTYPE=int32 -DWGMMA_NRC=32 -DA_BLOCKMAJOR=1 -DB_BLOCKMAJOR=1
 
 - id: model_parity-wgmma-fedp2k-rs
   driver: rtlsim

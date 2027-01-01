@@ -104,6 +104,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     auto pAts = reinterpret_cast<const float *>(arg->A_tensor_scale_addr);
     auto pBts = reinterpret_cast<const float *>(arg->B_tensor_scale_addr);
     float tensor_scale = (*pAts) * (*pBts);
+    #pragma unroll
     for (uint32_t r = 0; r < ctx::fragment_acc::NR; ++r)
       fragC.data[r] *= tensor_scale;
   }

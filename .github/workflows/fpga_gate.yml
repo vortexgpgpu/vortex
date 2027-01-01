@@ -2,22 +2,33 @@
 #
 # Licensed under the Apache License, Version 2.0 (the "License").
 #
-# fpga_gate — the FPGA gate on the self-hosted Vivado runner, in two modes:
+# fpga_gate — two whole GPUs on the Alveo U55C (ci/fpga_image_gate.py, the
+# `images:` and `workloads:` blocks of ci/testcases/fpga_gate.yaml):
 #
-#   components  Vivado out-of-context synthesis of the builds that list platform
-#               `vivado` in ci/testcases/logic_gate.yaml (the one component
-#               list), Fmax/LUT against ci/baselines/synthesis/xilinx/.
-#               Nightly.
-#   image       the u55c profile built as the native XRT image and run on the
-#               U55C (ci/fpga_image_gate.py, the `image:` block of
-#               ci/testcases/fpga_gate.yaml), card cycles against
-#               ci/baselines/fpga_image/u55c.json. Weekly.
+#   fold  fullgpu64 at 4 cores, compiled by Foldsim (hw/syn/foldsim) into a
+#         folded image: one physical copy per class, threaded
+#   flat  a shrunk fullgpu32 through the native XRT flow (hw/syn/xilinx/xrt)
 #
-# Builds are hours long, so the workflow has no schedule of its own: cron on the
-# runner's host runs ci/fpga_gate_dispatch.sh (nightly) and
-# ci/fpga_gate_dispatch.sh image (weekly), which dispatch it only when an input
-# changed since the last gated commit of that mode (the state files below). A
-# quiet night creates no run. It always gates origin/master.
+# Both build at once, each held to its kernel clock with no downscaling; then
+# each runs the same kernel set on the card, one image after the other, its
+# card cycles against ci/baselines/fpga_image/<image>.json.
+#
+# First, in minutes, the module-interface check (ci/interface_gate.sh, the
+# catalog's `interface` case) on the full-system top at fullgpu64, with its L2
+# and without: a request a full-system module sends that no register drives.
+#
+# A run fails 12 h after its first job starts (ci/run_deadline.py --budget 720);
+# an image can take longer. The deadline interrupts its build at a step Vivado
+# resumes from, and the next run resumes it on its own (a 20 h image takes two
+# nights). A finished image is reused until the RTL it was built from changes.
+# The workflow has no schedule of its own: ci/schedule_dispatch.sh, from cron on
+# the runner's host, runs ci/fpga_gate_dispatch.sh, which within the gate's slot
+# (ci/schedules.py FPGA_GATE, 10:00 UTC Sunday to Friday, clear of the runner's
+# other jobs) dispatches it when no gate run is queued or running and master
+# received an RTL update since the last gated commit (the state file below), or
+# an image is still owed (an interrupted build, or a built image whose workloads
+# never ran). It gates origin/master; a resumed image keeps, and reports, the
+# commit its build began.
 #
 # See docs/designs/continuous_integration.md §3.5.
 
@@ -26,35 +37,26 @@ name: FPGA Gate
 on:
   workflow_dispatch:
     inputs:
-      mode:
-        description: "components (Vivado OOC builds) or image (the u55c image on the card)"
-        type: choice
-        options: [components, image]
-        default: components
-      builds:
-        description: "components: build ids/groups, space separated (blank = all)"
+      images:
+        description: "images to build and run, space separated (blank = all: fold flat)"
         default: ""
-      jobs:
-        description: "components: max parallel Vivado builds"
-        default: "2"
-      resume_from:
-        description: "image: the vpl step an interrupted build resumes from (blank = the one after its last finished step)"
+      resume:
+        description: "the vpl step an interrupted build resumes from: <image>=<vpl step> ..., e.g. fold=vpl.impl.route_design (blank = the one after its last finished step)"
         default: ""
 
-# One run at a time, either mode: parallel Vivado runs would oversubscribe the
-# machine and make Fmax non-comparable, and the card takes one run at a time.
-# Never cancel a run in flight.
+# One run at a time: the builds take the machine, and the card takes one run
+# at a time. Never cancel a run in flight.
 concurrency:
   group: fpga-gate
   cancel-in-progress: false
 
 jobs:
-  fpga_gate:
+  images:
     runs-on: [self-hosted, linux, vivado]
-    # The run's wall budget is 7 h (ci/run_deadline.py --budget 420). An
+    # The run's wall budget is 12 h (ci/run_deadline.py --budget 720). An
     # image build that needs longer is interrupted resumable and fails the
     # run; the next run resumes it from its last finished vpl step.
-    timeout-minutes: 420
+    timeout-minutes: 720
     steps:
       - uses: actions/checkout@v4
         with:
@@ -62,13 +64,12 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      # The run's 7 h budget: a job that starts late stops here, and `left`
-      # bounds what follows (ci/run_deadline.py).
-      - name: Check the run's 7 h budget
-        id: deadline
+      # The run's 12 h budget: a job that starts late stops here (ci/run_deadline.py).
+      - name: Check the run's 12 h budget
         env:
           GH_TOKEN: ${{ github.token }}
-        run: left=$(python3 ci/run_deadline.py --budget 420 --reserve 0 --need 30) && echo "left=$left" >> "$GITHUB_OUTPUT"
+        run: python3 ci/run_deadline.py --budget 720 --reserve 0 --need 30
+
       # The state file is the dispatcher's record of the last gated commit.
       - name: Resolve the gated commit
         id: gate
@@ -76,171 +77,128 @@ jobs:
           set -euo pipefail
           SHA=$(git rev-parse HEAD)
           echo "sha=$SHA" >> "$GITHUB_OUTPUT"
-          SUFFIX=$([ "${{ github.event.inputs.mode }}" = image ] && echo .image || true)
-          echo "state=$HOME/.cache/vortex/fpga_gate$SUFFIX.$(echo '${{ github.repository }}' | tr / _).sha" >> "$GITHUB_OUTPUT"
+          echo "state=$HOME/.cache/vortex/fpga_gate.$(echo '${{ github.repository }}' | tr / _).sha" >> "$GITHUB_OUTPUT"
           echo "gating $SHA"
 
       # The synthesis flows fold asynchronous RAM reads into block RAM with
-      # pyslang (hw/scripts/ram_fold.py); a no-op once installed. The runner's
-      # Python is externally managed (PEP 668) and has no venv module, so the
-      # package goes to the user site; system packages are not touched.
+      # pyslang (hw/scripts/ram_fold.py), and Foldsim lifts its classes with
+      # it; a no-op once installed. The runner's Python is externally managed
+      # (PEP 668) and has no venv module, so the package goes to the user site;
+      # system packages are not touched.
       - name: Install pyslang
         env:
           PIP_BREAK_SYSTEM_PACKAGES: "1"
         run: python3 -m pip install --quiet --user "pyslang>=11,<13"
 
-      # The command is the one the catalog declares (ci/testcases/fpga_gate.yaml's
-      # `xilinx` case), so what CI runs and what the catalog says cannot drift
-      # apart. Dispatch inputs only narrow it, and reach the shell through env
-      # vars: interpolating them into the script would let a dispatch value
-      # execute arbitrary commands on the runner.
-      - name: Run fpga_gate
-        id: run
-        if: github.event.inputs.mode != 'image'
+      # The module-interface check on the full-system top, minutes ahead of the
+      # images: the catalog's `interface` case (ci/interface_gate.sh). Its
+      # verdict joins the run's; it does not hold the images back.
+      - name: Run the interface check
+        id: interface
+        if: github.event.inputs.images == ''
         env:
-          IN_BUILDS: ${{ github.event.inputs.builds }}
-          IN_JOBS: ${{ github.event.inputs.jobs }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           source ~/dev/xilinx_setup.sh
-          CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'xilinx'))")
-          ARGS=()
-          for b in ${IN_BUILDS:-}; do ARGS+=(-b "$b"); done
-          [ -n "${IN_JOBS:-}" ] && ARGS+=(-j "$IN_JOBS")
-          # The limit is what the run's 7 h budget leaves, read again here from
-          # the run's start, less the steps after this one.
-          LIMIT=$(python3 ci/run_deadline.py --budget 420 --reserve 10 --need 1)
+          CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'interface'))")
+          # At most 40 min, and never past what the run's 12 h budget leaves.
+          LEFT=$(python3 ci/run_deadline.py --budget 720 --reserve 10 --need 1)
+          LIMIT=$(( LEFT < 40 ? LEFT : 40 ))
           rc=0
-          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_gate_report.json || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # The image: built (or resumed), its kernel clock held at 300 MHz, its
-      # workloads run on the card. The command is the catalog's `image` case.
-      # A build the limit interrupts stops at a step boundary Vivado can
-      # resume from; the gate resumes it in the next run on its own, and
-      # resume_from overrides the step it picks.
-      - name: Run the image
-        id: image
-        if: github.event.inputs.mode == 'image'
+      # The command is the one the catalog declares (ci/testcases/fpga_gate.yaml's
+      # `images` case), so what CI runs and what the catalog says cannot drift
+      # apart. Dispatch inputs only narrow it, and reach the shell through env
+      # vars: interpolating them into the script would let a dispatch value
+      # execute arbitrary commands on the runner.
+      - name: Build and run the images
+        id: run
         env:
-          IN_RESUME: ${{ github.event.inputs.resume_from }}
-          GH_TOKEN: ${{ github.token }}
+          IN_IMAGES: ${{ github.event.inputs.images }}
+          IN_RESUME: ${{ github.event.inputs.resume }}
         run: |
           set -uo pipefail
           source ~/dev/xilinx_setup.sh
-          CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'image'))")
+          CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'images'))")
           ARGS=()
-          [ -n "${IN_RESUME:-}" ] && ARGS+=(--resume-from "$IN_RESUME")
-          # The limit is what the run's 7 h budget leaves, read again here from
-          # the run's start, less the steps after this one.
-          LIMIT=$(python3 ci/run_deadline.py --budget 420 --reserve 10 --need 1)
+          for i in ${IN_IMAGES:-}; do ARGS+=(--image "$i"); done
+          for r in ${IN_RESUME:-}; do ARGS+=(--resume "$r"); done
+          # The limit is what the run's 12 h budget leaves, read from the run's
+          # start, less the steps after this one. Its SIGINT reaches make, v++
+          # and Vivado; the gate waits for them to stop at a resumable step.
+          LIMIT=$(python3 ci/run_deadline.py --budget 720 --reserve 10 --need 1)
           rc=0
           timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_image_report.json || rc=$?
           [ -f fpga_image_report.json ] && python3 ci/fpga_image_gate.py --render fpga_image_report.json >> "$GITHUB_STEP_SUMMARY"
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 
-      # Every build's metrics against its baseline, and why each build that did
-      # not pass did not, on the run's own page. The same document is uploaded
-      # below as a file a browser opens directly.
-      - name: Summarize
-        if: always() && github.event.inputs.mode != 'image'
-        run: |
-          set -uo pipefail
-          python3 ci/synth_report.py --annotate error fpga_gate_report.json \
-            > fpga_gate_report.md || true
-          cat fpga_gate_report.md >> "$GITHUB_STEP_SUMMARY"
-
-      # A build that never produced metrics has its cause in the tool's log, not
-      # in the gate's output. The whole log is in the artifact; its end is here.
-      # The log is printed with workflow commands stopped, so nothing in it can
-      # be read as one.
-      - name: Failed build logs
-        if: always() && github.event.inputs.mode != 'image'
-        run: |
-          set -uo pipefail
-          TOKEN="log-$(head -c 16 /dev/urandom | od -An -tx1 | tr -d ' \n')"
-          python3 ci/synth_report.py --build-failed fpga_gate_report.json |
-          while read -r id dut; do
-            log=$(ls build*_fpga_gate/hw/syn/xilinx/dut/fpga_gate_${id}_${dut}/build.log 2>/dev/null | head -1)
-            [ -n "$log" ] || continue
-            echo "::group::$id: last 200 lines of build.log"
-            echo "::stop-commands::$TOKEN"
-            tail -n 200 "$log"
-            echo "::$TOKEN::"
-            echo "::endgroup::"
-          done
-
-      # Record the SHA once the gate has actually reached a verdict (pass=0 or
-      # regression=1), so a red master is not re-synthesized every night — the
-      # failed run is the record. An infra/build failure (2) does NOT record, so
-      # the next night's dispatcher retries it. An image's verdict is the
-      # commit's its build started from (the report's built_sha), which a
-      # resumed build keeps: the changes since then are not yet gated.
+      # Record the SHA once the gate has reached a verdict (pass=0 or
+      # regression=1), so a red master is not rebuilt every night: the failed
+      # run is the record. A build failure or an interrupted build (2) does NOT
+      # record; the next night resumes or retries it. The verdict is the
+      # commit's its images' builds began from (the oldest, for two), which a
+      # resumed build keeps: the changes since then are not yet gated. A run
+      # narrowed to some images gates nothing for the others: it records
+      # nothing. An interface check with no verdict (2) does not record either.
       - name: Record gated SHA
         if: >-
-          steps.run.outputs.rc == '0' || steps.run.outputs.rc == '1' ||
-          steps.image.outputs.rc == '0' || steps.image.outputs.rc == '1'
+          (steps.run.outputs.rc == '0' || steps.run.outputs.rc == '1') &&
+          (steps.interface.outputs.rc == '0' || steps.interface.outputs.rc == '1') &&
+          github.event.inputs.images == ''
         run: |
-          SHA=${{ steps.gate.outputs.sha }}
-          if [ -f fpga_image_report.json ]; then
-            BUILT=$(python3 -c "import json; print(json.load(open('fpga_image_report.json'))['image'].get('built_sha') or '')")
-            SHA=${BUILT:-$SHA}
-          fi
+          SHA=$(python3 ci/fpga_image_gate.py --gated-sha fpga_image_report.json)
+          SHA=${SHA:-${{ steps.gate.outputs.sha }}}
           mkdir -p "$(dirname '${{ steps.gate.outputs.state }}')"
           echo "$SHA" > "${{ steps.gate.outputs.state }}"
 
+      # The report, each image's build log and routed timing summary. The trees
+      # live outside the checkout (ci/fpga_image_gate.py --build-root), so the
+      # files are copied in first.
+      - name: Collect the build reports
+        if: always()
+        run: |
+          set -uo pipefail
+          # Each image's files in a folder of its own (both flows write a
+          # timing summary of the same name); the trees set aside (.prev) are
+          # not this run's.
+          for f in ~/.cache/vortex/fpga_image/*/hw/syn/foldsim/fpga_image_*_hw.log \
+                   ~/.cache/vortex/fpga_image/*/hw/syn/xilinx/xrt/fpga_image_*_hw.log \
+                   ~/.cache/vortex/fpga_image/*/hw/syn/xilinx/xrt/fpga_image_*_hw/bin/*.rpt \
+                   ~/.cache/vortex/fpga_image/*/hw/syn/foldsim/fpga_image_*_hw/link/_x/reports/link/imp/*timing_summary_routed.rpt \
+                   ~/.cache/vortex/fpga_image/*/hw/syn/foldsim/fpga_image_*_hw/bin/foldsim.xclbin.info; do
+            [ -f "$f" ] || continue
+            image=${f#$HOME/.cache/vortex/fpga_image/}
+            mkdir -p "fpga_image_logs/${image%%/*}"
+            cp "$f" "fpga_image_logs/${image%%/*}/"
+          done
+          true
       - uses: actions/upload-artifact@v4
-        if: always() && github.event.inputs.mode != 'image'
-        with:
-          name: fpga-gate-report
-          path: |
-            fpga_gate_report.json
-            build*_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/build.log
-            build*_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/*.rpt
-            build*_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/synth_summary.csv
-            build*_fpga_gate/hw/syn/xilinx/dut/fpga_gate_*/ep.csv
-          # A build that dies in elaboration leaves only its build.log, so a
-          # path matching nothing turns a red gate into a red X with no evidence.
-          if-no-files-found: error
-
-      # The image's report, its build log and the routed timing summary.
-      - uses: actions/upload-artifact@v4
-        if: always() && github.event.inputs.mode == 'image'
+        if: always()
         with:
           name: fpga-image-report
           path: |
             fpga_image_report.json
-            build*_fpga_image/hw/syn/xilinx/xrt/fpga_image_*.log
-            build*_fpga_image/hw/syn/xilinx/xrt/fpga_image_*/bin/*.rpt
-          if-no-files-found: warn
-
-      # Unzipped, so the summary opens in the browser straight from the run
-      # page, and the report it was rendered from downloads as itself. The
-      # report holds everything a baseline records.
-      - uses: actions/upload-artifact@v7
-        if: always() && github.event.inputs.mode != 'image'
-        with:
-          path: fpga_gate_report.md
-          archive: false
-          overwrite: true
-          if-no-files-found: warn
-      - uses: actions/upload-artifact@v7
-        if: always() && github.event.inputs.mode != 'image'
-        with:
-          path: fpga_gate_report.json
-          archive: false
-          overwrite: true
+            fpga_image_logs/
           if-no-files-found: warn
 
       # always(), not success(): the verdict must not be masked by an upload failure.
       - name: Verdict
         if: always()
         run: |
-          case "${{ steps.run.outputs.rc }}${{ steps.image.outputs.rc }}" in
-            0) echo "fpga_gate passed" ;;
-            1) echo "::error::fpga_gate FAILED — Fmax/LUT, the image's clock or card cycles moved beyond threshold, or a workload failed on the card"; exit 1 ;;
-            *) echo "::error::fpga_gate build error (see logs)"; exit 1 ;;
+          fail=0
+          case "${{ steps.interface.outputs.rc }}" in
+            ""|0) ;;
+            1) echo "::error::interface check FAILED — a full-system module sends a request no register drives (V-IF-2)"; fail=1 ;;
+            *) echo "::error::interface check reached no verdict (see its log)"; fail=1 ;;
           esac
+          case "${{ steps.run.outputs.rc }}" in
+            0) echo "fpga_gate passed" ;;
+            1) echo "::error::fpga_gate FAILED — an image's clock missed, a workload failed on the card, or card cycles moved beyond threshold"; fail=1 ;;
+            *) echo "::error::fpga_gate build error (see logs)"; fail=1 ;;
+          esac
+          exit $fail
