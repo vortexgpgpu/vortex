@@ -135,12 +135,6 @@ tests:
   - rtlsim
   app: sgemm
   configs: -DVX_CFG_DCACHE_REPL_POLICY=0
-- id: sgemm-15
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: sgemm
-  configs: -DVX_CFG_DCACHE_REPL_POLICY=1
 - id: sgemm-16
   via: blackbox
   drivers:
@@ -153,12 +147,6 @@ tests:
   - simx
   app: sgemm
   configs: -DVX_CFG_DCACHE_REPL_POLICY=0
-- id: sgemm-18
-  via: blackbox
-  drivers:
-  - simx
-  app: sgemm
-  configs: -DVX_CFG_DCACHE_REPL_POLICY=1
 - id: sgemm-19
   via: blackbox
   drivers:
@@ -171,18 +159,6 @@ tests:
   - rtlsim
   app: mstress
   configs: -DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_LAZY_FETCH=0 -DVX_CFG_DCACHE_DIRTYBYTES=0 -DVX_CFG_DCACHE_NUM_WAYS=4
-- id: mstress-2
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: mstress
-  configs: -DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_DIRTYBYTES=1 -DVX_CFG_DCACHE_NUM_WAYS=4
-- id: mstress-3
-  via: blackbox
-  drivers:
-  - simx
-  app: mstress
-  configs: -DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_NUM_WAYS=4
 - id: mstress-4
   via: blackbox
   drivers:

@@ -36,8 +36,11 @@ on:
         description: "lint the sim_gate images after the cases"
         type: boolean
         default: true
+      scheduled:
+        description: "true for the nightly dispatch (ci/schedules.py), which runs as the schedule does; blank for a hand run"
+        default: ""
   schedule:
-    - cron: "0 5 * * *"     # nightly 05:00 UTC
+    - cron: "0 5 * * *"     # nightly 05:00 UTC (fallback; ci/schedules.py dispatches it)
 
 concurrency:
   group: sim-parts
@@ -53,13 +56,25 @@ jobs:
       lint_scope: ${{ steps.plan.outputs.lint_scope }}
     steps:
       - uses: actions/checkout@v4
+      # GitHub delivers this repository's schedule hours late, into the FPGA
+      # gate's window on the shared runner, so ci/schedules.py dispatches the
+      # slot on time; a schedule run goes on only within the slot's deadline
+      # and when no dispatch ran.
+      - name: Skip a late or dispatched slot
+        id: due
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! python3 ci/schedules.py --slot-due sim-parts; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
       # The case list comes from the catalog; a dispatch's ids only narrow it,
       # and reach the script through an env var, never interpolated.
       - name: Plan
         id: plan
         env:
           IN_CASES: ${{ github.event.inputs.cases }}
-          RUN_CASES: ${{ github.event_name != 'schedule' || vars.SIM_PARTS_RUNNER == 'true' }}
+          SKIP: ${{ steps.due.outputs.skip }}
+          RUN_CASES: ${{ (github.event_name != 'schedule' && github.event.inputs.scheduled != 'true') || vars.SIM_PARTS_RUNNER == 'true' }}
         # The jobs run one at a time, so a night takes the rotation's share
         # that fits 3 h in series (testcase.py parts-plan): one case and one
         # XLEN's lint of every image, or, without the cases, as many of the
@@ -67,6 +82,7 @@ jobs:
         # week.
         run: |
           set -euo pipefail
+          if [ "${SKIP:-}" = true ]; then printf 'cases=[]\nlint_cells=[]\nlint_scope=\n' >> "$GITHUB_OUTPUT"; exit 0; fi
           pip install --quiet pyyaml
           python3 ci/testcase.py parts-plan --run-cases="$RUN_CASES" --cases="${IN_CASES:-}" | tee -a "$GITHUB_OUTPUT"
 

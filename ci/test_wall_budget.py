@@ -460,3 +460,36 @@ def test_a_leg_plans_beside_the_previous_legs_tail():
 def test_must_fail_a_tail_past_the_leg_after_next():
     _, errors = wb.leg_walls(_legs(250, 30))
     assert errors == ["a: estimated wall 273 min reaches past c's start"]
+
+
+def test_the_fpga_gate_window_meets_no_other_self_hosted_run():
+    assert wb.fpga_errors() == []
+    # Friday's slot is due within its deadline; none on Saturday, when the
+    # long tier's self-hosted jobs hold the runner from 12:00
+    assert schedules.scheduled_at(schedules.FPGA_GATE["cron"], _utc(25, 10, 30)) == _utc(25, 10, 0)
+    assert schedules.slot_due(schedules.FPGA_GATE, _utc(25, 10, 30), [])
+    assert not schedules.slot_due(schedules.FPGA_GATE, _utc(26, 10, 30), [])
+    assert not schedules.slot_due(schedules.FPGA_GATE, _utc(25, 11, 30), [])
+    assert not schedules.slot_due(schedules.FPGA_GATE, _utc(25, 10, 30),
+                                  [_run("FPGA Gate", "2026-12-25T10:00:05Z")])
+
+
+def test_must_fail_the_fpga_gate_at_03_00_pst_meets_the_long_tier(monkeypatch):
+    # 03:00 PST is 11:00 UTC: Saturday's run holds the runner until 00:00,
+    # past the long tier's 12:00 start
+    monkeypatch.setitem(schedules.FPGA_GATE, "cron", "0 11 * * *")
+    assert any("long_tier" in e for e in wb.fpga_errors())
+    # and a run from 00:00 UTC reaches sim_parts' 05:00
+    monkeypatch.setitem(schedules.FPGA_GATE, "cron", "0 0 * * 0-5")
+    assert any("sim_parts" in e for e in wb.fpga_errors())
+
+
+def test_sim_parts_and_the_fpga_gate_are_dispatched_within_their_slots():
+    assert schedules.slot_due(schedules.SIM_PARTS, _utc(30, 5, 20), [])
+    # GitHub's schedule for 05:00 arrived at 12:35 on 12-30: late, skipped
+    assert not schedules.slot_due(schedules.SIM_PARTS, _utc(30, 12, 35), [])
+    wf = _read(".github", "workflows", "sim_parts.yml")
+    assert "schedules.py --slot-due sim-parts" in wf and "inputs.scheduled != 'true'" in wf
+    assert "ci/fpga_gate_dispatch.sh" in _read("ci", "schedule_dispatch.sh")
+    assert "schedules.py\" --slot-due fpga-gate" in _read("ci", "fpga_gate_dispatch.sh")
+    assert schedules.days("0-5") == [0, 1, 2, 3, 4, 5] and schedules.days("*") == list(range(7))

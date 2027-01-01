@@ -23,7 +23,9 @@ dispatched within (schedules.LEG_DEADLINE_S), and its budget. Each leg also
 plans beside the slots the previous leg's tail still holds at its start, and
 no leg's tail may reach the leg after next (leg_walls). The long tier's
 own run is estimated too (long_wall), and its window must meet neither the
-ASIC nightly nor sim_parts.yml's self-hosted night.
+ASIC nightly nor sim_parts.yml's self-hosted night. The FPGA gate's window
+(schedules.FPGA_GATE and its 12 h) meets neither sim_parts nor the long tier,
+which share its self-hosted runner (fpga_errors).
 
 Each plan is checked twice: on warm sim builds, and on the cold ones a run
 pays when its cells find no class store saved on their fsim tools, or one
@@ -56,6 +58,7 @@ import testcase as tc  # noqa: E402
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 WALL_BUDGET_S = run_deadline.BUDGET_MIN * 60
 LONG_BUDGET_S = run_deadline.LONG_BUDGET_MIN * 60
+FPGA_BUDGET_S = run_deadline.FPGA_BUDGET_MIN * 60
 ASIC_WORKFLOW = os.path.join(ROOT, ".github", "workflows", "asic_gate.yml")
 LONG_WORKFLOW = os.path.join(ROOT, ".github", "workflows", "long_tier.yml")
 PARTS_WORKFLOW = os.path.join(ROOT, ".github", "workflows", "sim_parts.yml")
@@ -220,7 +223,7 @@ def long_wall(path=LONG_WORKFLOW):
 def _starts(cron):
     """Minutes into the week (Sunday 00:00) a cron starts at."""
     minute, hour, _, _, dow = cron.split()
-    return [(d * 24 + int(hour)) * 60 + int(minute) for d in (range(7) if dow == "*" else [int(dow)])]
+    return [(d * 24 + int(hour)) * 60 + int(minute) for d in schedules.days(dow)]
 
 
 def overlaps(cron, budget_s, other_cron, other_budget_s):
@@ -272,6 +275,24 @@ def long_errors():
                                ("sim_parts", _cron(yaml.safe_load(open(PARTS_WORKFLOW))), WALL_BUDGET_S)):
         if overlaps(long_cron, LONG_BUDGET_S, cron, budget):
             errors.append("long_tier weekly ({}) can meet {} ({})".format(long_cron, name, cron))
+    return errors
+
+
+def fpga_errors():
+    """What the FPGA gate's window meets on its self-hosted runner: sim_parts'
+    night or the long tier's weekly run, whose self-hosted jobs would wait
+    past their budgets behind its 12 h run; and a sim_parts slot apart from
+    its workflow's fallback cron."""
+    errors = []
+    parts_cron = _cron(yaml.safe_load(open(PARTS_WORKFLOW)))
+    if parts_cron != schedules.SIM_PARTS["cron"]:
+        errors.append("sim_parts.yml's cron ({}) is not schedules.SIM_PARTS' ({})".format(
+            parts_cron, schedules.SIM_PARTS["cron"]))
+    fpga_cron = schedules.FPGA_GATE["cron"]
+    for name, cron, budget in (("sim_parts", parts_cron, WALL_BUDGET_S),
+                               ("long_tier weekly", long_weekly()[0], LONG_BUDGET_S)):
+        if overlaps(fpga_cron, FPGA_BUDGET_S, cron, budget):
+            errors.append("fpga_gate ({}) can meet {} ({}) on the self-hosted runner".format(fpga_cron, name, cron))
     return errors
 
 
@@ -339,6 +360,7 @@ def main(argv=None):
             schedules.LEG_DEADLINE_S // 60, shortest_leg_gap_s() // 60))
     errors += ["cron in only one of ci_schedule.yml and ci/schedules.py: " + c for c in schedule_mismatch()]
     errors += long_errors()
+    errors += fpga_errors()
     planned = []
     for (name, drivers, tier, xlen, lint, weekly, cell_slots, slots), builds in (
             (p, b) for p in plans() for b in tc.PLAN_BUILD_KINDS):

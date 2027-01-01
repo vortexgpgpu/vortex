@@ -101,7 +101,12 @@ PLATFORM_GEN_ARGS := --flow=xrt --xsa=$(XSA) --family='$(DEV_ARCH)'
 include $(VORTEX_HOME)/hw/syn/xilinx/platform.mk
 endif
 
-VPP_FLAGS += --report_level 2
+# v++ reports: 1 writes the routed timing and utilization the gate reads; 2
+# adds a report set at every implementation step, which the run writes before
+# that step's checkpoint, so a crash in one (Vivado 2024.2 faults writing the
+# placed timing summary) loses the step.
+VPP_REPORT_LEVEL ?= 1
+VPP_FLAGS += --report_level $(VPP_REPORT_LEVEL)
 VPP_FLAGS += --config $(SRC_DIR)/vitis.ini
 
 # Generates profile summary report. Not PROFILE: that is the hardware profile
@@ -182,8 +187,10 @@ report: $(XCLBIN_CONTAINER)
 ifeq ($(TARGET), hw)
 	cp $(BUILD_DIR)/_x/logs/link/vivado.log $(BUILD_DIR)/bin
 	cp $(BUILD_DIR)/_x/logs/link/syn/ulp_vortex_afu_1_0_synth_1_runme.log $(BUILD_DIR)/bin
-	cp $(BUILD_DIR)/_x/reports/link/syn/ulp_vortex_afu_1_0_synth_1_ulp_vortex_afu_1_0_utilization_synth.rpt $(BUILD_DIR)/bin
-	cp $(BUILD_DIR)/_x/reports/link/imp/impl_1_hw_bb_locked_utilization_placed.rpt $(BUILD_DIR)/bin
+	@# the synthesis and placed utilization reports exist at VPP_REPORT_LEVEL 2 only
+	for f in $(BUILD_DIR)/_x/reports/link/syn/ulp_vortex_afu_1_0_synth_1_ulp_vortex_afu_1_0_utilization_synth.rpt \
+	         $(BUILD_DIR)/_x/reports/link/imp/impl_1_hw_bb_locked_utilization_placed.rpt; do \
+		if [ -f $$f ]; then cp $$f $(BUILD_DIR)/bin; fi; done
 	cp $(BUILD_DIR)/_x/reports/link/imp/impl_1_hw_bb_locked_timing_summary_routed.rpt $(BUILD_DIR)/bin
 	cp $(BUILD_DIR)/_x/link/vivado/vpl/prj/prj.runs/impl_1/hier_utilization.rpt $(BUILD_DIR)/bin
 	python3 $(SCRIPT_DIR)/xilinx_check_kernel_clock.py --freq $(KERNEL_FREQ) \

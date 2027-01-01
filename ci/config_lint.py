@@ -10,7 +10,7 @@ strings, [] when it passes:
                 in fullgpu32 at XLEN 32), or sits in EXCLUDED with its reason
   layers        a platform `shape` sets shape knobs only; a build's variant
                 sets one side of one exclusive choice and what that side needs
-  split         a synthesis build (vivado, yosys) turns a unit off, or narrows
+  split         a synthesis build (yosys) turns a unit off, or narrows
                 its lanes, only if another build on the platform measures it
   stale pins    the PINNED_PROFILES pin no value their toml derivation
                 would produce anyway
@@ -40,7 +40,7 @@ EVERY_FEATURE = {64: "fullgpu64", 32: "fullgpu32"}
 # Profiles whose pins are held to the toml's derivations. fullgpu64 and
 # fullgpu32 are not: they are the sim_gate image its suites are recorded at,
 # and a pin removed there is a re-record of every suite.
-PINNED_PROFILES = ("u55c",)
+PINNED_PROFILES = ("u55c_gate",)
 
 # A feature knob the every-feature profile leaves off, by category, each with
 # its reason; `xlen` limits an entry to one width; `measured_by` names the
@@ -185,7 +185,7 @@ SPLIT_EXCEPTIONS = {
                            "own; Beacon's full core (build core) measures them",
 }
 # The platforms whose builds are split to fit.
-SYNTHESIS_PLATFORMS = ("vivado", "yosys")
+SYNTHESIS_PLATFORMS = ("yosys",)
 
 # The TEX build knobs every TEX build of one platform builds alike, the tex
 # build's; a knob the toml derives from the flow's target (a layer that set it

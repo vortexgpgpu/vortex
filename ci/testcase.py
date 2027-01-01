@@ -401,6 +401,23 @@ _BUILD_CONFIGS = {}
 _VX_CONFIG = []
 
 
+def _source_root():
+    """The Vortex source tree. configure copies ci/ into a build tree, which
+    holds no sources; its config.mk records the source tree as VORTEX_HOME."""
+    if os.path.isfile(os.path.join(_ROOT, "VX_config.toml")):
+        return _ROOT
+    try:
+        with open(os.path.join(_ROOT, "config.mk")) as fh:
+            for line in fh:
+                m = re.match(r"\s*VORTEX_HOME\s*[?:]?=\s*(\S+)", line)
+                if m:
+                    return m.group(1)
+    except OSError:
+        pass
+    raise FileNotFoundError("no VX_config.toml in {} and no VORTEX_HOME in its config.mk"
+                            .format(_ROOT))
+
+
 def build_configs(configs):
     """The CONFIGS a simulator or runtime build compiles with, and keys its
     stamp and its directory on, for a case's `configs`: merged as the test
@@ -410,11 +427,12 @@ def build_configs(configs):
     if configs not in _BUILD_CONFIGS:
         import gen_config
         import sim_defines
+        home = _source_root()
         if not _VX_CONFIG:
-            _VX_CONFIG.append(gen_config._load_config(os.path.join(_ROOT, "VX_config.toml")))
+            _VX_CONFIG.append(gen_config._load_config(os.path.join(home, "VX_config.toml")))
         cfg = _VX_CONFIG[0]
         merged = gen_config.merge_configs(None, configs, cfg.enums, gen_config.bool_knobs(cfg))
-        _BUILD_CONFIGS[configs] = sim_defines.build_configs(merged, _ROOT)
+        _BUILD_CONFIGS[configs] = sim_defines.build_configs(merged, home)
     return _BUILD_CONFIGS[configs]
 
 
@@ -777,7 +795,6 @@ _PATH_ROWS = [
     ("ci/smoke_budget.py", _CASES, False),
     ("ci/change_impact.py", _CASES, False),
     ("ci/gate_ledger.py", _CASES, False),
-    ("ci/fpga_gate.py", _CASES, False),
     ("ci/asic_gate.py", _CASES, False),
     ("ci/fpga_image_gate.py", _CASES, False),
     ("ci/fpga_gate_dispatch.sh", _CASES, False),
@@ -787,8 +804,8 @@ _PATH_ROWS = [
 # Files no test reads: a diff of only these plans no test cell (ci.yml's
 # boundaries job still runs). An allowlist: anything else is planned. The
 # FPGA and ASIC gates' baselines are read by their own workflows alone.
-_NO_TEST_PREFIXES = ("docs/", "LICENSE", "miscs/apptainer/", "ci/baselines/synthesis/xilinx/",
-                     "ci/baselines/synthesis/yosys/", "ci/baselines/fpga_image/")
+_NO_TEST_PREFIXES = ("docs/", "LICENSE", "miscs/apptainer/", "ci/baselines/synthesis/yosys/",
+                     "ci/baselines/fpga_image/")
 _NO_TEST_SUFFIXES = (".md", ".png", ".svg", ".jpg", ".jpeg", ".gif", ".pdf")
 
 # Build files: every smoke case of simx and rtlsim, with no path scaling.
@@ -1873,7 +1890,8 @@ _VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
 # A register-file variant: the registers per thread and the rows that hold
 # them. Above 128 registers the scoreboard keeps a sectored in-flight table,
 # and fewer rows than a full set per warp pack the sets by the kernel's count
-# and bound the resident warps; the image, at 64 registers, builds neither.
+# and bound the resident warps. The image builds both (256 registers in 512
+# rows); a variant takes another file, such as the full file at 64.
 _VARIANT_CHOICES |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 _VARIANT_KNOBS |= {"VX_CFG_NUM_RV_REGS", "VX_CFG_GPR_ROWS"}
 

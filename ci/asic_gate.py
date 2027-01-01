@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """asic_gate — ASIC synthesis-regression gate (Yosys + OpenSTA, ASAP7).
 
-The open-source counterpart of ci/fpga_gate.py: the same golden-baseline
-discipline, over a flow that needs no licence and no dedicated machine, gating
-post-synthesis Fmax and standard-cell area. The gating machinery is shared and
+The synthesis gate of the units: the golden-baseline discipline over a flow
+that needs no licence and no dedicated machine, gating post-synthesis Fmax and
+standard-cell area. The gating machinery is shared and
 lives in ci/synth_gate.py; this entry point only pins the tool.
 
   Spec      : ci/testcases/logic_gate.yaml, the builds listing platform
