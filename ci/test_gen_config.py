@@ -351,6 +351,19 @@ def test_an_issue_width_is_a_power_of_two(xlen):
     gc.resolve_config(VX_CONFIG, "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_WARPS=16", xlen=xlen)
 
 
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_the_tensor_core_takes_one_block_per_issue_slot(xlen):
+    # VX_tcu_unit and SimX's core assert it; fewer blocks elaborated to a
+    # truncated tag in the TCU's shared LSU client
+    base = "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_WARPS=16"
+    for blocks in (1, 2):
+        with pytest.raises(ValueError, match="one TCU block per issue slot"):
+            gc.resolve_config(VX_CONFIG, base + " -DVX_CFG_NUM_TCU_BLOCKS=%d" % blocks, xlen=xlen)
+    gc.resolve_config(VX_CONFIG, base + " -DVX_CFG_NUM_TCU_BLOCKS=4", xlen=xlen)
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_NUM_TCU_BLOCKS=1", xlen=xlen)
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_TCU_BLOCKS=1", xlen=xlen)
+
+
 def test_only_umma_can_drop_the_warp_datapath():
     with pytest.raises(ValueError, match="Disabling warp MMA"):
         gc.resolve_config(VX_CONFIG, "-DVX_CFG_TCU_WMMA_DISABLE", xlen=32)

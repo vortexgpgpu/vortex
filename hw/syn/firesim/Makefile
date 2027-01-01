@@ -367,11 +367,8 @@ $(VIVADO_SRCS_LIST): $(RTL_SRCS)
 	@# the RAM fold runs here, not in gen_sources.sh (-F), so it patches the sources as read
 	$(RAM_FOLD_PYTHON) $(SCRIPT_DIR)/ram_fold.py --top VX_firesim_wrap --report $(VIVADO_SRCS_DIR)/ram_fold.rpt \
 		--diff $(VIVADO_SRCS_DIR)/ram_fold.diff $$(grep -E '\.s?v$$' $(VIVADO_SRCS_LIST))
-	@# gen_sources.sh lists packages in find(1) order, which is directory order,
-	@# not dependency order. Synthesis reorders on its own; a simulator compiles
-	@# the list as given. Under -DSIMULATION VX_trace_pkg imports VX_gpu_pkg, and
-	@# with trace first xsim failed on "'VX_gpu_pkg' is not declared". Put the
-	@# packages in the dependency order the metasim list already uses.
+	@# gen_sources.sh lists packages in import order; this puts them in the
+	@# metasim list's order too, so both lists compile the packages alike.
 	@{ grep '^+' $(VIVADO_SRCS_LIST); \
 	   for p in $(PKG_ORDER); do grep "/$$p$$" $(VIVADO_SRCS_LIST); done; \
 	   grep -v '^+' $(VIVADO_SRCS_LIST) | grep -vE '/($(subst $(space),|,$(PKG_ORDER)))$$'; \
