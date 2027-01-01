@@ -284,10 +284,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
-- **The DXA row arbiter forms each lead's partner and part writers beside its round-robins** (`VX_dxa_lmem_arb.sv`,
-  `DXA_LMEM_ROW`). *Why:* the partner search, behind the part-mask reduction, drove the part selects (fanout 587). Beacon
-  at 16 workers (`dxa_h200s`, and without `DXA_PREFER_IDLE`): the arbiter's output register 10 -> 9 levels and 248.9 ->
-  286 MHz predicted, -3,150 LUT (-1.3%); the same arbitration order (directed shots in `hw-dxa-lmem-arb`) and cycles.
+- **The DXA row arbiter forms each lead's partner and part writers beside its round-robins** (`VX_dxa_lmem_arb.sv`).
+  *Why:* the partner search drove the part selects (fanout 587). Beacon at 16 workers: the arbiter's output register
+  10 -> 9 levels, 248.8 -> 286 MHz predicted, -3,150 LUT (-1.3%); same order and cycles (`hw-dxa-lmem-arb-eq`).
 - **The LSU scheduler's index buffer takes its next slot from registers** (`IBUF_FREE_REG` in `VX_lsu_scheduler.sv`).
   *Why:* the released slot, two LUTRAM lookups behind the D-cache response tag, fed the free-slot encoder: core_simt's
   deepest ASIC path, 37 -> 35 Beacon stages for 70 cells, with the same full timing and rtlsim cycles.
