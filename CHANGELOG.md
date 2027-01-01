@@ -652,6 +652,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The NVIDIA and AMD part profiles hold their part's register-file bytes** (`profiles/`): NUM_RV_REGS=256 (64 on gtx480),
   GPR_ROWS = register bytes per SM / (threads x XLEN/8) / collectors; a100, h100, h200 stay count-matched until #1098. *Why:*
   every warp held a full 64-register set, 2 to 6 times the part's bytes (v100: 2x its register count, 4x its bytes).
+- **Beacon ASIC builds `gpu_full32/64` and `gpu_rtx5080` again**: hw/syn/yosys keeps modports (`gen_sources.sh -K`) for
+  `YOSYS_HIER=1` and `make estimate` only, and regenerates its copies when that changes. *Why:* since #1132 the beacon recipe
+  read modport-qualified copies, on which CIRCT left `llhd.sig` ops (BUILD-FAIL). Nightly `unittest: ci-yosys-gen-sources`.
 - **A U55C image build that fails with implementation checkpoints resumes from its last Vivado step**, at most twice; a
   third failure moves `prj.runs` to `<tree>.failed.<date>`. Only a finished image's tree is deleted. *Why:* a failed build
   read as done, so the next run rebuilt it from scratch and the one after deleted its 4 h placed checkpoint.

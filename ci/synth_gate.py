@@ -1189,9 +1189,11 @@ class BeaconAsic(Tool):
                 int((period - over) // stage) + 1)
 
     def _make(self, dut_root, build, target):
+        # The beacon recipe reads the copies without modports; an environment
+        # YOSYS_HIER must not change them.
         return ["make", "-C", dut_root, build["dut"], "TARGET=" + target,
                 "PREFIX=%s_%s" % (self.gate, build["id"]), "PDK=" + self.pdk,
-                "CONFIGS=" + build["make_configs"]]
+                "CONFIGS=" + build["make_configs"], "YOSYS_HIER=0"]
 
     def clean(self, dut_root, work, build, benv):
         shutil.rmtree(work, ignore_errors=True)
