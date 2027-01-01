@@ -11,13 +11,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The DXA dispatcher's least-loaded pick (VX_CFG_DXA_PREFER_IDLE), two
-// workers, each with one setup slot in front of one active transfer:
+// The DXA dispatcher's least-loaded pick (VX_CFG_DXA_PREFER_IDLE), four
+// workers, each with one setup slot in front of one active transfer. Workers
+// 2 and 3 sit out the first two checks (slot taken, transfer running):
 // - two requests arrive back to back while worker 0 runs a transfer and
 //   worker 1 is idle: the first goes to the idle worker 1, not behind
 //   worker 0's transfer; the second to worker 0, the only free slot;
 // - requests that each find both workers idle take turns from the last
-//   worker picked (1, 0, 1 here), rather than all going to worker 0.
+//   worker picked (1, 0, 1 here), rather than all going to worker 0;
+// - all four idle, worker 2's setup slot taken: after worker 1, the turn
+//   goes to worker 3, the first free worker above it, then wraps to 0 and 1
+//   and skips worker 2 (3, 0, 1, 3).
 
 #include "VVX_dxa_dispatch_top.h"
 #include "vl_simulator.h"
@@ -29,7 +33,7 @@
 static vl_simulator<VVX_dxa_dispatch_top> sim;
 static uint64_t tick = 0;
 
-constexpr uint32_t kWorkers = 2;
+constexpr uint32_t kWorkers = 4;
 constexpr uint32_t kSetup = 3;     // cycles a setup slot takes a request
 constexpr uint32_t kTransfer = 20; // cycles a transfer runs
 
@@ -37,8 +41,10 @@ struct Worker {
   uint32_t setup = 0;  // setup cycles left
   bool staged = false; // set up, waiting for the running transfer to end
   uint32_t run = 0;    // transfer cycles left
-  bool ready() const { return setup == 0 && !staged; }
-  bool idle() const { return run == 0; }
+  bool out = false;    // sits out: slot taken, transfer running
+  bool hold = false;   // setup slot taken, no transfer
+  bool ready() const { return setup == 0 && !staged && !out && !hold; }
+  bool idle() const { return run == 0 && !out; }
   void take() { setup = kSetup; }
   void step() {
     if (run) {
@@ -124,6 +130,8 @@ int main(int argc, char **argv) {
 
   // Worker 0 runs a transfer; worker 1 is idle. The dispatcher picks from
   // registered levels a cycle ahead, so it sees this after a few cycles.
+  workers[2].out = true;
+  workers[3].out = true;
   workers[0].run = 2 * kTransfer;
   for (uint32_t n = 0; n < 4; ++n) {
     cycle(false);
@@ -147,6 +155,22 @@ int main(int argc, char **argv) {
   std::printf("both idle: requests to workers %d, %d, %d\n", turns[0], turns[1], turns[2]);
   if (turns != std::vector<int>{1, 0, 1}) {
     fail("equally loaded workers must take turns");
+  }
+
+  // All four idle, worker 2's slot taken: the turn after worker 1 is the
+  // first free worker above it.
+  workers[2].out = false;
+  workers[3].out = false;
+  workers[2].hold = true;
+  turns.clear();
+  for (uint32_t n = 0; n < 4; ++n) {
+    drain();
+    turns.push_back(dispatch());
+  }
+  std::printf("four idle, worker 2 held: requests to workers %d, %d, %d, %d\n", turns[0], turns[1], turns[2],
+              turns[3]);
+  if (turns != std::vector<int>{3, 0, 1, 3}) {
+    fail("the turn goes to the first free worker above the last one picked");
   }
 
   std::printf("PASSED\n");

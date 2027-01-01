@@ -16,6 +16,11 @@
 // A ready setup slot can sit behind an active transfer. Prefer a worker
 // without one when selecting among the sampled free slots, and rotate among
 // the workers equally loaded.
+//
+// Throughput: with VX_CFG_DXA_PREFER_IDLE the pick is registered, and a pick
+// equal to the worker offered a request is dropped for a cycle, so the
+// dispatcher takes at most one request every two cycles. The descriptor
+// fetch presents one every two cycles at most.
 
 module VX_dxa_dispatch import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter NUM_INPUTS  = 1,
@@ -144,6 +149,11 @@ module VX_dxa_dispatch import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 end
             end
         end
+
+        // The pick comes from slots free two cycles back and not offered
+        // since, and a slot goes busy only by taking a request.
+        `RUNTIME_ASSERT(~(|(valid_out & ~ready_raw)),
+            ("%t: dispatcher offered a request to a busy setup slot", $time))
     end else begin : g_first_ready
         `UNUSED_VAR (prefer)
         VX_stream_dispatch #(

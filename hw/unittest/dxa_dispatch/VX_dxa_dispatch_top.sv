@@ -17,7 +17,7 @@
 // stream, and each worker's setup-slot ready and idle (no active transfer)
 // levels. A request is told apart by the output that takes it.
 module VX_dxa_dispatch_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
-    parameter NUM_OUTPUTS = 2
+    parameter NUM_OUTPUTS = 4
 ) (
     input  wire                                   clk,
     input  wire                                   reset,
