@@ -100,6 +100,7 @@ jobs:
       profile: ${{ steps.q.outputs.profile }}
       toolchain: ${{ steps.vers.outputs.toolchain }}
       rtl_lint_matrix: ${{ steps.q.outputs.rtl_lint_matrix }}
+      baseline_design: ${{ steps.q.outputs.baseline_design }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -258,6 +259,11 @@ jobs:
           echo "cells_cold=$cells_cold" >> "$GITHUB_OUTPUT"
           echo "rtl_lint_matrix=$lint" >> "$GITHUB_OUTPUT"
           echo "rtl-lint: $lint"
+          # The baseline-design job, on a pull request whose diff changes a
+          # synthesis baseline or its check (testcase.py baseline-design).
+          bd=false
+          [ "$EVENT" = "pull_request" ] && bd=$(python3 ci/testcase.py baseline-design --changed-from="$PR_BASE")
+          echo "baseline_design=$bd" >> "$GITHUB_OUTPUT"
           # A red rtl-lint shard runs again even when no cell is planned.
           [ "$cells" = "[]" ] && [ "$lint" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
           # full toolchain (SST build + gem5) only when a cell needs sst or gem5
@@ -289,6 +295,31 @@ jobs:
         run: bash ci/check_geom_setup_gen.sh
       - name: Foldsim discovers the classes (no manifest, class or lift list)
         run: bash ci/check_foldsim_discovery.sh
+
+  # ---------------------------------------------------------------------------
+  # baseline-design — whether a synthesis baseline the pull request
+  # re-records was measured on the design it merges with
+  # (ci/check_baseline_design.py): the checkout is the merge commit, so a
+  # re-record measured before the base moved is reported, with the design
+  # commits it did not measure, as a warning and in the step summary. It does
+  # not fail: a long re-record is not redone for every commit that lands.
+  # Planned only for a diff that changes a baseline or the check.
+  # ---------------------------------------------------------------------------
+  baseline-design:
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.baseline_design == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Re-recorded synthesis baselines were measured on this design
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 ci/check_baseline_design.py "origin/$BASE_REF"
 
   # ---------------------------------------------------------------------------
   # style — the mechanical style rules (docs/guidelines/verilog/style.md,
