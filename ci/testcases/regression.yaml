@@ -987,6 +987,47 @@ tests:
   app: bar_slot_phase
   shape:
     warps: 2
+# A barrier's release, in cycles between two reads of mcycle around it, on a
+# warp with nothing older in flight: a count-1 barrier, a wait on a passed
+# phase and a global barrier over the cores. With several SFU blocks a barrier
+# op waits a cycle in its block's warp-control queue before it reaches the
+# barrier unit; with one it reaches it directly. The expected cycles are the
+# RTL's, and both models must take them.
+- id: bar-latency-sfu4-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_latency
+  args: -s45 -w45 -g45
+  xlen: [64]
+  configs: "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
+  shape:
+    cores: 1
+  touches: [sim/simx/barrier_unit.cpp, sim/simx/sfu_unit.cpp, sim/simx/wctl_unit.cpp, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv, hw/rtl/core/VX_wctl_unit.sv]
+- id: bar-latency-sfu4-2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_latency
+  args: -s45 -w45 -g50
+  xlen: [64]
+  configs: "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
+  shape:
+    cores: 2
+  touches: [sim/simx/barrier_unit.cpp, sim/simx/sfu_unit.cpp, sim/simx/wctl_unit.cpp, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv, hw/rtl/core/VX_wctl_unit.sv]
+- id: bar-latency-sfu1-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_latency
+  args: -s44 -w44 -g44
+  xlen: [64]
+  shape:
+    cores: 1
+  touches: [sim/simx/barrier_unit.cpp, sim/simx/sfu_unit.cpp, sim/simx/wctl_unit.cpp, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv, hw/rtl/core/VX_wctl_unit.sv]
 # A CTA barrier orders the workgroup's memory: 32 warps of 4 threads are two
 # LSU blocks, and after each barrier a thread reads the word a thread on the
 # other block stored before it, with stores to other lines queued ahead.
