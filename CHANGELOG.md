@@ -278,6 +278,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **An FPGA gate run fails at 12 h, was 7** (`fpga_gate.yml`, `run_deadline.FPGA_BUDGET_MIN`); the ASIC gate and weekly
+  runs keep 7 h, every other run 3 h. Provisional: it is set again from the first green image's wall time. *Why:* the
+  U55C images build in about 10 h, so a 7 h run always ended in an interrupted build.
+- **The FPGA gate is dispatched at 10:00 UTC, Sunday to Friday, and sim_parts on time at 05:00** (`ci/schedules.py`
+  `FPGA_GATE`, `SIM_PARTS`; `ci/schedule_dispatch.sh`). *Why:* the host's 03:00 PST cron is 11:00 UTC, and GitHub delivered
+  sim_parts at 11:30-14:00; on the shared runner both, and Saturday's long tier, waited past their budgets.
 - **A two-pass LMEM request's second pass follows the first at once** (`VX_lmem_engine`, SimX in lockstep); later passes keep
   the two-cycle replay. *Why:* `fullgpu64` RTL, one core: `wmma-fp16` 13,432 -> 12,622 cycles, `wmma-sparse` -15%; the
   multi-request engine's deepest path goes from 9 to 10 levels.
