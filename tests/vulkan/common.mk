@@ -57,12 +57,14 @@ endif
 # A knob turns its unit off with an explicit _DISABLE, not only by leaving the
 # _ENABLE out: a hardware profile (PROFILE, e.g. rtx5080) that enables the unit
 # is merged under CONFIGS, and only a _DISABLE in CONFIGS overrides it. The
-# unit's dependents (GEOM on RASTER, OM_SRGB on OM, TEX_FMT on TEX) go with it,
-# since gen_config.py stops a build that keeps a dependent without its unit.
+# unit's dependents go with it: GEOM on RASTER, OM_SRGB on OM and TEX_FMT on
+# TEX, which gen_config.py enforces, and early-Z (RASTER_EARLYZ) on both RASTER
+# and OM, which only the builds enforce (VX_define.vh stops the RTL; SimX does
+# not compile early-Z without the OM).
 ifneq ($(NO_RASTER),1)
 CONFIGS += -DVX_CFG_EXT_RASTER_ENABLE
 else
-CONFIGS += -DVX_CFG_EXT_RASTER_DISABLE
+CONFIGS += -DVX_CFG_EXT_RASTER_DISABLE -DVX_CFG_RASTER_EARLYZ_DISABLE
 ifneq ($(GEOM),1)
 CONFIGS += -DVX_CFG_EXT_GEOM_DISABLE
 endif
@@ -75,7 +77,7 @@ endif
 ifneq ($(NO_OM),1)
 CONFIGS += -DVX_CFG_EXT_OM_ENABLE
 else
-CONFIGS += -DVX_CFG_EXT_OM_DISABLE -DVX_CFG_EXT_OM_SRGB_DISABLE
+CONFIGS += -DVX_CFG_EXT_OM_DISABLE -DVX_CFG_EXT_OM_SRGB_DISABLE -DVX_CFG_RASTER_EARLYZ_DISABLE
 endif
 # TEX_FMT := 1 -> the TEX format extension (BC1-7, half and packed float, sRGB,
 # snorm and packed 16-bit formats decoded by the unit, canonical layout; on
@@ -117,10 +119,10 @@ endif
 # decoder produces an AMO the LSU was compiled not to accept and the run aborts
 # with "build mismatch" — which is what a build honestly reports, but only after
 # the test has already been written. Any Vulkan test touching atomics needs it.
-# NO_A := 1 builds the device without it (and without Zacas, which is an
-# atomic too): the configuration vortexpipe must refuse (tests/vulkan/devcaps).
-# Both are disabled explicitly, so a profile that enables A (rtx5080) cannot
-# put it back.
+# NO_A := 1 builds the device without it (and without Zacas and AMO64, which
+# are atomics too): the configuration vortexpipe must refuse
+# (tests/vulkan/devcaps). All are disabled explicitly, so a profile that
+# enables them (rtx5080: A and Zacas; fullgpu32: AMO64) cannot put them back.
 NO_A ?= 0
 ifneq ($(NO_A),1)
 CONFIGS += -DVX_CFG_EXT_A_ENABLE
@@ -130,7 +132,7 @@ CONFIGS += -DVX_CFG_EXT_A_ENABLE
 # runs it -- a fragment quad, a vertex batch.
 CONFIGS += -DVX_CFG_EXT_ZACAS_ENABLE
 else
-CONFIGS += -DVX_CFG_EXT_A_DISABLE -DVX_CFG_EXT_ZACAS_DISABLE
+CONFIGS += -DVX_CFG_EXT_A_DISABLE -DVX_CFG_EXT_ZACAS_DISABLE -DVX_CFG_EXT_AMO64_DISABLE
 endif
 # GEOM := 1 -> the rasterizer's fixed-function geometry front end
 # (VX_CFG_EXT_GEOM_ENABLE): vortexpipe then sets every hardware-rasterized draw
