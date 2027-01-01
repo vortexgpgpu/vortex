@@ -279,7 +279,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 ### Changed
 
 - **A two-pass LMEM request's second pass follows the first at once** (`VX_lmem_engine`, SimX in lockstep); later passes keep
-  the two-cycle replay. *Why:* `fullgpu64` RTL, one core: `wmma-fp16` 13,510 -> 12,535 cycles, `wmma-sparse` -19%; the
+  the two-cycle replay. *Why:* `fullgpu64` RTL, one core: `wmma-fp16` 13,432 -> 12,622 cycles, `wmma-sparse` -15%; the
   multi-request engine's deepest path goes from 9 to 10 levels.
 - **[Toolchain v3.0.17](docs/building_toolchain.md#toolchain-v3017) (`TOOLCHAIN_REV`).** LLVM `25ebd4d80ee7`: window registers
   cost as x16-x31 per use, packed XLEN 64 tensor fragments (#1098), compile-time fixes; pocl, Mesa, chipStar, libc rebuilt.
