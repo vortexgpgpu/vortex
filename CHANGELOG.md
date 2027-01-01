@@ -734,11 +734,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A local `fpga_gate` run builds an uncommitted edit of its images' RTL or configuration** (`ci/fpga_image_gate.py`): the
   images' profile chain and `ci/gen_config.py` count as local edits, and a lone edited file is no longer missed (the status
   line lost its first column). *Why:* the run built HEAD's design from its pinned clone, silently.
-- **The SLR floorplan (`USE_SLR_PBLOCKS`) holds whole sockets and the graphics block, and stops the build when it cannot
-  apply** (`hw/scripts/xilinx_slr_pblocks.tcl`): LUT ceiling 67 % of the pre-`opt_design` netlist (about 60 % placed), a
-  DSP48E2 counted once rather than as its 9 internal primitives, crossing flip-flops in Laguna flops spread over the
-  columns, SLLs budgeted, combinational and two-boundary crossings listed. *Why:* the geometry unit had no atom; the
-  floorplan stood down and image B failed routing 9 h on, one SLR at 97 % CLB, 4 of 18,993 SLLs registered.
+- **The SLR floorplan (`USE_SLR_PBLOCKS`) places whole sockets and the graphics block, and stops the build when it cannot**
+  (`hw/scripts/xilinx_slr_pblocks.tcl`): 67 % pre-opt LUT ceiling, a DSP48E2 counted once, crossings in Laguna flops. *Why:*
+  image B failed routing 9 h on, one SLR at 97 % CLB, 4 of 18,993 SLLs registered; the geometry unit had no atom.
 - **A U55C image build that fails with implementation checkpoints resumes from its last Vivado step**, at most twice; a
   third failure moves `prj.runs` to `<tree>.failed.<date>`. Only a finished image's tree is deleted. *Why:* a failed build
   read as done, so the next run rebuilt it from scratch and the one after deleted its 4 h placed checkpoint.

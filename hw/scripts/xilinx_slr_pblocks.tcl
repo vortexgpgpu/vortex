@@ -252,10 +252,18 @@ proc slr_is_ff {ref} { return [string match {FD[CPRS]E} $ref] }
 
 # Free Laguna sites of SLR index s on its edge toward SLR index t, as a dict
 # column X -> sites. An end SLR has Laguna on one edge only; a middle SLR's
-# sites split at the midpoint of their rows. Sites are taken from the SLR's
-# platform pblock when it holds Laguna, so none belongs to the static shell.
+# sites split at the midpoint of all its Laguna rows. Sites are taken from the
+# SLR's platform pblock when it holds Laguna, so none belongs to the static
+# shell.
 proc slr_laguna_columns {slrs s t} {
     set slr [lindex $slrs $s]
+    set ys {}
+    foreach x [get_sites -quiet -of_objects $slr -filter {SITE_TYPE == LAGUNA}] {
+        if {[regexp {LAGUNA_X(\d+)Y(\d+)} [get_property NAME $x] -> cx cy]} { lappend ys $cy }
+    }
+    if {[llength $ys] == 0} { return {} }
+    set ys [lsort -integer $ys]
+    set mid [expr {([lindex $ys 0] + [lindex $ys end]) / 2.0}]
     set sites [get_sites -quiet -of_objects $slr -filter {SITE_TYPE == LAGUNA && IS_USED == 0}]
     set pb [get_pblocks -quiet "pblock_dynamic_[get_property NAME $slr]"]
     if {$pb ne ""} {
@@ -268,13 +276,6 @@ proc slr_laguna_columns {slrs s t} {
             set sites $keep
         }
     }
-    set ys {}
-    foreach x $sites {
-        if {[regexp {LAGUNA_X(\d+)Y(\d+)} [get_property NAME $x] -> cx cy]} { lappend ys $cy }
-    }
-    if {[llength $ys] == 0} { return {} }
-    set ys [lsort -integer $ys]
-    set mid [expr {([lindex $ys 0] + [lindex $ys end]) / 2.0}]
     set last [expr {[llength $slrs] - 1}]
     set cols [dict create]
     foreach x $sites {
@@ -322,6 +323,17 @@ proc slr_laguna_assign {slrs tx} {
             lappend bels [lindex [split [get_property NAME $b] /] end]
         }
         set bels [lsort -dictionary $bels]
+        # An SLL joins TX_REGn of a site to RX_REGn of its pair in the other
+        # SLR, and either end may drive it: the two directions of a boundary
+        # take different halves of the BELs, so neither drives a wire the
+        # other uses. That halves a direction's capacity (3 TX flops a site,
+        # 360 a column); tracking each SLL pair would keep all 6.
+        set half [expr {[llength $bels] / 2}]
+        if {$t > $s} {
+            set bels [lrange $bels 0 [expr {$half - 1}]]
+        } else {
+            set bels [lrange $bels $half end]
+        }
         set per_site [llength $bels]
         if {$per_site == 0} {
             slr_fail "REJECT — no TX flop BEL found in the Laguna sites of $from."
