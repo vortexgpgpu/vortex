@@ -342,7 +342,7 @@ main(int argc, char **argv)
    }
    printf("PASSED (hostcoherent: %u submissions over one persistently mapped buffer, "
           "host writes between them, %s)\n", SUBMISSIONS,
-          big_on_device ? "every dispatch on the device: the 128-wide one fits its workgroup"
+          big_on_device ? "every dispatch on the device: the 128-wide one fits one CTA"
                         : "llvmpipe dispatch inside every other one");
    return 0;
 }

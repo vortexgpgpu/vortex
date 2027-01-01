@@ -17,9 +17,10 @@ PROJECT := fallback_mix
 
 SRC_DIR := $(VORTEX_HOME)/tests/vulkan/$(PROJECT)
 
-# The middle dispatch MUST really execute on llvmpipe: strict mode turns the
-# fallback into a no-op, and a no-op cannot write the host buffer behind the
-# driver's back, which is the exact situation under test. Set before common.mk.
+# Where the 128-wide middle dispatch does not fit one CTA it MUST really execute
+# on llvmpipe: strict mode turns the fallback into a no-op, and a no-op cannot
+# write the host buffer behind the driver's back, which is the exact situation
+# under test. Set before common.mk.
 STRICT := 0
 # The compute part: dispatches 1 and 3 on the device, 2 on llvmpipe. The
 # capture part: draws 1, 2 and 4 on the device, 3 (its vertex buffer is null)

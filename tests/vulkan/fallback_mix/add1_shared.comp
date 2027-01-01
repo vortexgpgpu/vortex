@@ -11,8 +11,8 @@
  * the device and the CPU fallback never runs.
  *
  * local_size_x is fixed rather than specialized: it has to exceed the device
- * CTA cap for the refusal to trigger, and the shared array must be sized to
- * match at compile time. */
+ * CTA cap for the refusal to trigger (on a core whose CTA holds 128 it runs on
+ * the device), and the shared array must be sized to match at compile time. */
 layout(local_size_x = 128) in;
 
 layout(std430, binding = 0) buffer Buf {

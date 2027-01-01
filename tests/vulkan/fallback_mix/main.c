@@ -676,8 +676,8 @@ main(int argc, char **argv)
       local_size >>= 1;
    if (local_size == 0)
       local_size = 1;
-   /* add1_shared.comp's workgroup, which exceeds the device cap and uses shared
-    * memory, so vortexpipe refuses to re-tile it and hands it to llvmpipe. */
+   /* add1_shared.comp's workgroup uses shared memory, so where it does not fit
+    * one CTA vortexpipe refuses to re-tile it and hands it to llvmpipe. */
    const uint32_t big_size = 128u;   /* matches add1_shared.comp */
    if (N % big_size != 0) {
       printf("FAILED (N=%u is not a multiple of the oversized workgroup %u)\n",
@@ -823,15 +823,19 @@ main(int argc, char **argv)
       return 1;
 
    if (fails) {
-      printf("FAILED (%u/%u mismatches; i+2 everywhere means the llvmpipe "
-             "dispatch's write was lost -- the device copy was reused without "
-             "being re-uploaded after work ran on the CPU)\n", fails, N);
+      if (big_on_device)
+         printf("FAILED (%u/%u mismatches; i+2 everywhere means the middle "
+                "dispatch's write was lost)\n", fails, N);
+      else
+         printf("FAILED (%u/%u mismatches; i+2 everywhere means the llvmpipe "
+                "dispatch's write was lost -- the device copy was reused without "
+                "being re-uploaded after work ran on the CPU)\n", fails, N);
       return 1;
    }
    printf("PASSED (%u elements, %s: data[i] = i + 3 -- %s; one capture "
           "segment across device/llvmpipe/device draws is continuous)\n", N,
           big_on_device ? "device/device/device" : "device/llvmpipe/device",
-          big_on_device ? "the 128-wide dispatch fits the device's workgroup"
+          big_on_device ? "the 128-wide dispatch fits one CTA"
                         : "the fallback's write was visible to the dispatch after it");
    return 0;
 }
