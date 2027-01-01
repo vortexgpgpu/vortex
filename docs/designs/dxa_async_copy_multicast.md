@@ -149,7 +149,11 @@ arbiter's ready reaches back into a worker only to pop its buffer's head; a
 beat reaches the LMEM one cycle later than without packing. The write is
 selected as a tree, each group's parts over its own four inputs and then the
 granted group's, so sixteen workers (h200s) cost a group select, not a
-sixteen-way one. The idle-first dispatch gives the first concurrent copies
+sixteen-way one. For every beat that could lead, the arbiter forms the
+partner it would take and the beat that writes each part beside the
+round-robins, from the inputs alone; the lead grant then only selects the
+part writers (a binary select in the group), so the partner search drives
+no wide select. The idle-first dispatch gives the first concurrent copies
 to the lowest workers, which share a group. The DXA write counter counts
 worker beats before packing. The LMEM counter counts the resulting
 bank-row writes.
@@ -220,7 +224,9 @@ adds 28 LUTs and 12 flip-flops and no logic level. At the shape `h200s`
 ships (16 workers, two ports, `VX_CFG_DXA_PREFER_IDLE`; the `logic_gate`
 entry `dxa_h200s`) it measures +11,713 LUTs (+4.9%), the buffer and the
 arbiter at 10 levels, and the same slowest register as without assembly
-(the worker setup's, 9 levels). There the buffer's merge compares the
+(the worker setup's, 9 levels). Forming the partner and the part writers
+beside the round-robins, as above, takes 3,152 of those LUTs back and puts
+the arbiter at 9 levels. There the buffer's merge compares the
 newest entry's address with the beat's base and multicast offset without
 adding them, and its count moves by a select.
 
