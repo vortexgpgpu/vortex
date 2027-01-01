@@ -114,9 +114,11 @@ runs:
         restore-keys: ${{ steps.apt.outputs.key }}
 
     # The Vulkan group too: `make tests` builds unittest/gfx_tex_fmt, which
-    # takes Vulkan's format enums from tests/vulkan/tex_fmt.
+    # takes Vulkan's format enums from tests/vulkan/tex_fmt. The self-hosted
+    # machine has them installed, and its runner's user has no sudo.
     - name: Install dependencies
       id: deps
+      if: runner.environment == 'github-hosted'
       shell: bash
       env:
         DEBS: ${{ steps.apt.outputs.dir }}

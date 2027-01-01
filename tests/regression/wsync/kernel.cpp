@@ -20,15 +20,25 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto results = reinterpret_cast<lane_result_t*>(arg->results_addr);
   lane_result_t result = {};
 
-  // --- Baseline: drain an idle pipeline and measure the inherent gap ---
-  vx_wsync();
-  uint32_t baseline_raw = csr_read(VX_CSR_MCYCLE);
-  __asm__ volatile("" : : "r"(baseline_raw) : "memory");
-  uint32_t baseline_sync = static_cast<uint32_t>(vx_rdcycle_sync());
-  __asm__ volatile("" : : "r"(baseline_sync) : "memory");
-  result.baseline_gap = baseline_sync - baseline_raw;
+  // The timed path runs cold the first time: an instruction-cache miss
+  // between the loads and the first CSRR stalls the warp until the loads
+  // have returned, so WSYNC finds nothing to wait for and the gap shrinks to
+  // the baseline. Where that line boundary falls depends only on code layout
+  // (any compiler or start-up change moves it), so the first arg->warmup
+  // passes run the same code untimed. The count comes from the host so the
+  // compiler cannot peel those passes into a separate copy of the loop.
+  uint32_t warmup = arg->warmup;
 
-  for (uint32_t iter = 0; iter < iterations; ++iter) {
+  for (uint32_t iter = 0; iter < warmup + iterations; ++iter) {
+    // Baseline, per pass and on the same warm code: drain an idle pipeline
+    // and measure the inherent CSRR-to-WSYNC gap.
+    vx_wsync();
+    uint32_t baseline_raw = csr_read(VX_CSR_MCYCLE);
+    __asm__ volatile("" : : "r"(baseline_raw) : "memory");
+    uint32_t baseline_sync = static_cast<uint32_t>(vx_rdcycle_sync());
+    __asm__ volatile("" : : "r"(baseline_sync) : "memory");
+    uint32_t baseline_gap = baseline_sync - baseline_raw;
+
     // Issue kLoadsPerIter loads to distinct cache lines.
     // base cycles through WSYNC_BUF_LINES lines so the working set
     // (8 lines × ceil(iters/64) passes) always exceeds the 256-line L1.
@@ -59,12 +69,22 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     uint32_t gap = sync_cycle - raw_cycle;
     __asm__ volatile("" : : "r"(sync_cycle) : "memory");
 
+    // The loaded values become visible to the compiler only here, after the
+    // WSYNC: otherwise it may schedule their use (the checksum below) ahead of
+    // the first CSRR, where the scoreboard, not WSYNC, would wait for them.
+    __asm__ volatile("" : "+r"(l0), "+r"(l1), "+r"(l2), "+r"(l3),
+                          "+r"(l4), "+r"(l5), "+r"(l6), "+r"(l7));
+
     // Include load results in the checksum to prevent dead-code elimination.
     result.checksum ^= (l0^l1^l2^l3^l4^l5^l6^l7) ^ raw_cycle ^ sync_cycle ^ gap;
 
-    if (gap <= result.baseline_gap + kMinDrainExtra) {
+    // Reported: the last pass's baseline, or the first failing pass's.
+    if (0 == result.failures) {
+      result.baseline_gap = baseline_gap;
+    }
+    if (iter >= warmup && gap <= baseline_gap + kMinDrainExtra) {
       if (0 == result.failures) {
-        result.first_iteration = iter;
+        result.first_iteration = iter - warmup;
         result.raw_cycle       = raw_cycle;
         result.sync_cycle      = sync_cycle;
         result.gap             = gap;

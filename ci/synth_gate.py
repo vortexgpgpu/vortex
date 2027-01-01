@@ -10,7 +10,8 @@ that quietly costs timing closure or area cannot land green.
 Four backends, one gate. Everything that is not "how do I drive the tool and
 what does it call its numbers" is shared:
 
-  --tool=xilinx       Vivado synthesis + place-and-route   -> ci/fpga_gate.py    (platform vivado)
+  --tool=xilinx       Vivado synthesis + place-and-route   -> no platform: the FPGA gate builds
+                                                            whole images (ci/fpga_image_gate.py)
   --tool=yosys        Yosys + OpenSTA on an ASIC PDK       -> ci/asic_gate.py    (platform yosys)
   --tool=beacon       logic levels per RTL unit, no synthesis -> ci/logic_gate.py (platform fpga)
   --tool=beacon_asic  Beacon's cell stages on ASAP7       -> ci/logic_gate.py (platform asic)
@@ -163,6 +164,8 @@ class Tool:
     # their peaks fit in the machine. A DUT not listed is not limited.
     mem_gb = {}
     job_label = "tool"   # what --tool-jobs buys, in the schedule banner
+    # The values a build's impl_strategy may take (None: the tool's own names).
+    impl_strategies = None
 
     # Log lines that mark a phase transition, in order. Progress is reported
     # against these, so a long build says where it actually is.
@@ -206,6 +209,16 @@ class Tool:
 
     def prepare_flow(self, dut_root, env):
         """Once-per-session setup, before any build starts."""
+
+    def resolve(self, dut_root, builds, jobs, resume=False):
+        """Settle what each build's flow depends on, before it is scheduled."""
+
+    def save_flow(self, work, build):
+        """Record beside a build's stamp what resolve() settled for it."""
+
+    def mem_need(self, build):
+        """Peak memory (GB) a build is admitted with; 0 when not estimated."""
+        return self.mem_gb.get(build["dut"], 0)
 
     def clean(self, dut_root, work, build, benv):
         raise NotImplementedError
@@ -572,6 +585,11 @@ class Yosys(Tool):
                "tcu_fedp": 7200, "tcu": 3600, "tcu_umma": 3600, "vm": 1800,
                "cache": 900, "raster": 300, "dxa": 300, "tex": 300, "om": 120}
     fallback_weight = 900
+    # The larger of the Yosys and STA peaks of the unique-module flow, plus
+    # ~10 %, by (dut, impl_strategy) (2026-12, at fullgpu64: core_simt 10.8,
+    # fpu_block 8.9, tcu_fedp 5.7 GB). The flat builds peak at 9.3 GB or less.
+    mem_gb = {("core", "hier"): 11.9, ("fpu_unit", "hier"): 9.8,
+              ("tcu_fedp", "hier"): 6.3}
     job_label = "make"
 
     # gen_sources.sh fails on a bad define or a missing include while it writes
@@ -662,11 +680,124 @@ class Yosys(Tool):
                        stdout=subprocess.DEVNULL, stderr=subprocess.STDOUT,
                        check=True)
 
+    # impl_strategy: `hier`, the unique-module flow (docs/synthesis_analysis.md),
+    # or `flat`. A build that sets neither gets the one its size calls for:
+    # resolve() elaborates it (make estimate) and reads the fit check's verdict
+    # (keep_plan.py --size).
+    impl_strategies = ("hier", "flat")
+
+    def mem_need(self, build):
+        return self.mem_gb.get((build["dut"], build.get("impl_strategy") or "flat"), 0)
+
+    # The fit check's verdict, beside the stamp: a --resume of the same build
+    # reads it instead of elaborating again.
+    FLOW_FILE = "flow.json"
+
+    @staticmethod
+    def flow_key(build):
+        return {"dut": build["dut"], "make_configs": build["make_configs"],
+                "profile": build["profile"]}
+
+    def save_flow(self, work, build):
+        if build.get("yosys_flow"):
+            with open(os.path.join(work, self.FLOW_FILE), "w") as fh:
+                json.dump(dict(self.flow_key(build), flow=build["yosys_flow"]), fh,
+                          sort_keys=True)
+
+    def saved_flow(self, dut_root, build):
+        """The verdict a previous run of this build recorded, or None."""
+        work = self.work_dir(dut_root, "%s_%s" % (self.gate, build["id"]), build)
+        try:
+            with open(os.path.join(work, self.FLOW_FILE)) as fh:
+                saved = json.load(fh)
+        except (OSError, ValueError):
+            return None
+        flow = saved.pop("flow", None)
+        return flow if saved == self.flow_key(build) and flow in self.impl_strategies else None
+
+    def resolve(self, dut_root, builds, jobs, resume=False):
+        """Each build's flow, kept as its impl_strategy: `hier`, or none for
+        flat, so config_hash and the baselines read as an explicit choice.
+        Under --resume, a build that recorded its verdict reuses it: its stamp
+        already assumes the design is unchanged."""
+        todo = []
+        for b in builds:
+            if "yosys_flow" in b:
+                continue
+            if b.get("impl_strategy") in self.impl_strategies:
+                b["yosys_flow"] = b["impl_strategy"]
+                continue
+            flow = self.saved_flow(dut_root, b) if resume else None
+            if flow:
+                b["yosys_flow"] = flow
+                say(b, "flow", "%s (recorded by the build being resumed)" % flow)
+            else:
+                todo.append(b)
+        def settle(b):
+            try:
+                flow, why = self.estimate(dut_root, b)
+            except (BuildError, OSError) as e:
+                # run_build() reports it as this build's failure.
+                b["resolve_error"] = "no fit check: %s" % e
+                return None, "no fit check"
+            return flow, why
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, jobs)) as pool:
+            for b, (flow, why) in zip(todo, pool.map(settle, todo)):
+                b["yosys_flow"] = flow
+                say(b, "flow", why)
+        for b in builds:
+            if b["yosys_flow"] == "hier":
+                b["impl_strategy"] = "hier"
+            else:
+                b.pop("impl_strategy", None)
+
+    # The elaboration takes up to two minutes (core_simt, 2026-12).
+    estimate_timeout = 1800
+
+    def estimate(self, dut_root, build):
+        """(flow, why) from the fit check on the elaborated design."""
+        prefix = "%s_%s_estimate" % (self.gate, build["id"])
+        argv = ["make", "-C", dut_root, build["dut"], "TARGET=estimate",
+                "PREFIX=" + prefix, "PDK=" + self.pdk,
+                "CONFIGS=" + build["make_configs"]]
+        benv = dict(os.environ, PROFILE=build["profile"])
+        work = self.work_dir(dut_root, prefix, build)
+        # The flow writes the sources once per build directory; a previous
+        # run's would be read as this one's.
+        shutil.rmtree(work, ignore_errors=True)
+        os.makedirs(work)
+        log = os.path.join(work, "estimate.log")
+        with open(log, "w") as fh:
+            # Its own process group, so a timeout takes Yosys down with make.
+            proc = subprocess.Popen(argv, env=benv, stdout=fh, stderr=subprocess.STDOUT,
+                                    start_new_session=True)
+            try:
+                rc = proc.wait(timeout=self.estimate_timeout)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+                raise BuildError("make estimate timed out after %ds, see %s"
+                                 % (self.estimate_timeout, log))
+        try:
+            with open(os.path.join(work, "reports", "flow.rpt")) as fh:
+                rpt = dict(ln.split(None, 1) for ln in fh if ln.strip())
+            bits, flow = int(rpt["flat_bits"]), rpt["flow"].strip()
+            limit = int(rpt["flat_max_bits"])
+        except (OSError, KeyError, ValueError):
+            bits = flow = None
+        if rc != 0 or flow not in self.impl_strategies:
+            raise BuildError("make estimate failed (rc=%d), see %s" % (rc, log))
+        return flow, "%s: %.1fM bits flat, limit %.1fM" % (flow, bits / 1e6, limit / 1e6)
+
     def _make(self, dut_root, build, target):
+        # YOSYS_HIER is always passed, so a value left in the environment cannot
+        # change a build under its config hash.
+        hier = build.get("impl_strategy") == "hier"
         return ["make", "-C", dut_root, build["dut"], "TARGET=" + target,
                 "PREFIX=%s_%s" % (self.gate, build["id"]), "PDK=" + self.pdk,
                 "CLOCK_FREQ=%d" % build["clock_mhz"],
-                "CONFIGS=" + build["make_configs"]]
+                "CONFIGS=" + build["make_configs"],
+                "YOSYS_HIER=%d" % hier]
 
     def clean(self, dut_root, work, build, benv):
         subprocess.run(self._make(dut_root, build, "clean"), env=benv,
@@ -1223,6 +1354,9 @@ def variant_errors(entry, platforms=()):
             elif not isinstance(keys, dict) or set(keys) - PLATFORM_OVERRIDES:
                 errors.append("%s: variant %s: `%s:` overrides only %s"
                               % (where, name, platform, ", ".join(sorted(PLATFORM_OVERRIDES))))
+            elif isinstance(platforms, dict):
+                errors += strategy_errors("%s: variant %s" % (where, name),
+                                          platforms[platform], keys)
     return errors
 
 
@@ -1297,7 +1431,19 @@ def platform_errors(doc):
             elif name not in names:
                 errors.append("%s: overrides platform %s, which it does not list"
                               % (where, name))
+            else:
+                errors += strategy_errors(where, platforms[name], over)
     return errors
+
+
+def strategy_errors(where, platform, over):
+    """An impl_strategy the platform's tool does not have ([] if fine)."""
+    tool = TOOLS.get(platform.get("tool")) if isinstance(platform, dict) else None
+    allowed = tool.impl_strategies if tool else None
+    if allowed and "impl_strategy" in over and over["impl_strategy"] not in allowed:
+        return ["%s: impl_strategy %r is not one of %s"
+                % (where, over["impl_strategy"], ", ".join(allowed))]
+    return []
 
 
 def expanded_ids(entry):
@@ -1932,6 +2078,8 @@ def run_build(build, build_dir, env, args, tool):
         raise BuildError("no DUT target '%s' in %s/catalog.mk"
                          % (build["dut"], dut_root))
 
+    if build.get("resolve_error"):
+        raise BuildError(build["resolve_error"])
     work = build_work(build, build_dir, tool)
     stamp_file = tool.gate + ".json"
     chash = config_hash(build, env, tool)
@@ -1983,6 +2131,7 @@ def run_build(build, build_dir, env, args, tool):
     # The configuration the results describe, beside them (--show-config).
     with open(os.path.join(work, RESOLVED_FILE), "w") as fh:
         fh.write("\n".join(build["resolved_configs"].split()) + "\n")
+    tool.save_flow(work, build)
 
     if args.verbose:
         say(build, "run", " ".join(argv))
@@ -2083,7 +2232,7 @@ def shards(builds, n, tool, times=None):
 
 def mem_need(build, tool):
     """Peak memory (GB) a build is admitted with; 0 when not estimated."""
-    return tool.mem_gb.get(build["dut"], 0)
+    return tool.mem_need(build)
 
 
 def mem_budget():
@@ -2113,6 +2262,7 @@ def run_all(builds, build_dir, env, args, tool):
         return []
 
     tool.prepare_flow(tool.dut_root(build_dir), env)
+    tool.resolve(tool.dut_root(build_dir), order, args.jobs, args.resume)
 
     # Each free slot takes the longest pending build whose peak fits next to
     # the running ones; a build that fits nowhere runs alone.

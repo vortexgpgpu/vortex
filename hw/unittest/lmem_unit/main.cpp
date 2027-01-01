@@ -11,20 +11,41 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// The local memory's arbitration between warp passes and DMA row accesses.
-// A DMA row read is kept valid every cycle (a tensor unit refilling its
-// operands) while block 0 lane 0 loads:
+// The warp-wide local memory's pass timing, on LSU block 0 of the configured
+// unit. Lanes on one bank and different words go in separate passes, one
+// response each:
+// - a two-pass read: the second pass follows the first at once, so its
+//   response comes the cycle after the first's;
+// - a three-pass read: the second pass at once, the third after a cycle that
+//   finds its winners;
+// - a read lane that shares its word with a first-pass winner goes with it,
+//   and the next read's first pass follows at once;
+// - back-to-back two-pass reads keep one pass a cycle.
+// Every response's lanes and data are checked against the words stored first.
+//
+// With multi-request, two blocks' requests go as a pair: a store of a word on
+// one block and, on the other, a read of that word and of another word on its
+// bank. A read lane joins only a read winner of its word, so with the store
+// first the read of the word goes in the second pass, at once, and the other
+// word's in the third. Each run checks the order the data shows, and one run
+// must put the store first.
+//
+// Beside DMA row reads kept valid every cycle (a tensor unit refilling its
+// operands), block 0 lane 0 loads:
 // - one load must return within a few cycles: a pass ready to go takes the
 //   banks before a waiting DMA request;
 // - with loads back to back, the DMA must still get the banks at least once
 //   every PASS_BOUND (4) passes, and the loads must keep flowing.
-// Only block 0 lane 0 is driven, so the test holds at any core shape.
 
 #include "VVX_lmem_unit_top.h"
+#include "VX_config.h"
 #include "vl_simulator.h"
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <deque>
 #include <type_traits>
+#include <vector>
 
 #ifndef TRACE_START_TIME
 #define TRACE_START_TIME 0ull
@@ -40,120 +61,421 @@ double sc_time_stamp() { return timestamp; }
 bool sim_trace_enabled() { return trace_en; }
 void sim_trace_enable(bool e) { trace_en = e; }
 
-// Bit 0 of a port of any width: block 0's (lane 0's) bit of a packed array.
+static constexpr uint32_t clog2(uint64_t x) {
+  uint32_t n = 0;
+  while ((uint64_t(1) << n) < x) {
+    ++n;
+  }
+  return n;
+}
+
+// VX_lmem_unit_top's shape, from the configuration it is built with.
+static constexpr uint32_t kLanes = VX_CFG_NUM_LSU_LANES;
+static constexpr uint32_t kBlocks = VX_CFG_NUM_LSU_BLOCKS;
+static constexpr uint32_t kBanks = VX_CFG_LMEM_NUM_BANKS;
+static constexpr uint32_t kWord = VX_CFG_XLEN / 8;
+static constexpr uint32_t kAddrW = clog2(uint64_t(VX_CFG_LMEM_SIZE) / kWord);
+static constexpr uint32_t kDataW = kWord * 8;
+static constexpr uint64_t kDataMask = (kDataW == 64) ? ~uint64_t(0) : ((uint64_t(1) << kDataW) - 1);
+
+// Bit fields of a port, narrow (an integer) or wide (VlWide).
 template <typename T>
-static void set_bit0(T &sig, bool v) {
-  if constexpr (std::is_integral_v<T>) {
-    sig = T((sig & ~T(1)) | T(v));
-  } else {
-    sig[0] = (sig[0] & ~1u) | uint32_t(v);
+static typename std::enable_if<std::is_integral<T>::value>::type
+set_bits(T &sig, uint32_t lsb, uint32_t width, uint64_t value) {
+  for (uint32_t b = 0; b < width; ++b) {
+    T bit = T(1) << (lsb + b);
+    sig = ((value >> b) & 1) ? T(sig | bit) : T(sig & ~bit);
   }
 }
-template <typename T>
-static bool get_bit0(const T &sig) {
-  if constexpr (std::is_integral_v<T>) {
-    return sig & 1;
-  } else {
-    return sig[0] & 1;
+
+template <std::size_t N>
+static void set_bits(VlWide<N> &sig, uint32_t lsb, uint32_t width, uint64_t value) {
+  for (uint32_t b = 0; b < width; ++b) {
+    uint32_t i = lsb + b;
+    uint32_t bit = 1u << (i % 32);
+    sig[i / 32] = ((value >> b) & 1) ? (sig[i / 32] | bit) : (sig[i / 32] & ~bit);
   }
 }
+
 template <typename T>
-static void set_all(T &sig) {
-  if constexpr (std::is_integral_v<T>) {
-    sig = T(~T(0));
-  } else {
-    for (auto &w : sig.m_storage) {
-      w = ~0u;
-    }
+static typename std::enable_if<std::is_integral<T>::value>::type clear_bits(T &sig) {
+  sig = 0;
+}
+
+template <std::size_t N>
+static void clear_bits(VlWide<N> &sig) {
+  for (std::size_t i = 0; i < N; ++i) {
+    sig[i] = 0;
   }
 }
+
+template <typename T>
+static typename std::enable_if<std::is_integral<T>::value, uint64_t>::type
+get_bits(const T &sig, uint32_t lsb, uint32_t width) {
+  return (uint64_t(sig) >> lsb) & ((width == 64) ? ~uint64_t(0) : ((uint64_t(1) << width) - 1));
+}
+
+template <std::size_t N>
+static uint64_t get_bits(const VlWide<N> &sig, uint32_t lsb, uint32_t width) {
+  uint64_t v = 0;
+  for (uint32_t b = 0; b < width; ++b) {
+    uint32_t i = lsb + b;
+    v |= uint64_t((sig[i / 32] >> (i % 32)) & 1) << b;
+  }
+  return v;
+}
+
+struct Req {
+  bool rw = false;
+  uint32_t mask = 0;
+  uint32_t tag = 0;
+  std::vector<uint32_t> addr = std::vector<uint32_t>(kLanes, 0);
+  std::vector<uint64_t> data = std::vector<uint64_t>(kLanes, 0);
+};
+
+struct Rsp {
+  uint32_t block;
+  uint64_t cycle;
+  uint32_t mask;
+  uint32_t tag;
+  std::vector<uint64_t> data;
+};
 
 static vl_simulator<VVX_lmem_unit_top> sim;
-static uint64_t ticks = 0;
+static uint64_t tick = 0;
+static uint64_t cycle = 0;
+static uint32_t errors = 0;
+static std::deque<Req> todo[kBlocks];
+static std::vector<uint64_t> fires;
+static std::vector<Rsp> rsps;
+static bool dma_fired = false;
 
-// One clock: inputs set before the rising edge, outputs sampled before it.
-static void cycle() {
-  ticks = sim.step(ticks, 2);
-  timestamp = ticks;
+static uint64_t pattern(uint32_t word) {
+  return (0x5a5a000000000000ull ^ (uint64_t(word) * 0x0001000100010001ull) ^ 0x1234) & kDataMask;
 }
 
-int main(int argc, char **argv) {
-  Verilated::commandArgs(argc, argv);
+static bool idle() {
+  for (uint32_t k = 0; k < kBlocks; ++k) {
+    if (!todo[k].empty()) {
+      return false;
+    }
+  }
+  return true;
+}
 
-  set_bit0(sim->req_valid, 0);
-  set_bit0(sim->req_rw, 0);
-  set_bit0(sim->req_mask, 1);
-  set_all(sim->rsp_ready);
-  sim->dma_wr_valid = 0;
-  sim->dma_req_valid = 0;
+static void step() {
+  // each block presents its head request until the unit takes it; tags are
+  // driven on block 0 only (its low two bits), the others' stay 0
+  clear_bits(sim->req_valid);
+  clear_bits(sim->req_tag);
+  for (uint32_t k = 0; k < kBlocks; ++k) {
+    if (todo[k].empty()) {
+      continue;
+    }
+    const Req &r = todo[k].front();
+    set_bits(sim->req_valid, k, 1, 1);
+    set_bits(sim->req_rw, k, 1, r.rw);
+    set_bits(sim->req_mask, k * kLanes, kLanes, r.mask);
+    if (k == 0) {
+      set_bits(sim->req_tag, 0, 2, r.tag);
+    }
+    for (uint32_t i = 0; i < kLanes; ++i) {
+      const uint32_t l = k * kLanes + i;
+      set_bits(sim->req_addr, l * kAddrW, kAddrW, r.addr[i]);
+      set_bits(sim->req_data, l * kDataW, kDataW, r.data[i]);
+      set_bits(sim->req_byteen, l * kWord, kWord, r.rw ? ((uint64_t(1) << kWord) - 1) : 0);
+    }
+  }
+  for (uint32_t k = 0; k < kBlocks; ++k) {
+    set_bits(sim->rsp_ready, k, 1, 1);
+  }
+  sim->eval();
+  dma_fired = sim->dma_req_valid && sim->dma_req_ready;
+  for (uint32_t k = 0; k < kBlocks; ++k) {
+    if (!todo[k].empty() && get_bits(sim->req_ready, k, 1)) {
+      if (!todo[k].front().rw) {
+        fires.push_back(cycle);
+      }
+      todo[k].pop_front();
+    }
+  }
+  for (uint32_t k = 0; k < kBlocks; ++k) {
+    if (!get_bits(sim->rsp_valid, k, 1)) {
+      continue;
+    }
+    Rsp r;
+    r.block = k;
+    r.cycle = cycle;
+    r.mask = uint32_t(get_bits(sim->rsp_mask, k * kLanes, kLanes));
+    r.tag = (k == 0) ? uint32_t(get_bits(sim->rsp_tag, 0, 2)) : 0;
+    for (uint32_t i = 0; i < kLanes; ++i) {
+      r.data.push_back(get_bits(sim->rsp_data, (k * kLanes + i) * kDataW, kDataW));
+    }
+    rsps.push_back(r);
+  }
+  tick = sim.step(tick, 2);
+  ++cycle;
+}
+
+// Run until the requests are taken and 64 cycles more; a unit that stops
+// taking them for 10,000 cycles fails the test.
+static void drain() {
+  for (uint32_t n = 0; n < 64 || !idle(); ++n) {
+    if (n == 10000) {
+      std::printf("FAILED: a request not taken in %u cycles\n", n);
+      std::exit(1);
+    }
+    step();
+  }
+}
+
+static Req store_req(uint32_t word, uint64_t value) {
+  Req r;
+  r.rw = true;
+  r.mask = 1;
+  r.addr[0] = word;
+  r.data[0] = value;
+  return r;
+}
+
+static void store(uint32_t word) {
+  todo[0].push_back(store_req(word, pattern(word)));
+}
+
+static Req read(const std::vector<uint32_t> &words, uint32_t tag) {
+  Req r;
+  r.tag = tag;
+  for (uint32_t i = 0; i < words.size(); ++i) {
+    r.mask |= 1u << i;
+    r.addr[i] = words[i];
+  }
+  return r;
+}
+
+// Run reads and check: each response's lanes against `masks` in order, its
+// data against the stored words, and the cycles between a read's responses
+// against `gaps`.
+static void check(const char *name, const std::vector<Req> &reads, const std::vector<uint32_t> &masks,
+                  const std::vector<uint32_t> &gaps) {
+  rsps.clear();
+  fires.clear();
+  for (auto &r : reads) {
+    todo[0].push_back(r);
+  }
+  drain();
+  const uint32_t per = masks.size();
+  if (rsps.size() != per * reads.size()) {
+    std::printf("%s: %zu responses, expected %zu\n", name, rsps.size(), per * reads.size());
+    ++errors;
+    return;
+  }
+  for (uint32_t q = 0; q < reads.size(); ++q) {
+    for (uint32_t p = 0; p < per; ++p) {
+      const Rsp &r = rsps[q * per + p];
+      if (r.mask != masks[p] || r.tag != reads[q].tag) {
+        std::printf("%s: read %u response %u lanes %x tag %u, expected %x tag %u\n", name, q, p, r.mask,
+                    r.tag, masks[p], reads[q].tag);
+        ++errors;
+      }
+      for (uint32_t i = 0; i < kLanes; ++i) {
+        if (((r.mask >> i) & 1) && r.data[i] != pattern(reads[q].addr[i])) {
+          std::printf("%s: read %u lane %u data %016lx, expected %016lx\n", name, q, i,
+                      (unsigned long)r.data[i], (unsigned long)pattern(reads[q].addr[i]));
+          ++errors;
+        }
+      }
+      if (p > 0 && r.cycle - rsps[q * per + p - 1].cycle != gaps[p - 1]) {
+        std::printf("%s: read %u response %u %lu cycles after the one before, expected %u\n", name, q, p,
+                    (unsigned long)(r.cycle - rsps[q * per + p - 1].cycle), gaps[p - 1]);
+        ++errors;
+      }
+    }
+  }
+  std::printf("%s: %zu reads, first taken at %lu, last response at %lu (%lu cycles)\n", name, reads.size(),
+              (unsigned long)fires.front(), (unsigned long)rsps.back().cycle,
+              (unsigned long)(rsps.back().cycle - fires.front()));
+}
+
+// One block's store of word w (value v) and the other block's read of w and
+// x, on w's bank, arriving together so that the unit pairs them. The read's
+// data tells the order. Store first: the store's pass, the read of w at once
+// (v), the read of x a cycle later. Read first: the read of w, the read of x
+// at once, then the store. Afterwards w reads v. Returns whether the store
+// went first.
+static bool pair_case(const char *name, uint32_t store_blk, uint32_t read_blk, uint32_t w, uint32_t x,
+                      uint64_t v) {
+  todo[0].push_back(store_req(w, pattern(w)));
+  drain();
+  rsps.clear();
+  fires.clear();
+  todo[store_blk].push_back(store_req(w, v));
+  todo[read_blk].push_back(read({w, x}, 0));
+  drain();
+  std::vector<Rsp> got;
+  for (auto &r : rsps) {
+    if (r.block == read_blk) {
+      got.push_back(r);
+    }
+  }
+  bool store_first = false;
+  if (got.size() != 2 || got[0].mask != 0x1 || got[1].mask != 0x2) {
+    std::printf("%s: %zu read responses (lanes", name, got.size());
+    for (auto &r : got) {
+      std::printf(" %x", r.mask);
+    }
+    std::printf("), expected lanes 1 then 2\n");
+    ++errors;
+  } else {
+    store_first = (got[0].data[0] == v);
+    const uint64_t w_data = store_first ? v : pattern(w);
+    const uint64_t gap = store_first ? 2 : 1;
+    if (got[0].data[0] != w_data) {
+      std::printf("%s: read of word %u %016lx, expected %016lx\n", name, w, (unsigned long)got[0].data[0],
+                  (unsigned long)w_data);
+      ++errors;
+    }
+    if (got[1].data[1] != pattern(x)) {
+      std::printf("%s: read of word %u %016lx, expected %016lx\n", name, x, (unsigned long)got[1].data[1],
+                  (unsigned long)pattern(x));
+      ++errors;
+    }
+    if (got[1].cycle - got[0].cycle != gap) {
+      std::printf("%s: store %s, read responses %lu cycles apart, expected %lu\n", name,
+                  store_first ? "first" : "last", (unsigned long)(got[1].cycle - got[0].cycle),
+                  (unsigned long)gap);
+      ++errors;
+    }
+    std::printf("%s: store %s, read responses at %lu and %lu\n", name, store_first ? "first" : "last",
+                (unsigned long)got[0].cycle, (unsigned long)got[1].cycle);
+  }
+  // the store landed
+  rsps.clear();
+  todo[0].push_back(read({w}, 0));
+  drain();
+  if (rsps.size() != 1 || rsps[0].data[0] != v) {
+    std::printf("%s: word %u after the pair: %zu responses, data %016lx, expected %016lx\n", name, w,
+                rsps.size(), rsps.empty() ? 0ul : (unsigned long)rsps[0].data[0], (unsigned long)v);
+    ++errors;
+  }
+  return store_first;
+}
+
+// Loads beside a DMA row read that never stops: one load must return within
+// a few cycles, and back-to-back loads must leave the DMA the banks at least
+// once every PASS_BOUND passes.
+static void dma_cases() {
   sim->dma_req_rw = 0;
   sim->dma_req_addr = 1;
-  sim->dma_rsp_ready = 1;
-  ticks = sim.reset(ticks);
-  cycle();
-  cycle();
-
-  int errors = 0;
-
-  // 1. One load beside a DMA read that never stops.
   sim->dma_req_valid = 1;
-  for (int i = 0; i < 8; ++i) {
-    cycle();
+  for (uint32_t n = 0; n < 8; ++n) {
+    step();
   }
-  set_bit0(sim->req_valid, 1);
-  int latency = -1;
-  for (int c = 0; c < 300; ++c) {
-    sim->eval();
-    bool accepted = get_bit0(sim->req_valid) && get_bit0(sim->req_ready);
-    bool rsp = get_bit0(sim->rsp_valid);
-    cycle();
-    if (accepted) {
-      set_bit0(sim->req_valid, 0);
-    }
-    if (rsp) {
-      latency = c;
-      break;
-    }
+  rsps.clear();
+  const uint64_t start = cycle;
+  todo[0].push_back(read({0}, 1));
+  for (uint32_t n = 0; n < 300 && rsps.empty(); ++n) {
+    step();
   }
-  std::printf("load beside a DMA read stream: %d cycles\n", latency);
+  const long latency = rsps.empty() ? -1 : long(rsps[0].cycle - start);
+  std::printf("load beside a DMA read stream: %ld cycles\n", latency);
   if (latency < 0 || latency > 16) {
     std::printf("FAILED: a ready pass must go before a waiting DMA request\n");
     ++errors;
   }
 
-  // 2. Loads back to back beside the DMA read stream.
-  set_bit0(sim->req_valid, 1);
-  int dma_accepts = 0, rsps = 0, longest = 0, gap = 0;
-  const int kCycles = 400;
-  for (int c = 0; c < kCycles; ++c) {
-    sim->eval();
-    bool dma = sim->dma_req_valid && sim->dma_req_ready;
-    bool rsp = get_bit0(sim->rsp_valid);
-    cycle();
-    dma_accepts += dma;
-    rsps += rsp;
-    gap = dma ? 0 : gap + 1;
+  const uint32_t kCycles = 400;
+  for (uint32_t n = 0; n < kCycles; ++n) {
+    todo[0].push_back(read({0}, 2));
+  }
+  rsps.clear();
+  uint32_t dma_reads = 0, longest = 0, gap = 0;
+  for (uint32_t n = 0; n < kCycles; ++n) {
+    step();
+    dma_reads += dma_fired;
+    gap = dma_fired ? 0 : gap + 1;
     longest = (gap > longest) ? gap : longest;
   }
-  set_bit0(sim->req_valid, 0);
+  const size_t responses = rsps.size();
+  todo[0].clear();
   sim->dma_req_valid = 0;
-  for (int i = 0; i < 16; ++i) {
-    cycle();
+  for (uint32_t n = 0; n < 16; ++n) {
+    step();
   }
-  std::printf("loads back to back: %d DMA reads, %d responses in %d cycles, longest DMA wait %d\n",
-              dma_accepts, rsps, kCycles, longest);
+  std::printf("loads back to back: %u DMA reads, %zu responses in %u cycles, longest DMA wait %u\n", dma_reads,
+              responses, kCycles, longest);
   // PASS_BOUND passes, then the DMA's booking cycle and its access.
   if (longest > 4 + 3) {
     std::printf("FAILED: a waiting DMA request must get the banks after at most 4 passes\n");
     ++errors;
   }
-  if (rsps < kCycles / 4) {
+  if (responses < kCycles / 4) {
     std::printf("FAILED: the loads must keep flowing beside the DMA reads\n");
     ++errors;
   }
+}
+
+int main(int argc, char **argv) {
+  Verilated::commandArgs(argc, argv);
+  static_assert(kLanes >= 2, "the pass tests need two lanes");
+
+  sim->req_valid = 0;
+  sim->dma_wr_valid = 0;
+  sim->dma_req_valid = 0;
+  sim->dma_rsp_ready = 1;
+  set_bits(sim->rsp_ready, 0, 1, 1);
+  tick = sim.reset(tick);
+  for (uint32_t n = 0; n < 4; ++n) {
+    step();
+  }
+
+  // Words 0, B, 2B, 1, B + 1 (B banks): 0, B and 2B share bank 0.
+  const uint32_t B = kBanks;
+  for (uint32_t w : {0u, B, 2 * B, 1u, B + 1}) {
+    store(w);
+  }
+  drain();
+  rsps.clear();
+
+  check("two-pass", {read({0, B}, 1)}, {0x1, 0x2}, {1});
+  if (kLanes >= 3) {
+    check("three-pass", {read({0, B, 2 * B}, 2)}, {0x1, 0x2, 0x4}, {1, 2});
+    check("joined read", {read({0, B, 0}, 3), read({0, B, 0}, 0)}, {0x5, 0x2}, {1});
+    // one pass a cycle: the second read's first response the cycle after the
+    // first read's last
+    if (rsps.size() == 4 && rsps[2].cycle - rsps[1].cycle != 1) {
+      std::printf("joined read: the second read's first response %lu cycles after the first's last, expected 1\n",
+                  (unsigned long)(rsps[2].cycle - rsps[1].cycle));
+      ++errors;
+    }
+  }
+  std::vector<Req> burst;
+  for (uint32_t q = 0; q < 8; ++q) {
+    burst.push_back(read({1, B + 1}, q & 3));
+  }
+  check("back-to-back", burst, {0x1, 0x2}, {1});
+  // one pass a cycle: the last read's second response two cycles after the
+  // one before it
+  if (rsps.size() == 16 && rsps[15].cycle - rsps[13].cycle != 2) {
+    std::printf("back-to-back: the last two reads' second responses %lu cycles apart, expected 2\n",
+                (unsigned long)(rsps[15].cycle - rsps[13].cycle));
+    ++errors;
+  }
+
+  if (VX_CFG_LMEM_MULTI_REQ_ENABLED && kBlocks >= 2) {
+    // the pair's first context is the arbiter's first choice: run both ways
+    const uint64_t v = ~pattern(0) & kDataMask;
+    bool store_first = pair_case("pair store-read", 0, 1, 0, B, v);
+    store_first |= pair_case("pair read-store", 1, 0, 0, B, v);
+    if (!store_first) {
+      std::printf("pair: no run put the store first\n");
+      ++errors;
+    }
+  }
+
+  dma_cases();
 
   if (errors) {
-    std::printf("FAILED\n");
+    std::printf("FAILED: %u errors\n", errors);
     return 1;
   }
   std::printf("PASSED\n");

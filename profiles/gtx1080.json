@@ -6,6 +6,8 @@
     "VX_CFG_NUM_WARPS": 64,
     "VX_CFG_NUM_THREADS": 32,
     "VX_CFG_ISSUE_WIDTH": 4,
+    "VX_CFG_NUM_RV_REGS": 256,
+    "VX_CFG_GPR_ROWS": 256,
     "VX_CFG_NUM_ALU_LANES": 32,
     "VX_CFG_NUM_FPU_LANES": 32,
     "VX_CFG_NUM_LSU_LANES": 8,
@@ -61,6 +63,7 @@
   },
   "sources": {
     "NUM_CORES, NUM_WARPS, NUM_THREADS, ISSUE_WIDTH": "20 SMs, 64 resident warps/SM, 4 schedulers x 32 lanes (NVIDIA GeForce GTX 1080 whitepaper)",
+    "NUM_RV_REGS, GPR_ROWS": "65,536 32-bit registers per SM (256 KB), at most 255 per thread, 64 resident warps (NVIDIA GeForce GTX 1080 whitepaper: 256 KB register file per SM; CUDA C++ Programming Guide, technical specifications per compute capability, compute capability 6.1). The register file holds the part's bytes: a Vortex register is XLEN (64) bits, twice the part's, so 256 KB / (32 threads x 8 B) = 1024 warp registers, split over the 4 processing blocks (one operand collector each, ISSUE_WIDTH=4, NUM_OPCS=1) = 256 rows per collector. NUM_RV_REGS=256 gives kernels the part's per-thread count (x0-x255: the 255 of PTX plus the zero register RZ); Vortex reaches the registers above x31 through register windows. Registers per thread are a per-kernel count, and the warps resident are what the file holds: min(64, (256 / regs) x 4). A kernel's register count against the part's (CUDA Occupancy Calculator (Nsight Compute): register allocation unit 256 registers per warp, warp allocation granularity 4): 32 registers 64 on the part, 32 here, 64 registers 32 on the part, 16 here, 128 registers 16 on the part, 8 here, 255 registers 8 on the part, 4 here. A kernel naming N 64-bit registers holds the bytes of 2N of the part's, so it is resident as a 2N-register kernel there; tensor kernels, whose fragments pack two 32-bit values per register (#1098), get back the part's occupancy",
     "DCACHE_SIZE": "48 KB unified L1/texture per SM (whitepaper): 6 ways over power-of-two sets",
     "L2_SIZE, L2_NUM_WAYS, L2_NUM_BANKS": "2 MB L2 (whitepaper); 16 ways, 16 banks for the 16 memory channels",
     "PLATFORM_MEMORY_TYPE, PLATFORM_MEMORY_NUM_BANKS, PLATFORM_MEMORY_DATA_RATE": "256-bit GDDR5X at 10 Gbps modelled as 16 GDDR6 x16 channels at 10000 MT/s: 16 x 2 B x 10 GT/s = 320 GB/s, the card's bandwidth; latency not calibrated",
