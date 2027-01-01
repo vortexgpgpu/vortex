@@ -402,8 +402,9 @@ proc slr_downstream_fanout {loads} {
 
 # Find the nets between regions on different SLRs, mark their flip-flop
 # endpoints USER_SLL_REG and spread the TX flops over the Laguna columns, check
-# the count per boundary against its SLLs, and write every crossing with a
-# non-flip-flop endpoint to slr_crossings.rpt.
+# the count per boundary against its SLLs (with the nets from logic no pblock
+# holds that reach two SLRs), and write every crossing with a non-flip-flop
+# endpoint to slr_crossings.rpt.
 # regions: {label slr_index {cell ...}} per atom and the anchor.
 proc slr_crossings {slrs regions} {
     set nslr [llength $slrs]
@@ -503,6 +504,50 @@ proc slr_crossings {slrs regions} {
         incr ri
     }
 
+    # Nets that logic no pblock holds drives into the regions. The driver's
+    # SLR is the placer's choice, but a net whose loads sit on two SLRs
+    # crosses every boundary between them wherever its driver lands.
+    set from_glue 0
+    set glue_cross 0
+    foreach r $regions {
+        foreach c [lindex $r 2] {
+            set ipins [get_pins -quiet -of_objects $c -filter {DIRECTION == IN}]
+            if {[llength $ipins] == 0} { continue }
+            foreach n [get_nets -quiet -boundary_type upper -of_objects $ipins] {
+                set lp [get_pins -quiet -leaf -of_objects $n]
+                set drv [lindex [filter -quiet $lp {DIRECTION == OUT}] 0]
+                if {$drv eq ""} { continue }
+                set dname [get_property NAME $drv]
+                if {[info exists seen($dname)]} { continue }
+                set seen($dname) 1
+                set dcell [get_cells -quiet -of_objects $drv]
+                if {[slr_region_of [get_property NAME $dcell]] >= 0} { continue }
+                set dref [get_property REF_NAME $dcell]
+                if {[string match {BUFG*} $dref] || $dref eq "GND" || $dref eq "VCC"} { continue }
+                set lo $nslr
+                set hi -1
+                set far {}
+                foreach p [filter -quiet $lp {DIRECTION == IN && IS_CLOCK != 1}] {
+                    set nm [get_property NAME $p]
+                    set lr [slr_region_of [string range $nm 0 [expr {[string last / $nm] - 1}]]]
+                    if {$lr < 0} { continue }
+                    set ls [lindex [lindex $regions $lr] 1]
+                    if {$ls < $lo} { set lo $ls }
+                    if {$ls > $hi} { set hi $ls ; set far $p }
+                }
+                if {$hi < 0} { continue }
+                incr from_glue
+                if {$hi == $lo} { continue }
+                incr glue_cross
+                for {set b $lo} {$b < $hi} {incr b} { incr cross($b) }
+                if {$hi - $lo > 1} {
+                    incr two_hop
+                    lappend hops "[get_property NAME $n] : $dname (in no pblock) -> [get_property NAME $far]"
+                }
+            }
+        }
+    }
+
     set txc {}
     foreach e $tx { lappend txc [lindex $e 0] }
     if {[llength $txc]} { set_property USER_SLL_REG TRUE $txc }
@@ -525,6 +570,7 @@ proc slr_crossings {slrs regions} {
         if {$cap == 0 || $cross($b) > $cap} { set over 1 }
     }
     puts "SLR-PBLOCKS: USER_SLL_REG on [llength $txc] TX and [llength $rx] RX flip-flop(s)"
+    puts "SLR-PBLOCKS: $from_glue net(s) from logic no pblock holds reach the regions; the $glue_cross reaching two or more SLRs are in the crossings"
     puts "SLR-PBLOCKS: $two_hop net(s) cross two boundaries, $broadcast broadcast net(s) over $::SLR_BROADCAST_FANOUT loads, $to_glue load(s) in logic no pblock holds"
     foreach h [lrange $hops 0 19] { puts "SLR-PBLOCKS:   two boundaries: $h" }
     if {[llength $hops] > 20} { puts "SLR-PBLOCKS:   ... [expr {[llength $hops] - 20}] more crossing two boundaries" }
