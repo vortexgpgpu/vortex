@@ -917,7 +917,8 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
         }
         // A trap CSR read claims TRAP_CSRS too: a younger trap or MRET, which
         // writes them from the branch port, waits until the read has been made.
-        instr->set_fcsr_use(fcsr_rd, csr_write ? fcsr_wr : (fcsr_wr & Instr::TRAP_CSRS));
+        // So does a fflags read for FCSR_FFLAGS: a younger FP op sets the flags.
+        instr->set_fcsr_use(fcsr_rd, csr_write ? fcsr_wr : (fcsr_wr & (Instr::TRAP_CSRS | Instr::FCSR_FFLAGS)));
       }
       if (funct3 < 5) {
         instr->set_src_reg(0, rs1, RegType::Integer);

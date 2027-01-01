@@ -51,9 +51,16 @@ typedef struct {
   uint32_t pad;
 } ff_out_t;
 
+// The read_war launch writes one uint32_t per thread, each in its own cache
+// line, so that the stores of a warp do not merge.
+#define FF_WAR_STRIDE 16
+// Set by the warp that probes, so that the host knows that one did.
+#define FF_WAR_PROBED (1u << 16)
+
+// war_rounds: 0 runs the cases in src, else run_read_war.
 typedef struct {
   uint32_t count;
-  uint32_t pad;
+  uint32_t war_rounds;
   uint64_t src_addr;
   uint64_t dst_addr;
 } kernel_arg_t;

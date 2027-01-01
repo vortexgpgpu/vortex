@@ -241,8 +241,61 @@ static void run_case(const kernel_arg_t* arg, uint32_t i) {
   dst[i].fflags = (uint32_t)fflags;
 }
 
+// A read of fflags or fcsr returns the flags of older instructions only. The
+// read executes in the SFU and the compare behind it in the FPU, which a busy
+// SFU lets run ahead. Warp 0 probes: each read follows a clear, so it must
+// return 0, not the NV of the compare behind it. The other warps keep the SFU
+// busy: a barrier waits there until the stores of its warp have drained.
+static void run_read_war(const kernel_arg_t *__UNIFORM__ arg, uint32_t i) {
+  auto dst = reinterpret_cast<volatile uint32_t *>(arg->dst_addr) + i * FF_WAR_STRIDE;
+  uint32_t rounds = arg->war_rounds;
+  uint32_t seen = 0;
+  if (vx_warp_id() == 0) {
+    float snan = mv_w_x(0x7f800001);
+    float one = mv_w_x(0x3f800000);
+    for (uint32_t r = 0; r < rounds; ++r) {
+      // A delay that changes, so that the probes do not fall into step with
+      // the barriers.
+      for (uint32_t d = r & 15; d != 0; --d) {
+        __asm__ volatile("nop");
+      }
+      long f0, f1, c0, c1;
+      __asm__ volatile(
+          "csrw fflags, zero\n\t"
+          "csrr %0, fflags\n\t"
+          "feq.s %2, %4, %5\n\t" // NV (0x10)
+          "csrw fflags, zero\n\t"
+          "csrr %1, fcsr\n\t"
+          "feq.s %3, %4, %5\n\t"
+          : "=&r"(f0), "=&r"(f1), "=&r"(c0), "=&r"(c1) : "r"(snan), "r"(one));
+      (void)c0;
+      (void)c1;
+      seen |= (uint32_t)f0 | ((uint32_t)f1 & 0x1f) << 8;
+    }
+    seen |= FF_WAR_PROBED;
+  } else {
+    // Unrolled, so that the branch of the loop leaves the SFU no time to catch up.
+    int id = get_local_group_id();
+    for (uint32_t r = 0; r < 4 * rounds; ++r) {
+      *dst = r;
+      vx_barrier(id, 1);
+      *dst = r;
+      vx_barrier(id, 1);
+      *dst = r;
+      vx_barrier(id, 1);
+      *dst = r;
+      vx_barrier(id, 1);
+    }
+  }
+  *dst = seen;
+}
+
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   uint32_t i = blockIdx.x * blockDim.x + threadIdx.x;
+  if (arg->war_rounds != 0) {
+    run_read_war(arg, i);
+    return;
+  }
   // fflags is shared by the warp: run one lane at a time so each case sees only its own flags.
   int nt = vx_num_threads();
   for (int l = 0; l < nt; ++l) {

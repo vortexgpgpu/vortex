@@ -808,7 +808,9 @@ module VX_decode import
                     // the FPU input, not at issue.
                     rd_xregs[XREG_FFLAGS_ACC] = is_csr_fcsr || is_csr_fflags || (csr_write && is_csr_frm);
                     rd_xregs[XREG_1]    = is_csr_fcsr || is_csr_frm;
-                    wr_xregs[XREG_0] = csr_write && (is_csr_fcsr || is_csr_fflags);
+                    // A read writes XREG_0 too: a younger FP op, which sets
+                    // the flags, waits until the read has been made.
+                    wr_xregs[XREG_0] = is_csr_fcsr || is_csr_fflags;
                     wr_xregs[XREG_1]    = csr_write && (is_csr_fcsr || is_csr_frm);
                     rd_xregs[XREG_2] = is_csr_trap;
                     wr_xregs[XREG_2] = is_csr_trap;

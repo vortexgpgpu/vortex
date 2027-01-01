@@ -1,7 +1,8 @@
 // Bit-exact results and fflags of sign-injection, min/max and compare on NaN
 // operands, and of conversions at their saturation bounds, checked against
 // values taken from the RISC-V F/D specification (not softfloat, which the
-// simulators share).
+// simulators share). A second launch checks that a read of the flags does not
+// return the flag of a younger instruction.
 #include <vortex2.h>
 #include "common.h"
 #include <cstdint>
@@ -193,6 +194,56 @@ bool runs_on_vendor_operator(uint32_t op) {
   }
 }
 
+// Reads of fflags and fcsr with a younger compare right behind them, one block
+// of one warp on every warp of the device (run_read_war in kernel.cpp).
+int check_read_war(vx_device_h dev, vx_queue_h q, vx_kernel_h kern) {
+  uint64_t num_cores = 0, num_warps = 0, num_threads = 0;
+  CHECK(vx_device_query(dev, VX_CAPS_NUM_CORES, &num_cores));
+  CHECK(vx_device_query(dev, VX_CAPS_NUM_WARPS, &num_warps));
+  CHECK(vx_device_query(dev, VX_CAPS_NUM_THREADS, &num_threads));
+  std::vector<uint32_t> seen(num_cores * num_warps * num_threads * FF_WAR_STRIDE);
+  uint64_t size = seen.size() * sizeof(uint32_t);
+
+  vx_buffer_h dst = nullptr;
+  kernel_arg_t arg{};
+  arg.war_rounds = 32;
+  CHECK(vx_buffer_create(dev, size, VX_MEM_READ_WRITE, &dst));
+  CHECK(vx_buffer_address(dst, &arg.dst_addr));
+
+  vx_launch_info_t li{};
+  li.struct_size = sizeof(li);
+  li.kernel = kern;
+  li.args_host = &arg;
+  li.args_size = sizeof(arg);
+  li.ndim = 1;
+  li.grid_dim[0] = num_cores * num_warps;
+  li.block_dim[0] = num_threads;
+  vx_event_h launch_ev = nullptr, read_ev = nullptr;
+  CHECK(vx_enqueue_launch(q, &li, 0, nullptr, &launch_ev));
+  CHECK(vx_enqueue_read(q, seen.data(), dst, 0, size, 1, &launch_ev, &read_ev));
+  CHECK(vx_event_wait_value(read_ev, 1, VX_TIMEOUT_INFINITE));
+  vx_event_release(read_ev);
+  vx_event_release(launch_ev);
+  vx_buffer_release(dst);
+
+  int errors = 0;
+  bool probed = false;
+  for (size_t i = 0; i < seen.size(); i += FF_WAR_STRIDE) {
+    probed |= (seen[i] & FF_WAR_PROBED) != 0;
+    uint32_t flags = seen[i] & ~FF_WAR_PROBED;
+    if (flags != 0) {
+      std::printf("*** read_war thread %zu: a read after a clear returned fflags 0x%x, fcsr 0x%x\n",
+                  i / FF_WAR_STRIDE, flags & 0xff, flags >> 8);
+      ++errors;
+    }
+  }
+  if (!probed) {
+    std::printf("*** read_war: no warp ran the probe\n");
+    ++errors;
+  }
+  return errors;
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -309,6 +360,8 @@ int main(int argc, char** argv) {
     }
   }
   std::printf("fp_flags: xlen=%u, %u cases, %u skipped\n", xlen, count, skipped);
+
+  errors += check_read_war(dev, q, kern);
 
   vx_buffer_release(src);
   vx_buffer_release(dst);

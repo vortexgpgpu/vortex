@@ -683,6 +683,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **A read of `fflags` or `fcsr` no longer returns the flag of a younger FP instruction** (RTL and SimX): the read claims
+  `XREG_0`, as a write does, and the younger instruction waits for it. *Why:* with the SFU busy, the read waited there while
+  the FP instruction finished and set its flag. Case `fp_flags-1`.
 - **SimX releases a barrier a cycle earlier with several SFU blocks, as the RTL does.** The cycle for the block's request
   register is the warp-control queue's grant; the barrier unit counted it again. *Why:* a warp came back 5 cycles after its
   barrier, the RTL's 4; cases `regression: bar-latency-*`; sim_gate mean gap 0.78 → 0.70 %.
