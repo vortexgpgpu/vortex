@@ -9,15 +9,16 @@
 # the build plus the case's own `timeout:`, which is what bounds the job.
 #
 # A weekly run, every case of the tier (about 77 runner-hours) in one: a weekly
-# run has the 7 h wall budget (VX_CI_WEEKLY, ci/run_deadline.py), each job its
-# 175 minutes, longest first. Its hosted jobs take at most 14 of the 20 slots
-# every workflow shares (testcase.py LONG_HOSTED_SLOTS), on Saturday from
-# 12:00, when pull requests are fewest: ci/wall_budget.py checks that the
-# window (the slot, its 60 min starting deadline and the 7 h) meets no ci.yml
-# leg, ASIC nightly or sim_parts run, and that the run fits it. ci/schedules.py
-# dispatches the slot from orcas1's crontab (scheduled=true). A case whose
-# build's lint was measured over a hosted runner's 16 GB (lint_self_hosted)
-# runs on the self-hosted machine the FPGA gate uses; the others run hosted.
+# run has the 7 h wall budget from its first job start (VX_CI_WEEKLY,
+# ci/run_deadline.py), each job its 175 minutes, longest first. Its hosted jobs
+# take at most 14 of the 20 slots every workflow shares (testcase.py
+# LONG_HOSTED_SLOTS), on Saturday from 12:00, when pull requests are fewest:
+# ci/wall_budget.py checks that the window (the slot, its 60 min starting
+# deadline and the 7 h) meets no ci.yml leg, ASIC nightly or sim_parts run, and
+# that the run fits it. ci/schedules.py dispatches the slot from orcas1's
+# crontab (scheduled=true). A case whose build's lint was measured over a hosted
+# runner's 16 GB (lint_self_hosted) runs on the self-hosted machine the FPGA
+# gate uses; the others run hosted.
 #
 # The self-hosted jobs of a scheduled run wait for the repository variable
 # LONG_TIER_RUNNER to be "true", which says a runner with these labels is

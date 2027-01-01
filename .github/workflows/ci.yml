@@ -47,7 +47,8 @@ on:
 run-name: ${{ github.event.inputs.leg && format('CI leg {0}', github.event.inputs.leg) || '' }}
 
 # A weekly leg's run budget is 7 h (ci/run_deadline.py); every other run
-# keeps 3 h.
+# keeps 3 h. A budget counts from the run's first job start: the time the run
+# waits to start does not count.
 env:
   VX_CI_WEEKLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}
 
