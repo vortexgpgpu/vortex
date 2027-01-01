@@ -17,6 +17,8 @@ if { $::argc != 4 } {
     exit 1
 }
 
+# <vcs_file> is what the kernel is packaged from: with out-of-context modules,
+# the sources with those modules black boxes (ooc_wrap.py).
 set xoname    [lindex $::argv 0]
 set krnl_name [lindex $::argv 1]
 set vcs_file  [lindex $::argv 2]
