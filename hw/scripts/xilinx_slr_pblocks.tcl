@@ -261,8 +261,9 @@ proc slr_is_ff {ref} { return [string match {FD[CPRS]E} $ref] }
 # Free Laguna sites of SLR index s on its edge toward SLR index t, as a dict
 # column X -> sites. An end SLR has Laguna on one edge only; a middle SLR's
 # sites split at the midpoint of all its Laguna rows. Sites are taken from the
-# SLR's platform pblock when it holds Laguna, so none belongs to the static
-# shell.
+# platform's reconfigurable region (pblock_dynamic_region, which the kernel's
+# logic may not leave), and from the SLR's platform pblock when it holds
+# Laguna, so none belongs to the static shell.
 proc slr_laguna_columns {slrs s t} {
     set slr [lindex $slrs $s]
     set ys {}
@@ -273,16 +274,17 @@ proc slr_laguna_columns {slrs s t} {
     set ys [lsort -integer $ys]
     set mid [expr {([lindex $ys 0] + [lindex $ys end]) / 2.0}]
     set sites [get_sites -quiet -of_objects $slr -filter {SITE_TYPE == LAGUNA && IS_USED == 0}]
-    set pb [get_pblocks -quiet "pblock_dynamic_[get_property NAME $slr]"]
-    if {$pb ne ""} {
+    foreach {name strict} [list pblock_dynamic_region 1 "pblock_dynamic_[get_property NAME $slr]" 0] {
+        set pb [get_pblocks -quiet $name]
+        if {$pb eq ""} { continue }
         set inpb [get_sites -quiet -of_objects $pb -filter {SITE_TYPE == LAGUNA}]
-        if {[llength $inpb]} {
-            array set member {}
-            foreach x $inpb { set member([get_property NAME $x]) 1 }
-            set keep {}
-            foreach x $sites { if {[info exists member([get_property NAME $x])]} { lappend keep $x } }
-            set sites $keep
-        }
+        if {!$strict && [llength $inpb] == 0} { continue }
+        array unset member
+        array set member {}
+        foreach x $inpb { set member([get_property NAME $x]) 1 }
+        set keep {}
+        foreach x $sites { if {[info exists member([get_property NAME $x])]} { lappend keep $x } }
+        set sites $keep
     }
     set last [expr {[llength $slrs] - 1}]
     set cols [dict create]
@@ -404,8 +406,18 @@ proc slr_downstream_fanout {loads} {
 # endpoints USER_SLL_REG and spread the TX flops over the Laguna columns, check
 # the count per boundary against its SLLs (with the nets from logic no pblock
 # holds that reach two SLRs), and write every crossing with a non-flip-flop
-# endpoint to slr_crossings.rpt.
+# endpoint and every net crossing two boundaries to slr_crossings.rpt.
 # regions: {label slr_index {cell ...}} per atom and the anchor.
+# A net crossing two boundaries, prefixed with its class: slow-control when its
+# net, driver or load names a reset or a DCR (set before a kernel runs, so a
+# multicycle or false path may cover it), else datapath (it needs a relay
+# register in the middle SLR). A name match only: a datapath net named so
+# passes as control, so the list is read before the class is trusted.
+proc slr_hop_class {hop} {
+    if {[regexp -nocase {reset|(^|[/_.])rst|dcr} $hop]} { return "slow-control $hop" }
+    return "datapath $hop"
+}
+
 proc slr_crossings {slrs regions} {
     set nslr [llength $slrs]
     set ::SLR_REGION_PREFIXES {}
@@ -472,7 +484,7 @@ proc slr_crossings {slrs regions} {
                     for {set b $lo} {$b < $hi} {incr b} { incr cross($b) }
                     if {$hi - $lo > 1} {
                         incr two_hop
-                        lappend hops "[get_property NAME $n] : $dname -> [get_property NAME [lindex $remote($ls) 0]]"
+                        lappend hops [slr_hop_class "[get_property NAME $n] : $dname -> [get_property NAME [lindex $remote($ls) 0]]"]
                         continue
                     }
                     if {$fan > $::SLR_BROADCAST_FANOUT} { incr broadcast ; continue }
@@ -542,7 +554,7 @@ proc slr_crossings {slrs regions} {
                 for {set b $lo} {$b < $hi} {incr b} { incr cross($b) }
                 if {$hi - $lo > 1} {
                     incr two_hop
-                    lappend hops "[get_property NAME $n] : $dname (in no pblock) -> [get_property NAME $far]"
+                    lappend hops [slr_hop_class "[get_property NAME $n] : $dname (in no pblock) -> [get_property NAME $far]"]
                 }
             }
         }
@@ -558,6 +570,8 @@ proc slr_crossings {slrs regions} {
     set rpt [open "slr_crossings.rpt" w]
     puts $rpt "# SLR crossings whose endpoint is not a flip-flop data pin (V-IF-2 gaps), widest downstream fanout first"
     foreach g $gaps { puts $rpt [lindex $g 1] }
+    puts $rpt "# Nets that cross two SLR boundaries: class net : driver -> a load two SLRs away"
+    foreach h $hops { puts $rpt $h }
     close $rpt
 
     set over 0
@@ -571,9 +585,10 @@ proc slr_crossings {slrs regions} {
     }
     puts "SLR-PBLOCKS: USER_SLL_REG on [llength $txc] TX and [llength $rx] RX flip-flop(s)"
     puts "SLR-PBLOCKS: $from_glue net(s) from logic no pblock holds reach the regions; the $glue_cross reaching two or more SLRs are in the crossings"
-    puts "SLR-PBLOCKS: $two_hop net(s) cross two boundaries, $broadcast broadcast net(s) over $::SLR_BROADCAST_FANOUT loads, $to_glue load(s) in logic no pblock holds"
+    set datapath [llength [lsearch -all $hops "datapath *"]]
+    puts "SLR-PBLOCKS: $two_hop net(s) cross two boundaries ([expr {$two_hop - $datapath}] slow-control, $datapath datapath), $broadcast broadcast net(s) over $::SLR_BROADCAST_FANOUT loads, $to_glue load(s) in logic no pblock holds"
     foreach h [lrange $hops 0 19] { puts "SLR-PBLOCKS:   two boundaries: $h" }
-    if {[llength $hops] > 20} { puts "SLR-PBLOCKS:   ... [expr {[llength $hops] - 20}] more crossing two boundaries" }
+    if {[llength $hops] > 20} { puts "SLR-PBLOCKS:   ... [expr {[llength $hops] - 20}] more crossing two boundaries in slr_crossings.rpt" }
     puts "SLR-PBLOCKS: [llength $gaps] crossing(s) with an endpoint that is not a flip-flop data pin (slr_crossings.rpt)"
     foreach g [lrange $gaps 0 49] { puts "SLR-PBLOCKS:   [lindex $g 1]" }
     if {[llength $gaps] > 50} { puts "SLR-PBLOCKS:   ... [expr {[llength $gaps] - 50}] more in slr_crossings.rpt" }
