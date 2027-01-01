@@ -107,8 +107,12 @@ tests:
   # the first at once, a third after a cycle, and back-to-back two-pass reads
   # keep one pass a cycle. With multi-request, a pair of one block's store and
   # the other's read of the same word: the read joins no store, both ways
-  # round. The shared engine, the multi-request engine, row engines, and 32
-  # lanes on 16 banks.
+  # round. Beside a DMA row-read or row-write stream, a waiting DMA request
+  # gives loads exactly PASS_BOUND turns in a row; alone, or beside loads
+  # without response credits, it takes the banks every cycle; an atomic add's
+  # two write-back cycles take neither a pass nor a DMA access. The shared
+  # engine, the multi-request engine, row engines, 32 lanes on 16 banks, and
+  # atomics with randomized register state at reset.
   - id: hw-lmem-unit
     via: script
     run: >-
@@ -119,7 +123,9 @@ tests:
       CONFIGS="-DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_STORE_MERGE_ENABLE
       -DVX_CFG_LMEM_STORE_MERGE_UNIT=1 -DVX_CFG_NUM_WARPS=32" &&
       make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run
-      CONFIGS="-DVX_CFG_NUM_THREADS=32 -DVX_CFG_LMEM_NUM_BANKS=16"
+      CONFIGS="-DVX_CFG_NUM_THREADS=32 -DVX_CFG_LMEM_NUM_BANKS=16" &&
+      make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run
+      CONFIGS="-DVX_CFG_EXT_A_ENABLE" OPTS="+verilator+rand+reset+2"
     touches: [hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_engine.sv, hw/rtl/mem/VX_lmem_bank.sv, hw/unittest/lmem_unit]
   # The DXA row-packing arbiter behind its registered worker buffers against a
   # cycle model of its group rule, under random beats and output stalls: the

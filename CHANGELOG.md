@@ -655,6 +655,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Functional SimX counts an admission-joined write in the write-back bound at the pipe exit the kernel applies**
   (`sim_latency()`). *Why:* `tex_aniso_ff` on rtx5080 at 4 SMs asserted "write-back bound count below zero": the
   one-cycle functional pipe released the write at join+4, before its count at join+10. Timed SimX is unchanged.
+- **A waiting LMEM DMA request no longer holds off every LSU pass** (`VX_lmem_unit`, SimX in lockstep): a ready pass goes first,
+  at most 4 turns in a row (`PASS_BOUND`). *Why:* tensor refills starved the loads: fullgpu64 RTL `wgmma-fp16` 31,146 -> 26,916,
+  WGMMA RS -4.9%; DXA writes now wait, `sgemm2_dxa -n64` +2.6% ([LSU](docs/designs/lsu_pipeline_design.md#52-local-path)).
 - **`make clean` removes the SimX runtime's objects** (`sw/runtime/obj`), and CI's build job checks that it leaves no
   `.o`; `dram_sim.o` waits for the Ramulator build. *Why:* a `dram_sim.o` compiled before third_party fetched spdlog held
   the host's fmt, survived `make clean`, and `libsimx.so` failed to link on an undefined `fmt::v9` symbol.

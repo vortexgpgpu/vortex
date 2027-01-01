@@ -35,7 +35,7 @@
   "sim_tensor:wgmma-fp16:rtlsim": {
     "64": {
       "config_hash": "68cabdc7fef7ee1e",
-      "cycles": 31146,
+      "cycles": 26916,
       "instrs": 17988
     },
     "app": "sgemm_tcu_wg",

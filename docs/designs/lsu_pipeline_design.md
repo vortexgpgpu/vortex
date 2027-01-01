@@ -413,8 +413,56 @@ read and a write to different halves proceed together. In SimX that wins back
 about half of the `h200s` UMMA cost; it is not built.
 
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
-whole bank rows. A DMA request seen in one cycle
-stops the passes and gets the banks the next.
+whole bank rows. A DMA request seen in one cycle books the banks for the
+next, because a pass issued in that cycle would reach them then; no pass
+issues in a booking cycle.
+
+A pass that is ready beside a waiting DMA request wins the next cycle's turn.
+In that cycle the pass issues and the DMA request does not book. A DMA request
+gives at most four turns in a row (`PASS_BOUND`) before it books. The count of
+turns restarts only when a DMA access is served outside a turn; an access
+booked before a turn that goes in it, or a read held back by a full response
+buffer, leaves the count running. The turn is decided a cycle ahead and
+registered, so the pass enable stays a function of the DMA valids and flops.
+
+Without the turn, a tensor unit refilling its operands would hold off every
+LSU pass. WGMMA with A in registers (RS) loads its A fragments through the
+LSU, so those loads waited behind the B refills. Measured on 2026-12-31,
+toolchain v3.0.17, one core unless stated, same instruction counts in each
+pair:
+
+| Case | Driver | Without the turn | With | Change |
+|---|---|---:|---:|---:|
+| `fullgpu64`, sim_gate `wgmma-fp16` | RTL | 31,146 | 26,916 | -13.6% |
+| `fullgpu64`, sim_gate `wgmma-fp16` | SimX | 26,954 | 27,675 | +2.7% |
+| default, `sgemm_tcu_wg` RS 128³, RV32 | RTL | 389,128 | 369,879 | -4.9% |
+| default, `sgemm_tcu_wg` RS 128³, RV32 | SimX | 389,085 | 369,938 | -4.9% |
+| default, `sgemm_tcu_wg` RS 128³, RV64 | SimX | 406,472 | 390,679 | -3.9% |
+| `h100`, `sgemm_tcu_wg` RS 256x256x128 | SimX | 338,961 | 338,013 | -0.3% |
+| `h200s`, `sgemm_tcu_umma -m128 -n128 -k256` | SimX | 28,370 | 28,052 | -1.1% |
+| `h200s`, `sgemm_tcu_umma -m256 -n256 -k256` | SimX | 99,666 | 100,413 | +0.7% |
+| `h200s`, `sgemm_tcu_umma -m128 -n128 -k1024` | SimX | 83,210 | 83,299 | +0.1% |
+| `h200s`, `sgemm_tcu_umma -m256 -n256 -k256`, `KB=2` / `KB=4` | SimX | 89,788 / 126,333 | 88,425 / 127,840 | -1.5% / +1.2% |
+| `h200s`, `sgemm2_dxa -n64 -t8 -m2` | SimX | 67,621 | 69,399 | +2.6% |
+| `h200s`, `sgemm2_dxa -n128 -t8 -m2` | SimX | 501,973 | 476,168 | -5.1% |
+| `h200s` at 22 cores, `sgemm2_dxa -n256 -t8 -m2` | SimX | 188,918 | 185,518 | -1.8% |
+| WGMMA fed by the DXA, default UMMA, `umma_ops`, `flashattention4`, `h100` WGMMA with the DXA | SimX | | | 0 |
+
+The turn costs the DXA writes: they wait behind LSU passes. In `sgemm2_dxa`
+the DXA's drain stalls (worker cycles a returned line waits for the LMEM
+writer) go from 558 to 6,332 at `-n64` and from 5,108 to 63,456 at `-n128`. At
+`-n64` on one core the longer drain outweighs the earlier passes; at the
+larger shapes it does not. At 22 cores `-n64` gives each core too few tiles
+for the DXA and the LSU to meet, and the run does not change. The SimX
+`wgmma-fp16` row does not come from the turn's arbitration: with the turn both
+models hold back 148 and 154 passes and stall the tensor buffers alike (11,637
+and 11,618 cycles). Where the remaining difference between the models sits is
+open (#967).
+
+The bound trades the DMA's share for the LSU's. While a DMA request waits, it
+gets at least one bank cycle in `PASS_BOUND + 1`: 20% with four turns. On the
+cases above, five turns (17%) gain more on most rows, up to -10.2% on
+`sgemm2_dxa -n128`, and three (25%) cost the 256³ UMMA +2.0%.
 
 A DMA client reaches the banks around the block queues. A tensor read could
 see a word that a bank-conflicting store has not written yet, and a DXA write
