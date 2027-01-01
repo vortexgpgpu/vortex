@@ -19,6 +19,11 @@ SRCS := $(SRC_DIR)/main.c
 SHADERS := $(SRC_DIR)/tex_cube.vert \
            $(SRC_DIR)/cube_faces.frag \
            $(SRC_DIR)/cube_seamless.frag \
-           $(SRC_DIR)/cube_lod_seam.frag
+           $(SRC_DIR)/cube_lod_seam.frag \
+           $(SRC_DIR)/cube_texels.frag \
+           $(SRC_DIR)/cube_array_texels.frag
+
+# The host reference (cube_tap_ref) uses floor / fabs / fmax.
+LDLIBS += -lm
 
 include ../common.mk
