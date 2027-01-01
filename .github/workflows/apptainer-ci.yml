@@ -16,8 +16,8 @@ on:
   pull_request:
     paths: [miscs/apptainer/**]
 
-# The weekly run has the 7 h wall budget, a push or pull request 3 h
-# (ci/run_deadline.py VX_CI_WEEKLY).
+# The weekly run has the 7 h wall budget, a push or pull request 3 h, each
+# from the run's first job start (ci/run_deadline.py VX_CI_WEEKLY).
 env:
   CCACHE_DISABLE: 1
   APPTAINER_VERSION: "1.4.3"
