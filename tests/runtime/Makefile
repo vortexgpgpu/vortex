@@ -30,9 +30,17 @@ TESTS := test_basic test_async test_timeline_events test_module_kernel test_rect
 # own (run-import-<driver>) rather than in every driver's sweep.
 IMPORT_TESTS ?= test_import_host test_import_reuse
 
-.PHONY: all run run-simx run-rtlsim run-xrt clean
+.PHONY: all run run-simx run-rtlsim run-xrt clean FORCE
 
 all: $(TESTS) $(IMPORT_TESTS)
+
+# The stub library is compiled with CONFIGS (its device memory layout among
+# them), and the case run before this one may have left another configuration's
+# build in place: rebuild it for this one before any test links or runs.
+$(RT_DIR)/libvortex.so: FORCE
+	CONFIGS="$(CONFIGS)" flock $(RT_DIR)/.build.lock $(MAKE) -C $(RT_DIR)/stub DESTDIR=$(RT_DIR)
+
+$(TESTS) $(IMPORT_TESTS): $(RT_DIR)/libvortex.so
 
 test_basic: $(VORTEX_HOME)/tests/runtime/test_basic.cpp
 	$(CXX) $(CXXFLAGS) $< $(LDFLAGS) -o $@
