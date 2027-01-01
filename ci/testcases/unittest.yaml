@@ -37,6 +37,17 @@ tests:
       -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DCACHE_NUM_BANKS=2
       -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2
       -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1"
+  # One DXA worker's row assembly, with bank rows of two 64-byte lines (RV64,
+  # 16 banks): tile rows narrower than a bank row share it and leave as one
+  # write; a tile row as wide as a bank row does not wait for its second line.
+  - id: dxa-row-wait
+    via: script
+    xlen: [64]
+    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa]
+    run: >-
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=1
+      -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DXA_LMEM_ROW=1"
   - id: hw
     touches: [hw/unittest/, hw/rtl/, hw/dpi/, sim/common/, third_party/cvfpu/, VX_config.toml, VX_types.toml]
     via: script
@@ -118,7 +129,8 @@ tests:
     touches: [hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_engine.sv, hw/rtl/mem/VX_lmem_bank.sv, hw/unittest/lmem_unit]
   # The DXA row-packing arbiter behind its registered worker buffers against a
   # cycle model of its group rule, under random beats and output stalls: the
-  # same ready, valid and write every cycle, and every beat written once. Five
+  # same ready, valid and write every cycle, and every beat written once, with
+  # some inputs holding their beat so that it goes only as a partner. Five
   # inputs and two parts a row, then six inputs (groups of four and two) and
   # four parts a row.
   - id: hw-dxa-lmem-arb
@@ -128,6 +140,28 @@ tests:
       make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run &&
       make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=6 ARB_PARTS=4
     touches: [hw/rtl/dxa/VX_dxa_lmem_arb.sv, hw/unittest/dxa_lmem_arb]
+  # The same two row cases as dxa-row-wait, on the RTL DXA core.
+  - id: hw-dxa-core-rows
+    via: script
+    xlen: [64]
+    run: >-
+      make -C hw/unittest/dxa_core clean && make -C hw/unittest/dxa_core run
+      CONFIGS="-DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DXA_LMEM_ROW=1"
+    touches: [hw/rtl/dxa, hw/unittest/dxa_core]
+  # The DXA worker row buffer against a cycle model of its rule under random
+  # tile-row beats, gaps and output stalls: the same ready, valid and write
+  # every cycle, the rows written equal to the beats applied in order, writes
+  # in input order, and merges, hold expiries, full rows, early row ends and
+  # held heads taken as partners all exercised.
+  # Its two entries and a hold of 4 cycles, then of 1; every completion
+  # applied written once.
+  - id: hw-dxa-row-buf
+    via: script
+    xlen: [64]
+    run: >-
+      make -C hw/unittest/dxa_row_buf clean && make -C hw/unittest/dxa_row_buf run &&
+      make -C hw/unittest/dxa_row_buf clean && make -C hw/unittest/dxa_row_buf run ROW_HOLD=1
+    touches: [hw/rtl/dxa/VX_dxa_row_buf.sv, hw/unittest/dxa_row_buf]
   # The request-pending counter against its definition (empty exactly when no
   # request is held), over the input/output counts the system builds and wider;
   # its registered-empty form never early and at most one cycle late.

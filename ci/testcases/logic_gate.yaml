@@ -165,7 +165,7 @@ tests:
   needs:
   - beacon
   stream: true
-  est_s: 4800
+  est_s: 4920
   run: ci/logic_gate.py -j 2 --report logic_gate.json
 
 - id: gate_asic
@@ -363,6 +363,19 @@ builds:
   yosys: {area_budget_um2: 22920}
   # arrive.expect_tx, which the sim_gate image leaves off.
   configs: -DVX_CFG_BAR_ARRIVE_TX_ENABLE
+  interfaces: VX_dxa_core
+
+# The DXA as the H200 profile ships it: sixteen workers on two memory ports,
+# writing parts of shared bank rows (DXA_LMEM_ROW), where the row buffers and
+# the row arbiter's grant are widest. Each worker's row buffer and the
+# arbiter's per-group part select are measured at the width they ship at.
+- id: dxa_h200s
+  platforms: [fpga]
+  group: dxa
+  dut: dxa
+  profile: h200s
+  xlen: 64
+  configs: ""
   interfaces: VX_dxa_core
 
 # --- tfu ---------------------------------------------------------------------
