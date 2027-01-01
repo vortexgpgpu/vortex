@@ -44,6 +44,8 @@ import collections
 import re
 import sys
 
+from rtlil_names import require_readable
+
 SHARED_MAX = 0.25
 # The fit check's limit, in bits counted flat. Calibrated on the gate's 21
 # Yosys builds (2026-12): the 18 that fit a 16 GB runner flat hold at most
@@ -147,6 +149,7 @@ def hierarchy(il, top):
     {module: its own wire and memory bits}) of an RTLIL design, below `top`.
     A memory not yet mapped (elaboration runs no `memory` pass) counts its
     width x size: the flat flow maps it to flip-flops."""
+    require_readable(il)
     kids, bits, cur = collections.defaultdict(collections.Counter), collections.Counter(), None
     with open(il) as fh:
         for ln in fh:

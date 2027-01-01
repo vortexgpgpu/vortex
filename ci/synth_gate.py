@@ -642,9 +642,12 @@ class Yosys(Tool):
             if ref and env.get(key) and ref != env[key]:
                 # The version is in config_hash, so this build is already going
                 # to read STALE. Say WHICH tool moved -- STALE alone cannot.
-                return ("baseline was recorded on %s %s, running %s -- results "
+                # `yosys -V` names the tool itself (`Yosys 0.69`); `sta -version`
+                # does not (`3.1.0`).
+                name = lambda v: v if v.startswith(label) else "%s %s" % (label, v)
+                return ("baseline was recorded on %s, running %s -- results "
                         "across tool versions are not comparable, so this reads "
-                        "as STALE until re-recorded" % (label, ref, env[key]))
+                        "as STALE until re-recorded" % (name(ref), name(env[key])))
         return None
 
     def tops(self, dut_root):

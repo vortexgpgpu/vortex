@@ -104,11 +104,6 @@ CLOCK_GATING="${CLOCK_GATING:-0}"
 # The unique-module elaboration: the YOSYS_HIER flow's, and the estimate's.
 UNIQUE_ELAB=0
 if [[ "$YOSYS_HIER" == "1" || "$RUN_ESTIMATE" == "1" ]]; then UNIQUE_ELAB=1; fi
-# It runs opt_hier, after which Yosys 0.69's multithreaded opt_clean races on
-# its memory index and crashes about one run in five; later Yosys releases
-# fix it (docs/synthesis_analysis.md). Single-threaded, the netlist is the
-# same and Yosys takes ~1.6x the time (fpu_block, 2026-12).
-if [[ "$UNIQUE_ELAB" == "1" ]]; then export YOSYS_MAX_THREADS=1; fi
 
 # Area Estimation Defaults
 SRAM_BIT_AREA="${SRAM_BIT_AREA:-0.1}"
@@ -337,7 +332,8 @@ if [[ "$UNIQUE_ELAB" == "1" ]]; then
     # A full opt first, as the flat flow runs it: an opt_clean right after
     # proc cost kmu 4 % area (2026-12).
     echo "proc; opt; opt_hier; opt"
-    printf "write_rtlil %q\n" "$OUT_DIR/${TOP}.hier.il"
+    # -readable: the Python passes read names, not Yosys's interned ids.
+    printf "write_rtlil -readable %q\n" "$OUT_DIR/${TOP}.hier.il"
   } > "$OUT_DIR/elab.ys"
 fi
 # RUN_ESTIMATE: the elaborated design's size decides whether the build fits
@@ -477,7 +473,7 @@ fi
     # the RTLIL one, and names its pins in the Verilog one.
     if [[ "$YOSYS_HIER" == "1" ]]; then printf "rename -enumerate\n"; fi
     printf "write_verilog -noattr -noexpr %q\n" "$NET_POST"
-    if [[ "$YOSYS_HIER" == "1" ]]; then printf "write_rtlil %q\n" "${NET_POST%.v}.il"; fi
+    if [[ "$YOSYS_HIER" == "1" ]]; then printf "write_rtlil -readable %q\n" "${NET_POST%.v}.il"; fi
   fi
 } > "$YS"
 stamp "gen-ys"
