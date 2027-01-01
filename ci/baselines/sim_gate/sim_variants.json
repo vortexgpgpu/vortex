@@ -79,7 +79,7 @@
   "sim_variants:umma-sparse:rtlsim": {
     "64": {
       "config_hash": "0300abd7487b850e",
-      "cycles": 8251,
+      "cycles": 8123,
       "instrs": 2129
     },
     "app": "sgemm_tcu_umma",
