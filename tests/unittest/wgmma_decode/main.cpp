@@ -24,6 +24,7 @@
 #include <cstdio>
 
 #include "decode.h"
+#include "fragment_layout.h"
 #include "instr.h"
 #include "tensor_cfg.h"
 
@@ -40,7 +41,7 @@ uint32_t window_op(uint32_t funct7, uint32_t w_rd, uint32_t w_rs1,
          (w_rd << 7) | uint32_t(Opcode::EXT3);
 }
 
-// vx_wgmma (funct3 1), A in shared memory, 8-register group.
+// vx_wgmma (funct3 1), A in shared memory, 8-word group.
 uint32_t wgmma_r(uint32_t rd, uint32_t funct3 = 1,
                  uint32_t fmt_s = tensor::fp16::id) {
   uint32_t funct7 = 0x40 | fmt_s;
@@ -95,7 +96,14 @@ int main() {
   expect(*dec, "rd 0, vx_rpfx windows on rs1..rs3 only", pfx_rs1, 0, -1);
   expect(*dec, "rd 0, vx_rwin rd window 1", rwin1, 0, 32);
   expect(*dec, "rd 8, no window", 0, 8, 8);
-  expect(*dec, "rd 4, unaligned", pfx1, 4, -1);
+  // The group starts at a multiple of its length: 8 registers, or 4 at XLEN
+  // 64, where a dense group holds two words a register (fragment_layout.h).
+  if (frag::kPacked) {
+    expect(*dec, "rd 4, packed", pfx1, 4, 36);
+  } else {
+    expect(*dec, "rd 4, unaligned", pfx1, 4, -1);
+  }
+  expect(*dec, "rd 2, unaligned", pfx1, 2, -1);
   // The MMA range (funct7 64..127) is illegal outside funct3 0 and 1.
   for (uint32_t f3 = 2; f3 < 8; ++f3) {
     expect(*dec, "funct3 2..7", pfx1, 0, -1, f3);
