@@ -22,9 +22,9 @@ CLONE="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="$HOME/.cache/vortex/fpga_gate.${REPO//\//_}.sha"
 # RTL updates only: the RTL and its flows (hw/), the configuration TOMLs, and
 # what the two images resolve their configuration from -- the flat image's
-# profile and the profile it extends, the fold image's base profile, and the
-# fold image's configs in fpga_gate.yaml.
-INPUTS='^(hw/|VX_config\.toml$|VX_types\.toml$|profiles/(u55c_gate|fullgpu32|fullgpu64)\.json$|ci/testcases/fpga_gate\.yaml$)'
+# profile and the profile it extends, the fold image's base profile, the
+# fold image's configs in fpga_gate.yaml -- and the interface check's script.
+INPUTS='^(hw/|VX_config\.toml$|VX_types\.toml$|profiles/(u55c_gate|fullgpu32|fullgpu64)\.json$|ci/testcases/fpga_gate\.yaml$|ci/interface_gate\.sh$)'
 # hw/ that reaches neither image: the ASIC flows and the unit testbenches
 # (RTL_EXCLUDED in ci/fpga_image_gate.py, which leaves them out of a build's
 # RTL identity too).

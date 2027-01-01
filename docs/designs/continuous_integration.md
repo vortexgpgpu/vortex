@@ -1211,6 +1211,15 @@ kernel variant (`-DSPARSE=1`) over its image's CONFIGS. Ray tracing runs on
 `fold` alone (`rt_raycast`, a workload's `images:`): `flat` leaves the RTU
 out to fit, so the folded image keeps it in coverage.
 
+Ahead of the images, `ci/interface_gate.sh` (the catalog's `interface` case)
+runs the module-interface check (V-IF-2) on the full-system top
+(`Vortex_gpu`): a Vivado `-rtl` elaboration of `fullgpu64` at one cluster,
+socket and core with `u55c_gate`'s core and cache sizes, with its L2 and
+without, about 11 minutes each (17 GB). The XRT image runs the same check
+beside its v++ build; this one fails in minutes, ahead of the images, and on
+configurations neither image builds. Its verdict joins the run's, and a run
+where it reached none records no SHA.
+
 A run fails at 7 h (`timeout-minutes: 420`); an image build can take longer
 (the October U55C builds took 19-20 h). The build trees live outside the
 checkout, under `~/.cache/vortex/fpga_image/<image>`, so a checkout's clean
@@ -1266,7 +1275,7 @@ with no new RTL still resumes it.
 
 | behavior | detail |
 |---|---|
-| when it runs | an RTL update: the dispatcher found a change under `hw/` (but the ASIC flows `hw/syn/yosys`, `hw/syn/synopsys` and the testbenches `hw/unittest`), in the configuration TOMLs, in `profiles/u55c_gate.json` or the profiles the images build on (`fullgpu32`, `fullgpu64`), or in `fpga_gate.yaml` (the fold image's configs). Or a manual dispatch |
+| when it runs | an RTL update: the dispatcher found a change under `hw/` (but the ASIC flows `hw/syn/yosys`, `hw/syn/synopsys` and the testbenches `hw/unittest`), in the configuration TOMLs, in `profiles/u55c_gate.json` or the profiles the images build on (`fullgpu32`, `fullgpu64`), in `fpga_gate.yaml` (the fold image's configs), or in `ci/interface_gate.sh`. Or a manual dispatch |
 | when the SHA is recorded | once the gate reaches a verdict, pass or regression. A red master is not rebuilt every night — the failed run is the record. A build error or an interrupted build does not record: the next night's dispatcher retries it, or resumes it with no new RTL |
 | host setup | the crontab line in the script's header, and `gh` authenticated with a token that can dispatch workflows |
 | diagnosis | the workflow summary is the gate's table: every image's clock check and every workload's cycles against its baseline, with the reason behind each verdict that is not a pass |
