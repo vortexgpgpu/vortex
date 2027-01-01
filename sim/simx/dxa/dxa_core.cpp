@@ -265,7 +265,7 @@ public:
   void reset() {
     cycle_ = 0;
     rr_write_ = 0;
-    dispatch_rr_ = workers_.size() - 1;  // as if the last worker took the last request
+    dispatch_rr_ = workers_.size() - 1; // as if the last worker took the last request
     dispatch_pick_ = -1;
     dispatch_idle_ = ~0u;
     queue_.clear();
@@ -392,10 +392,10 @@ public:
     // One request is presented at a time, with its descriptor, and taken by
     // one setup slot.
     const uint32_t num_workers = workers_.size();
-    uint32_t available = 0;  // the registered free-slot snapshot (bit per worker)
-    uint32_t idle_now = 0;   // workers with no active transfer
+    uint32_t available = 0; // the registered free-slot snapshot (bit per worker)
+    uint32_t idle_now = 0;  // workers with no active transfer
     for (uint32_t i = 0; i < num_workers; ++i) {
-      auto& w = workers_[i];
+      auto &w = workers_[i];
       // Preferring idle workers, a setup slot becomes selectable one cycle
       // after it becomes idle; otherwise the first idle one takes the request,
       // even in the cycle its staged transfer starts and frees it.
@@ -426,13 +426,13 @@ public:
     }
     bool dispatched = false;
     if (desc_present_ && !queue_.empty() && target >= 0) {
-      auto& w = workers_[target];
+      auto &w = workers_[target];
       VX_ASSERT(!w.staged, "the dispatcher offered a request to a busy setup slot");
       dispatched = true;
       w.dispatch_ready = false;
-      w.staged_req   = queue_.front();
+      w.staged_req = queue_.front();
       w.staged_ready = cycle_ + this->setup_latency(w.staged_req);
-      w.staged       = true;
+      w.staged = true;
       queue_.pop_front();
     }
     if constexpr (VX_CFG_DXA_PREFER_IDLE != 0) {

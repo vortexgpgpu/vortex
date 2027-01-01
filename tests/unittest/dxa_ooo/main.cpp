@@ -339,7 +339,7 @@ void test_dispatch_balance(DxaCore *dxa, Driver *driver, Sink *sink, Core *core)
   if (first_read(3, 200, 0) != 0) {
     fail("the third request must take worker 0's free slot");
   }
-  first_read(7, 200, 0);  // drain
+  first_read(7, 200, 0); // drain
 
   // Both idle each time: turns from the last worker picked (worker 0).
   int turns[3];
@@ -353,7 +353,6 @@ void test_dispatch_balance(DxaCore *dxa, Driver *driver, Sink *sink, Core *core)
     fail("equally loaded workers must take turns");
   }
 }
-
 
 } // namespace
 
@@ -415,8 +414,7 @@ int main() {
     fail("D-cache did not follow the held DXA request");
   }
 
-  if constexpr (VX_CFG_NUM_DXA_CORES == 2 && VX_CFG_DXA_MEM_PORTS == 2 && VX_CFG_DXA_PREFER_IDLE
-                && !VX_CFG_DXA_LMEM_ROW) {
+  if constexpr (VX_CFG_NUM_DXA_CORES == 2 && VX_CFG_DXA_MEM_PORTS == 2 && VX_CFG_DXA_PREFER_IDLE && !VX_CFG_DXA_LMEM_ROW) {
     test_dispatch_balance(dxa.get(), driver.get(), sink.get(), core);
     std::cout << "PASSED" << std::endl;
     return 0;

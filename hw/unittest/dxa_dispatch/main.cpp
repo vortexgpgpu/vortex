@@ -34,9 +34,9 @@ constexpr uint32_t kSetup = 3;     // cycles a setup slot takes a request
 constexpr uint32_t kTransfer = 20; // cycles a transfer runs
 
 struct Worker {
-  uint32_t setup = 0;   // setup cycles left
-  bool staged = false;  // set up, waiting for the running transfer to end
-  uint32_t run = 0;     // transfer cycles left
+  uint32_t setup = 0;  // setup cycles left
+  bool staged = false; // set up, waiting for the running transfer to end
+  uint32_t run = 0;    // transfer cycles left
   bool ready() const { return setup == 0 && !staged; }
   bool idle() const { return run == 0; }
   void take() { setup = kSetup; }
