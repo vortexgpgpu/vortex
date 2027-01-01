@@ -66,6 +66,27 @@ SAIF_INST ?=
 # post-route netlist and annotates the netlist's own activity.
 SAIF_PORTS = $(if $(and $(SAIF_FILE),$(SAIF_INST)),$(basename $(SAIF_FILE)).$(subst /,.,$(SAIF_INST)).ports)
 
+# Replicated modules (opt-in: OOC=1 takes the catalog's <dut>_OOC, or
+# OOC_UNITS names them), each
+# synthesized once out of context and read into every instance (outermost
+# first): ooc_wrap.py gives each a plain-port wrapper, which the DUT's
+# synthesis keeps as a black box; the modules synthesize in the background,
+# beside the DUT's own synthesis, which reads them in when it ends
+# (post_synth_hook.tcl). A module with fewer than OOC_MIN_INSTANCES instances
+# stays whole. A module's netlist is kept in OOC_CACHE_DIR under the hash
+# of its sources. Without them the DUT synthesizes whole, the flat flow. The modules are synthesized with the options synth_1 takes at
+# OPT_LEVEL (project.tcl); OPT_LEVEL 0 builds flat.
+OOC_MIN_INSTANCES ?= 2
+OOC_CACHE_DIR ?= $(HOME)/.cache/vortex/ooc/$(DEVICE)
+ifeq ($(OPT_LEVEL),0)
+override OOC_UNITS :=
+endif
+OOC_SYNTH_ARGS_3 := -directive PerformanceOptimized -global_retiming on -fsm_extraction one_hot \
+	-keep_equivalent_registers -resource_sharing off -no_lc -shreg_min_size 5
+export OOC_SYNTH_ARGS := $(OOC_SYNTH_ARGS_$(OPT_LEVEL))
+OOC_DIR := $(abspath project_1/ooc)
+OOC_ENV = $(if $(strip $(OOC_UNITS)),OOC_DIR=$(OOC_DIR) SYNTH_VCS=$(OOC_DIR)/sources_bb.txt)
+
 # Build targets
 all: $(PROJECT).xpr
 
@@ -74,13 +95,17 @@ project_1/sources.txt:
 	mkdir -p project_1
 	$(SCRIPT_DIR)/gen_sources.sh $(CFLAGS) -T$(TOP_LEVEL_ENTITY) -P -F -Cproject_1/src -Oproject_1/sources.txt $(RTL_PKGS)
 	$(if $(strip $(BLACKBOX)),python3 $(SCRIPT_DIR)/black_box_modules.py project_1/src $(BLACKBOX))
+	$(if $(strip $(OOC_UNITS)),rm -rf $(OOC_DIR) && python3 $(SCRIPT_DIR)/ooc_wrap.py --top $(TOP_LEVEL_ENTITY) --rtl $(RTL_DIR) \
+		--min-instances $(OOC_MIN_INSTANCES) project_1/sources.txt $(OOC_DIR) $(OOC_UNITS))
 
 build: $(PROJECT).xpr
 $(PROJECT).xpr: project_1/sources.txt
+	$(if $(strip $(OOC_UNITS)),[ -f post_synth.dcp ] || [ -f post_impl.dcp ] || { $(SCRIPT_DIR)/xilinx_ooc_build.sh $(OOC_DIR) $(DEVICE) "$(OOC_CACHE_DIR)" > $(OOC_DIR)/build.log 2>&1; \
+		echo $$? > $(OOC_DIR)/build.rc.tmp; mv $(OOC_DIR)/build.rc.tmp $(OOC_DIR)/build.rc; } &)
 ifdef FPU_IP
-	MAX_JOBS=$(JOBS) OPT_LEVEL=$(OPT_LEVEL) FPU_IP=project_1/ip TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -source $(SRC_DIR)/project.tcl -tclargs $(TOP_LEVEL_ENTITY) $(DEVICE) project_1/sources.txt $(SRC_DIR)/project.xdc
+	MAX_JOBS=$(JOBS) OPT_LEVEL=$(OPT_LEVEL) FPU_IP=project_1/ip TOOL_DIR=$(SCRIPT_DIR) $(OOC_ENV) $(VIVADO) -mode batch -source $(SRC_DIR)/project.tcl -tclargs $(TOP_LEVEL_ENTITY) $(DEVICE) project_1/sources.txt $(SRC_DIR)/project.xdc
 else
-	MAX_JOBS=$(JOBS) OPT_LEVEL=$(OPT_LEVEL) TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -source $(SRC_DIR)/project.tcl -tclargs $(TOP_LEVEL_ENTITY) $(DEVICE) project_1/sources.txt $(SRC_DIR)/project.xdc
+	MAX_JOBS=$(JOBS) OPT_LEVEL=$(OPT_LEVEL) TOOL_DIR=$(SCRIPT_DIR) $(OOC_ENV) $(VIVADO) -mode batch -source $(SRC_DIR)/project.tcl -tclargs $(TOP_LEVEL_ENTITY) $(DEVICE) project_1/sources.txt $(SRC_DIR)/project.xdc
 endif
 
 # The module-interface registration gate alone (project.tcl, full-system tops

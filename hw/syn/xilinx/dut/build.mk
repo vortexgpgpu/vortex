@@ -35,6 +35,8 @@ include ../common.mk
 # may read.
 export EXTRA_CLOCKS := $($(DUT)_CLOCKS)
 export BLACKBOX := $($(DUT)_BLACKBOX)
+OOC ?= 0
+OOC_UNITS ?= $(if $(filter 1,$(OOC)),$($(DUT)_OOC))
 BEACON_MEM_MODE := $(or $($(DUT)_BEACON_MEM),off)
 BEACON_BLACKBOX := $($(DUT)_BEACON_BLACKBOX)
 

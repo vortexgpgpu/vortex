@@ -65,6 +65,14 @@ tests:
     needs: [beacon]
     run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/circt/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ram_fold.py"
     touches: [hw/scripts/ram_fold.py, ci/test_ram_fold.py]
+  # hw/scripts/ooc_wrap.py: a design split for out-of-context synthesis (the
+  # stub, the black box, the plain-port wrapper) simulates as the whole one.
+  - id: ci-ooc-wrap
+    via: script
+    xlen: [32]
+    needs: [pyslang]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ooc_wrap.py"
+    touches: [hw/scripts/ooc_wrap.py, ci/test_ooc_wrap.py]
   # sw/kernel/scripts/vxbin.py: the register record from the compiler's
   # .note.vortex notes (maxima over the linked objects, no note no record), and
   # the FP register model (Zfinx, F/D, none) from Tag_RISCV_arch or the float
