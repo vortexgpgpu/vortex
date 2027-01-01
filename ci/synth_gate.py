@@ -2601,6 +2601,15 @@ def submodules(root):
             if line.startswith(b"160000 ")]
 
 
+def checked_out(path):
+    """Whether the submodule at `path` is checked out: its .git names a
+    repository git can open. A gitfile whose repository is missing (a
+    restored third_party/ over a checkout without submodules) does not."""
+    return os.path.exists(os.path.join(path, ".git")) and subprocess.run(
+        ["git", "-C", path, "rev-parse", "--git-dir"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
 def design_paths(root):
     """The design a measurement depends on: REF_PATHS and the submodules."""
     return list(REF_PATHS) + submodules(root)
@@ -2625,7 +2634,7 @@ def design_digest(root):
         tracked = set(run("ls-files", "--", *REF_PATHS).decode().split("\n"))
         stage = [p for p in REF_PATHS if os.path.exists(os.path.join(root, p))
                  or any(t == p or t.startswith(p + "/") for t in tracked)]
-        stage += [p for p in subs if os.path.exists(os.path.join(root, p, ".git"))]
+        stage += [p for p in subs if checked_out(os.path.join(root, p))]
         run("add", "-A", "--", *stage)
         tree = run("write-tree").decode().strip()
         return hashlib.sha256(run("ls-tree", "-r", tree, "--", *paths)).hexdigest()[:16]
@@ -2701,7 +2710,7 @@ def stage_submodule(repo, sha, dst, rev):
     its own submodules at the commits it pins. One not checked out here is
     left empty, as it is in this checkout."""
     os.makedirs(dst, exist_ok=True)
-    if not os.path.exists(os.path.join(repo, ".git")):
+    if not checked_out(repo):
         return
     if not _extract(["git", "-C", repo, "archive", sha], dst):
         raise RefError("%s does not have %s, the commit %s pins (git -C %s fetch)"
