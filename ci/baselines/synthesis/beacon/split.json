@@ -8,7 +8,7 @@
     "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_EXT_TCU_DISABLE -DVX_CFG_TCU_TYPE_WMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DVX_CFG_TCU_SPARSE_DISABLE -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_ZERO_GATE_DISABLE -DVX_CFG_EXT_TFU_DISABLE -DVX_CFG_LMEM_DISABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE -DVX_CFG_EXT_DXA_DISABLE -DVX_CFG_BAR_ARRIVE_TX_DISABLE -DVX_CFG_EXT_M_DISABLE -DVX_CFG_NUM_FPU_LANES=4",
     "result": {
       "bram": 274.0,
-      "build_time_s": 105,
+      "build_time_s": 115,
       "deep_endpoints": 15249,
       "deepest_paths": [
         "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[56]",
@@ -23,7 +23,7 @@
         "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[121]"
       ],
       "dsp": 17,
-      "endpoints": 518990,
+      "endpoints": 519022,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
@@ -52,11 +52,11 @@
         "core.icache_bus_if_0_rsp_ready": 1,
         "core.kmu_bus_if_ready": 1
       },
-      "lut": 536613,
+      "lut": 539220,
       "lutram": 44649,
       "max_levels": 19,
       "pred_fmax_mhz": 225.2,
-      "risk_endpoints": 338,
+      "risk_endpoints": 306,
       "tied_bits": 12,
       "tied_ports": [
         {
@@ -152,7 +152,7 @@
         "core/scheduler/warp_shared_unit/bar_unit": 10
       },
       "uram": 0,
-      "watch_endpoints": 60429,
+      "watch_endpoints": 60301,
       "watch_levels": 8
     }
   },
@@ -531,6 +531,17 @@
     }
   },
   "tcu_arch_wgmma": {
+    "accepted": {
+      "against": "5246736040d615c0d86f972c2f4945fbf37ecba7",
+      "regressions": [
+        {
+          "after": 4750.0,
+          "before": 4166.0,
+          "kind": "area",
+          "name": "lutram"
+        }
+      ]
+    },
     "clock_mhz": 300,
     "config_hash": "3b8abea0e915c1bb",
     "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
@@ -538,7 +549,7 @@
     "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
     "result": {
       "bram": 0.0,
-      "build_time_s": 160,
+      "build_time_s": 55,
       "deep_endpoints": 1046,
       "deepest_paths": [
         "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
@@ -553,21 +564,21 @@
         "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[16]"
       ],
       "dsp": 513,
-      "endpoints": 102635,
+      "endpoints": 111930,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 112099,
+      "ff": 114260,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 231971,
-      "lutram": 4166,
+      "lut": 240039,
+      "lutram": 4750,
       "max_levels": 16,
       "pred_fmax_mhz": 265.5,
-      "risk_endpoints": 35,
+      "risk_endpoints": 68,
       "tied_bits": 0,
       "tied_ports": [],
       "units": {
@@ -591,12 +602,23 @@
         "tcu_unit/g_out_bufs_*_dispatch_buf/out_buf/g_eb2_stream_buffer": 10
       },
       "uram": 0,
-      "watch_endpoints": 28580,
+      "watch_endpoints": 31688,
       "watch_levels": 8
     },
     "variant": "wgmma"
   },
   "tcu_arch_wmma": {
+    "accepted": {
+      "against": "5246736040d615c0d86f972c2f4945fbf37ecba7",
+      "regressions": [
+        {
+          "after": 1239.0,
+          "before": 655.0,
+          "kind": "area",
+          "name": "lutram"
+        }
+      ]
+    },
     "clock_mhz": 300,
     "config_hash": "a511d4a6b5efdaf8",
     "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
@@ -604,7 +626,7 @@
     "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE -DVX_CFG_TCU_TYPE_WMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
     "result": {
       "bram": 0.0,
-      "build_time_s": 30,
+      "build_time_s": 10,
       "deep_endpoints": 1024,
       "deepest_paths": [
         "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[14]",
@@ -619,21 +641,21 @@
         "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[23]"
       ],
       "dsp": 512,
-      "endpoints": 87379,
+      "endpoints": 104845,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 110973,
+      "ff": 113069,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 171650,
-      "lutram": 654,
+      "lut": 179646,
+      "lutram": 1239,
       "max_levels": 15,
       "pred_fmax_mhz": 266.8,
-      "risk_endpoints": 32,
+      "risk_endpoints": 56,
       "tied_bits": 0,
       "tied_ports": [],
       "units": {
@@ -641,119 +663,24 @@
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_acc": 15,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_aln/g_merged_pipe_merged": 10,
         "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_norm_round": 8,
-        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/shared_mul/pipe_seam": 11
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/shared_mul/pipe_seam": 11,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/pipe_vld_mask": 8
       },
       "uram": 0,
-      "watch_endpoints": 22656,
+      "watch_endpoints": 22912,
       "watch_levels": 8
     },
     "variant": "wmma"
   },
   "tcu_fedp": {
     "accepted": {
-      "against": "86aa841a91626fddbbf9df559422d1195ce08208",
+      "against": "5246736040d615c0d86f972c2f4945fbf37ecba7",
       "regressions": [
         {
-          "after": 20,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 20,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_1.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 20,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_2.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 20,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_3.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 20,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_4.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 20,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_5.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 20,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_6.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 20,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_7.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 17,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_0.g_j_0.pe/fedp/shared_mul/pipe_join/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 17,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_1.g_j_0.pe/fedp/shared_mul/pipe_join/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 17,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_2.g_j_0.pe/fedp/shared_mul/pipe_join/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 17,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_3.g_j_0.pe/fedp/shared_mul/pipe_join/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 17,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_4.g_j_0.pe/fedp/shared_mul/pipe_join/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 17,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_5.g_j_0.pe/fedp/shared_mul/pipe_join/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 17,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_6.g_j_0.pe/fedp/shared_mul/pipe_join/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 17,
-          "before": null,
-          "kind": "new",
-          "name": "tcu_core/g_i_7.g_j_0.pe/fedp/shared_mul/pipe_join/g_pipe.g_no_reset.pipe.d"
-        },
-        {
-          "after": 169976.0,
-          "before": 148735.0,
+          "after": 3573.0,
+          "before": 2990.0,
           "kind": "area",
-          "name": "ff"
+          "name": "lutram"
         }
       ]
     },
@@ -764,7 +691,7 @@
     "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_PE_RATIO=4 -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
     "result": {
       "bram": 0.0,
-      "build_time_s": 72,
+      "build_time_s": 20,
       "deep_endpoints": 8448,
       "deepest_paths": [
         "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[8]",
@@ -779,18 +706,18 @@
         "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[17]"
       ],
       "dsp": 4481,
-      "endpoints": 66979,
+      "endpoints": 73148,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 169976,
+      "ff": 172047,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 520841,
-      "lutram": 2989,
+      "lut": 528787,
+      "lutram": 3573,
       "max_levels": 20,
       "pred_fmax_mhz": 278.3,
       "risk_endpoints": 32,
