@@ -278,6 +278,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **An FPGA gate run fails at 12 h, was 7** (`fpga_gate.yml`, `run_deadline.FPGA_BUDGET_MIN`); the ASIC gate and weekly
+  runs keep 7 h, every other run 3 h. Provisional: it is set again from the first green image's wall time. *Why:* the
+  U55C images build in about 10 h, so a 7 h run always ended in an interrupted build.
 - **[Toolchain v3.0.17](docs/building_toolchain.md#toolchain-v3017) (`TOOLCHAIN_REV`).** LLVM `25ebd4d80ee7`: window registers
   cost as x16-x31 per use, packed XLEN 64 tensor fragments (#1098), compile-time fixes; pocl, Mesa, chipStar, libc rebuilt.
   *Why:* kernels built for 256 registers named every window (fullgpu64 `amo` 256 -> 64 registers, 8 -> 32 resident warps).

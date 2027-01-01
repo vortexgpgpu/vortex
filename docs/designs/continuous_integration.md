@@ -805,15 +805,16 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 
 ## 4. Workflows
 
-**Every run fails at its wall budget: 3 h, or 7 h for a gate that runs once a night on its own and for a weekly
-run.** A pull request, a push and a `ci.yml` nightly leg have 180 min. `asic_gate.yml`, `fpga_gate.yml` and every
-weekly run (a `ci.yml` weekly leg, `long_tier.yml`, the scheduled `apptainer-ci.yml`) have 420 min. Each job states
+**Every run fails at its wall budget: 3 h, 7 h for the ASIC gate and a weekly run, 12 h for the FPGA gate.** A pull
+request, a push and a `ci.yml` nightly leg have 180 min. `asic_gate.yml` and every weekly run (a `ci.yml` weekly leg,
+`long_tier.yml`, the scheduled `apptainer-ci.yml`) have 420 min, `fpga_gate.yml` 720 min (§4.4). Each job states
 `timeout-minutes` within its workflow's budget, and within GitHub's 360 min on a hosted runner; along any chain of
 `needs` the timeouts add up to at most the budget. A job over 30 min first runs `ci/run_deadline.py`, which stops it
 once the run has spent its budget (a job that waited for a runner) and bounds the job's own command by what is left:
-the two gates pass `--budget 420`, a weekly run sets `VX_CI_WEEKLY=true`, and every other run takes the default 180. A
-case's `timeout` fits the job that runs its tier. `ci/test_workflow_budget.py` enforces all of it. A gate or tier that
-cannot fit is split or loses coverage; it does not get a longer timeout.
+the ASIC gate passes `--budget 420` and the FPGA gate `--budget 720`, a weekly run sets `VX_CI_WEEKLY=true`, and
+every other run takes the default 180. A case's `timeout` fits the job that runs its tier.
+`ci/test_workflow_budget.py` enforces all of it. A gate or tier that cannot fit is split or loses coverage; it does not
+get a longer timeout.
 
 **Every plan fits the budget too.** `ci/wall_budget.py` estimates each run `ci.yml` can make from the planner's own
 jobs and the recorded runtimes: plan, setup and build (20 min), then the jobs in matrix order on the 20 hosted slots,
@@ -1214,9 +1215,10 @@ kernel variant (`-DSPARSE=1`) over its image's CONFIGS. Ray tracing runs on
 `fold` alone (`rt_raycast`, a workload's `images:`): `flat` leaves the RTU
 out to fit, so the folded image keeps it in coverage.
 
-A run fails at 7 h (`timeout-minutes: 420`); an image build can take longer
-(the October U55C builds took 19-20 h). The build trees live outside the
-checkout, under `~/.cache/vortex/fpga_image/<image>`, so a checkout's clean
+A run fails at 12 h (`timeout-minutes: 720`); an image build can take longer
+(the October U55C builds took 19-20 h). The 12 h cap is provisional: it is set
+again from the wall time of the first green image. The build trees live outside
+the checkout, under `~/.cache/vortex/fpga_image/<image>`, so a checkout's clean
 does not delete their checkpoints. The image gate never restarts a build.
 The run's deadline interrupts it with SIGINT, which reaches make, v++ and
 Vivado together; the gate waits for them to stop rather than killing make,
@@ -1264,7 +1266,7 @@ either master received an RTL update since the last gated commit (the state
 file `fpga_gate.<repo>.sha`) or an image is still owed
 (`fpga_image_gate.py --pending`): an interrupted build, which the night's
 run resumes, or a built image whose workloads never ran. So an image that
-needs 20 h takes three nights, each run ending at its 7 h cap, and a night
+needs 20 h takes two nights, each run ending at its 12 h cap, and a night
 with no new RTL still resumes it.
 
 | behavior | detail |

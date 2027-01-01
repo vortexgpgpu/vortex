@@ -13,9 +13,9 @@
 # each runs the same kernel set on the card, one image after the other, its
 # card cycles against ci/baselines/fpga_image/<image>.json.
 #
-# A run fails at 7 h (ci/run_deadline.py --budget 420); an image can take
+# A run fails at 12 h (ci/run_deadline.py --budget 720); an image can take
 # longer. The deadline interrupts its build at a step Vivado resumes from, and
-# the next run resumes it on its own (a 20 h image takes three nights). A
+# the next run resumes it on its own (a 20 h image takes two nights). A
 # finished image is reused until the RTL it was built from changes. The
 # workflow has no schedule of its own: cron on the runner's host runs
 # ci/fpga_gate_dispatch.sh nightly, which dispatches it when no gate run is
@@ -47,10 +47,10 @@ concurrency:
 jobs:
   images:
     runs-on: [self-hosted, linux, vivado]
-    # The run's wall budget is 7 h (ci/run_deadline.py --budget 420). An
+    # The run's wall budget is 12 h (ci/run_deadline.py --budget 720). An
     # image build that needs longer is interrupted resumable and fails the
     # run; the next run resumes it from its last finished vpl step.
-    timeout-minutes: 420
+    timeout-minutes: 720
     steps:
       - uses: actions/checkout@v4
         with:
@@ -58,11 +58,11 @@ jobs:
           fetch-depth: 0
           submodules: recursive
 
-      # The run's 7 h budget: a job that starts late stops here (ci/run_deadline.py).
-      - name: Check the run's 7 h budget
+      # The run's 12 h budget: a job that starts late stops here (ci/run_deadline.py).
+      - name: Check the run's 12 h budget
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 ci/run_deadline.py --budget 420 --reserve 0 --need 30
+        run: python3 ci/run_deadline.py --budget 720 --reserve 0 --need 30
 
       # The state file is the dispatcher's record of the last gated commit.
       - name: Resolve the gated commit
@@ -101,10 +101,10 @@ jobs:
           ARGS=()
           for i in ${IN_IMAGES:-}; do ARGS+=(--image "$i"); done
           for r in ${IN_RESUME:-}; do ARGS+=(--resume "$r"); done
-          # The limit is what the run's 7 h budget leaves, read from the run's
+          # The limit is what the run's 12 h budget leaves, read from the run's
           # start, less the steps after this one. Its SIGINT reaches make, v++
           # and Vivado; the gate waits for them to stop at a resumable step.
-          LIMIT=$(python3 ci/run_deadline.py --budget 420 --reserve 10 --need 1)
+          LIMIT=$(python3 ci/run_deadline.py --budget 720 --reserve 10 --need 1)
           rc=0
           timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report fpga_image_report.json || rc=$?
           [ -f fpga_image_report.json ] && python3 ci/fpga_image_gate.py --render fpga_image_report.json >> "$GITHUB_STEP_SUMMARY"

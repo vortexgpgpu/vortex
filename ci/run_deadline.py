@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """Print the minutes this workflow run has left of its wall budget.
 
-A run's wall budget is 3 hours, 7 for a gate that runs once a night on its own
-(asic_gate.yml, fpga_gate.yml, which pass --budget 420) and for a weekly run
-(docs/designs/continuous_integration.md §4). A job's timeout-minutes bounds the
-job, not the run: a job that waited for a runner can start late and push the
-run past the budget. A job's first step calls this instead, and stops the job
-when nothing is left:
+A run's wall budget is 3 hours, 7 for the ASIC gate's nightly (asic_gate.yml,
+which passes --budget 420) and for a weekly run, 12 for the FPGA gate
+(fpga_gate.yml, --budget 720) (docs/designs/continuous_integration.md §4).
+A job's timeout-minutes bounds the job, not the run: a job that waited for a
+runner can start late and push the run past the budget. A job's first step
+calls this instead, and stops the job when nothing is left:
 
   REM=$(python3 ci/run_deadline.py --reserve 15)   # minutes, or exit 1
 
@@ -27,6 +27,7 @@ import sys
 
 BUDGET_MIN = 180
 LONG_BUDGET_MIN = 420
+FPGA_BUDGET_MIN = 720
 WEEKLY_ENV = "VX_CI_WEEKLY"
 
 

@@ -8,9 +8,9 @@
 # schedule of its own. This dispatches it when no gate run is queued or
 # running and either master received an RTL update since the last gated
 # commit (the state file the workflow records), or an image is still owed: an
-# interrupted build (the run's 7 h cap stopped it; the next run resumes it) or
+# interrupted build (the run's 12 h cap stopped it; the next run resumes it) or
 # a built image whose workloads never ran (ci/fpga_image_gate.py --pending).
-# So a 20 h image takes three nights. A quiet night creates no run. `gh` must
+# So a 20 h image takes two nights. A quiet night creates no run. `gh` must
 # be authenticated with a token that can dispatch workflows on the repository.
 #
 # See docs/designs/continuous_integration.md §4.4.
