@@ -50,9 +50,6 @@ def test_spec_errors_name_each_problem():
     assert plan(slr_floorplan=True) == []
     assert plan(slr_floorplan="yes") == ["image flat: slr_floorplan is true or false"]
     assert plan(slr_floorplan=True, flow="foldsim") == ["image flat: slr_floorplan needs the xrt flow"]
-    assert plan(foldsim_flags="--x", flow="foldsim") == []
-    assert plan(foldsim_flags=["--x"], flow="foldsim") == ["image flat: foldsim_flags is a string"]
-    assert plan(foldsim_flags="--x") == ["image flat: foldsim_flags needs the foldsim flow"]
 
 
 def test_a_workload_runs_on_the_images_it_names():
@@ -107,11 +104,6 @@ def test_the_identity_moves_with_every_input_but_spacing():
     # the floorplan builds another netlist; an image without one keeps its identity
     assert base != fig.config_hash(dict(FLAT, slr_floorplan=True), "-DA -DB", 32, "v1")
     assert base == fig.config_hash(dict(FLAT, slr_floorplan=False), "-DA -DB", 32, "v1")
-    # so do added Foldsim options, however they are spaced
-    fold = fig.config_hash(FOLD, "-DA", 32, "v1")
-    assert fold != fig.config_hash(dict(FOLD, foldsim_flags="--a  --b"), "-DA", 32, "v1")
-    assert (fig.config_hash(dict(FOLD, foldsim_flags="--a  --b"), "-DA", 32, "v1")
-            == fig.config_hash(dict(FOLD, foldsim_flags="--a --b"), "-DA", 32, "v1"))
     w = DOC["workloads"][0]
     assert fig.workload_hash(base, w) != fig.workload_hash(base, dict(w, args="-n32"))
 
@@ -572,11 +564,6 @@ def test_a_resume_passes_from_step_and_holds_the_clock(monkeypatch):
     fold = fig.build_env(FOLD, 64, "vpl.impl.route_design")
     assert fold["FOLDSIM_FREQ"] == "250" and fold["PLATFORM"] == "u55c"
     assert fold["VPP_FLAGS"] == "--from_step vpl.impl.route_design"
-    # an image's Foldsim options reach the Makefile as additions; nothing leaks in
-    assert fig.build_env(dict(FOLD, foldsim_flags="--a  --b"), 64, None)["FOLDSIM_EXTRA_FLAGS"] == "--a --b"
-    monkeypatch.setenv("FOLDSIM_EXTRA_FLAGS", "--leak")
-    assert "FOLDSIM_EXTRA_FLAGS" not in fig.build_env(FOLD, 64, None)
-    monkeypatch.delenv("FOLDSIM_EXTRA_FLAGS")
     # an image's configs reach its build as CONFIGS; one without has none
     assert fold["CONFIGS"] == FOLD["configs"]
     monkeypatch.setenv("CONFIGS", "-DLEAK")

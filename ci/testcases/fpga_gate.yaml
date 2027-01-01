@@ -66,8 +66,6 @@ tests:
 #   tolerance   card cycles band around the recorded baseline, as a fraction
 #   slr_floorplan  optional, xrt flow: place the sockets in SLRs
 #               (hw/scripts/xilinx_slr_pblocks.tcl)
-#   foldsim_flags  optional, foldsim flow: driver options added to
-#               hw/syn/foldsim's default set
 #   workloads   what runs on the images: id, app (tests/*/<app>), args, and
 #               optionally configs (kernel -D flags over the image's CONFIGS)
 #               and images (the images it runs on; default: all); each must
@@ -81,7 +79,11 @@ images:
   # are off. Two HBM channels (more congest the bank adapter's crossbars), no
   # display (the U55C has no video output), a 1 MB L2 in 4 banks (fullgpu's
   # 16 MB is more than the device's block RAM), one DXA worker in each
-  # socket's engine, the kernel clock as the platform clock.
+  # socket's engine (fullgpu64 pins two), the kernel clock as the platform
+  # clock. Its Foldsim must carry discovery's one-parent-class rule and the
+  # bounded peel of held registers (toolchain v3.0.20): before the first,
+  # compose stops on VX_fp_rcp's mixed parents; before the second, the
+  # geometry unit's guarded enable registers take all memory.
   profile: fullgpu64
   configs: >-
     -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=2
