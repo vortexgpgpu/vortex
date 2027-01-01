@@ -215,8 +215,8 @@ one LMEM bank row with a single access, instead of one access per row. It
 pays only where a bank row holds several A rows, as the 128-byte rows of
 16 banks at XLEN 64 (`h200s`) do, and A reads limit the step rate; on the
 DXA-bound `sgemm_tcu_umma` 64×64×256 with 32 threads, 8 warps and 16 banks
-at XLEN 64 it saved 1.5%. With narrower rows it still saves cycles (4.3%
-on the 8-thread row below), but its row selection costs 10.4% of the
+at XLEN 64 it saved 1.8%. With narrower rows it still saves cycles (4.3%
+on the 8-thread row below), but its row selection costs 10.2% of the
 core's LUTs and becomes the core's deepest path: it does not pay for its
 area there.
 
@@ -226,26 +226,26 @@ document). Where a stage row is one K-slice, a bank row already holds `P`
 matrix rows and `A_BANKROW` saves the same A reads; the gather saves more
 once a stage row is longer, up to a bank row. A longer stage row cannot be
 swizzled, and a small GEMM can be faster with one: `sgemm_tcu_umma` 64×64×256
-with 8 threads and 8 banks at XLEN 32 takes 13,385 cycles with one plain stage
-of 64-byte rows and 14,765 at its best swizzled setting (rtlsim, 2026-12-31).
+with 8 threads and 8 banks at XLEN 32 takes 13,368 cycles with one plain stage
+of 64-byte rows and 14,773 at its best swizzled setting (rtlsim, 2027-01-01).
 Software picks per operand. The two settings exclude each other, so
 in a swizzle build an unmarked A is read one row per access, without
 `A_BANKROW`'s merging.
 
-Measured on one commit (2026-12-31) on the same input in rtlsim and SimX
+Measured on one commit (2027-01-01) on the same input in rtlsim and SimX
 (XLEN 64 unless noted, issue width 4, FEDP2K), and with Beacon on the core DUT
 at the same shape with the TFR dot product (LUTs and logic levels on the FPGA
 platform, cells and stages on ASIC):
 
 | Change | Configuration and kernel | Cycles, rtlsim / SimX | Beacon |
 |---|---|---|---|
-| B_AHEAD 0 → 2 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 35,465 → 19,337 / 35,470 → 19,342 | +0.6% LUT, 16 → 15 levels; ASIC +0.3% cells, 36 → 34 stages |
-| A_BANKROW 0 → 1 | 32 threads, 16 banks, `umma_ops -n128 -i64` | 25,483 → 22,411 / 25,479 → 22,407 | not built at this shape |
-| A_BANKROW 0 → 1 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 35,465 → 33,929 / 35,470 → 33,934 | +10.4% LUT, 16 → 25 levels; ASIC +6.3% cells, 36 → 38 stages |
-| SWIZZLE off → on | XLEN 32, 8 threads, 8 warps, 16 banks, B_AHEAD 2, `sgemm_tcu_umma` 512³ with 64-byte stage rows (`-DKB=4 -DPIPE_N=3 -DTMEM_NCHUNK=4`) | 1,091,002 → 864,522 / 1,090,274 → 864,687 | +1.1% LUT, 15 levels; ASIC +0.8% cells, 36 stages |
+| B_AHEAD 0 → 2 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 35,405 → 19,277 / 35,399 → 19,271 | +0.6% LUT, 16 → 15 levels; ASIC +0.3% cells, 36 → 34 stages |
+| A_BANKROW 0 → 1 | 32 threads, 16 banks, `umma_ops -n128 -i64` | 24,342 → 21,270 / 24,336 → 21,264 | not built at this shape |
+| A_BANKROW 0 → 1 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 35,405 → 33,869 / 35,399 → 33,863 | +10.2% LUT, 16 → 25 levels; ASIC +6.1% cells, 36 → 38 stages |
+| SWIZZLE off → on | XLEN 32, 8 threads, 8 warps, 16 banks, B_AHEAD 2, `sgemm_tcu_umma` 512³ with 64-byte stage rows (`-DKB=4 -DPIPE_N=3 -DTMEM_NCHUNK=4`) | 1,091,001 → 864,522 / 1,090,274 → 864,687 | +1.1% LUT, 15 levels; ASIC +0.8% cells, 36 stages |
 
 On one `h200s` core, B_AHEAD=2 adds 0.3% to the core's LUTs and 0.1% to its
-ASIC cells, A_BANKROW 3.6% and 1.8%, and the swizzle 0.1% and 0.07%. None
+ASIC cells, A_BANKROW 3.5% and 1.8%, and the swizzle 0.1% and 0.07%. None
 changes the core's depth (26 levels; ASIC 44 stages).
 
 The TCU class in [VX_types.toml](../../VX_types.toml) defines these

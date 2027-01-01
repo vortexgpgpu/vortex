@@ -119,7 +119,7 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
   issue width 4, 64×64×256 GEMM), B ahead by two cut RTL cycles by 4%. Combining A reads alone increased them by 0.96%.
 - **UMMA reads swizzled shared memory (`VX_CFG_TCU_SWIZZLE_ENABLE`).** `tensor::smem_desc(offset, stride, true)` marks a dense
   A or B that the DXA wrote swizzled; `tc.mma` gathers its rows. *Why:* it saves the A reads `VX_CFG_TCU_UMMA_A_BANKROW` saves,
-  for +0.8% cells against +9.0% (ASIC, RV32 core, 8 threads, 16 banks); a 512³ GEMM with long stage rows ran 1.26× faster (RTL).
+  for +0.8% cells against +9.1% (ASIC, RV32 core, 8 threads, 16 banks); a 512³ GEMM with long stage rows ran 1.26× faster (RTL).
 
 - **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
   and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of
