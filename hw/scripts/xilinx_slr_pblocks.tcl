@@ -51,6 +51,9 @@
 #                                 LUT fill, so 0.60 keeps an SLR near 85 % CLB)
 #   SLR_PBLOCKS_HARD_CEILING=f   per-SLR BRAM/DSP/URAM fill cap, 0..1 (default 0.95)
 #   SLR_PBLOCKS_ANCHOR=i         index of the anchor SLR (default: the middle one)
+#   SLR_PBLOCKS_MEMORY=i         index of the SLR that holds the platform's memory
+#                                 ports, where the memory path is pinned (default 0,
+#                                 the HBM SLR of the U55C)
 #   SLR_PBLOCKS_FORCE=1          apply even if a guardrail rejects (debug only)
 #
 # Binning model:
@@ -75,6 +78,11 @@
 # ordering on LUTs alone defers a DSP-dense atom until the DSP columns are gone,
 # and first-fit packs the design into a corner once the anchor has claimed one
 # SLR's BRAM.
+#
+# The memory path between the L2 and the platform's memory ports (write
+# response, data and bank adapters, AXI gates) is pinned to the memory SLR,
+# beside the platform's HBM logic, so the L2's one crossing toward memory runs
+# between regions.
 #
 # Logic the platform already placed in an SLR's pblock (the HBM path in the
 # memory SLR) is charged to that SLR before any atom is packed.
@@ -688,9 +696,24 @@ proc slr_pblocks_run {} {
         }
     }
 
+    # Memory path -> pinned to the memory SLR.
+    set mem_cells {}
+    set mem_foot {0 0 0 0}
+    foreach re {{.*[./]mem_wrsp} {.*[./]mem_data_adapter} {.*[./]bank_adapter}
+                {.*[./]mem_(ar_gate|wr_gate|drain)}} {
+        foreach c [cells_re $re] {
+            if {[slr_is_claimed [get_property NAME $c]]} { continue }
+            set f [slr_foot $c]
+            slr_claim $c $f
+            lappend mem_cells $c
+            set mem_foot [slr_foot_add $mem_foot $f]
+        }
+    }
+
     set n_compute [llength $atoms]
     puts "SLR-PBLOCKS: $nslr SLRs; $n_compute compute atom(s); LUT ceiling [expr {$ceil*100}]%, hard-block ceiling [expr {$hceil*100}]%"
     puts "SLR-PBLOCKS: anchor shared caches = [slr_fmt $anchor_foot]"
+    puts "SLR-PBLOCKS: memory path ([llength $mem_cells] cell(s)) = [slr_fmt $mem_foot]"
     foreach a $atoms { puts "SLR-PBLOCKS: atom [lindex $a 0] = [slr_fmt [lindex $a 1]]" }
     foreach slr $slrs {
         set nm [get_property NAME $slr]
@@ -777,13 +800,27 @@ proc slr_pblocks_run {} {
         puts "SLR-PBLOCKS: platform logic already in $nm = [slr_fmt $pre]"
     }
 
-    # The anchor is pinned, not packed, so nothing else would ever test it: it
-    # has to fit the anchor SLR on its own before any atom is placed beside it.
-    set feasible 1
+    set midx 0
+    if {[info exists ::env(SLR_PBLOCKS_MEMORY)]} {
+        set midx $::env(SLR_PBLOCKS_MEMORY)
+    }
+    set mem_nm [get_property NAME [lindex $slrs $midx]]
+    set ri 0
     foreach r $::SLR_RES {
-        if {$FILL($anchor_nm,$r) > int($CEIL($r) * $CAP($anchor_nm,$r))} {
-            puts "SLR-PBLOCKS: INFEASIBLE — anchor caches use $FILL($anchor_nm,$r) $r, over the ceiling on $anchor_nm ($CAP($anchor_nm,$r) $r)."
-            set feasible 0
+        incr FILL($mem_nm,$r) [lindex $mem_foot $ri]
+        incr ri
+    }
+
+    # The anchor and the memory path are pinned, not packed, so nothing else
+    # would ever test them: they have to fit their SLRs before any atom is
+    # placed beside them.
+    set feasible 1
+    foreach nm [lsort -unique [list $anchor_nm $mem_nm]] {
+        foreach r $::SLR_RES {
+            if {$FILL($nm,$r) > int($CEIL($r) * $CAP($nm,$r))} {
+                puts "SLR-PBLOCKS: INFEASIBLE — the pinned anchor, memory path and platform logic use $FILL($nm,$r) $r, over the ceiling on $nm ($CAP($nm,$r) $r)."
+                set feasible 0
+            }
         }
     }
 
@@ -878,6 +915,12 @@ proc slr_pblocks_run {} {
         add_cells_to_pblock $pb $anchor_cells
         puts "SLR-PBLOCKS: anchor -> $anchor_nm ([get_property NAME $pb]) <- [llength $anchor_cells] shared cache/control cell(s)"
         lappend regions [list anchor $aidx $anchor_cells]
+    }
+    if {[llength $mem_cells]} {
+        set pb [slr_pblock_of [lindex $slrs $midx]]
+        add_cells_to_pblock $pb $mem_cells
+        puts "SLR-PBLOCKS: memory path -> $mem_nm ([get_property NAME $pb]) <- [llength $mem_cells] cell(s)"
+        lappend regions [list memory $midx $mem_cells]
     }
     foreach as $assign {
         lassign $as label cells sidx foot
