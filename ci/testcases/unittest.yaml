@@ -37,6 +37,22 @@ tests:
       -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DCACHE_NUM_BANKS=2
       -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2
       -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1"
+  # The least-loaded DXA dispatch, two workers with a read port each: a request
+  # goes to an idle worker rather than behind a running transfer, and requests
+  # that find both idle take turns.
+  - id: dxa-dispatch-balance
+    via: script
+    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa]
+    run: >-
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2
+      -DVX_CFG_DCACHE_NUM_BANKS=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+      -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1"
+  # The same two checks on the RTL dispatcher.
+  - id: hw-dxa-dispatch
+    via: script
+    run: "make -C hw/unittest/dxa_dispatch run"
+    touches: [hw/rtl/dxa/VX_dxa_dispatch.sv, hw/rtl/libs/VX_priority_encoder.sv, hw/unittest/dxa_dispatch]
   # One DXA worker's row assembly, with bank rows of two 64-byte lines (RV64,
   # 16 banks): tile rows narrower than a bank row share it and leave as one
   # write; a tile row as wide as a bank row does not wait for its second line.

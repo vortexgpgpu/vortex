@@ -14,7 +14,8 @@
 `include "VX_define.vh"
 
 // A ready setup slot can sit behind an active transfer. Prefer a worker
-// without one when selecting among the sampled free slots.
+// without one when selecting among the sampled free slots, and rotate among
+// the workers equally loaded.
 
 module VX_dxa_dispatch import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter NUM_INPUTS  = 1,
@@ -86,30 +87,61 @@ module VX_dxa_dispatch import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
         // Setup accepts only one job before going busy. Do not count the
         // slot consumed on this edge in the next availability snapshot.
-        reg [NUM_OUTPUTS-1:0] available_r, held_r;
-        wire [NUM_OUTPUTS-1:0] preferred = available_r & prefer;
-        wire [NUM_OUTPUTS-1:0] picked;
+        //
+        // The worker a request goes to is picked a cycle ahead, from
+        // registered levels only, and held in picked_r: the least loaded (an
+        // idle worker, else one whose transfer is running), equally loaded
+        // workers taking turns from the last one that took a request. A pick
+        // that is the worker offered a request this cycle is dropped for a
+        // cycle (the next snapshot no longer counts that slot); the
+        // descriptor fetch presents a request every other cycle at most, so
+        // the gap costs nothing. Picked from the slots free two cycles back
+        // and not offered since, the worker is always ready when offered.
+        reg [NUM_OUTPUTS-1:0] available_r, prefer_r, held_r, picked_r, upper_r;
+        wire [NUM_OUTPUTS-1:0] preferred = available_r & prefer_r;
+        wire [NUM_OUTPUTS-1:0] pool = (|preferred) ? preferred : available_r;
+        wire [NUM_OUTPUTS-1:0] pool_upper = pool & upper_r;
+        wire [NUM_OUTPUTS-1:0] first_upper, first_any;
         VX_priority_encoder #(
             .N (NUM_OUTPUTS)
-        ) idle_sel (
-            .data_in    ((|preferred) ? preferred : available_r),
-            .onehot_out (picked),
+        ) upper_sel (
+            .data_in    (pool_upper),
+            .onehot_out (first_upper),
             `UNUSED_PIN (index_out),
             `UNUSED_PIN (valid_out)
         );
+        VX_priority_encoder #(
+            .N (NUM_OUTPUTS)
+        ) any_sel (
+            .data_in    (pool),
+            .onehot_out (first_any),
+            `UNUSED_PIN (index_out),
+            `UNUSED_PIN (valid_out)
+        );
+        wire [NUM_OUTPUTS-1:0] pick_next = (|pool_upper) ? first_upper : first_any;
 
-        wire [NUM_OUTPUTS-1:0] selected = (|held_r) ? held_r : picked;
+        wire [NUM_OUTPUTS-1:0] selected = (|held_r) ? held_r : picked_r;
         assign valid_out = {NUM_OUTPUTS{req_valid}} & selected;
         assign data_out = {NUM_OUTPUTS{req_data}};
         assign req_ready = |(selected & ready_raw);
+        wire pick_taken = req_valid && ~(|held_r) && (|(picked_r & ready_raw));
 
         always @(posedge clk) begin
             if (reset) begin
                 available_r <= '1;
-                held_r <= '0;
+                prefer_r    <= '1;
+                held_r      <= '0;
+                picked_r    <= '0;
+                upper_r     <= '0; // as if the last worker took the last request
             end else begin
                 available_r <= ready_raw & ~valid_out;
-                held_r <= valid_out & ~ready_raw;
+                prefer_r    <= prefer;
+                held_r      <= valid_out & ~ready_raw;
+                picked_r    <= pick_next & ~valid_out;
+                if (pick_taken) begin
+                    // the workers above the one that took it
+                    upper_r <= ~(picked_r | (picked_r - NUM_OUTPUTS'(1)));
+                end
             end
         end
     end else begin : g_first_ready

@@ -250,6 +250,111 @@ void test_row_wait(DxaCore *dxa, Driver *driver, Sink *sink, Core *core) {
   }
 }
 
+// The least-loaded dispatch (VX_CFG_DXA_PREFER_IDLE) over two workers, one
+// read port each (as the RTL unit test hw/unittest/dxa_dispatch):
+// - two requests arrive back to back while worker 0 runs a transfer and
+//   worker 1 is idle: the first goes to worker 1 and reads at once, not
+//   staged behind worker 0's transfer;
+// - requests that each find both workers idle take turns from the last
+//   worker picked, rather than all going to worker 0.
+void test_dispatch_balance(DxaCore *dxa, Driver *driver, Sink *sink, Core *core) {
+  constexpr uint32_t line_size = VX_CFG_L2_WORD_SIZE;
+  constexpr uint32_t lines = 3;
+  constexpr uint32_t dcr = VX_DCR_DXA_DESC_BASE;
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_BASE_LO_OFF, 16 * line_size);
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_BASE_HI_OFF, 0);
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_SIZE0_OFF, lines * line_size);
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_META_OFF, 1);
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_ESTRIDE0_OFF, 1);
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_TILESIZE01_OFF, lines * line_size);
+
+  auto issue = [&](uint64_t uuid) {
+    DxaReq req{};
+    req.core = core;
+    req.uuid = uuid;
+    req.desc_slot = 0;
+    req.cta_mask = 1;
+    req.smem_addr = uint32_t(uuid % 4) * 4 * line_size;
+    driver->req_out.send(req);
+  };
+  // Reads left unanswered, and answers waiting for their port (one a cycle).
+  std::vector<std::pair<uint32_t, MemReq>> held;
+  std::deque<MemReq> answers[2];
+  auto answer_one = [&]() {
+    for (uint32_t p = 0; p < 2; ++p) {
+      if (!answers[p].empty() && !driver->rsp_out.at(p).full()) {
+        auto &read = answers[p].front();
+        driver->rsp_out.at(p).send(MemRsp(read.tag, 0, 1, make_response_data(uint8_t(read.uuid))));
+        answers[p].pop_front();
+      }
+    }
+  };
+  // The port of each request's first read (a worker may start a staged
+  // transfer while its running one still waits, in a second context).
+  std::vector<int> port_of(8, -1);
+  // Ticks `cycles` cycles; returns the port of `uuid`'s first read so far,
+  // or -1. Reads of `hold` stay unanswered, the rest are answered.
+  auto first_read = [&](uint64_t uuid, uint32_t cycles, uint64_t hold) {
+    for (uint32_t i = 0; i < cycles; ++i) {
+      answer_one();
+      tick();
+      for (uint32_t p = 0; p < 2; ++p) {
+        MemReq read;
+        while (pop_front(sink->gmem.at(p), &read)) {
+          if (read.uuid < port_of.size() && port_of[read.uuid] < 0) {
+            port_of[read.uuid] = int(p);
+          }
+          if (read.uuid == hold) {
+            held.push_back({p, read});
+          } else {
+            answers[p].push_back(read);
+          }
+        }
+      }
+    }
+    return port_of.at(uuid);
+  };
+  auto release = [&]() {
+    for (auto &r : held) {
+      answers[r.first].push_back(r.second);
+    }
+    held.clear();
+  };
+
+  // Worker 0 takes the first request; its reads stay unanswered, so its
+  // transfer runs on.
+  issue(1);
+  if (first_read(1, 60, 1) != 0) {
+    fail("the first request must go to worker 0");
+  }
+  issue(2);
+  tick();
+  issue(3);
+  const int second = first_read(2, 60, 1);
+  std::cout << "busy worker 0: second request reads on port " << second << std::endl;
+  if (second != 1) {
+    fail("a request queued behind a running transfer while a worker was idle");
+  }
+  release();
+  if (first_read(3, 200, 0) != 0) {
+    fail("the third request must take worker 0's free slot");
+  }
+  first_read(7, 200, 0);  // drain
+
+  // Both idle each time: turns from the last worker picked (worker 0).
+  int turns[3];
+  for (uint32_t n = 0; n < 3; ++n) {
+    issue(4 + n);
+    turns[n] = first_read(4 + n, 60, 0);
+    first_read(7, 200, 0);
+  }
+  std::cout << "both idle: requests read on ports " << turns[0] << ", " << turns[1] << ", " << turns[2] << std::endl;
+  if (turns[0] != 1 || turns[1] != 0 || turns[2] != 1) {
+    fail("equally loaded workers must take turns");
+  }
+}
+
+
 } // namespace
 
 int main() {
@@ -308,6 +413,13 @@ int main() {
   tick(3);
   if (direct->result.empty() || direct->result.pop().tag != 0) {
     fail("D-cache did not follow the held DXA request");
+  }
+
+  if constexpr (VX_CFG_NUM_DXA_CORES == 2 && VX_CFG_DXA_MEM_PORTS == 2 && VX_CFG_DXA_PREFER_IDLE
+                && !VX_CFG_DXA_LMEM_ROW) {
+    test_dispatch_balance(dxa.get(), driver.get(), sink.get(), core);
+    std::cout << "PASSED" << std::endl;
+    return 0;
   }
 
   // The row cases take a bank row of two lines.

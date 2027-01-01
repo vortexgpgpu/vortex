@@ -281,6 +281,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **DXA least-loaded dispatch takes turns among equally loaded workers** (`VX_CFG_DXA_PREFER_IDLE`, RTL and SimX), from
+  a pick registered a cycle ahead. It took the lowest index. *Why:* dxa_h200s Beacon 18 -> 16 levels (1057 -> 741 regs
+  at 8+), +70 LUT; h200s SimX, warp-resident cycles -3.4 to +6.1% by row, no consistent change.
 - **At XLEN 64 the tensor library packs two fragment words per register** (#1098): WMMA pairs along K or M, WGMMA along M.
   *Why:* half the fragment registers; SimX sim_tensor/sim_parts at XLEN 64: instructions -11 to -36%, sgemm_tcu 2x2 on
   a100/h100/h200s 16 -> 20 resident warps. XLEN 32 images are byte-identical. Needs the packed SimX/RTL and toolchain.
