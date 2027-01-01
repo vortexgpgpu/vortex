@@ -99,6 +99,7 @@ def test_flag_change_regenerates_the_copies():
         assert run("0") == (1, False)
         assert run("0") == (1, False), "the same flags regenerated the copies"
         open(marker, "w").close()
+        os.utime(sources, (1, 1))  # older than the rewritten stamp on any mtime resolution
         assert run("1") == (2, True), "a YOSYS_HIER change kept the copies"
         assert not os.path.exists(marker), "the copies were regenerated over the old ones"
         assert run("1") == (2, True), "the same flags regenerated the copies"
