@@ -467,6 +467,13 @@ jobs:
         with:
           name: build-${{ matrix.xlen }}
           path: build${{ matrix.xlen }}
+      # An object `make clean` leaves behind is linked into the next build
+      # unchanged, whatever third-party header it was compiled against.
+      - name: make clean leaves no object
+        run: |
+          make -C build${{ matrix.xlen }} clean -s
+          left=$(cd build${{ matrix.xlen }} && find . -name '*.o')
+          [ -z "$left" ] || { echo "make clean left:"; echo "$left"; exit 1; }
 
   # ---------------------------------------------------------------------------
   # rtl-lint — Verilator's lint of every RTL build the tests run on fsim. A
