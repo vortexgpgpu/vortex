@@ -54,9 +54,10 @@
 #   SLR_PBLOCKS_FORCE=1          apply even if a guardrail rejects (debug only)
 #
 # Binning model:
-#   anchor SLR (the middle one) : globally-shared blocks — l2cache, l3cache, and
-#                                 the shared control units (kmu, gbar) that fan
-#                                 out register-bounded to every core. Every
+#   anchor SLR (the middle one) : globally-shared blocks — l2cache, l3cache, the
+#                                 shared control units (kmu, gbar) that fan out
+#                                 register-bounded to every core, and the rest of
+#                                 each cluster's glue (arbiters, links). Every
 #                                 compute atom talks to these, and only the
 #                                 middle SLR is adjacent to every other SLR.
 #   compute atoms (bin-packed)  : one atom per socket, whole (its cores, L1s and
@@ -220,12 +221,12 @@ proc slr_sll_capacity {slrs i} {
     return $best
 }
 
-# Index of the region (atom or anchor) a leaf cell lies in, or -1.
+# Index of the region (atom or anchor) a leaf cell is or lies in, or -1.
 proc slr_region_of {name} {
     set i 0
     foreach prefixes $::SLR_REGION_PREFIXES {
         foreach p $prefixes {
-            if {[string first $p $name] == 0} { return $i }
+            if {$name eq $p || [string first "${p}/" $name] == 0} { return $i }
         }
         incr i
     }
@@ -374,7 +375,7 @@ proc slr_crossings {slrs regions} {
     set ::SLR_REGION_PREFIXES {}
     foreach r $regions {
         set ps {}
-        foreach c [lindex $r 2] { lappend ps "[get_property NAME $c]/" }
+        foreach c [lindex $r 2] { lappend ps [get_property NAME $c] }
         lappend ::SLR_REGION_PREFIXES $ps
     }
     for {set b 0} {$b < $nslr - 1} {incr b} { set cross($b) 0 }
@@ -646,6 +647,30 @@ proc slr_pblocks_run {} {
             slr_claim $ch $f
             lappend anchor_cells $ch
             set anchor_foot [slr_foot_add $anchor_foot $f]
+        }
+
+        # The rest of the cluster (its arbiters, links and switches, and its own
+        # cells) joins the anchor beside the L2, so a socket's path to the L2
+        # runs between regions and can take the Laguna flops. A child over 1 %
+        # of the cluster is left out: it is a unit, and needs an atom.
+        current_instance -quiet
+        current_instance -quiet $cl
+        set rest [get_cells -quiet]
+        current_instance -quiet
+        foreach c $rest {
+            set n [get_property NAME $c]
+            if {[slr_is_claimed $n]} { continue }
+            if {[get_property IS_PRIMITIVE $c]} {
+                set f [list [expr {[get_property PRIMITIVE_SUBGROUP $c] eq "LUT"}] 0 0 0]
+            } else {
+                set f [slr_foot $c]
+                if {[lindex $f 0] > 0.01 * $cl_total} { continue }
+            }
+            slr_claim $c $f
+            lappend anchor_cells $c
+            set anchor_foot [slr_foot_add $anchor_foot $f]
+            incr acc [lindex $f 0]
+            if {![get_property IS_PRIMITIVE $c]} { puts "SLR-PBLOCKS: anchor takes cluster glue $n = [slr_fmt $f]" }
         }
 
         if {$cl_total > 0} {
