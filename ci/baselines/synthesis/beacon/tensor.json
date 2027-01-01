@@ -1,5 +1,16 @@
 {
   "tcu": {
+    "accepted": {
+      "against": "5246736040d615c0d86f972c2f4945fbf37ecba7",
+      "regressions": [
+        {
+          "after": 7085.0,
+          "before": 6501.0,
+          "kind": "area",
+          "name": "lutram"
+        }
+      ]
+    },
     "clock_mhz": 300,
     "config_hash": "c0771d09e9f8a6e4",
     "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE",
@@ -7,7 +18,7 @@
     "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE",
     "result": {
       "bram": 0.0,
-      "build_time_s": 70,
+      "build_time_s": 75,
       "deep_endpoints": 33817,
       "deepest_paths": [
         "24  tcu_unit/g_out_bufs_0.dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6172] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[8]",
@@ -22,21 +33,21 @@
         "24  tcu_unit/g_out_bufs_0.dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6172] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[17]"
       ],
       "dsp": 17922,
-      "endpoints": 270282,
+      "endpoints": 279535,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 691419,
+      "ff": 693582,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 2083730,
-      "lutram": 6501,
+      "lut": 2097043,
+      "lutram": 7085,
       "max_levels": 24,
-      "pred_fmax_mhz": 239.0,
-      "risk_endpoints": 196,
+      "pred_fmax_mhz": 238.9,
+      "risk_endpoints": 201,
       "tied_bits": 0,
       "tied_ports": [],
       "units": {
@@ -62,7 +73,7 @@
         "tcu_unit/g_out_bufs_*_dispatch_buf/out_buf/g_eb2_stream_buffer": 10
       },
       "uram": 0,
-      "watch_endpoints": 41926,
+      "watch_endpoints": 45011,
       "watch_levels": 8
     }
   }

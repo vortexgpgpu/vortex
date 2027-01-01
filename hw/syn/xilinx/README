@@ -18,6 +18,9 @@ PREFIX=smoke1 make top
 # fast smoke build (no optimization)
 PREFIX=fast OPT_LEVEL=0 make core
 
+# opt-in: replicated units (<dut>_OOC, VX_core in xrt) synthesized once
+PREFIX=ooc OOC=1 make vortex
+
 # re-run power analysis on an existing dut build (no resynthesis)
 PREFIX=smoke1 SAIF_FILE=<trace>.saif SAIF_INST=TOP.rtlsim_shim.vortex make core-power
 

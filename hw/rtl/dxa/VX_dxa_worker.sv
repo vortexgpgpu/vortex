@@ -30,7 +30,9 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 `endif
     VX_dxa_worker_req_if.slave req_if,
     VX_mem_bus_if.master gmem_bus_if,
-    VX_mem_bus_if.master smem_bus_if
+    VX_mem_bus_if.master smem_bus_if,
+    // the shared-memory output holds a head, going or held (DXA_LMEM_ROW)
+    output wire          smem_head
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -267,6 +269,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .release_en            (sw_release_en),
         .release_ctx           (sw_release_ctx),
         .smem_bus_if           (smem_bus_if),
+        .smem_head             (smem_head),
         .transfer_done         (transfer_done),
         .done_ctx              (done_ctx),
         .wr_done_count         (wr_done_count),

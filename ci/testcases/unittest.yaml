@@ -37,6 +37,17 @@ tests:
       -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DCACHE_NUM_BANKS=2
       -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2
       -DVX_CFG_DXA_LMEM_ROW=1"
+  # One DXA worker's row assembly, with bank rows of two 64-byte lines (RV64,
+  # 16 banks): tile rows narrower than a bank row share it and leave as one
+  # write; a tile row as wide as a bank row does not wait for its second line.
+  - id: dxa-row-wait
+    via: script
+    xlen: [64]
+    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa]
+    run: >-
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=1
+      -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DXA_LMEM_ROW=1"
   - id: hw
     touches: [hw/unittest/, hw/rtl/, hw/dpi/, sim/common/, third_party/cvfpu/, VX_config.toml, VX_types.toml]
     via: script
@@ -65,6 +76,15 @@ tests:
     needs: [beacon]
     run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/circt/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ram_fold.py"
     touches: [hw/scripts/ram_fold.py, ci/test_ram_fold.py]
+  # hw/scripts/ooc_wrap.py: a design split for out-of-context synthesis (the
+  # stub, the black box, the plain-port wrapper) simulates as the whole one
+  # (Verilator from the toolchain, pyslang).
+  - id: ci-ooc-wrap
+    via: script
+    xlen: [32]
+    needs: [pyslang]
+    run: PATH="$(sed -n 's/^TOOLDIR ?= //p' config.mk)/verilator/bin:$PATH" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_ooc_wrap.py"
+    touches: [hw/scripts/ooc_wrap.py, ci/test_ooc_wrap.py]
   # sw/kernel/scripts/vxbin.py: the register record from the compiler's
   # .note.vortex notes (maxima over the linked objects, no note no record), and
   # the FP register model (Zfinx, F/D, none) from Tag_RISCV_arch or the float
@@ -92,9 +112,34 @@ tests:
     via: script
     run: "make -C hw/unittest/mem_scheduler run"
     touches: [hw/rtl/libs/VX_mem_scheduler.sv, hw/unittest/mem_scheduler]
+  # The local memory's pass timing: a two-pass request's second pass follows
+  # the first at once, a third after a cycle, and back-to-back two-pass reads
+  # keep one pass a cycle. With multi-request, a pair of one block's store and
+  # the other's read of the same word: the read joins no store, both ways
+  # round. Beside a DMA row-read or row-write stream, a waiting DMA request
+  # gives loads exactly PASS_BOUND turns in a row; alone, or beside loads
+  # without response credits, it takes the banks every cycle; an atomic add's
+  # two write-back cycles take neither a pass nor a DMA access. The shared
+  # engine, the multi-request engine, row engines, 32 lanes on 16 banks, and
+  # atomics with randomized register state at reset.
+  - id: hw-lmem-unit
+    via: script
+    run: >-
+      make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run &&
+      make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run
+      CONFIGS="-DVX_CFG_LMEM_MULTI_REQ_ENABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE -DVX_CFG_NUM_WARPS=32" &&
+      make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run
+      CONFIGS="-DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_STORE_MERGE_ENABLE
+      -DVX_CFG_LMEM_STORE_MERGE_UNIT=1 -DVX_CFG_NUM_WARPS=32" &&
+      make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run
+      CONFIGS="-DVX_CFG_NUM_THREADS=32 -DVX_CFG_LMEM_NUM_BANKS=16" &&
+      make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run
+      CONFIGS="-DVX_CFG_EXT_A_ENABLE" OPTS="+verilator+rand+reset+2"
+    touches: [hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_engine.sv, hw/rtl/mem/VX_lmem_bank.sv, hw/unittest/lmem_unit]
   # The DXA row-packing arbiter behind its registered worker buffers against a
   # cycle model of its group rule, under random beats and output stalls: the
-  # same ready, valid and write every cycle, and every beat written once. Five
+  # same ready, valid and write every cycle, and every beat written once, with
+  # some inputs holding their beat so that it goes only as a partner. Five
   # inputs (groups of three and two) and two parts a row, six inputs (three
   # and three) and four parts, seven inputs (four and three) and thirteen
   # inputs (four, three, three and three), each with two parts.
@@ -107,6 +152,28 @@ tests:
       make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=7 ARB_PARTS=2 &&
       make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=13 ARB_PARTS=2
     touches: [hw/rtl/dxa/VX_dxa_lmem_arb.sv, hw/unittest/dxa_lmem_arb]
+  # The same two row cases as dxa-row-wait, on the RTL DXA core.
+  - id: hw-dxa-core-rows
+    via: script
+    xlen: [64]
+    run: >-
+      make -C hw/unittest/dxa_core clean && make -C hw/unittest/dxa_core run
+      CONFIGS="-DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DXA_LMEM_ROW=1"
+    touches: [hw/rtl/dxa, hw/unittest/dxa_core]
+  # The DXA worker row buffer against a cycle model of its rule under random
+  # tile-row beats, gaps and output stalls: the same ready, valid and write
+  # every cycle, the rows written equal to the beats applied in order, writes
+  # in input order, and merges, hold expiries, full rows, early row ends and
+  # held heads taken as partners all exercised.
+  # Its two entries and a hold of 4 cycles, then of 1; every completion
+  # applied written once.
+  - id: hw-dxa-row-buf
+    via: script
+    xlen: [64]
+    run: >-
+      make -C hw/unittest/dxa_row_buf clean && make -C hw/unittest/dxa_row_buf run &&
+      make -C hw/unittest/dxa_row_buf clean && make -C hw/unittest/dxa_row_buf run ROW_HOLD=1
+    touches: [hw/rtl/dxa/VX_dxa_row_buf.sv, hw/unittest/dxa_row_buf]
   # The request-pending counter against its definition (empty exactly when no
   # request is held), over the input/output counts the system builds and wider;
   # its registered-empty form never early and at most one cycle late.
@@ -210,6 +277,14 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_record_runtimes.py"
     touches: [ci/record_runtimes.py, ci/test_record_runtimes.py]
+  # ci/check_baseline_design.py: a synthesis baseline re-recorded on one tree
+  # and rebased over a design commit is reported with that commit (exit 1 with
+  # --strict); re-recorded where it lands, it is clean.
+  - id: ci-baseline-design
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_check_baseline_design.py"
+    touches: [ci/check_baseline_design.py, ci/test_check_baseline_design.py, ci/synth_gate.py]
   # ci/cache_store.py: what a cell packs for the shared fsim and ccache stores,
   # what the merge keeps (never a tar of another toolchain or an oversized
   # store), and which cache entries it deletes.
@@ -228,6 +303,15 @@ tests:
     tier: nightly
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_gen_sources.py"
     touches: [hw/syn/yosys/Makefile, hw/scripts/gen_sources.sh, ci/synth_gate.py, ci/test_yosys_gen_sources.py]
+  # hw/scripts/gen_sources.sh writes its list with every package after the
+  # packages it imports, and refuses a cycle; ci-yosys-gen-sources runs a stub
+  # of the script, so no other case reads the list it writes.
+  - id: ci-gen-sources
+    via: script
+    xlen: [32]
+    tier: nightly
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_gen_sources.py"
+    touches: [hw/scripts/gen_sources.sh, hw/scripts/package_order.py, ci/test_gen_sources.py]
   # ci/gate_ledger.py: the gate cells a diff selects, and when a recorded gate
   # result is a pass for HEAD (X-EV-10).
   - id: ci-gate-ledger
@@ -423,7 +507,9 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_filter.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_netlist.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_ports.py"
     touches: [hw/scripts/saif_filter.py, hw/scripts/saif_netlist.py, hw/scripts/saif_ports.py, ci/test_saif_filter.py, ci/test_saif_netlist.py, ci/test_saif_ports.py]
-  # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
+  # The TCU and vx_ldm/vx_stm micro-op expanders against SimX's fragment layout
+  # (tcu_uops). VX_tcu_unit with a sparse micro-op between packed ones, at
+  # PE_RATIO 1, 2 and 4 (run-tcu-unit-interleave). VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
   # against each datapath's reference: native TFR against the TfrFedp reference
   # model, DPI against its discrete mul/add. Then the native FEDP's
   # fp8 and block-scaled (MX/NVFP4) formats against the same model. The `hw`
@@ -431,7 +517,8 @@ tests:
   - id: hw-tcu-unit
     via: script
     run: "make -C hw/unittest run-tcu-unit"
-    touches: [hw/rtl/tcu, hw/dpi, hw/unittest/tcu_unit, hw/unittest/tcu_fedp, sw/common/fedp.h]
+    touches: [hw/rtl/tcu, hw/dpi, hw/unittest/tcu_unit, hw/unittest/tcu_fedp, sw/common/fedp.h,
+      hw/unittest/tcu_uops, hw/rtl/core/VX_uop_packld.sv, sim/simx/fragment_layout.h]
   # Same native-TFR formats with the multipliers mapped onto DSP48 (USE_DSP=1) —
   # the FPGA-synthesis path, off by default in sim. Bit-identical to LUT by
   # contract, so a mismatch is a DSP-packing bug.
@@ -462,6 +549,12 @@ tests:
     via: script
     run: "make -C tests/unittest/wmma_decode run"
     touches: [sim/simx/decode.cpp, sim/simx/decode.h, tests/unittest/wmma_decode]
+  # vx_ldm/vx_stm uops against the tensor core's operand layout, packed at XLEN 64.
+  - id: simx-ldm-layout
+    tier: full
+    via: script
+    run: "make -C tests/unittest/ldm_layout run"
+    touches: [sim/simx/fragment_layout.h, tests/unittest/ldm_layout]
   # TCU_LD's metadata load: every lane written once with its own word before
   # the result releases, through responses in order, split and reversed.
   - id: hw-tcu-agu

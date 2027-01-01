@@ -37,6 +37,8 @@ module VX_dxa_lmem_arb_top import VX_gpu_pkg::*; #(
     input  wire [NUM_INPUTS-1:0][DATA_SIZE-1:0]   in_byteen,
     input  wire [NUM_INPUTS-1:0][DONE_WIDTH-1:0]  in_done,
     input  wire [NUM_INPUTS-1:0][VALUE_W-1:0]     in_value,
+    // the buffered beat is held: it goes only as a partner
+    input  wire [NUM_INPUTS-1:0]                  in_hold,
     output wire [NUM_INPUTS-1:0]                  in_ready,
 
     output wire                                   out_valid,
@@ -62,6 +64,7 @@ module VX_dxa_lmem_arb_top import VX_gpu_pkg::*; #(
         .ADDR_WIDTH (ADDR_WIDTH)
     ) out_if[1]();
 
+    wire [NUM_INPUTS-1:0] head;
     for (genvar i = 0; i < NUM_INPUTS; ++i) begin : g_in
         wire [DONE_WIDTH-1:0] done;
         VX_elastic_buffer #(
@@ -76,9 +79,10 @@ module VX_dxa_lmem_arb_top import VX_gpu_pkg::*; #(
             .data_in   ({in_addr[i], in_data[i], in_byteen[i], in_done[i], in_value[i]}),
             .data_out  ({in_if[i].req_data.addr, in_if[i].req_data.data, in_if[i].req_data.byteen,
                          done, in_if[i].req_data.tag.value}),
-            .valid_out (in_if[i].req_valid),
+            .valid_out (head[i]),
             .ready_out (in_if[i].req_ready)
         );
+        assign in_if[i].req_valid = head[i] && ~in_hold[i];
         assign in_if[i].req_data.rw       = 1'b1;
         assign in_if[i].req_data.attr     = ATTR_WIDTH'(done);
         assign in_if[i].req_data.tag.uuid = '0;
@@ -101,6 +105,7 @@ module VX_dxa_lmem_arb_top import VX_gpu_pkg::*; #(
         .clk        (clk),
         .reset      (reset),
         .bus_in_if  (in_if),
+        .head_in    (head),
         .bus_out_if (out_if)
     );
 

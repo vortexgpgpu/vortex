@@ -32,7 +32,7 @@
 #include "tensor_cfg.h"
 #include "tcu_unit.h"
 #endif
-#ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+#if defined(VX_CFG_EXT_LDST_MATRIX_ENABLE) || defined(VX_CFG_EXT_TCU_ENABLE)
 #include "fragment_layout.h"
 #endif
 
@@ -1213,9 +1213,12 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
         if (!vortex::tensor::fmt_defined(fmt_s)) {
           return this->illegal(uuid, is_rvc);
         }
-        bool bad_c = (rd % 4) != 0 || rd + 8 > 32 || names_x0(rd, 0);
-        bool bad_a = (rs1 % 4) != 2 || rs1 + 8 > 32;
-        bool bad_b = (rs2 % 4) != 0 || rs2 + nrb > 32 || names_x0(rs2, 2);
+        // At XLEN 64 a dense operation's groups hold two words a register,
+        // so they take half the registers (fragment_layout.h).
+        uint32_t gs = (vortex::frag::kPacked && !is_sparse) ? 2 : 1;
+        bool bad_c = (rd % 4) != 0 || rd + 8 / gs > 32 || names_x0(rd, 0);
+        bool bad_a = (rs1 % 4) != 2 || rs1 + 8 / gs > 32;
+        bool bad_b = (rs2 % 4) != 0 || rs2 + nrb / gs > 32 || names_x0(rs2, 2);
         if (bad_c || bad_a || bad_b) {
           return this->illegal(uuid, is_rvc);
         }
@@ -1239,7 +1242,8 @@ Instr::Ptr Decoder::decode(uint32_t code, uint64_t uuid, uint32_t rwin) {
 #endif
         uint32_t cd_nregs = (rs2 >> 1) & 0x3;
         bool is_a_smem = (rs2 >> 3) & 1;
-        uint32_t nrc = 8u << cd_nregs;
+        // at XLEN 64 a dense group holds two words a register
+        uint32_t nrc = (8u << cd_nregs) / ((vortex::frag::kPacked && !is_sparse) ? 2 : 1);
         // rs1 and the format codes no format has are reserved; the group is
         // aligned to its size (so inside one window) and may not hold x0.
         bool bad_fields = rs1 != 0 || (rs2 & 0x11) != 0 || cd_nregs > 2 || !vortex::tensor::fmt_defined(fmt_s);

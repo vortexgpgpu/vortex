@@ -91,14 +91,12 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     `endif
                        ;
         assign is_setup_uop_b_w[bi] = is_wgmma_op && !exec_if[bi].data.header.wb;
-        assign needs_setup_b_w[bi] =
-            `ifdef VX_CFG_TCU_FEDP2K
-                is_wgmma_op && !exec_if[bi].data.op_args.tcu.a_from_smem
+        // a dense uop with A in registers takes the B descriptor in a setup
+        // uop under FEDP2K and with packed registers (XLEN 64), as VX_tcu_uops
+        assign needs_setup_b_w[bi] = (1'(TCU_FEDP2K_EN) || 1'(MTX_PACKED))
+                && is_wgmma_op && !exec_if[bi].data.op_args.tcu.a_from_smem
             `ifdef VX_CFG_TCU_SPARSE_ENABLE
                 && (exec_if[bi].data.op_type != INST_TCU_WGMMA_SP)
-            `endif
-            `else
-                1'b0
             `endif
                 ;
         assign is_wgmma_b_w[bi]     = exec_if[bi].valid && is_wgmma_op && !is_setup_uop_b_w[bi];
@@ -166,8 +164,11 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign req[bi].pf_n         = '0;
         assign req[bi].is_last_uop  = exec_if[bi].data.op_args.tcu.is_last_uop;
         assign req[bi].setup_fire   = exec_if[bi].valid && exec_if[bi].ready && is_setup_uop;
+        // B is released after its last m-step: every uop of a packed (dense,
+        // XLEN 64) WGMMA covers both
         assign req[bi].pass_fire    = exec_fire_b_w[bi] && is_wgmma_b_w[bi]
-                                    && (exec_if[bi].data.op_args.tcu.step_m == 4'(TCU_WG_M_STEPS - 1));
+                                    && ((exec_if[bi].data.op_args.tcu.step_m == 4'(TCU_WG_M_STEPS - 1))
+                                     || (1'(MTX_PACKED) && (exec_if[bi].data.op_type == INST_TCU_WGMMA)));
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         assign req[bi].is_sparse = (exec_if[bi].data.op_type == INST_TCU_WGMMA_SP);
     `endif

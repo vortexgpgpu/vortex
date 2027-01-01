@@ -424,7 +424,7 @@ The profile smoke tests separately run vecadd and sgemm.
 profile set before configure and its own timeout, every case each Saturday
 from 12:00 UTC in one run, longest first. A weekly run has a 7 h wall budget
 (§4): a workflow whose one automatic trigger is a weekly cron sets
-`VX_CI_WEEKLY=true`, which `ci/run_deadline.py` counts the run's age against,
+`VX_CI_WEEKLY=true`, which `ci/run_deadline.py` counts the run's time against,
 and each case stops where the budget ends, read again where the case starts so
 the job's setup counts. The tier's hosted jobs take at most 14 of the 20 slots
 (`testcase.py` `LONG_HOSTED_SLOTS`), in a window no `ci.yml` leg, ASIC nightly
@@ -459,7 +459,7 @@ whole images, not catalog builds.
 |---|---|---|
 | `ci/testcases/logic_gate.yaml` | a person | the `platforms:` manifest; per build: the platforms it runs on, a design, a target clock, an area budget per synthesis platform (`lut_budget`, `area_budget_um2`), `configs`, optional `variants`, a group, optional `thresholds`, `known_issue`, `xlen`, `profile`, `interfaces` and `opt_in` |
 | `ci/testcases/{fpga,asic}_gate.yaml` | a person | only the cases that run the gates; `fpga_gate.yaml` also the U55C images (`images:`) and their workloads (`workloads:`) |
-| `ci/baselines/synthesis/{yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the resolved configuration, the config hash, the tool versions and environment |
+| `ci/baselines/synthesis/{yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the resolved configuration, the config hash, the tool versions and environment; `--update-baseline` removes the entries of builds the catalog no longer has in that group |
 | `ci/baselines/fpga_image/<image>.json` | `ci/fpga_image_gate.py --update-baseline` | the image's card cycles per workload, its kernel clock slack and config hash |
 
 Groups are `core`, `tensor`, `graphics`, `display`, `dxa`, `tfu`, `cp` and
@@ -809,7 +809,9 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 request, a push and a `ci.yml` nightly leg have 180 min. `asic_gate.yml` and every weekly run (a `ci.yml` weekly leg,
 `long_tier.yml`, the scheduled `apptainer-ci.yml`) have 420 min, `fpga_gate.yml` 720 min (§4.4). Each job states
 `timeout-minutes` within its workflow's budget, and within GitHub's 360 min on a hosted runner; along any chain of
-`needs` the timeouts add up to at most the budget. A job over 30 min first runs `ci/run_deadline.py`, which stops it
+`needs` the timeouts add up to at most the budget. A budget counts from the run's first job start (the earliest
+`started_at` of the jobs that got a runner, else `run_started_at`): the time a run waits in its concurrency group or
+for its first runner does not count, its setup does. A job over 30 min first runs `ci/run_deadline.py`, which stops it
 once the run has spent its budget (a job that waited for a runner) and bounds the job's own command by what is left:
 the ASIC gate passes `--budget 420` and the FPGA gate `--budget 720`, a weekly run sets `VX_CI_WEEKLY=true`, and
 every other run takes the default 180. A case's `timeout` fits the job that runs its tier.

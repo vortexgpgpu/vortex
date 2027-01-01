@@ -234,7 +234,7 @@ ci/logic_gate.py --show-config core_simt              # platform fpga
 ci/logic_gate.py --show-config core_simt --platform yosys
 ```
 
-The gates write the same resolved flags next to their results, and `config_hash` covers them, so any layer that changes a flag makes the baseline STALE. The DUT flows merge the layers with `ci/gen_config.py --merge-configs`: one flag per knob, the last wins, so a `_DISABLE` overrides an earlier `_ENABLE`.
+The gates write the same resolved flags next to their results, and `config_hash` covers them, so any layer that changes a flag makes the baseline STALE. The hash does not cover the RTL, so each entry also records the design it was measured on (`design`: a digest of the RTL, configuration and submodules, and the commit). `ci/check_baseline_design.py`, in `ci/precheck.sh` (a finding) and on a pull request whose diff changes a baseline or the check (a warning, and a table in the step summary), reports an entry the change re-records on another design than the tree it merges with, with the design commits it did not measure, and lists the design commits a re-record absorbs since the entry's last record. It does not fail, so a long re-record is not redone for each design commit that lands meanwhile; `--strict` exits 1. The DUT flows merge the layers with `ci/gen_config.py --merge-configs`: one flag per knob, the last wins, so a `_DISABLE` overrides an earlier `_ENABLE`.
 
 The whole core does not fit the U55C at `fullgpu64` (Beacon estimates 810 % of the device), so the platforms measure it split (group `split`):
 
@@ -250,6 +250,8 @@ The whole core does not fit the U55C at `fullgpu64` (Beacon estimates 810 % of t
 | `gpu_shell` | `gpu_shell` | `Vortex_gpu` at `fullgpu64` with the units black-boxed (Beacon only) |
 
 The unit DUTs (`cache`, `kmu`, `lmem`, `dxa`, `tfu`, `rtu`, `raster`, `om`, `tex`, `geom`, `cp`, `display`, and opt-in `llc` and `vm`) run on every platform at the same configuration. `ci/config_lint.py`, run by `ci/testcase.py lint`, checks that every feature is on in `fullgpu64` or listed as an exclusion with its reason, that a feature a split build turns off is measured by another build, that each layer sets only what it may, and that the image profile `u55c_gate` pins no knob to its derived value.
+
+A DUT's replicated modules, the catalog's `<dut>_OOC` (`VX_compute_slice` in `core`, `VX_core` in `vortex` and `top`), are synthesized once and read into every instance with `OOC=1`, as in the XRT flow's [replicated units](#replicated-units), when they have at least `OOC_MIN_INSTANCES` (2) instances. The default builds the DUT whole, and `OPT_LEVEL=0` always does.
 
 A black-boxed module is named in the catalog's `<dut>_BLACKBOX`: the flow marks its declaration `(* black_box = "yes" *)` in the generated sources (`hw/scripts/black_box_modules.py`), and `pre_opt_hook.tcl` lowers the INBB-3 check to a warning. The build lists the modules in `interfaces:`, so their port lists are part of what the build measures.
 
@@ -414,8 +416,22 @@ Key variables:
 | `PROFILE_KERNEL` | - | Set to add v++ kernel profiling (`--profile_kernel`); `PROFILE` is the hardware profile |
 | `IP_CACHE_DIR` | `~/.cache/vortex/xrt_ip_cache/<xsa>` | The v++ IP cache shared by the builds for a card; empty passes `--no_ip_cache` |
 | `SYNTH_MAX_THREADS` | 4 | Threads of the kernel's synthesis run (vpl caps every synthesis run at 1) |
+| `OOC` | `0` | `1` synthesizes `VX_core` once and reads it into every instance (`hw` only); `0` builds the kernel whole |
+| `OOC_UNITS` | `VX_core` with `OOC=1` | The replicated modules to synthesize once, overriding `OOC` |
+| `OOC_MIN_INSTANCES` | 2 | A module with fewer instances is built whole |
+| `OOC_CACHE_DIR` | `~/.cache/vortex/ooc/<part>` | Their netlists, kept by the hash of their sources |
 
 The module interface check (every module boundary registered, `MODULE_INTERFACE_CHECK=error|warn|off`) elaborates the kernel beside v++ and logs to `<build dir>/interface_check.log`; a failure stops v++ and fails the build.
+
+#### Replicated units
+
+Vivado optimizes every instance of a module again, even when all of them are the same module. The flow synthesizes each module of `OOC_UNITS` once, out of context, and reads its netlist into every instance:
+
+1. `hw/scripts/ooc_wrap.py` elaborates the kernel and gives each module `M` a wrapper `M__ooc` with a plain port per signal of `M`'s ports, its interfaces built at the parameters the parent gives them. An interface port of a synthesis top takes the interface's default parameters, so `M` itself cannot be the top. It checks that every instance is the same module: parameters and port widths.
+2. `hw/scripts/xilinx_ooc_build.sh` synthesizes each `M__ooc` in the background while the kernel is packaged and synthesized with `M` a black box. A module inside another one of `OOC_UNITS` is counted, checked and linked inside one instance of it.
+3. The kernel's post-synthesis hook waits for that build, failing when it fails, dies or takes longer than `OOC_WAIT_MAX_S` (4 h), then reads the netlist (EDIF) into every instance (`update_design -from_file`, `hw/scripts/xilinx_ooc_link.tcl`), then writes the run's checkpoint again. The checkpoint is whole: implementation and reports see a complete netlist, as in the flat flow.
+
+Optimization does not cross a unit's boundary: `core_id`, a port, is not propagated into the core as a constant, and shift registers do not pack across it. The flow is opt-in: measured 2026-12-31 on Vivado 2024.2, on the 2-core DUT `vortex` at 300 MHz it synthesizes +0.7 % LUT and routes 63 ps worse (WNS -0.147 ns against -0.084 ns flat), while on image B it reaches implementation 37 % sooner with the same post-phys_opt WNS; the default builds flat.
 
 #### Image gate
 

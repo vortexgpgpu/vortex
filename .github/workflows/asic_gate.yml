@@ -168,8 +168,9 @@ jobs:
   # A hosted runner has 16 GB; a build whose Yosys peak exceeds it dies at exit
   # 143 with no report (asic_gate.yaml). A shard's peak is its largest build's.
   #
-  # The run's wall budget is 7 h (ci/run_deadline.py --budget 420): the plan,
-  # a shard of at most 355 min (a hosted job's limit is 6 h) and the report.
+  # The run's wall budget is 7 h from its first job start (ci/run_deadline.py
+  # --budget 420): the plan, a shard of at most 355 min (a hosted job's limit
+  # is 6 h) and the report.
   # Four shards: the 20 hosted slots less the 16 cells of the ci.yml leg the
   # run overlaps (nightly-simx-32 until 05:07, the weekly legs on Sunday;
   # ci/wall_budget.py checks the legs on what is left), and a whole shard for

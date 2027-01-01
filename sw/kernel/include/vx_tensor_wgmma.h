@@ -54,6 +54,23 @@ private:
 
   using vreg_t = float;
 
+  // XLEN 64 packs two words per register (dense forms): the accumulator's
+  // packed register n holds today's registers 2n (m = 0) and 2n + 1 (m = 1),
+  // and the register A fragment's packed register k today's registers k
+  // (m = 0) and 2 + k (m = 1).
+  static constexpr bool packed = ctx_c::packed;
+
+  // A packed register A fragment of a row-major tile moves with one vx_ldm
+  // (AMh, shape AM with imm[3]) where a B register holds two sub-blocks
+  // (NT 32, 8, 2): its words pair rows m = 0, 1 at the plain lane addresses.
+  static constexpr bool use_amh = packed && ldst_matrix && detail::ldm_packed_available && !is_sparse &&
+                                  (wmma_config_t<NT>::b_sub_blocks > 1);
+
+  // The word of a register A fragment that holds today's register r.
+  static constexpr uint32_t a_word(uint32_t r) {
+    return packed ? (2 * (r % 2) + r / 2) : r;
+  }
+
   // Type trait for smem descriptors
   template <typename T>
   struct is_smem_desc : std::false_type {};
@@ -254,11 +271,19 @@ public:
     load_matrix_sync<src_layout>(dst, src, ldm, lane_offset<Frag, src_layout>(ldm));
   }
 
-  template <mem_layout src_layout = row_major, typename Frag>
-  static __attribute__((always_inline)) void load_matrix_sync(Frag &dst, const void *src, size_t ldm, size_t lane_off) {
+  // k_off: a constant element offset from src, e.g. the next K slice of an
+  // unrolled loop, which a vx_ldm takes in its immediate where it can.
+  template <mem_layout src_layout = row_major, int32_t k_off = 0, typename Frag>
+  static __attribute__((always_inline)) void load_matrix_sync(Frag &dst, const void *src_base, size_t ldm,
+                                                              size_t lane_off) {
     static_assert(Frag::Use == frag_use_t::matrix_a, "only matrix_a fragment can be loaded from registers in wgmma context");
     static_assert(src_layout == row_major, "wgmma block-major load only accepts row_major caller hint");
     static_assert(tcM * tcK == NT, "wgmma block-major load assumes canonical config (TC_M*TC_K == NT)");
+    // the AMh immediate holds byte offsets of whole k-step pairs (imm[11:4])
+    constexpr int32_t k_off_bytes = k_off * int32_t(sizeof(input_t));
+    constexpr bool amh_folds = (k_off_bytes % int32_t(2 * tcK * 4) == 0) && (k_off_bytes >= -2048) &&
+                               (k_off_bytes <= 2032);
+    const void *src = reinterpret_cast<const input_t *>(src_base) + k_off;
 
     constexpr uint32_t k_row_elems = tcK * i_ratio;
     constexpr uint32_t sparse_blk_elems = tcM * k_row_elems;
@@ -286,9 +311,27 @@ public:
         dst.data[r] = load_reg(m_blk, k_blk);
       });
     } else {
+      if constexpr (use_amh) {
+        static_assert(tcK == wmma_config_t<NT>::tcK && m_steps == 2 && a_reg_k_steps == 2,
+                      "AMh moves the 2 x 2 register A fragment of the warp MMA's k-step");
+        if (ldm != 0) {
+          // row-major, packed: one vx_ldm of the two-k-step M-paired A (AMh),
+          // packed register k = rows m = 0, 1 of k-step k
+          uintptr_t g[2];
+          g[0] = reinterpret_cast<uintptr_t>(reinterpret_cast<const input_t *>(amh_folds ? src_base : src) + lane_off);
+          g[1] = g[0] + tcM * ldm * sizeof(input_t);
+          uint64_t v[2];
+          constexpr int32_t imm = (amh_folds ? k_off_bytes : 0) | detail::LDM_AMH;
+          detail::ldst_matrix_ops<ldst_matrix>::template ldm_p<2, 2, imm>(v, g);
+          dst.data.reg[0] = v[0];
+          dst.data.reg[1] = v[1];
+          return;
+        }
+      }
       detail::unroll_for<Frag::NR>([&](auto r) {
         uint32_t m_blk = r / a_reg_k_steps;
         uint32_t k_blk = r % a_reg_k_steps;
+        constexpr uint32_t w = a_word(decltype(r)::value);
         if constexpr (k_steps == 1) {
           size_t elem_off;
           if (ldm == 0) {
@@ -296,10 +339,10 @@ public:
           } else {
             elem_off = (m_blk * tcM) * ldm + k_blk * k_row_elems + lane_off;
           }
-          dst.data[r] = *reinterpret_cast<const vreg_t *>(
+          dst.data[w] = *reinterpret_cast<const vreg_t *>(
               reinterpret_cast<const input_t *>(src) + elem_off);
         } else {
-          dst.data[r] = load_reg(m_blk, k_blk);
+          dst.data[w] = load_reg(m_blk, k_blk);
         }
       });
     }
@@ -331,8 +374,12 @@ public:
     uint32_t base_row = lane / tcN;
     uint32_t base_col = lane % tcN;
     auto base = reinterpret_cast<output_t *>(dst) + base_row * ldm + base_col;
-    if constexpr (ldst_matrix && dst_layout == row_major) {
+    // At XLEN 64 the WG_C shape is the packed chunk: an unpacked (sparse)
+    // accumulator there stores with scalar stores.
+    constexpr bool stm_ok = packed ? detail::ldm_packed_available : !detail::tcu_packed_xlen;
+    if constexpr (ldst_matrix && stm_ok && dst_layout == row_major) {
       // one vx_stm per 8-register chunk; chunk q holds columns 4q..4q+3
+      // (packed, 4 registers: register n of the chunk holds its words 2n, 2n + 1)
       constexpr uint32_t chunk_bytes = 4 * tcN * sizeof(output_t);
       static_assert((chunk_bytes % 32) == 0, "a chunk's column offset must fold into the immediate");
       uintptr_t g[2];
@@ -340,12 +387,20 @@ public:
       g[1] = g[0] + tcM * ldm * sizeof(output_t);
       detail::unroll_for<Frag::NR / 8>([&](auto q) {
         constexpr uint32_t chunk = decltype(q)::value;
-        float v[8];
-        detail::unroll_for<8>([&](auto r) {
-          v[r] = src.data[chunk * 8 + r];
-        });
-        detail::ldst_matrix_ops<ldst_matrix>::template stm<chunk * 8, 8, 2, 28,
-                                                           int32_t(chunk * chunk_bytes) | detail::LDM_WG_C>(v, g);
+        if constexpr (packed) {
+          uint64_t v[4];
+          detail::unroll_for<4>([&](auto r) {
+            v[r] = src.data.reg[chunk * 4 + r];
+          });
+          detail::ldst_matrix_ops<ldst_matrix>::template stm_p<4, 2, int32_t(chunk * chunk_bytes) | detail::LDM_WG_C>(v, g);
+        } else {
+          float v[8];
+          detail::unroll_for<8>([&](auto r) {
+            v[r] = src.data[chunk * 8 + r];
+          });
+          detail::ldst_matrix_ops<ldst_matrix>::template stm<chunk * 8, 8, 2, 28,
+                                                             int32_t(chunk * chunk_bytes) | detail::LDM_WG_C>(v, g);
+        }
       });
       return;
     }
@@ -422,27 +477,52 @@ private:
     // (any group aligned to its size, in any window), places a register A
     // fragment at x56..x59 and the descriptors in a0/a1, and encodes the
     // formats and flags.
-    using acc_t = detail::reg_group_t<NRC_>;
-    const acc_t c = detail::to_reg_group<NRC_>(frag_c.data);
-    acc_t d;
-    if constexpr (a_is_smem) {
-      if constexpr (NRC_ == 8) {
-        d = __builtin_riscv_vx_wgmma_ss_8(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
-      } else if constexpr (NRC_ == 16) {
-        d = __builtin_riscv_vx_wgmma_ss_16(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
+    if constexpr (packed) {
+      // The packed registers go to the MMA as they are.
+      using acc_p_t = detail::reg_group_p_t<NRC_ / 2>;
+      const acc_p_t c = detail::to_reg_group_p<NRC_ / 2>(frag_c.data);
+      acc_p_t d;
+      if constexpr (a_is_smem) {
+        if constexpr (NRC_ == 8) {
+          d = __builtin_riscv_vx_wgmma_ss_8p(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
+        } else if constexpr (NRC_ == 16) {
+          d = __builtin_riscv_vx_wgmma_ss_16p(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
+        } else {
+          d = __builtin_riscv_vx_wgmma_ss_32p(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
+        }
       } else {
-        d = __builtin_riscv_vx_wgmma_ss_32(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
+        static_assert(OpA::NR == 4, "WGMMA RS requires NRA=4");
+        const auto a = detail::to_reg_group_p<2>(op_a.data);
+        if constexpr (NRC_ == 8) {
+          d = __builtin_riscv_vx_wgmma_rs_8p(c, a, op_b.value, It::id, Ot::id, is_sparse);
+        } else {
+          d = __builtin_riscv_vx_wgmma_rs_16p(c, a, op_b.value, It::id, Ot::id, is_sparse);
+        }
       }
+      detail::from_reg_group_p<NRC_ / 2>(frag_d.data, d);
     } else {
-      static_assert(OpA::NR == 4, "WGMMA RS requires NRA=4");
-      const auto a = detail::to_reg_group<4>(op_a.data);
-      if constexpr (NRC_ == 8) {
-        d = __builtin_riscv_vx_wgmma_rs_8(c, a, op_b.value, It::id, Ot::id, is_sparse);
+      using acc_t = detail::reg_group_t<NRC_>;
+      const acc_t c = detail::to_reg_group<NRC_>(frag_c.data);
+      acc_t d;
+      if constexpr (a_is_smem) {
+        if constexpr (NRC_ == 8) {
+          d = __builtin_riscv_vx_wgmma_ss_8(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
+        } else if constexpr (NRC_ == 16) {
+          d = __builtin_riscv_vx_wgmma_ss_16(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
+        } else {
+          d = __builtin_riscv_vx_wgmma_ss_32(c, op_a.value, op_b.value, It::id, Ot::id, is_sparse);
+        }
       } else {
-        d = __builtin_riscv_vx_wgmma_rs_16(c, a, op_b.value, It::id, Ot::id, is_sparse);
+        static_assert(OpA::NR == 4, "WGMMA RS requires NRA=4");
+        const auto a = detail::to_reg_group<4>(op_a.data);
+        if constexpr (NRC_ == 8) {
+          d = __builtin_riscv_vx_wgmma_rs_8(c, a, op_b.value, It::id, Ot::id, is_sparse);
+        } else {
+          d = __builtin_riscv_vx_wgmma_rs_16(c, a, op_b.value, It::id, Ot::id, is_sparse);
+        }
       }
+      detail::from_reg_group<NRC_>(frag_d.data, d);
     }
-    detail::from_reg_group<NRC_>(frag_d.data, d);
   }
 };
 

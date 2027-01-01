@@ -623,6 +623,16 @@ def test_lint_scope_follows_the_fail_safe(changed, scope):
     assert tc.lint_scope(changed) == scope
 
 
+@pytest.mark.parametrize("changed,planned", [
+    (["docs/synthesis_analysis.md", "CHANGELOG.md"], False), (["hw/rtl/core/VX_decode.sv"], False),
+    (["ci/baselines/synthesis/beacon_asic/core.json"], True), (["ci/check_baseline_design.py"], True),
+    (["docs/ci.md", "ci/synth_gate.py"], True), (None, True)])
+def test_baseline_design_job_follows_the_diff(changed, planned):
+    """A docs-only diff plans no baseline-design runner; a baseline, the
+    check or an indeterminate diff plans it."""
+    assert tc.baseline_design_planned(changed) is planned
+
+
 @pytest.mark.parametrize("extra", [dict(changed_from=None), dict(drivers="simx"),
                                    dict(cell_bases="bases.json")])
 def test_drivers_from_diff_refuses_what_it_would_ignore(extra):

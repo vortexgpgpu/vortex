@@ -278,10 +278,46 @@ def test_the_deadline_counts_from_the_run_start():
     assert run_deadline.remaining(None, at(500), 180, 15) == 165
 
 
+def _api(jobs, run_started_at):
+    """A `gh api` stand-in: the attempt's jobs (None: that call fails), and the run."""
+    def gh(*args):
+        if "/attempts/" in args[-1]:
+            return None if jobs is None else "".join(json.dumps(j) + "\n" for j in jobs)
+        return json.dumps({"run_started_at": run_started_at})
+    return gh
+
+
+def test_a_run_that_queued_60_min_keeps_its_whole_budget(monkeypatch):
+    # created at 12:00, pending behind another run, its first job on a runner
+    # at 13:00; a skipped job and a queued one carry a started_at of their own
+    jobs = [{"name": "style", "runner_name": None, "started_at": "2026-12-29T12:00:00Z"},
+            {"name": "plan", "runner_name": "GitHub Actions 1", "started_at": "2026-12-29T13:00:00Z"},
+            {"name": "tests", "runner_name": "GitHub Actions 2", "started_at": "2026-12-29T13:20:00Z"},
+            {"name": "stores", "runner_name": None, "started_at": "2026-12-29T13:20:00Z"}]
+    monkeypatch.setattr(run_deadline, "_gh", _api(jobs, "2026-12-29T12:00:00Z"))
+    start = run_deadline.started_at("r", "1", "1")
+    assert start == datetime.datetime(2026, 12, 29, 13, 0, tzinfo=datetime.timezone.utc)
+    # at 14:40 a cell has 65 of the 165 minutes its reserve leaves; counted
+    # from the run's creation, as before, it had 5
+    now = start + datetime.timedelta(minutes=100)
+    assert run_deadline.remaining(start, now, 180, 15) == 65
+    created = datetime.datetime(2026, 12, 29, 12, 0, tzinfo=datetime.timezone.utc)
+    assert run_deadline.remaining(created, now, 180, 15) == 5
+
+
+def test_without_a_job_start_the_budget_counts_from_the_run_start(monkeypatch):
+    created = datetime.datetime(2026, 12, 29, 12, 0, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(run_deadline, "_gh", _api(None, "2026-12-29T12:00:00Z"))
+    assert run_deadline.started_at("r", "1", "1") == created
+    monkeypatch.setattr(run_deadline, "_gh", _api([{"runner_name": None, "started_at": "2026-12-29T12:05:00Z"}],
+                                                  "2026-12-29T12:00:00Z"))
+    assert run_deadline.started_at("r", "1", "1") == created
+
+
 def test_a_weekly_run_has_the_long_budget(monkeypatch, capsys):
     late = lambda m: datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=m)
     argv = ["--repo", "r", "--run-id", "1", "--reserve", "5", "--need", "30"]
-    monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: late(300))
+    monkeypatch.setattr(run_deadline, "started_at", lambda *_: late(300))
     monkeypatch.setenv(run_deadline.WEEKLY_ENV, "true")
     assert run_deadline.main(argv) == 0
     assert capsys.readouterr().out.strip() in ("114", "115")
@@ -292,13 +328,13 @@ def test_a_weekly_run_has_the_long_budget(monkeypatch, capsys):
     assert run_deadline.main(argv + ["--budget", "420"]) == 0
     # a weekly run past 7 h stops too: it is no longer exempt
     monkeypatch.setenv(run_deadline.WEEKLY_ENV, "true")
-    monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: late(500))
+    monkeypatch.setattr(run_deadline, "started_at", lambda *_: late(500))
     assert run_deadline.main(argv) == 1
 
 
 def test_an_expired_budget_can_exit_apart_as_a_warning(monkeypatch, capsys):
     start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=500)
-    monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: start)
+    monkeypatch.setattr(run_deadline, "started_at", lambda *_: start)
     monkeypatch.delenv(run_deadline.WEEKLY_ENV, raising=False)
     assert run_deadline.main(["--repo", "r", "--run-id", "1", "--expired-exit", "3"]) == 3
     assert capsys.readouterr().err.startswith("::warning::")
@@ -319,7 +355,7 @@ def test_weekly_only_tells_a_weekly_cron_from_a_daily_one(tmp_path):
 
 def test_the_deadline_stops_a_late_job(monkeypatch, capsys):
     start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=175)
-    monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: start)
+    monkeypatch.setattr(run_deadline, "started_at", lambda *_: start)
     assert run_deadline.main(["--repo", "r", "--run-id", "1", "--need", "10"]) == 1
     assert run_deadline.main(["--repo", "r", "--run-id", "1", "--need", "1"]) == 0
     assert capsys.readouterr().out.strip() in ("4", "5")

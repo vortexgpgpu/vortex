@@ -85,14 +85,23 @@ module VX_uop_sequencer import
                 uop_ctr    <= UOP_CTR_W'(1);
                 sel_idx_r  <= sel_idx_n;
                 last_ctr_r <= uop_out_count[sel_idx_n] - UOP_CTR_W'(1);
-                uop_data   <= uop_out_data[sel_idx_n];
                 uop_done   <= (uop_out_count[sel_idx_n] == UOP_CTR_W'(1));
             end else if (uop_next) begin
                 uop_active <= ~uop_done;
                 uop_ctr    <= uop_done ? '0 : uop_ctr + UOP_CTR_W'(1);
-                uop_data   <= uop_out_data[sel_idx_r];
                 uop_done   <= (uop_ctr == last_ctr_r);
             end
+        end
+    end
+
+    // The next micro-op's data: one select over the expanders, by the burst's
+    // expander (or, as a burst starts, the input's). The expanders' outputs
+    // are the deepest terms, so the select is settled before they arrive and
+    // each bit is a single expander mux ahead of the load.
+    wire [UOP_SEL_W-1:0] uop_sel = uop_active ? sel_idx_r : sel_idx_n;
+    always_ff @(posedge clk) begin
+        if (~reset && (uop_start || uop_next)) begin
+            uop_data <= uop_out_data[uop_sel];
         end
     end
 
