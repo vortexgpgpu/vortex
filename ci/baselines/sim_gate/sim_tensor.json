@@ -68,7 +68,7 @@
   "sim_tensor:wmma-fp16:rtlsim": {
     "64": {
       "config_hash": "cf733f0ec2b14cdb",
-      "cycles": 13432,
+      "cycles": 12622,
       "instrs": 23936
     },
     "app": "sgemm_tcu",
@@ -79,7 +79,7 @@
   "sim_tensor:wmma-mxfp8:rtlsim": {
     "64": {
       "config_hash": "49715d7086ddca72",
-      "cycles": 13798,
+      "cycles": 12413,
       "instrs": 16000
     },
     "app": "sgemm_tcu",
@@ -90,7 +90,7 @@
   "sim_tensor:wmma-sparse:rtlsim": {
     "64": {
       "config_hash": "8a3d2700c56c9822",
-      "cycles": 15781,
+      "cycles": 13464,
       "instrs": 19456
     },
     "app": "sgemm_tcu",

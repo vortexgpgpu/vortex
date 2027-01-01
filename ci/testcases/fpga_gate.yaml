@@ -42,6 +42,11 @@ tests:
 # --resume <image>=<vpl step>, never restarted.
 - id: images
   run: ci/fpga_image_gate.py
+# The module-interface check (V-IF-2) on the full-system top at fullgpu64,
+# one core, with its L2 and without: a Vivado -rtl elaboration, minutes. Run
+# first, ahead of the images.
+- id: interface
+  run: ci/interface_gate.sh
 
 # ---------------------------------------------------------------------------
 # images, workloads -- read by ci/fpga_image_gate.py, ignored by the pytest

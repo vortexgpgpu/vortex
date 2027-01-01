@@ -103,6 +103,24 @@ tests:
     via: script
     run: "make -C hw/unittest/mem_scheduler run"
     touches: [hw/rtl/libs/VX_mem_scheduler.sv, hw/unittest/mem_scheduler]
+  # The local memory's pass timing: a two-pass request's second pass follows
+  # the first at once, a third after a cycle, and back-to-back two-pass reads
+  # keep one pass a cycle. With multi-request, a pair of one block's store and
+  # the other's read of the same word: the read joins no store, both ways
+  # round. The shared engine, the multi-request engine, row engines, and 32
+  # lanes on 16 banks.
+  - id: hw-lmem-unit
+    via: script
+    run: >-
+      make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run &&
+      make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run
+      CONFIGS="-DVX_CFG_LMEM_MULTI_REQ_ENABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE -DVX_CFG_NUM_WARPS=32" &&
+      make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run
+      CONFIGS="-DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_STORE_MERGE_ENABLE
+      -DVX_CFG_LMEM_STORE_MERGE_UNIT=1 -DVX_CFG_NUM_WARPS=32" &&
+      make -C hw/unittest/lmem_unit clean && make -C hw/unittest/lmem_unit run
+      CONFIGS="-DVX_CFG_NUM_THREADS=32 -DVX_CFG_LMEM_NUM_BANKS=16"
+    touches: [hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_engine.sv, hw/rtl/mem/VX_lmem_bank.sv, hw/unittest/lmem_unit]
   # The DXA row-packing arbiter behind its registered worker buffers against a
   # cycle model of its group rule, under random beats and output stalls: the
   # same ready, valid and write every cycle, and every beat written once, with
@@ -249,6 +267,16 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_cache_store.py"
     touches: [ci/cache_store.py, ci/test_cache_store.py]
+  # hw/syn/yosys: the preprocessed copies keep their modports (gen_sources.sh
+  # -K) under YOSYS_HIER=1 and for `make estimate` only; the beacon recipe reads
+  # the same copies, and CIRCT does not lower the whole-GPU tops'
+  # modport-qualified interface ports.
+  - id: ci-yosys-gen-sources
+    via: script
+    xlen: [32]
+    tier: nightly
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_gen_sources.py"
+    touches: [hw/syn/yosys/Makefile, hw/scripts/gen_sources.sh, ci/synth_gate.py, ci/test_yosys_gen_sources.py]
   # ci/gate_ledger.py: the gate cells a diff selects, and when a recorded gate
   # result is a pass for HEAD (X-EV-10).
   - id: ci-gate-ledger
@@ -558,6 +586,12 @@ tests:
     via: script
     run: "make -C tests/unittest/cache_lookup_order run"
     touches: [sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_lookup_order]
+  # Functional SimX (one-cycle pipe): a store that joins a pending fill's chain
+  # at admission keeps the write-back bound at or above zero.
+  - id: cache-wb-join
+    via: script
+    run: "make -C tests/unittest/cache_wb_join run"
+    touches: [sim/common/simobject.h, sim/simx/mem/cache.cpp, tests/unittest/cache_simx.mk, tests/unittest/cache_wb_join]
   - id: cache-queue-boundaries
     via: script
     run: "make -C tests/unittest/cache_queues run"

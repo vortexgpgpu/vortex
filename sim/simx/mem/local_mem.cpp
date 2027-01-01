@@ -95,9 +95,12 @@ protected:
     bool        s1_valid = false;
     Request     s1;
     BitVector<> pending;
-    // the next pass's bank winners are known: a pass that leaves lanes
-    // pending is followed by a cycle that finds the next ones
+    // the next pass's bank winners are known: S0 finds the lanes the first
+    // pass leaves, so the second pass follows at once; a later pass that
+    // leaves lanes pending is followed by a cycle that finds the next ones
     bool        ready = false;
+    // the request in S1 made a pass
+    bool replayed = false;
     std::deque<RspEntry> rsp_queue;
     // response slots of the last cycle's pass that it had nothing to answer for
     uint32_t    rsp_empty = 0;
@@ -549,13 +552,12 @@ protected:
       return true;
     }
     ++perf_stats_.bank_stalls;
-    // A pair of contexts that each go in one pass on their own leaves only the
-    // second's lanes, whose winners are known: the next pass follows at once.
-    // Otherwise the next cycle finds the next winners.
-    bool known = (r.n > 1);
-    for (uint32_t c = 0; c < r.n; ++c) {
-      known = known && r.ctx[c].one_pass;
-    }
+    // The second pass's winners are known from S0, so it follows the first at
+    // once (with a pair of contexts that each go in one pass on their own,
+    // they are the second's lanes). After a later pass the next cycle finds
+    // the next winners.
+    bool known = !e.replayed;
+    e.replayed = true;
     e.ready = known;
     return false;
   }
@@ -821,6 +823,7 @@ public:
         e.s1_valid = true;
         e.pending = e.s1.ctx[0].req.mask;
         e.ready = true;
+        e.replayed = false;
       }
       if (s0_ready && !simobject_->ReqIn.at(b).empty()) {
         this->take(e, b);
@@ -908,6 +911,7 @@ public:
         }
       }
       e.ready = true;
+      e.replayed = false;
       if (e.s1.n > 1 && e.s1.ctx[0].one_pass && e.s1.ctx[1].one_pass) {
         e.s1.split = (this->select_pass(e.s1, e.pending) != e.pending);
       }

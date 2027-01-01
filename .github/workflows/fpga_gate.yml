@@ -13,6 +13,10 @@
 # each runs the same kernel set on the card, one image after the other, its
 # card cycles against ci/baselines/fpga_image/<image>.json.
 #
+# First, in minutes, the module-interface check (ci/interface_gate.sh, the
+# catalog's `interface` case) on the full-system top at fullgpu64, with its L2
+# and without: a request a full-system module sends that no register drives.
+#
 # A run fails at 12 h (ci/run_deadline.py --budget 720); an image can take
 # longer. The deadline interrupts its build at a step Vivado resumes from, and
 # the next run resumes it on its own (a 20 h image takes two nights). A
@@ -86,6 +90,26 @@ jobs:
           PIP_BREAK_SYSTEM_PACKAGES: "1"
         run: python3 -m pip install --quiet --user "pyslang>=11,<13"
 
+      # The module-interface check on the full-system top, minutes ahead of the
+      # images: the catalog's `interface` case (ci/interface_gate.sh). Its
+      # verdict joins the run's; it does not hold the images back.
+      - name: Run the interface check
+        id: interface
+        if: github.event.inputs.images == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          source ~/dev/xilinx_setup.sh
+          CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/fpga_gate.yaml'))['tests'] if t['id'] == 'interface'))")
+          # At most 40 min, and never past what the run's 12 h budget leaves.
+          LEFT=$(python3 ci/run_deadline.py --budget 720 --reserve 10 --need 1)
+          LIMIT=$(( LEFT < 40 ? LEFT : 40 ))
+          rc=0
+          timeout -s INT -k 2m ${LIMIT}m $CMD || rc=$?
+          echo "rc=$rc" >> "$GITHUB_OUTPUT"
+          exit 0
+
       # The command is the one the catalog declares (ci/testcases/fpga_gate.yaml's
       # `images` case), so what CI runs and what the catalog says cannot drift
       # apart. Dispatch inputs only narrow it, and reach the shell through env
@@ -120,10 +144,11 @@ jobs:
       # commit's its images' builds began from (the oldest, for two), which a
       # resumed build keeps: the changes since then are not yet gated. A run
       # narrowed to some images gates nothing for the others: it records
-      # nothing.
+      # nothing. An interface check with no verdict (2) does not record either.
       - name: Record gated SHA
         if: >-
           (steps.run.outputs.rc == '0' || steps.run.outputs.rc == '1') &&
+          (steps.interface.outputs.rc == '0' || steps.interface.outputs.rc == '1') &&
           github.event.inputs.images == ''
         run: |
           SHA=$(python3 ci/fpga_image_gate.py --gated-sha fpga_image_report.json)
@@ -165,8 +190,15 @@ jobs:
       - name: Verdict
         if: always()
         run: |
+          fail=0
+          case "${{ steps.interface.outputs.rc }}" in
+            ""|0) ;;
+            1) echo "::error::interface check FAILED — a full-system module sends a request no register drives (V-IF-2)"; fail=1 ;;
+            *) echo "::error::interface check reached no verdict (see its log)"; fail=1 ;;
+          esac
           case "${{ steps.run.outputs.rc }}" in
             0) echo "fpga_gate passed" ;;
-            1) echo "::error::fpga_gate FAILED — an image's clock missed, a workload failed on the card, or card cycles moved beyond threshold"; exit 1 ;;
-            *) echo "::error::fpga_gate build error (see logs)"; exit 1 ;;
+            1) echo "::error::fpga_gate FAILED — an image's clock missed, a workload failed on the card, or card cycles moved beyond threshold"; fail=1 ;;
+            *) echo "::error::fpga_gate build error (see logs)"; fail=1 ;;
           esac
+          exit $fail
