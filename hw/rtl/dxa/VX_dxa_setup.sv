@@ -461,6 +461,11 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [DXA_ROW_BYTES_W-1:0] read_bytes = DXA_ROW_BYTES_W'(s_available) << s_esize;
     wire covers_row = (| s_available[31:16]) || (32'(read_bytes) >= s_row_len_bytes);
 
+    // A tile row narrower than a bank row shares its bank row with the next
+    // tile rows, which follow it in the local memory (VX_dxa_row_buf waits
+    // for them). A row as wide as a bank row or wider fills it alone.
+    wire row_wait = (s_row_len_bytes < 32'(DXA_LMEM_WORD_SIZE));
+
     // ════════════════════════════════════════════════════════════════════
     // Sequential update
     // ════════════════════════════════════════════════════════════════════
@@ -475,6 +480,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 ctx_meta_r[c].uuid     <= '0;
                 ctx_meta_r[c].bar_addr <= '0;
                 ctx_meta_r[c].notify   <= 1'b0;
+                ctx_meta_r[c].row_wait <= 1'b0;
             `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
                 ctx_meta_r[c].swizzle  <= 1'b0;
             `endif
@@ -515,6 +521,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 ctx_meta_r[new_ctx].bar_addr <= s_bar_addr;
                 ctx_meta_r[new_ctx].notify   <= s_notify_smem_done;
                 ctx_meta_r[new_ctx].cfill    <= s_cfill;
+                ctx_meta_r[new_ctx].row_wait <= row_wait;
             `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
                 ctx_meta_r[new_ctx].swizzle  <= s_swizzle;
             `endif

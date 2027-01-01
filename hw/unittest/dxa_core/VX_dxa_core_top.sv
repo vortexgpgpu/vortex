@@ -66,6 +66,7 @@ module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire [0:0][DXA_LMEM_WORD_SIZE*8-1:0] lmem_req_data,
     output wire [0:0][DXA_LMEM_WORD_SIZE-1:0] lmem_req_byteen,
     output wire [0:0][DXA_LMEM_ATTR_W-1:0]  lmem_req_attr,
+    output wire [0:0]                       lmem_req_done,   // the write completes a transfer
     input  wire [0:0]                       lmem_req_ready,
 
     // -----------------------------------------------------------------------
@@ -119,6 +120,7 @@ module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign lmem_req_data[i]          = lmem_bus_if[i].req_data.data;
         assign lmem_req_byteen[i]        = lmem_bus_if[i].req_data.byteen;
         assign lmem_req_attr[i]         = lmem_bus_if[i].req_data.attr;
+        assign lmem_req_done[i]         = lmem_bus_if[i].req_data.attr[DXA_LMEM_DONE_W-1];
         assign lmem_bus_if[i].req_ready  = lmem_req_ready[i];
         assign lmem_bus_if[i].rsp_valid  = 1'b0;
         assign lmem_bus_if[i].rsp_data   = '0;

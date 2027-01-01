@@ -60,5 +60,72 @@
       "watch_endpoints": 12789,
       "watch_levels": 8
     }
+  },
+  "dxa_h200s": {
+    "clock_mhz": 300,
+    "config_hash": "14d300f3a64a284e",
+    "configs": "",
+    "dut": "dxa",
+    "profile": "h200s",
+    "resolved_configs": "-DVX_PROFILE=h200s -DVX_CFG_CACHE_LAZY_FAIR=1 -DVX_CFG_CP_LLC_CLIENT=1 -DVX_CFG_DCACHE_CHANNELS=2 -DVX_CFG_DCACHE_CRSQ_SIZE=16 -DVX_CFG_DCACHE_MSHR_SIZE=512 -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_DCACHE_SIZE=262144 -DVX_CFG_DCACHE_WORD_SIZE=64 -DVX_CFG_DISPATCH_QUEUE_SIZE=8 -DVX_CFG_DTLB_SIZE=256 -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FCVT_PE_RATIO=8 -DVX_CFG_FDIV_PE_RATIO=8 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_FMA64_PE_RATIO=2 -DVX_CFG_FPU_QUEUE_SIZE=16 -DVX_CFG_FSQRT_PE_RATIO=8 -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_SECTOR_SIZE=64 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_LINE_SIZE=128 -DVX_CFG_L2_LINK_LATENCY=94 -DVX_CFG_L2_MSHR_SIZE=256 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=33 -DVX_CFG_L2_REPL_POLICY=2 -DVX_CFG_L2_SECTOR_SIZE=64 -DVX_CFG_L2_SIZE=8650752 -DVX_CFG_L2_TLB_MEGA_SIZE=256 -DVX_CFG_LMEM_LOG_SIZE=18 -DVX_CFG_LMEM_MULTI_REQ_DISABLE -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_SIZE=233472 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1 -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LSU_PENDING_LIMIT=512 -DVX_CFG_LSU_PENDING_SIZE=512 -DVX_CFG_NUM_ALU_LANES=16 -DVX_CFG_NUM_BARRIERS=16 -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=22 -DVX_CFG_NUM_DXA_CORES=16 -DVX_CFG_NUM_FPU_LANES=32 -DVX_CFG_NUM_GPR_BANKS=8 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=4 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=64 -DVX_CFG_PLATFORM_CLOCK_RATE=1980 -DVX_CFG_PLATFORM_MEMORY_BANK_GROUPS=8 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=6250 -DVX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE=1024 -DVX_CFG_PLATFORM_MEMORY_LATENCY=304 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=16 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=800000 -DVX_CFG_PLATFORM_MEMORY_SCHED_WINDOW=256 -DVX_CFG_PLATFORM_MEMORY_TYPE=HBM3E -DVX_CFG_PLATFORM_MEMORY_TYPE_HBM3E -DVX_CFG_TCU_ALIGN_BITS_FP16=25 -DVX_CFG_TCU_ALIGN_BITS_FP8=13 -DVX_CFG_TCU_ALIGN_BITS_TF32=25 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_ROUND_MODE=RTZ -DVX_CFG_TCU_ROUND_MODE_RTZ -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_DISABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TMEM_COLS=1024 -DVX_CFG_TCU_TYPE=UMMA -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_A_BANKROW=1 -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_DXA_ENABLE",
+    "result": {
+      "bram": 0.0,
+      "build_time_s": 90,
+      "deep_endpoints": 32980,
+      "deepest_paths": [
+        "18  dxa_core/req_queue/g_ebN.fifo_queue/g_depth_n.rd_ptr_r[0] -> dxa_core/g_workers_0.worker/setup/s_is_multicast.d[0]",
+        "18  dxa_core/req_queue/g_ebN.fifo_queue/g_depth_n.rd_ptr_r[0] -> dxa_core/g_workers_1.worker/setup/s_is_multicast.d[0]",
+        "18  dxa_core/req_queue/g_ebN.fifo_queue/g_depth_n.rd_ptr_r[0] -> dxa_core/g_workers_2.worker/setup/s_is_multicast.d[0]",
+        "18  dxa_core/req_queue/g_ebN.fifo_queue/g_depth_n.rd_ptr_r[0] -> dxa_core/g_workers_3.worker/setup/s_is_multicast.d[0]",
+        "18  dxa_core/req_queue/g_ebN.fifo_queue/g_depth_n.rd_ptr_r[0] -> dxa_core/g_workers_4.worker/setup/s_is_multicast.d[0]",
+        "18  dxa_core/req_queue/g_ebN.fifo_queue/g_depth_n.rd_ptr_r[0] -> dxa_core/g_workers_5.worker/setup/s_is_multicast.d[0]",
+        "18  dxa_core/req_queue/g_ebN.fifo_queue/g_depth_n.rd_ptr_r[0] -> dxa_core/g_workers_6.worker/setup/s_is_multicast.d[0]",
+        "18  dxa_core/req_queue/g_ebN.fifo_queue/g_depth_n.rd_ptr_r[0] -> dxa_core/g_workers_7.worker/setup/s_is_multicast.d[0]",
+        "18  dxa_core/req_queue/g_ebN.fifo_queue/g_depth_n.rd_ptr_r[0] -> dxa_core/g_workers_8.worker/setup/s_is_multicast.d[0]",
+        "18  dxa_core/req_queue/g_ebN.fifo_queue/g_depth_n.rd_ptr_r[0] -> dxa_core/g_workers_9.worker/setup/s_is_multicast.d[0]"
+      ],
+      "dsp": 144,
+      "endpoints": 213207,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 202826,
+      "fix_levels": 12,
+      "interfaces": {
+        "dxa_core.busy": 1
+      },
+      "lut": 250324,
+      "lutram": 601,
+      "max_levels": 18,
+      "pred_fmax_mhz": 235.9,
+      "risk_endpoints": 562,
+      "tied_bits": 1,
+      "tied_ports": [
+        {
+          "bits": 1,
+          "port": "dxa_core.smem_bus_if_0_rsp_valid",
+          "width": 1
+        }
+      ],
+      "units": {
+        "dxa_core": 10,
+        "dxa_core/desc_table/desc_store": 8,
+        "dxa_core/g_lmem_row_arb_lmem_arb/out_buf/g_eb2_stream_buffer": 10,
+        "dxa_core/g_workers_*_worker/addr_gen": 15,
+        "dxa_core/g_workers_*_worker/gmem_req": 8,
+        "dxa_core/g_workers_*_worker/setup": 18,
+        "dxa_core/g_workers_*_worker/smem_wr": 13,
+        "dxa_core/g_workers_*_worker/smem_wr/g_row_buf_out_buf": 10,
+        "dxa_core/issue_dispatch": 9,
+        "dxa_core/req_queue/g_ebN_fifo_queue": 12,
+        "dxa_core/req_queue/g_ebN_fifo_queue/pending_size": 11
+      },
+      "uram": 0,
+      "watch_endpoints": 132144,
+      "watch_levels": 8
+    }
   }
 }

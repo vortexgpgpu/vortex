@@ -30,6 +30,12 @@ package VX_dxa_pkg;
     localparam DXA_LMEM_WORD_SIZE = `VX_CFG_LMEM_NUM_BANKS * (`VX_CFG_XLEN / 8);
     localparam DXA_LMEM_ADDR_W = LMEM_DMA_ADDR_WIDTH;
 
+    // Row writes (DXA_LMEM_ROW): each worker's row buffer entries, and the
+    // cycles a lone, partly filled row waits for the worker's next beats to
+    // fill it (VX_dxa_row_buf).
+    localparam DXA_ROW_DEPTH = 2;
+    localparam DXA_ROW_HOLD  = 64;
+
     // LMEM byte-address width: an LMEM-relative byte offset into the
     // (1 << `VX_CFG_LMEM_LOG_SIZE)-byte local memory.
     localparam DXA_SMEM_ADDR_W = `VX_CFG_LMEM_LOG_SIZE;
@@ -94,6 +100,7 @@ package VX_dxa_pkg;
         logic [BAR_ADDR_W-1:0] bar_addr;
         logic                  notify;
         logic [31:0]           cfill;
+        logic                  row_wait;  // tile rows narrower than a bank row: a row shares its bank row
     `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
         logic                  swizzle;   // row-major, in the WGMMA swizzled layout
     `endif
