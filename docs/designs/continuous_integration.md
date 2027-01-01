@@ -459,7 +459,7 @@ whole images, not catalog builds.
 |---|---|---|
 | `ci/testcases/logic_gate.yaml` | a person | the `platforms:` manifest; per build: the platforms it runs on, a design, a target clock, an area budget per synthesis platform (`lut_budget`, `area_budget_um2`), `configs`, optional `variants`, a group, optional `thresholds`, `known_issue`, `xlen`, `profile`, `interfaces` and `opt_in` |
 | `ci/testcases/{fpga,asic}_gate.yaml` | a person | only the cases that run the gates; `fpga_gate.yaml` also the U55C images (`images:`) and their workloads (`workloads:`) |
-| `ci/baselines/synthesis/{yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the resolved configuration, the config hash, the tool versions and environment |
+| `ci/baselines/synthesis/{yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the resolved configuration, the config hash, the tool versions and environment; `--update-baseline` removes the entries of builds the catalog no longer has in that group |
 | `ci/baselines/fpga_image/<image>.json` | `ci/fpga_image_gate.py --update-baseline` | the image's card cycles per workload, its kernel clock slack and config hash |
 
 Groups are `core`, `tensor`, `graphics`, `display`, `dxa`, `tfu`, `cp` and

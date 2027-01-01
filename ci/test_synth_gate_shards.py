@@ -4,7 +4,8 @@ onto the least-loaded shard, weighed by the previous run's build_time_s where
 it measured one and by the per-DUT estimate where it did not. A build is
 admitted with the peak memory of its flow, and the lint names a yosys
 impl_strategy the flow does not have. A resumed build reuses its fit-check
-verdict.
+verdict. A re-record drops the baseline entries of builds the catalog no
+longer has in that group.
 
   python3 -m pytest ci/test_synth_gate_shards.py
 """
@@ -121,3 +122,23 @@ def test_resume_reuses_the_recorded_flow(tmp_path, monkeypatch):
     TOOL.resolve("", [build()], 1)
     TOOL.resolve("", [dict(build(), make_configs="-DY")], 1, resume=True)
     assert estimated == ["core_simt", "core_simt"]
+
+
+def test_a_re_record_drops_the_entries_the_catalog_no_longer_builds(tmp_path):
+    env = {"pdk": "asap7", "vt": "rvt", "corner": "tt", "yosys": "Yosys 0.72", "sta": "3.1.0"}
+    bdir = tmp_path / "yosys"
+    bdir.mkdir()
+    old = {"dut": "om", "clock_mhz": 1000, "result": {}}
+    # `core` left the catalog, `moved` now records under graphics; `om` is
+    # rebuilt, `kept` is not run but still in the catalog.
+    (bdir / "core.json").write_text(json.dumps({"core": old, "kept": old, "moved": old}))
+    (bdir / "tensor.json").write_text(json.dumps({"tensor": old}))
+    catalog = {"om": {"group": "graphics"}, "kept": {"group": "core"},
+               "moved": {"group": "graphics"}}
+    om = {"id": "om", "group": "graphics", "dut": "om", "clock_mhz": 1000, "configs": "",
+          "resolved_configs": "", "xlen": 64}
+    synth_gate.save_baselines(str(ROOT), TOOL, [{"build": om, "metrics": {"fmax_mhz": 1.0}}],
+                              env, catalog, override=str(tmp_path))
+    assert sorted(json.loads((bdir / "core.json").read_text())) == ["kept"]
+    assert sorted(json.loads((bdir / "graphics.json").read_text())) == ["om"]
+    assert not (bdir / "tensor.json").exists()

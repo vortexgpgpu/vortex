@@ -1782,7 +1782,7 @@ def config_hash(build, env, tool):
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
-def save_baselines(root, tool, results, env, override=None):
+def save_baselines(root, tool, results, env, catalog, override=None):
     """Write measured metrics to the golden baselines (never done by CI).
 
     Each entry records the GPU configuration it represents -- dut, target clock,
@@ -1795,6 +1795,9 @@ def save_baselines(root, tool, results, env, override=None):
     Recorded against a revision (--against-rev), an entry also lists the
     regressions against it as `accepted`: what the re-record decided, in the
     diff a reviewer reads, and what compare_against() lets pass.
+
+    `catalog` is every build of the platform, opt-in ones included; entries
+    of builds it no longer has are dropped (drop_orphans).
     """
     by_group = {}
     for r in results:
@@ -1828,6 +1831,31 @@ def save_baselines(root, tool, results, env, override=None):
             json.dump(entries, fh, indent=2, sort_keys=True)
             fh.write("\n")
         print("updated %s" % path)
+    drop_orphans(root, tool, catalog, override)
+
+
+def drop_orphans(root, tool, catalog, override=None):
+    """Remove each baseline entry whose build the catalog no longer has in
+    that group (removed, renamed, moved or off this platform), and a group
+    file left empty: nothing would gate or re-record it."""
+    for path in sorted(glob.glob(os.path.join(baseline_dir(root, tool, override), "*.json"))):
+        group = os.path.basename(path)[:-len(".json")]
+        with open(path) as fh:
+            entries = json.load(fh)
+        gone = sorted(bid for bid in entries
+                      if (catalog.get(bid) or {}).get("group") != group)
+        if not gone:
+            continue
+        for bid in gone:
+            del entries[bid]
+            print("removed %s from %s: not a %s build of the catalog" % (bid, path, group))
+        if not entries:
+            os.remove(path)
+            print("removed %s: no entries left" % path)
+            continue
+        with open(path, "w") as fh:
+            json.dump(entries, fh, indent=2, sort_keys=True)
+            fh.write("\n")
 
 
 # ---------------------------------------------------------------------------
@@ -3253,7 +3281,7 @@ def main(argv=None, default_tool="xilinx"):
 
     ok = [r for r in results if r["metrics"]]
     if args.update_baseline and ok:
-        save_baselines(root, tool, ok, env, args.baseline_dir)
+        save_baselines(root, tool, ok, env, builds, args.baseline_dir)
 
     if args.report:
         with open(args.report, "w") as fh:
