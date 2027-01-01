@@ -29,9 +29,9 @@ The components covered here are:
 15. [Foldsim](#15-foldsim) — FAME-5 simulator compiler of `hw/syn/foldsim`, built on CIRCT (optional)
 16. [Beacon](#16-beacon) — logic-level and area screen of `ci/logic_gate.py` and the `<dut>-beacon` targets, built on CIRCT (optional)
 
-## Toolchain v3.0.17
+## Toolchain v3.0.18
 
-`TOOLCHAIN_REV=v3.0.17` (see [VERSION](../VERSION)) is the toolchain this tree's kernels need:
+`TOOLCHAIN_REV=v3.0.18` (see [VERSION](../VERSION)) is the toolchain this tree's kernels need:
 
 | component | what it carries |
 |---|---|
@@ -39,6 +39,8 @@ The components covered here are:
 | libc, compiler-rt | rebuilt by this clang, same targets and ABIs |
 | musl, compiler-rt ([§4](#4-compiler-rt-for-vortex), [§5](#5-musl-libc-for-vortex)) | Zfinx (ilp32) and Zdinx (lp64) builds, without a register count, so they serve every count |
 | PoCL, chipStar, Mesa ([§6](#6-pocl-for-vortex), [§7](#7-chipstar-hip-host-runtime), [§9](#9-mesa-for-vortex-vulkan)) | the Zfinx ABI (ilp32/lp64) and the device's register count, passed to the compiler and kept in the kernel cache key |
+| Foldsim ([§15](#15-foldsim)) | since v3.0.18 (`7af95e95b`): `fsim`'s CPU backend builds wide (XLEN 64, 32-lane) classes in minutes: a replicate past 64 bits is one negation, bit-sliced logic is merged back into words before arcilator, and no SLP vectorizing above 4096-bit integers |
+| Beacon ([§16](#16-beacon)) | since v3.0.18 (`34a5c2b`, on CIRCT `2e9d2577b`): `beacon-interface-check`, the request ports of the container modules' instances and their direct children driven from a register, a memory read or a constant; the area mapping counts each cut's input area flow, so LUT estimates are lower |
 
 With it the OpenCL, HIP, Vulkan and TFU cases need no known-issue mark.
 
