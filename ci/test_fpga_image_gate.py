@@ -408,6 +408,27 @@ def test_a_build_failing_with_checkpoints_resumes_up_to_the_cap(tmp_path, source
 
 
 @pytest.mark.parametrize("image", [FLAT, FOLD], ids=["flat", "fold"])
+def test_a_resume_failing_before_its_first_checkpoint_stays_resumable(tmp_path, sources, monkeypatch,
+                                                                      image):
+    monkeypatch.setattr(fig.time, "time", lambda: 1000)
+    tree = str(tmp_path)
+    bdir = fig.build_dir(tree, image)
+    os.makedirs(bdir)
+    fig.write_stamp(bdir, "h", "abc", "r1", "t1", tree + ".src@abc")
+    os.makedirs(tree + ".src@abc")
+    # a resume from opt_design re-ran init_design, which writes no checkpoint,
+    # and failed in opt_design's pre-hook: the synthesis it reads is intact
+    _mark(bdir, image, "impl_1", "init_design")
+    error, log, proc, resumed = fig.start_build(tree, image, 32, "h", ("new", "r2", "t1"),
+                                                "vpl.impl.opt_design", False)
+    assert error == "" and resumed == "vpl.impl.opt_design"
+    proc.rc = 1
+    assert "the next run resumes it from vpl.impl.opt_design" in fig.finish_build(image, bdir, log, proc)
+    assert fig.build_state(bdir, image, "h", "r2", "t1") == "interrupted"
+    assert fig.resume_step(bdir, image) == "vpl.impl.opt_design"
+
+
+@pytest.mark.parametrize("image", [FLAT, FOLD], ids=["flat", "fold"])
 def test_only_a_finished_image_is_deleted(tmp_path, sources, image):
     tree = str(tmp_path)
     bdir = fig.build_dir(tree, image)

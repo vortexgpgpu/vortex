@@ -618,8 +618,10 @@ def finish_build(image, bdir, log, proc):
     while it waits reaches the caller (KeyboardInterrupt) before DONE is
     written, so the build stays resumable. A build that fails with
     implementation checkpoints stays resumable too (a tool crash loses the step
-    it ran, not the ones before it), up to MAX_FAILED_RESUMES times; then its
-    runs are moved aside, kept, and the failure stands."""
+    it ran, not the ones before it), and so does one that fails after
+    init_design, which writes none (a resume re-runs it from the synthesis it
+    reads), up to MAX_FAILED_RESUMES times; then its runs are moved aside,
+    kept, and the failure stands."""
     rc = proc.wait()
     proc.log_handle.close()
     # With the clock held, a kernel clock miss can fail make after the image is
@@ -627,7 +629,7 @@ def finish_build(image, bdir, log, proc):
     imaged = os.path.exists(os.path.join(bdir, FLOWS[image["flow"]]["image"]))
     impl = os.path.join(bdir, FLOWS[image["flow"]]["runs"])
     error = "" if not rc or imaged else "the image build failed (exit %d); see %s" % (rc, log)
-    if error and has_checkpoints(impl):
+    if error and (has_checkpoints(impl) or resume_step(bdir, image) == IMPL_RESUME[-1][1]):
         failures = read_failures(bdir) + 1
         with open(os.path.join(bdir, FAILURES), "w") as fh:
             fh.write("%d\n" % failures)
