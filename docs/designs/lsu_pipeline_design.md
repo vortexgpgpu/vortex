@@ -354,6 +354,12 @@ each lane's accesses reach the banks in program order. A conflict-free
 request takes one cycle at the banks. Each response carries all lanes
 served in that pass.
 
+The compare stage finds the first pass's winners and also the lanes that pass
+leaves, so the pass stage finds the second pass's winners while the first goes
+out: a two-pass request takes two cycles at the banks, back to back. A later
+pass's winners are found in the cycle after the pass before it, so from the
+third pass on a request replays at one pass per two cycles.
+
 The banks are single-ported. With several blocks sharing one engine,
 the arbiter chooses the block a cycle ahead, so the ready a block sees comes
 from a register. Its round-robin order moves only when the engine takes a
@@ -423,7 +429,7 @@ neither waits for the passes.
 **Store merging** (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default, on in the
 `a100` and `h100` profiles). A store lane takes its bank alone, so at XLEN 64
 two FP32 lanes that write the two halves of one 8-byte bank word need two
-passes, three cycles with the replay's bubble. With the knob they share one:
+passes. With the knob they share one:
 
 ![Store merging](../assets/img/lsu_store_merge.svg)
 

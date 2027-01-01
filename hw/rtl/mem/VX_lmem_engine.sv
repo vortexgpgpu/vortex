@@ -32,9 +32,11 @@
 // The pair matrices are computed once per request, and each pass's bank
 // winners and whether it is the last are registered ahead of it, so nothing
 // combinational sits in front of the bank registers but the winners' row and
-// payload mux. The first pass's winners come from S0; a replay finds the next
-// winners in the cycle after a pass, so a conflicting request replays at one
-// pass per two cycles. The last pass frees S1 in its own cycle.
+// payload mux. The first pass's winners come from S0, and so do the lanes it
+// leaves, so the second pass's winners are found while the first goes out and
+// the second pass follows at once. A later replay finds the next winners in the
+// cycle after a pass, so from the third pass on a conflicting request replays
+// at one pass per two cycles. The last pass frees S1 in its own cycle.
 //
 // Plain stores to different units (4 bytes or 1 byte) of
 // one bank word do not compete for the bank: they win it together, and the bank
@@ -219,11 +221,6 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         assign s0_lread[k]  = s0_read[k / NUM_LANES];
         assign s0_lstore[k] = s0_rw[k / NUM_LANES] && ~s0_amo;
     end
-    // the per-lane reads tell two contexts' lanes apart (below): unused with
-    // one context, or with one lane, which has no pair
-    if (!MULTI || NL == 1) begin : g_no_lread
-        `UNUSED_VAR (s0_lread)
-    end
 
     // store merging: the units of its word each lane writes
     wire [NL-1:0][NUM_UNITS-1:0] s0_units;
@@ -308,6 +305,15 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
         assign s0_winners = s0_first;
     end
 
+    // The lanes the first pass leaves: all but its winners and the read lanes
+    // of their words. S1 finds the second pass's winners among them while the
+    // first pass goes out.
+    wire [NL-1:0] s0_join = MULTI ? (s0_first & s0_lread) : s0_first;
+    wire [NL-1:0] s0_rest;
+    for (genvar i = 0; i < NL; ++i) begin : g_s0_rest
+        assign s0_rest[i] = s0_mask[i] && ~s0_first[i] && ~(s0_lread[i] && (| (s0_join & s0_same_word[i])));
+    end
+
     // S1
 
     reg                          s1_valid;
@@ -322,6 +328,10 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     reg                                    s1_amo;
     reg [ATTR_WIDTH-1:0]                   s1_attr;
     reg [NL-1:0]                           s1_pending;
+    // the lanes the next pass leaves, before the first pass; then s1_pending
+    reg [NL-1:0]                           s1_rest;
+    // the request made a pass
+    reg                                    s1_replay;
     reg [NL-1:0][ADDR_WIDTH-1:0]           s1_addr;
     reg [NL-1:0][PAYLOAD_WIDTH-1:0]        s1_payload;
     reg [NUM_CTX-1:0][TAG_WIDTH-1:0]       s1_tag;
@@ -337,9 +347,11 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     end
 
     // A pass serves the registered bank winners and the pending read lanes of
-    // their words. After a pass that leaves lanes pending, the next cycle finds
-    // the next winners among them and whether the pass after serves them all:
-    // a request replays at one pass per two cycles, and its last pass frees S1.
+    // their words. The next winners, and whether the pass after serves them all,
+    // come from s1_rest: in the first pass's cycle it holds the lanes that pass
+    // leaves (from S0), so the second pass follows at once; after a later pass
+    // the next cycle finds them, so from the third pass on a request replays at
+    // one pass per two cycles. The last pass frees S1.
 
     // a read lane joins a read winner of its word
     wire [NL-1:0] join_src = MULTI ? (s1_winners & s1_lread) : s1_winners;
@@ -351,10 +363,10 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
     wire [NL-1:0]         winners_n;
     wire [NL-1:0][NL-1:0] pending_conflict;
     for (genvar i = 0; i < NL; ++i) begin : g_winners_n
-        assign winners_n[i] = s1_pending[i] && ~(| (s1_pending & s1_bank_conflict[i]));
+        assign winners_n[i] = s1_rest[i] && ~(| (s1_rest & s1_bank_conflict[i]));
         for (genvar j = 0; j < NL; ++j) begin : g_conflict
             wire both_read = MULTI ? (s1_lread[i] && s1_lread[j]) : s1_read[0];
-            assign pending_conflict[i][j] = s1_pending[i] && s1_pending[j] && s1_bank_conflict[i][j]
+            assign pending_conflict[i][j] = s1_rest[i] && s1_rest[j] && s1_bank_conflict[i][j]
                                          && ~(both_read && s1_same_word[i][j]);
         end
     end
@@ -423,6 +435,8 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
             s1_last      <= s0_one_pass;
             s1_winners   <= s0_winners;
             s1_pending   <= s0_mask;
+            s1_rest      <= s0_rest;
+            s1_replay    <= 1'b0;
             s1_block     <= s0_block;
             s1_rw        <= s0_rw;
             s1_read      <= s0_read;
@@ -444,11 +458,17 @@ module VX_lmem_engine import VX_gpu_pkg::*; #(
                 end
             end
         end else if (pass_fire) begin
-            s1_ready     <= s1_back_to_back;
+            // the second pass follows the first at once
+            s1_ready     <= ~s1_replay;
+            s1_replay    <= 1'b1;
             s1_pending   <= s1_pending & ~served;
+            s1_rest      <= s1_pending & ~served;
             if (s1_back_to_back) begin
                 s1_last    <= 1'b1;
                 s1_winners <= s1_next & ~served;
+            end else if (~s1_replay) begin
+                s1_last    <= last_n;
+                s1_winners <= winners_n;
             end
         end else if (~s1_ready) begin
             s1_ready     <= 1'b1;
