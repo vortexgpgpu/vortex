@@ -281,6 +281,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **The Vivado DUT flow no longer runs `update_compile_order`** (`hw/syn/xilinx/dut/project.tcl`). *Why:* it took 521 s on
+  the fullgpu64 `cp` DUT (3 s on the default one) and changed nothing synthesis needs: the same list elaborates with
+  or without it, even with an importer listed first (2027-01-01).
 - **At XLEN 64 the tensor library packs two fragment words per register** (#1098): WMMA pairs along K or M, WGMMA along M.
   *Why:* half the fragment registers; SimX sim_tensor/sim_parts at XLEN 64: instructions -11 to -36%, sgemm_tcu 2x2 on
   a100/h100/h200s 16 -> 20 resident warps. XLEN 32 images are byte-identical. Needs the packed SimX/RTL and toolchain.
@@ -655,6 +658,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **gen_sources.sh lists every package after the packages it imports** (`hw/scripts/package_order.py`), and fails on a
+  cycle. *Why:* it listed them in directory (hash) order, so an importer came first when the disk's order said so: the RTL
+  tree's list put `VX_raster_pkg` before `VX_om_pkg`, and firesim reordered `VX_trace_pkg` by hand. Case `ci-gen-sources`.
 - **The u55c images pass the module-interface check again** (V-IF-2): the cache cluster widens before its arbiter register,
   VX_mem_wrsp, the TEX core and Vortex_gpu's display DCR split register their requests. *Why:* image B's gen_xo stopped on
   1310 unregistered boundary nets. Case `fpga_gate: interface`.
