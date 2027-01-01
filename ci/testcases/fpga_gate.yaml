@@ -71,15 +71,16 @@ tests:
 # ---------------------------------------------------------------------------
 images:
 - id: fold
-  # fullgpu64 at one socket of 4 cores. The TCU keeps FP16/BF16, TF32, INT8,
+  # fullgpu64 at two sockets of 2 cores, so the L2 arbitrates between
+  # sockets as it does at scale. The TCU keeps FP16/BF16, TF32, INT8,
   # sparsity and the swizzle (the H100's set without FP8); the narrow formats
   # are off. Two HBM channels (more congest the bank adapter's crossbars), no
   # display (the U55C has no video output), a 1 MB L2 in 4 banks (fullgpu's
-  # 16 MB is more than the device's block RAM), one DXA engine, the kernel
-  # clock as the platform clock.
+  # 16 MB is more than the device's block RAM), one DXA worker in each
+  # socket's engine, the kernel clock as the platform clock.
   profile: fullgpu64
   configs: >-
-    -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=4
+    -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=2
     -DVX_CFG_TCU_FP8_DISABLE -DVX_CFG_TCU_FP4_DISABLE -DVX_CFG_TCU_INT4_DISABLE
     -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_MXFP4_DISABLE -DVX_CFG_TCU_NVFP4_DISABLE
     -DVX_CFG_TCU_LNSF4_DISABLE
