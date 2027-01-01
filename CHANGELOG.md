@@ -673,16 +673,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
-- **A SimX barrier release reaches the scheduler a cycle earlier with several SFU blocks, as the RTL's does.** A barrier op
-  from a block now applies the cycle it reaches the barrier unit, not one later. The cycle the RTL spends registering the op
-  out of its block (the warp-control queue's output register) is already the SimX queue's grant, a cycle after the op enters
-  it. The barrier unit still added a cycle for the same register, so every release from an op (a barrier that completes, a
-  wait on a passed phase, a global barrier completed on one core or sent to the device unit) came a cycle late. *Why:* on
-  fullgpu64 a warp was picked again 5 cycles after its barrier fired, the RTL's 4. Cases `regression: bar-latency-sfu4-1`,
-  `bar-latency-sfu4-2` and `bar-latency-sfu1-1` (SimX and rtlsim): a warp with nothing older in flight times a count-1
-  barrier, a wait on a passed phase and a global barrier, against the RTL's cycles. SimX against rtlsim on the sim_gate
-  cases: 14 move closer, 9 farther, 23 unchanged; the mean cycle gap goes from 0.78 to 0.70 %. `sim_simt: sgemm2-wide` goes
-  from +3.78 to +3.38 %, `sim_tensor: wgmma-int8` from +4.99 to -1.44 %.
+- **SimX releases a barrier a cycle earlier with several SFU blocks, as the RTL does.** The cycle for the block's request
+  register is the warp-control queue's grant; the barrier unit counted it again. *Why:* a warp came back 5 cycles after its
+  barrier, the RTL's 4; cases `regression: bar-latency-*`; sim_gate mean gap 0.78 → 0.70 %.
 - **The configuration refuses fewer TCU blocks than issue slots** (`VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH`), which
   VX_tcu_unit and SimX assert. *Why:* the block-count check accepted any divisor, so a Verilator lint of fullgpu64 at one
   block elaborated a TCU LSU tag one bit too wide (WIDTHTRUNC); the RTL assert fires only in a run. Case `ci-gen-config`.

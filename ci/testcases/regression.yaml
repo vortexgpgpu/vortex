@@ -1017,6 +1017,18 @@ tests:
   shape:
     cores: 2
   touches: [sim/simx/barrier_unit.cpp, sim/simx/sfu_unit.cpp, sim/simx/wctl_unit.cpp, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv, hw/rtl/core/VX_wctl_unit.sv]
+- id: bar-latency-sfu4-4
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_latency
+  args: -s45 -w45 -g52
+  xlen: [64]
+  configs: "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
+  shape:
+    cores: 4
+  touches: [sim/simx/barrier_unit.cpp, sim/simx/sfu_unit.cpp, sim/simx/wctl_unit.cpp, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv, hw/rtl/core/VX_wctl_unit.sv]
 - id: bar-latency-sfu1-1
   via: blackbox
   drivers:
