@@ -32,10 +32,11 @@ pays when its cells find no class store saved on their fsim tools, or one
 saved before an RTL change (a push that changes RTL), which ci.yml plans for
 instead (testcase.PLAN_BUILDS); and no job of either may outlast JOB_LIMIT_S.
 
-A cell's cases must end CASE_RESERVE_S before the budget: its deadline step
-holds back 15 minutes of what the run has left, and its pytest stops 5 minutes
-before that (ci.yml, ci/run_deadline.py). ci/test_workflow_budget.py checks
-the jobs' own timeouts.
+A run's wall counts from its first job's start, as its budget does. A cell's
+cases must end CASE_RESERVE_S before the budget: its deadline step holds back
+15 minutes of what the run has left, and its pytest stops 5 minutes before that
+(ci.yml, ci/run_deadline.py). ci/test_workflow_budget.py checks the jobs' own
+timeouts.
 
   python3 ci/wall_budget.py            # exit 1 on any plan over budget
   python3 ci/wall_budget.py --verbose  # each plan's jobs, runner-hours and wall

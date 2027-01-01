@@ -390,6 +390,64 @@ def test_prune_keeps_every_toolchain_until_the_current_one_is_saved():
     assert not blank & {1, 2, 3}
 
 
+# Master just after its toolchain pin moved to v3.0.17, while the push run of an
+# older commit, still on v3.0.16, reaches its prune.
+BUMPED = [
+    cached(1, "Linux-toolchain-v3.0.16-b777-lite"),
+    cached(2, "Linux-toolchain-v3.0.17-bc29-lite"),
+    cached(3, "Linux-toolchain-v3.0.17-bc29-lite", ref="refs/heads/ci/toolchain-v3.0.17"),
+]
+OLD_RUN = "Linux-toolchain-v3.0.16-b777-"
+
+
+def test_prune_keeps_the_toolchain_the_head_pins():
+    # must-fail: without the head's pin the older run deletes the head's toolchain
+    assert 2 in {e["id"] for e, _ in cs.stale(BUMPED, MASTER, OLD_RUN, open_pulls=set())}
+    got = {e["id"]: why for e, why in cs.stale(BUMPED, MASTER, OLD_RUN, open_pulls=set(),
+                                              pinned="Linux-toolchain-v3.0.17-")}
+    assert got == {3: "held by " + MASTER}
+
+
+def _prune_github(monkeypatch, head):
+    """cs.gh for prune: master at `head` pinning v3.0.17, the BUMPED entries,
+    no open pull request; the deleted entry ids are returned in a list."""
+    deleted = []
+    def gh(*args):
+        if args[:3] == ("api", "-X", "DELETE"):
+            deleted.append(int(args[3].rsplit("/", 1)[1]))
+            return ""
+        path = [a for a in args if a.startswith("repos/")][0]
+        if path == "repos/o/r/commits/master":
+            return head + "\n"
+        if path == "repos/o/r/contents/VERSION?ref=" + head:
+            return "VORTEX_VERSION=3.0\nTOOLCHAIN_REV=v3.0.17\n"
+        if path.startswith("repos/o/r/actions/caches"):
+            return "\n".join(json.dumps(e) for e in BUMPED)
+        if path.startswith("repos/o/r/pulls"):
+            return ""
+        raise cs.subprocess.CalledProcessError(1, args, stderr="not found")
+    monkeypatch.setattr(cs, "gh", gh)
+    return deleted
+
+
+def _prune(run_sha, toolchain=OLD_RUN):
+    return cs.main(["prune", "--repo", "o/r", "--ref", MASTER, "--head", run_sha,
+                    "--toolchain", toolchain])
+
+
+def test_a_push_run_of_an_older_commit_prunes_nothing(monkeypatch, capsys):
+    deleted = _prune_github(monkeypatch, head="new")
+    assert _prune("old") == 0
+    assert deleted == []
+    assert "prune skipped" in capsys.readouterr().out
+
+
+def test_the_head_run_prunes_the_release_its_pin_replaced(monkeypatch):
+    deleted = _prune_github(monkeypatch, head="new")
+    assert _prune("new", toolchain="Linux-toolchain-v3.0.17-bc29-") == 0
+    assert sorted(deleted) == [1, 3]
+
+
 def _github(monkeypatch, runs, compare):
     """cs.gh answering the runs API from {run id: head sha} and the compare
     API from {(base, head): reply}; any other call fails."""
