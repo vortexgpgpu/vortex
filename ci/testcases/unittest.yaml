@@ -393,7 +393,8 @@ tests:
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_filter.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_netlist.py" "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_saif_ports.py"
     touches: [hw/scripts/saif_filter.py, hw/scripts/saif_netlist.py, hw/scripts/saif_ports.py, ci/test_saif_filter.py, ci/test_saif_netlist.py, ci/test_saif_ports.py]
   # The TCU and vx_ldm/vx_stm micro-op expanders against SimX's fragment layout
-  # (tcu_uops). VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
+  # (tcu_uops). VX_tcu_unit with a sparse micro-op between packed ones, at
+  # PE_RATIO 1, 2 and 4 (run-tcu-unit-interleave). VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit-exact
   # against each datapath's reference: native TFR against the TfrFedp reference
   # model, DPI against its discrete mul/add. Then the native FEDP's
   # fp8 and block-scaled (MX/NVFP4) formats against the same model. The `hw`

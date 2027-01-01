@@ -95,6 +95,10 @@ constexpr uint32_t TCU_BF16_ID = 3;
 
 // WMMA op_type (INST_TCU_WMMA = 4'h0 from VX_gpu_pkg.sv)
 constexpr uint32_t INST_TCU_WMMA = 0;
+#ifdef VX_CFG_TCU_SPARSE_ENABLE
+// INST_TCU_WMMA_SP = 4'h3: stays one word a register, one pass per micro-op
+constexpr uint32_t INST_TCU_WMMA_SP = 3;
+#endif
 
 // Wide-signal helpers work on any Verilator type (IData/QData/VlWide<N>).
 // Each lane occupies LANE_WORDS 32-bit words, word w at [t * LANE_WORDS + w].
@@ -312,6 +316,7 @@ struct TestConfig {
 #endif
     int32_t     test_id     = -1;
     bool        directed_only = false;
+    bool        interleave  = false;  // a sparse micro-op ahead of every odd test
     std::vector<std::string> features = {"infinities","nans","subnormals","normals","zeros"};
 };
 
@@ -451,6 +456,7 @@ public:
         }
 
         uint32_t tests_done = 0;
+        uint32_t interleaved = 0;
         for (uint32_t test_id = 0; test_id < cfg_.num_tests; test_id++) {
             if (cfg_.test_id >= 0 && (int)test_id != cfg_.test_id)
                 continue;
@@ -496,6 +502,16 @@ public:
             }
             op.step_k = PACKED ? (test_id & 1) : 0;
 
+            // An unpacked micro-op between packed ones: it takes one pass, the
+            // packed ones two, so the slice and pass state must not depend on
+            // how many micro-ops came before. Its result is not checked.
+            if (cfg_.interleave && (test_id & 1)) {
+#ifdef VX_CFG_TCU_SPARSE_ENABLE
+                drive_and_collect(op, fi, INST_TCU_WMMA_SP);
+                ++interleaved;
+#endif
+            }
+
             std::ostringstream label;
             label << "Test #" << test_id << " (" << feat << ", step_k=" << op.step_k << ")";
             if (!this->check(op, fi, label.str()))
@@ -508,6 +524,9 @@ public:
             std::cout << "Test #" << cfg_.test_id << " PASSED!\n";
         } else {
             std::cout << tests_done << " test(s) PASSED!\n";
+        }
+        if (interleaved != 0) {
+            std::cout << interleaved << " sparse micro-op(s) interleaved\n";
         }
         std::cout << "Simulation completed in " << cycle_ << " cycles\n";
         return true;
@@ -628,7 +647,8 @@ private:
     }
 
     // Drive one WMMA dispatch packet and wait for commit result.
-    std::vector<std::vector<uint32_t>> drive_and_collect(const Operands &op, const FmtInfo &fi)
+    std::vector<std::vector<uint32_t>> drive_and_collect(const Operands &op, const FmtInfo &fi,
+                                                         uint32_t op_type = INST_TCU_WMMA)
     {
         // Set dispatch fields
         dut_->dispatch_valid    = 1;
@@ -641,7 +661,7 @@ private:
         dut_->dispatch_wr_xregs = 0;
         dut_->dispatch_rd       = 1;  // arbitrary destination register
         dut_->dispatch_bytesel  = 0;
-        dut_->dispatch_op_type  = INST_TCU_WMMA;
+        dut_->dispatch_op_type  = op_type;
         dut_->dispatch_fmt_s    = fi.id;
         dut_->dispatch_fmt_d    = TCU_FP32_ID;  // output always fp32
         dut_->dispatch_step_m   = 0;
@@ -717,6 +737,12 @@ static TestConfig parse_args(int argc, char **argv) {
             cfg.ulp = std::stoi(arg.substr(6));
         } else if (arg == "--directed") {
             cfg.directed_only = true;
+        } else if (arg == "--interleave") {
+#ifndef VX_CFG_TCU_SPARSE_ENABLE
+            std::cerr << "--interleave needs VX_CFG_TCU_SPARSE_ENABLE\n";
+            std::exit(1);
+#endif
+            cfg.interleave = true;
         } else if (arg.substr(0, 4) == "--W=") {
             cfg.window = std::stoi(arg.substr(4));
         } else if (arg.substr(0, 14) == "--trace-start=") {
@@ -738,6 +764,7 @@ static TestConfig parse_args(int argc, char **argv) {
                       << "  --ulp=<N>         ULP tolerance (default 1)\n"
                       << "  --W=<N>           TFR accumulator window of the FEDP model (default 25)\n"
                       << "  --directed        Run only the directed vectors\n"
+                      << "  --interleave      A sparse micro-op ahead of every odd test (SPARSE_ENABLE)\n"
                       << "  --no-trace        Disable VCD output\n"
                       << "  --features=LIST   Comma-separated list of features to test\n"
                       << "  --trace-start=N   Start VCD trace at timestamp N\n"

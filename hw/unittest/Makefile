@@ -399,7 +399,19 @@ tcu_uops_cfg = -DVX_CFG_NUM_THREADS=$(word 1,$(subst :, ,$(1))) -DVX_CFG_TCU_TYP
 run-tcu-uops:
 	$(foreach c,$(TCU_UOPS_CASES),$(MAKE) -C tcu_uops clean && $(MAKE) -C tcu_uops run CONFIGS="$(call tcu_uops_cfg,$(c))" &&) true
 
-run-tcu-unit: run-tcu-uops
+# An unpacked micro-op between packed ones (#1098): a sparse WMMA, one pass,
+# ahead of every odd dense one, which at XLEN 64 takes two. The slice and pass
+# state must not depend on the micro-ops before it, at PE_RATIO 1, 2 and 4, on
+# M pairing (4 and 16 threads) and K pairing (8, also with FEDP2K). At XLEN 32
+# every micro-op is unpacked, and the same runs check dense after sparse.
+TCU_UNIT_IL := $(TCU_UNIT_DPI) -DVX_CFG_TCU_SPARSE_ENABLE
+TCU_UNIT_IL_CASES := 4:1 4:2 4:4 8:1 8:2 8:4 16:1 16:2 16:4 8:1:-DVX_CFG_TCU_FEDP2K=1
+tcu_unit_il_cfg = $(TCU_UNIT_IL) -DVX_CFG_NUM_THREADS=$(word 1,$(subst :, ,$(1))) -DVX_CFG_TCU_PE_RATIO=$(word 2,$(subst :, ,$(1))) $(word 3,$(subst :, ,$(1)))
+
+run-tcu-unit-interleave:
+	$(foreach c,$(TCU_UNIT_IL_CASES),$(MAKE) -C tcu_unit clean && $(MAKE) -C tcu_unit CONFIGS="$(call tcu_unit_il_cfg,$(c))" && $(MAKE) -C tcu_unit run CONFIGS="$(call tcu_unit_il_cfg,$(c))" OPTS="--fmt=2 --ulp=0 --no-trace --tests=100 --interleave" &&) true
+
+run-tcu-unit: run-tcu-uops run-tcu-unit-interleave
 	$(MAKE) -C tcu_umma run-widths
 	$(MAKE) -C tcu_unit protocol
 	$(MAKE) -C tcu_unit clean
