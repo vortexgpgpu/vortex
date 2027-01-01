@@ -221,9 +221,8 @@ measures +2,521 LUTs and no more flip-flops for assembly, with the worker
 buffer at 10 logic levels and the row arbiter at 9; the narrow-row compare
 adds 28 LUTs and 12 flip-flops and no logic level. At the shape `h200s`
 ships (16 workers, two ports; the `logic_gate` entry `dxa_h200s`) it
-measures +11,713 LUTs (+4.9%), the buffer and the arbiter at 10 levels, and
-the same slowest register as without assembly (the worker setup's, 9
-levels). There the buffer's merge compares the
+measures +11,713 LUTs (+4.9%), with the buffer and the arbiter at 10 levels
+and the arbiter's output register as the slowest of the unit. There the buffer's merge compares the
 newest entry's address with the beat's base and multicast offset without
 adding them, and its count moves by a select.
 
