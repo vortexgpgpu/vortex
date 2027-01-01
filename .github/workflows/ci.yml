@@ -938,7 +938,8 @@ jobs:
         (needs.tests.result == 'success' || needs.tests.result == 'failure')) ||
        (!cancelled() && needs.plan.outputs.run == 'true' && needs.plan.outputs.cells != '[]'))
     runs-on: ubuntu-22.04
-    # the record and the three merges took 7 min on a cold run's stores
+    # the record and the three merges took 6.5 min on a cold run's stores;
+    # each step has its own bound, so a slow one leaves time for the rest
     timeout-minutes: 10
     continue-on-error: true
     permissions:
@@ -968,29 +969,37 @@ jobs:
       - uses: actions/download-artifact@v4
         id: junit
         if: always() && env.RECORD == 'true'
-        continue-on-error: true
         with:
           pattern: junit-*
           path: junit
           merge-multiple: true
       - name: Record the runtimes
         id: record
+        timeout-minutes: 2
         if: always() && env.RECORD == 'true' && steps.junit.outcome == 'success'
-        continue-on-error: true
         run: |
           pip install --quiet pyyaml
           python3 ci/record_runtimes.py --junit-dir junit --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
       - uses: actions/cache/save@v4
         if: always() && env.RECORD == 'true' && steps.record.outcome == 'success'
-        continue-on-error: true
         with:
           path: ci/runtimes.json
           key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+      # Once per run, and only by the run of the branch's head: the toolchain
+      # entries of another release, the copies other branches hold of this
+      # branch's entries, and the toolchain and Beacon reference entries of
+      # closed pull requests, whether or not a store merges.
+      - name: Delete the stale cache entries
+        if: ${{ !cancelled() && env.STORES == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
+        run: python3 ci/cache_store.py prune --ref "$REF" --head "$GITHUB_SHA" --toolchain "$RUNNER_OS-toolchain-$TOOLCHAIN-"
       # fsim trims its stores; nothing else of the toolchain is used.
       - name: Restore the toolchain
         id: toolchain
         if: ${{ !cancelled() && env.STORES == 'true' }}
-        continue-on-error: true
         uses: actions/cache/restore@v4
         with:
           path: tools
@@ -1000,8 +1009,8 @@ jobs:
       # One run's classes: 2.5 GB (xlen 32), 3.7 GB (xlen 64). One store at a
       # time: each frees its disk before the next restores.
       - name: Merge the fsim store (32)
+        timeout-minutes: 3
         if: ${{ !cancelled() && env.STORES == 'true' && steps.toolchain.outcome == 'success' }}
-        continue-on-error: true
         uses: ./.github/actions/merge-store
         with:
           store: fsim
@@ -1012,8 +1021,8 @@ jobs:
           toolchain: ${{ needs.plan.outputs.toolchain }}
           token: ${{ github.token }}
       - name: Merge the fsim store (64)
+        timeout-minutes: 3
         if: ${{ !cancelled() && env.STORES == 'true' && steps.toolchain.outcome == 'success' }}
-        continue-on-error: true
         uses: ./.github/actions/merge-store
         with:
           store: fsim
@@ -1027,11 +1036,10 @@ jobs:
       - name: Install ccache
         id: ccache
         if: ${{ !cancelled() && env.STORES == 'true' }}
-        continue-on-error: true
         run: sudo apt-get install -y -qq ccache
       - name: Merge the ccache
+        timeout-minutes: 4
         if: ${{ !cancelled() && env.STORES == 'true' && steps.ccache.outcome == 'success' }}
-        continue-on-error: true
         uses: ./.github/actions/merge-store
         with:
           store: ccache
@@ -1039,18 +1047,6 @@ jobs:
           max: 3G
           toolchain: ${{ needs.plan.outputs.toolchain }}
           token: ${{ github.token }}
-      # Once per run, and only by the run of the branch's head: the toolchain
-      # entries of another release, the copies other branches hold of this
-      # branch's entries, and the toolchain and Beacon reference entries of
-      # closed pull requests, whether or not a store merged.
-      - name: Delete the stale cache entries
-        if: ${{ !cancelled() && env.STORES == 'true' }}
-        continue-on-error: true
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REF: ${{ github.ref }}
-          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
-        run: python3 ci/cache_store.py prune --ref "$REF" --head "$GITHUB_SHA" --toolchain "$RUNNER_OS-toolchain-$TOOLCHAIN-"
 
   complete:
     runs-on: ubuntu-22.04

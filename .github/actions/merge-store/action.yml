@@ -5,7 +5,7 @@ description: >
   limit, save it as one cache entry and delete the entries it superseded
   (ci/cache_store.py). The store's directory and the cells' tars are removed
   before and after, so the stores of one job never mix and one store's disk is
-  free for the next. See docs/designs/continuous_integration.md §4.2.
+  free for the next. See docs/designs/continuous_integration.md §4.1.
 
 inputs:
   store:
