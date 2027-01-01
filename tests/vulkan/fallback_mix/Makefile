@@ -17,15 +17,18 @@ PROJECT := fallback_mix
 
 SRC_DIR := $(VORTEX_HOME)/tests/vulkan/$(PROJECT)
 
-# The middle dispatch MUST really execute on llvmpipe: strict mode turns the
-# fallback into a no-op, and a no-op cannot write the host buffer behind the
-# driver's back, which is the exact situation under test. Set before common.mk.
+# Where the 128-wide middle dispatch does not fit one CTA it MUST really execute
+# on llvmpipe: strict mode turns the fallback into a no-op, and a no-op cannot
+# write the host buffer behind the driver's back, which is the exact situation
+# under test. Set before common.mk.
 STRICT := 0
 # The compute part: dispatches 1 and 3 on the device, 2 on llvmpipe. The
 # capture part: draws 1, 2 and 4 on the device, 3 (its vertex buffer is null)
-# on llvmpipe.
-EXPECT_ATTRIB := launches=2/3_draws=0/0 launches=0/0_draws=3/4
-EXPECT_CPU := workgroup-size=1 vertex-input=1
+# on llvmpipe. Dispatch 2's 128-wide workgroup reaches llvmpipe only where it
+# does not fit one CTA; on a core that holds it (a part profile, WIDE) all three
+# dispatches run on the device.
+EXPECT_ATTRIB = $(if $(call cta_fits,128),launches=3/3_draws=0/0,launches=2/3_draws=0/0) launches=0/0_draws=3/4
+EXPECT_CPU = $(if $(call cta_fits,128),,workgroup-size=1) vertex-input=1
 
 SRCS := $(SRC_DIR)/main.c
 
