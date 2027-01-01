@@ -54,14 +54,28 @@ endif
 #   NO_RTU := 1     -> no ray-tracing unit (misa ext bit 11), even for a test that
 #                      asks for one: ray queries and pipelines walk the BVH in software
 #   NO_OM_SRGB := 1 -> output merger without its sRGB conversion (misa ext bit 18)
+# A knob turns its unit off with an explicit _DISABLE, not only by leaving the
+# _ENABLE out: a hardware profile (PROFILE, e.g. rtx5080) that enables the unit
+# is merged under CONFIGS, and only a _DISABLE in CONFIGS overrides it. The
+# unit's dependents (GEOM on RASTER, OM_SRGB on OM, TEX_FMT on TEX) go with it,
+# since gen_config.py stops a build that keeps a dependent without its unit.
 ifneq ($(NO_RASTER),1)
 CONFIGS += -DVX_CFG_EXT_RASTER_ENABLE
+else
+CONFIGS += -DVX_CFG_EXT_RASTER_DISABLE
+ifneq ($(GEOM),1)
+CONFIGS += -DVX_CFG_EXT_GEOM_DISABLE
+endif
 endif
 ifneq ($(NO_TEX),1)
 CONFIGS += -DVX_CFG_EXT_TEX_ENABLE
+else
+CONFIGS += -DVX_CFG_EXT_TEX_DISABLE -DVX_CFG_EXT_TEX_FMT_DISABLE
 endif
 ifneq ($(NO_OM),1)
 CONFIGS += -DVX_CFG_EXT_OM_ENABLE
+else
+CONFIGS += -DVX_CFG_EXT_OM_DISABLE -DVX_CFG_EXT_OM_SRGB_DISABLE
 endif
 # TEX_FMT := 1 -> the TEX format extension (BC1-7, half and packed float, sRGB,
 # snorm and packed 16-bit formats decoded by the unit, canonical layout; on
@@ -105,6 +119,8 @@ endif
 # the test has already been written. Any Vulkan test touching atomics needs it.
 # NO_A := 1 builds the device without it (and without Zacas, which is an
 # atomic too): the configuration vortexpipe must refuse (tests/vulkan/devcaps).
+# Both are disabled explicitly, so a profile that enables A (rtx5080) cannot
+# put it back.
 NO_A ?= 0
 ifneq ($(NO_A),1)
 CONFIGS += -DVX_CFG_EXT_A_ENABLE
@@ -113,6 +129,8 @@ CONFIGS += -DVX_CFG_EXT_A_ENABLE
 # loop after its divergence passes, which breaks whenever more than one lane
 # runs it -- a fragment quad, a vertex batch.
 CONFIGS += -DVX_CFG_EXT_ZACAS_ENABLE
+else
+CONFIGS += -DVX_CFG_EXT_A_DISABLE -DVX_CFG_EXT_ZACAS_DISABLE
 endif
 # GEOM := 1 -> the rasterizer's fixed-function geometry front end
 # (VX_CFG_EXT_GEOM_ENABLE): vortexpipe then sets every hardware-rasterized draw
@@ -133,7 +151,7 @@ endif
 # Applied after the test's own CONFIGS (a ray-tracing test adds the RTU before it
 # includes this file), so the knob removes the unit whoever asked for it.
 ifeq ($(NO_RTU),1)
-CONFIGS := $(filter-out -DVX_CFG_EXT_RTU_ENABLE,$(CONFIGS))
+CONFIGS := $(filter-out -DVX_CFG_EXT_RTU_ENABLE,$(CONFIGS)) -DVX_CFG_EXT_RTU_DISABLE
 endif
 ifeq ($(NO_OM_SRGB),1)
 CONFIGS += -DVX_CFG_EXT_OM_SRGB_DISABLE
