@@ -448,6 +448,11 @@ FEDP's two K halves):
 | WMMA, K | `k`, `n'`, `m` (with FEDP2K `k'`, `n'`, `m`) | `step_n = 2n'` | n-step `2n' + p` (B sub-block `p`): C word `p`, A and B word `k[0]` (with FEDP2K both, one per K half) |
 | WGMMA | `k`, `n` | `step_m = 0` | m-step `p`: A word `p` (register or A buffer), C word `p` |
 
+The word selects come from registers: the dispatch buffer decodes a WMMA's
+pairing and `k[0]` words (`tcu_pe_sel`) into each FEDP row's control copy,
+and the core's pass register supplies `p`. B's selects are the array's, not
+a row's, since every row reads the same B words.
+
 A register-A WGMMA at XLEN 64 always starts with the setup micro-op, which
 carries the B descriptor (`x11`): its compute micro-ops read A from `x56 + k`,
 and with FEDP2K from `x56` and `x57`.
@@ -647,7 +652,11 @@ A packed micro-op (XLEN 64) runs its two passes back to back, `2R` cycles:
 the array takes pass 0's slices, then pass 1's, the micro-op firing with
 pass 1's last slice. Pass 0's results wait in one 32-bit register per
 element, and the result leaves as one 64-bit word per lane (pass 0 in
-word 0).
+word 0). At `R = 1` a packed micro-op is two single-slice passes, two
+cycles; the slice counters then stay at slice 0, so a one-slice micro-op
+between packed ones (a commit, a sparse WMMA or WGMMA) leaves the next
+packed micro-op's pass 0 in step. At `R > 1` they wrap at `R` by their
+width, which is why `R` is a power of two.
 
 Each element is one fused dot-product unit (FEDP), fully pipelined with no
 stall input. `TCU_FEDP_TYPE` selects its backend: the default `TFR` multiplies
