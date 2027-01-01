@@ -30,7 +30,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire          commit_ready,
     output wire         commit_fire,
     output wire         setup_fire,
-    // each FEDP array row's copy of the micro-op's {op_type, op_args}
+    // each FEDP array row's copy of the micro-op's control (tcu_row_ctrl)
     input wire [TCU_PE_M-1:0][TCU_PE_CTRL_W-1:0] pe_ctrl,
 `endif
 `endif
@@ -125,6 +125,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     localparam ROW_W      = `LOG2UP(TCU_TC_M);
     localparam COL_W      = `LOG2UP(TCU_TC_N);
 
+    // the slice counters wrap at PE_RATIO by their width (SLICE_W bits)
+    `STATIC_ASSERT (PE_RATIO == 1 || (1 << SLICE_W) == PE_RATIO, ("invalid parameter: slice counter width"))
     `STATIC_ASSERT (`IS_POW2(PE_RATIO) && `IS_DIVISBLE(TCU_TC_M * TCU_TC_N, PE_RATIO),
         ("invalid parameter: VX_CFG_TCU_PE_RATIO=%0d must be a power of two that divides TC_M x TC_N = %0d", PE_RATIO, TCU_TC_M * TCU_TC_N))
 
@@ -148,10 +150,11 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     );
     wire pass_in;                 // the pass entering the array
     wire [PE_M-1:0] pass_row;     // its copy for each FEDP array row
+    wire pass_bsub;               // B sub-block of a WMMA along K's pass
     // a packed WMMA's pairing: along K, else along M
     wire kpair_in = 1'(MTX_PACKED) && (execute_if.data.op_type == INST_TCU_WMMA)
                  && tcu_wmma_kpair(execute_if.data.op_args.tcu.fmt_s);
-    `UNUSED_VAR ({packed_in, pass_in, pass_row, kpair_in})
+    `UNUSED_VAR ({packed_in, pass_in, pass_row, pass_bsub, kpair_in})
 
     // Word w of a register lane (word 0 at XLEN 32).
     function automatic logic [31:0] lane_word(input logic [`VX_CFG_XLEN-1:0] v, input logic w);
@@ -172,6 +175,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [TCU_BLOCK_CAP-1:0][`VX_CFG_XLEN-1:0] rs2_data;
 `endif
     wire exe_ready_extra; // additional ready gating (tbuf_ready)
+    // its two terms: the tile buffers' ready, the deepest input of
+    // execute_if.ready, and the commit's
+    wire exe_ready_deep, exe_ready_side;
+    assign exe_ready_extra = exe_ready_deep && exe_ready_side;
 `ifdef TCU_WARP_WGMMA_ENABLE
     wire is_wg_commit = (execute_if.data.op_type == INST_TCU_WG_COMMIT);
 `endif
@@ -223,9 +230,11 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 
 `ifdef TCU_WARP_WGMMA_ENABLE
     // A WG_COMMIT is never a WGMMA: two independent terms, no select on is_wgmma.
-    assign exe_ready_extra = (~is_wgmma || tbuf_ready) && (~is_wg_commit || commit_ready);
+    assign exe_ready_deep = ~is_wgmma || tbuf_ready;
+    assign exe_ready_side = ~is_wg_commit || commit_ready;
 `else
-    assign exe_ready_extra = !is_wgmma || tbuf_ready;
+    assign exe_ready_deep = !is_wgmma || tbuf_ready;
+    assign exe_ready_side = 1'b1;
 `endif
 `else
     // FEDP2K widens rs1_data past the RF operand; the upper half stays zero.
@@ -235,7 +244,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block    = wmma_sp_meta;
     wire [TCU_MAX_META_BLOCK_WIDTH-1:0] vld_meta_block_hi = '0;
   `endif
-    assign exe_ready_extra = 1'b1;
+    assign exe_ready_deep = 1'b1;
+    assign exe_ready_side = 1'b1;
 `endif
 
     wire [3:0] step_m = execute_if.data.op_args.tcu.step_m;
@@ -386,8 +396,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // deepest input of execute_if.ready.
     wire commit_unblocked;
     assign commit_fire = execute_if.valid && is_wg_commit && commit_ready && commit_unblocked;
-    // A setup micro-op reads no tile buffer either.
-    assign setup_fire = execute_if.valid && is_wgmma_setup && commit_unblocked && setup_ready;
+    // A setup micro-op reads no tile buffer either, and takes no result
+    // slot, so no slice hold applies to it.
+    wire setup_unblocked;
+    assign setup_fire = execute_if.valid && is_wgmma_setup && setup_unblocked && setup_ready;
     `RUNTIME_ASSERT (setup_fire == (execute_fire && is_wgmma_setup),
         ("%t: %s: setup acceptance out of step with the micro-op", $time, INSTANCE_ID))
     `RUNTIME_ASSERT (commit_fire == (execute_fire && is_wg_commit),
@@ -429,6 +441,26 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `else
     assign b_off_wm = (OFF_W'(step_n) & OFF_W'(TCU_B_SUB_BLOCKS-1)) << LG_B_BS;
 `endif
+    // A packed WMMA's B selects (#1098), the array's: every FEDP row reads
+    // the same B words. Its word and, along K with FEDP2K, whether it reads
+    // both words (tcu_pe_sel), from a register where the array has control
+    // copies; its sub-block takes a WMMA along K's pass as its low bit.
+    wire [2:0] b_sel_wm;
+`ifdef TCU_WARP_WGMMA_ENABLE
+    if (MTX_PACKED) begin : g_b_sel
+        assign b_sel_wm = pe_ctrl[0][TCU_PE_SEL_W-1:0];
+    end else begin : g_b_sel_none
+        assign b_sel_wm = '0;
+    end
+`else
+    assign b_sel_wm = tcu_pe_sel(execute_if.data.op_type, fmt_s, step_k);
+`endif
+    wire b_w_wm    = b_sel_wm[0];
+    wire b_kp2k_wm = b_sel_wm[2] && (FEDP2K != 0);
+    wire [OFF_W-1:0] b_off_pk_wm = MTX_PACKED
+        ? (OFF_W'(step_n | 4'(pass_bsub)) & OFF_W'(TCU_B_SUB_BLOCKS-1)) << LG_B_BS
+        : b_off_wm;
+    `UNUSED_VAR ({b_sel_wm, b_w_wm, b_kp2k_wm, b_off_pk_wm})
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     wire [WG_B_OFF_W-1:0] b_off_wg =
         (WG_B_OFF_W'(step_n) & WG_B_OFF_W'(TCU_WG_B_SUB_BLOCKS-1)) << LG_WG_B_BS;
@@ -651,8 +683,15 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `ifdef TCU_WARP_WGMMA_ENABLE
         wire [INST_OP_BITS-1:0] r_op_type;
         op_args_t r_op_args;
-        assign {r_op_type, r_op_args} = pe_ctrl[i];
+        assign {r_op_type, r_op_args} = pe_ctrl[i][TCU_PE_CTRL_W-1 -: (INST_OP_BITS + INST_ARGS_BITS)];
         `UNUSED_VAR ({r_op_type, r_op_args})
+        // the row's packed word selects, decoded ahead of its control copy
+        wire [2:0] r_sel;
+        if (MTX_PACKED) begin : g_r_sel
+            assign r_sel = pe_ctrl[i][TCU_PE_SEL_W-1:0];
+        end else begin : g_r_sel_none
+            assign r_sel = '0;
+        end
     `ifdef VX_CFG_TCU_WMMA_ENABLE
         wire r_is_wgmma = (r_op_type == INST_TCU_WGMMA)
                       `ifdef VX_CFG_TCU_SPARSE_ENABLE
@@ -674,12 +713,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // memory: the row's A selects read the tile buffer directly
         wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] r_rs1_data = tbuf_rs1_data;
         wire [OFF_W-1:0] r_a_off = (OFF_W'(r_step_m) & OFF_W'(TCU_A_SUB_BLOCKS-1)) << LG_A_BS;
-        wire [3:0] r_step_k = r_op_args.tcu.step_k;
-        `RUNTIME_ASSERT (~execute_if.valid || (pe_ctrl[i] == {execute_if.data.op_type, execute_if.data.op_args}),
+        `RUNTIME_ASSERT (~execute_if.valid || (pe_ctrl[i] == tcu_row_ctrl(execute_if.data.op_type, execute_if.data.op_args)),
             ("%t: *** %s FEDP row %0d control copy differs from the micro-op's", $time, INSTANCE_ID, i))
     `else
-        wire [INST_OP_BITS-1:0] r_op_type = execute_if.data.op_type;
-        wire [3:0] r_step_k = step_k;
+        wire [2:0] r_sel = tcu_pe_sel(execute_if.data.op_type, fmt_s, step_k);
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         wire r_is_wgmma  = is_wgmma;
         wire r_wg_a_smem = wg_a_smem;
@@ -698,14 +735,20 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // r_pass reads C word r_pass; a WGMMA's A word r_pass; a WMMA along M
         // A word r_pass and B word k[0]; a WMMA along K B sub-block r_pass and
         // A and B word k[0], or with FEDP2K word q in K half q.
+        // The selects come decoded (tcu_pe_sel) from registers: the row's
+        // control copy and pass.
         wire r_pass  = pass_row[i];
-        wire r_wm_pk = 1'(MTX_PACKED) && (r_op_type == INST_TCU_WMMA);
-        wire r_kpair = r_wm_pk && tcu_wmma_kpair(r_fmt_s);
+        wire r_kpair = r_sel[2];
         wire r_kp2k  = r_kpair && (FEDP2K != 0);
-        wire r_a_w   = r_kpair ? (r_step_k[0] && (FEDP2K == 0)) : r_pass;
-        wire r_b_w   = r_wm_pk && !r_kp2k && r_step_k[0];
-        wire [OFF_W-1:0] r_b_off_wm = b_off_wm | (OFF_W'(r_kpair && r_pass) << LG_B_BS);
-        `UNUSED_VAR ({r_step_k, r_kp2k})
+        wire r_a_w   = r_kpair ? r_sel[1] : r_pass;
+        `UNUSED_VAR (r_sel[0]) // B's word: the array's (b_w_wm)
+        // B's selects are the array's, not the row's: every row reads the
+        // same B words, so one select serves all of them. At XLEN 64 a dense
+        // B operand's sub-block takes a WMMA along K's pass as its low bit
+        // (step_n is even there), from a register.
+        wire r_b_w   = b_w_wm;
+        wire [OFF_W-1:0] r_b_off_wm = b_off_pk_wm;
+        `UNUSED_VAR (r_kp2k)
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         // The row's candidate selects, shared by its FEDPs (all columns).
         wire [TCU_TC_K-1:0][7:0][5:0] sp_sel, sp_sel_hi;
@@ -783,7 +826,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 end else begin : g_hi
                     // a WMMA along K with FEDP2K: k-step 2k'+1 from word 1
                     wire [31:0] a_wmma_hi = r_kp2k ? lane_word(execute_if.data.rs1_data[r_a_off + row_i * TCU_TC_K + (k_idx - TCU_TC_K)], 1'b1) : 32'b0;
-                    wire [31:0] b_wmma_hi = r_kp2k ? lane_word(rs2_data[r_b_off_wm + col_j * TCU_TC_K + (k_idx - TCU_TC_K)], 1'b1) : 32'b0;
+                    wire [31:0] b_wmma_hi = b_kp2k_wm ? lane_word(rs2_data[r_b_off_wm + col_j * TCU_TC_K + (k_idx - TCU_TC_K)], 1'b1) : 32'b0;
                 `ifdef VX_CFG_TCU_WGMMA_ENABLE
                     wire [31:0] a_wgmma_smem = lane_word(r_rs1_data[row_i * TCU_WG_FEDP_K + k_idx], r_pass);
                     wire [31:0] a_wgmma_reg =
@@ -934,6 +977,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         reg [SLICE_W-1:0] slice_in_r, slice_out_r;
         reg pass_in_r, pass_out_r;
         reg [PE_M-1:0] pass_row_r;
+        reg pass_bsub_r;
         reg [PIPE_LATENCY-1:0] slice_delay_pipe;
         reg [PIPE_LATENCY-1:0] slice_pk_pipe;
         reg [PE_RATIO-1:0][PE_M-1:0][PE_N-1:0][31:0] d_pass0_r;
@@ -947,15 +991,20 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             ("%t: %s: a compute micro-op without a writeback", $time, INSTANCE_ID))
         `RUNTIME_ASSERT (~execute_if.valid || ~is_wgmma_setup || (pass_in_r == 1'b0 && slice_in_r == '0),
             ("%t: %s: a setup micro-op between the slices of another", $time, INSTANCE_ID))
+        // Admission, held until the micro-op's last slice. Every other term,
+        // the hold included (a function of registers), is gathered before
+        // the tile buffers' ready (exe_ready_deep) joins it, the deepest input.
+        wire slice_hold = takes_result_slot && ~slice_last;
+        wire slice_room = ~landq_credits_full && (~fedp_done || result_if.ready);
+        wire admit_side = exe_ready_side && slice_room && setup_ready && ~slice_hold;
         `UNUSED_VAR (admit_ready)
-        wire slice_blocked = landq_credits_full || (fedp_done && ~result_if.ready)
-                          || (takes_result_slot && ~slice_last);
-        assign execute_if.ready = ~slice_blocked && exe_ready_extra && setup_ready;
+        assign execute_if.ready = exe_ready_deep && admit_side;
     `ifdef TCU_WARP_WGMMA_ENABLE
-        assign commit_unblocked = ~slice_blocked;
+        assign commit_unblocked = slice_room && ~slice_hold;
+        assign setup_unblocked  = slice_room;
     `endif
-        wire slice_issue = execute_if.valid && ~is_wgmma_setup && ~landq_credits_full
-                        && (~fedp_done || result_if.ready) && exe_ready_extra;
+        wire issue_side  = execute_if.valid && ~is_wgmma_setup && exe_ready_side && slice_room;
+        wire slice_issue = exe_ready_deep && issue_side;
         wire slice_done  = slice_delay_pipe[0];
         wire pass_wrap   = slice_issue && pe_last_in;
         // the pass after this slice: pass 1 follows a packed micro-op's pass 0
@@ -968,18 +1017,27 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 pass_in_r        <= 1'b0;
                 pass_out_r       <= 1'b0;
                 pass_row_r       <= '0;
+                pass_bsub_r      <= 1'b0;
                 slice_delay_pipe <= '0;
                 slice_pk_pipe    <= '0;
             end else begin
-                if (slice_issue) begin
+                // The slice counters wrap at PE_RATIO, a power of two, by
+                // their width; at PE_RATIO 1 (a one-bit width) they hold at
+                // slice 0, so a one-slice micro-op leaves the next one's
+                // pass-0 capture in step.
+                if (slice_issue && (PE_RATIO > 1)) begin
                     slice_in_r <= slice_in_r + SLICE_W'(1);
                 end
                 if (pass_wrap) begin
                     pass_in_r  <= pass_next;
                     pass_row_r <= {PE_M{pass_next}};
+                    // pass 1 runs the micro-op that ran pass 0
+                    pass_bsub_r <= pass_next && kpair_in;
                 end
                 if (slice_done) begin
-                    slice_out_r <= slice_out_r + SLICE_W'(1);
+                    if (PE_RATIO > 1) begin
+                        slice_out_r <= slice_out_r + SLICE_W'(1);
+                    end
                     if (pe_last_out) begin
                         // a result completes with its last slice
                         pass_out_r <= ~pass_out_r && ~fedp_done;
@@ -1053,10 +1111,13 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign array_issue = slice_issue;
         assign pass_in     = pass_in_r;
         assign pass_row    = pass_row_r;
+        assign pass_bsub   = pass_bsub_r;
         assign res_packed  = slice_pk_pipe[0];
 
         `RUNTIME_ASSERT (fedp_done == (slice_done && pe_last_out && (pass_out_r || ~slice_pk_pipe[0])),
             ("%t: %s: output slices out of step with their micro-op: fedp_done=%b, slice_done=%b, slice=%0d, pass=%b", $time, INSTANCE_ID, fedp_done, slice_done, slice_out_r, pass_out_r))
+        `RUNTIME_ASSERT (~pass_bsub_r || pass_in_r,
+            ("%t: %s: a B sub-block pass outside pass 1", $time, INSTANCE_ID))
         `RUNTIME_ASSERT (~slice_done || (slice_pk_pipe[0] || ~pass_out_r),
             ("%t: %s: an unpacked micro-op's slice in a second pass", $time, INSTANCE_ID))
 
@@ -1087,6 +1148,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign execute_if.ready = ~slice_blocked && exe_ready_extra && setup_ready;
     `ifdef TCU_WARP_WGMMA_ENABLE
         assign commit_unblocked = ~slice_blocked;
+        assign setup_unblocked  = commit_unblocked;
     `endif
         wire slice_issue = execute_if.valid && ~is_wgmma_setup && ~landq_credits_full
                         && (~fedp_done || result_if.ready) && exe_ready_extra;
@@ -1152,6 +1214,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             ("%t: %s: output slices out of step with their micro-op: fedp_done=%b, slice_done=%b, slice=%0d", $time, INSTANCE_ID, fedp_done, slice_done, slice_out_r))
         assign pass_in    = 1'b0;
         assign pass_row   = '0;
+        assign pass_bsub  = 1'b0;
         assign d_val0     = '0;
         assign res_packed = 1'b0;
 
@@ -1160,12 +1223,14 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `ifdef TCU_WARP_WGMMA_ENABLE
         assign commit_unblocked = ~mdata_queue_full && ~landq_credits_full
                                && (~fedp_done || result_if.ready);
+        assign setup_unblocked  = commit_unblocked;
     `endif
         assign slice_idx   = '0;
         assign array_issue = fedp_enqueue;
         assign d_val       = d_pe;
         assign pass_in     = 1'b0;
         assign pass_row    = '0;
+        assign pass_bsub  = 1'b0;
         assign d_val0      = '0;
         assign res_packed  = 1'b0;
     end

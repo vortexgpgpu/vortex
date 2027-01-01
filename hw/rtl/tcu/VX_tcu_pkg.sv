@@ -70,8 +70,10 @@ package VX_tcu_pkg;
     // outputs in turn, column slices first.
     localparam TCU_PE_M = TCU_TC_M / (`VX_CFG_TCU_PE_RATIO / `MIN(`VX_CFG_TCU_PE_RATIO, TCU_TC_N));
     // A micro-op's control as the array's operand selects decode it: its
-    // op_type above its op_args.
-    localparam TCU_PE_CTRL_W = INST_OP_BITS + INST_ARGS_BITS;
+    // op_type above its op_args, and at XLEN 64 its packed word selects
+    // (tcu_pe_sel) below them.
+    localparam TCU_PE_SEL_W  = MTX_PACKED ? 3 : 0;
+    localparam TCU_PE_CTRL_W = INST_OP_BITS + INST_ARGS_BITS + TCU_PE_SEL_W;
 
     // Step counts
     localparam TCU_M_STEPS = MTX_M_STEPS;
@@ -393,6 +395,30 @@ package VX_tcu_pkg;
     function automatic logic tcu_wmma_kpair(input logic [TCU_FMT_WIDTH-1:0] fmt);
         return 1'(MTX_PACKED && MTX_KPAIR_OK)
             && !((fmt >= TCU_FMT_WIDTH'(TCU_MXFP8_ID)) && (fmt <= TCU_FMT_WIDTH'(TCU_LNSF4_ID)));
+    endfunction
+
+    // A packed WMMA's operand word selects (#1098), decoded ahead of the
+    // dispatch buffer's per-row control copies, so the array's operand
+    // selects read them from registers: {along K, A's word when along K,
+    // B's word}. Along K, A and B read word k[0] (both words at once with
+    // FEDP2K); along M, B reads word k[0] and A the pass's word.
+    function automatic logic [2:0] tcu_pe_sel(input logic [INST_OP_BITS-1:0] op_type,
+                                              input logic [TCU_FMT_WIDTH-1:0] fmt_s,
+                                              input logic [3:0] step_k);
+        logic wm_pk = 1'(MTX_PACKED) && (op_type == INST_TCU_WMMA);
+        logic kpair = wm_pk && tcu_wmma_kpair(fmt_s);
+        logic fedp2k = (TCU_FEDP2K_EN != 0);
+        return {kpair, kpair && step_k[0] && !fedp2k, wm_pk && !(kpair && fedp2k) && step_k[0]};
+    endfunction
+
+    // A micro-op's per-row control copy (VX_tcu_dispatch_buf).
+    function automatic logic [TCU_PE_CTRL_W-1:0] tcu_row_ctrl(input logic [INST_OP_BITS-1:0] op_type,
+                                                             input op_args_t op_args);
+        if (MTX_PACKED) begin
+            return TCU_PE_CTRL_W'({op_type, op_args, tcu_pe_sel(op_type, op_args.tcu.fmt_s, op_args.tcu.step_k)});
+        end else begin
+            return TCU_PE_CTRL_W'({op_type, op_args});
+        end
     endfunction
 
     function automatic int unsigned mx_scale_block_size(input logic [TCU_FMT_WIDTH-1:0] fmt);
