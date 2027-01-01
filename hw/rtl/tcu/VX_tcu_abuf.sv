@@ -638,7 +638,7 @@ module VX_tcu_abuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // past the stripe reads zero).
     localparam A_M_BLOCKS    = (A_STRIPE_WORDS + BLOCK_WORDS_PADDED - 1) / BLOCK_WORDS_PADDED;
     localparam A_M_BLOCKS_SP = (A_STRIPE_WORDS + BLOCK_WORDS_PADDED_SP - 1) / BLOCK_WORDS_PADDED_SP;
-    // A warp's dense WGMMA at XLEN 64 packs its two m-steps in one uop (#1098);
+    // A warp's dense WGMMA at XLEN 64 packs its two m-steps in one uop;
     // a tensor job's steps (UMMA) stay one M block each.
 `ifdef TCU_WARP_WGMMA_ENABLE
     localparam A_PACKED = MTX_PACKED;

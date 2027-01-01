@@ -387,7 +387,7 @@ package VX_tcu_pkg;
         endcase
     endfunction
 
-    // A packed WMMA's pairing (XLEN 64, #1098): its two passes pair along K
+    // A packed WMMA's pairing (XLEN 64): its two passes pair along K
     // where a B register holds two B sub-blocks, along M elsewhere and for
     // the block-scaled formats, whose scales follow the k-step. The pairing
     // is the fragments' register layout, so every block-scaled format pairs
@@ -397,7 +397,7 @@ package VX_tcu_pkg;
             && !((fmt >= TCU_FMT_WIDTH'(TCU_MXFP8_ID)) && (fmt <= TCU_FMT_WIDTH'(TCU_LNSF4_ID)));
     endfunction
 
-    // A micro-op's packed selects (#1098), decoded ahead of the dispatch
+    // A micro-op's packed selects, decoded ahead of the dispatch
     // buffer's per-row control copies, so the array reads them from
     // registers: {takes a result slot, takes one and runs two passes, along
     // K, A's word when along K, B's word}. A WMMA along K reads A and B word

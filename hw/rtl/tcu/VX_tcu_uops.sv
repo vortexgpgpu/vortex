@@ -106,7 +106,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
 `endif
     wire wg_a_from_smem = ibuf_in.op_args.tcu.a_from_smem;
     // A dense WGMMA at XLEN 64 packs its two m-steps in each register: one
-    // uop covers both, in two FEDP passes (#1098).
+    // uop covers both, in two FEDP passes.
     // A dense uop with A in registers reads A from both rs1 and rs2 with
     // FEDP2K (the two K halves), and packed A is one register per K half
     // read as two words: either way the B descriptor takes a setup uop.
@@ -147,7 +147,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
 `endif
 
     // Mux uop count based on cd_nregs: 0→8, 1→16, 2→32. A dense WGMMA at
-    // XLEN 64 packs its two m-steps in one uop (#1098). The counts with and
+    // XLEN 64 packs its two m-steps in one uop. The counts with and
     // without the setup uop are constants: the setup flag selects one, with no
     // add after it.
     localparam WG_PK_SH = MTX_PACKED ? LG_M_WG : 0;
@@ -188,7 +188,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     wire [4:0] wg_rs3_off;
     wire [`UP(CTR_W)-1:0] wg_rs1_reg_off_dense;
     if (MTX_PACKED) begin : g_wg_pk
-        // A packed dense uop (#1098) has no m field: its index is {k, n}, a
+        // A packed dense uop has no m field: its index is {k, n}, a
         // fixed split of the counter, so no select precedes the register
         // offsets. A sparse uop stays unpacked, {n, m}.
         always_comb begin
@@ -378,7 +378,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     logic [`UP(CTR_W)-1:0] rs2_offset;
     logic [`UP(CTR_W)-1:0] rs3_offset;
 
-    // Packed WMMA (XLEN 64, #1098), below.
+    // Packed WMMA (XLEN 64), below.
     wire pk_wmma;
     wire [UOP_CTR_W-1:0] pk_uop_cnt;
     wire [2:0] pk_ra_off, pk_rb_off, pk_rc_off;
@@ -431,7 +431,7 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     end
 
     // -----------------------------------------------------------------------
-    // Packed WMMA (XLEN 64, #1098): a register holds two 32-bit words, and a
+    // Packed WMMA (XLEN 64): a register holds two 32-bit words, and a
     // uop runs one FEDP pass per word of its result.
     //   M pairing, index {k, n, m'}: pass p is m-step 2m'+p; step_m = 2m'.
     //   K pairing, index {k, n', m}, or {k', n', m} with FEDP2K, whose passes

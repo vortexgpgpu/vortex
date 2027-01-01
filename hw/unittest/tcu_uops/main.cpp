@@ -17,7 +17,7 @@
 // WGMMA (A in registers or shared memory, 8/16/32 C registers) names the
 // registers, steps and operand reads SimX's micro-op generator gives it, from
 // the fragment layout's offsets (sim/simx/fragment_layout.h): at XLEN 64 the
-// packed micro-ops (#1098), half as many (a quarter for a FEDP2K WMMA paired
+// packed micro-ops, half as many (a quarter for a FEDP2K WMMA paired
 // along K), whose step is the pair's first (the tensor core adds the pass).
 // VX_uop_packld: every micro-op of a vx_ldm/vx_stm fragment shape moves the
 // register, row group, column and word the layout gives it, a whole packed

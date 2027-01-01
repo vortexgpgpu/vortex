@@ -401,7 +401,7 @@ tcu_uops_cfg = -DVX_CFG_NUM_THREADS=$(word 1,$(subst :, ,$(1))) -DVX_CFG_TCU_TYP
 run-tcu-uops:
 	$(foreach c,$(TCU_UOPS_CASES),$(MAKE) -C tcu_uops clean && $(MAKE) -C tcu_uops run CONFIGS="$(call tcu_uops_cfg,$(c))" &&) true
 
-# An unpacked micro-op between packed ones (#1098): a sparse WMMA, one pass,
+# An unpacked micro-op between packed ones: a sparse WMMA, one pass,
 # ahead of every odd dense one, which at XLEN 64 takes two. The slice and pass
 # state must not depend on the micro-ops before it, at PE_RATIO 1, 2 and 4, on
 # M pairing (4 and 16 threads) and K pairing (8, also with FEDP2K). At XLEN 32

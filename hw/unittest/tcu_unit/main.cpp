@@ -76,7 +76,7 @@ static_assert(TCU_TC_M * TCU_TC_N == VX_CFG_NUM_THREADS, "TC dimension check");
 constexpr int LANE_WORDS = VX_CFG_XLEN / 32;
 
 // At XLEN 64 a WMMA's registers hold two words and a uop runs two passes, one
-// per result word (#1098): along K where a B register holds two B sub-blocks
+// per result word: along K where a B register holds two B sub-blocks
 // (B_SB == 2), else along M.
 constexpr int TCU_B_SB = VX_CFG_NUM_THREADS / (TCU_TC_K * TCU_TC_N);
 constexpr bool PACKED = (LANE_WORDS == 2);

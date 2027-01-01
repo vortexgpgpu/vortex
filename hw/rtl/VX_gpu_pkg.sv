@@ -1228,7 +1228,7 @@ package VX_gpu_pkg;
     } mtx_ldm_uop_t;
 
     // At XLEN 64 a dense MMA fragment register holds two 32-bit words (word 0
-    // in bits 31:0), so a fragment takes half the registers (#1098). Where a B
+    // in bits 31:0), so a fragment takes half the registers. Where a B
     // register holds two B sub-blocks (NT 2, 8, 32) a WMMA pairs its two words
     // along K, elsewhere and for the MX formats along M; a WGMMA pairs along M.
     // Sparse fragments keep one word a register.

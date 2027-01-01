@@ -136,8 +136,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [SLICE_M_W-1:0] slice_m = SLICE_M_W'(32'(slice_idx) / PE_RATIO_N);
     wire [SLICE_N_W-1:0] slice_n = SLICE_N_W'(32'(slice_idx) % PE_RATIO_N);
 
-    // At XLEN 64 a dense MMA's fragment registers hold two 32-bit words
-    // (#1098): a packed micro-op runs two passes of its PE_RATIO slices, one
+    // At XLEN 64 a dense MMA's fragment registers hold two 32-bit words:
+    // a packed micro-op runs two passes of its PE_RATIO slices, one
     // per word of its result, and writes the two words at once. Pass p reads
     // word p of C and pairs either the m-steps (a WGMMA, and a WMMA along M:
     // word p of A, B's word k[0]) or, for a WMMA along K, the n-steps (B
@@ -455,7 +455,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `else
     assign b_off_wm = (OFF_W'(step_n) & OFF_W'(TCU_B_SUB_BLOCKS-1)) << LG_B_BS;
 `endif
-    // A packed WMMA's B selects (#1098), the array's: every FEDP row reads
+    // A packed WMMA's B selects, the array's: every FEDP row reads
     // the same B words. Its word and, along K with FEDP2K, whether it reads
     // both words (tcu_pe_sel), from a register where the array has control
     // copies; its sub-block takes a WMMA along K's pass as its low bit.
