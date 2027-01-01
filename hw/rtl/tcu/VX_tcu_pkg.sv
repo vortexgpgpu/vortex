@@ -72,7 +72,7 @@ package VX_tcu_pkg;
     // A micro-op's control as the array's operand selects decode it: its
     // op_type above its op_args, and at XLEN 64 its packed word selects
     // (tcu_pe_sel) below them.
-    localparam TCU_PE_SEL_W  = MTX_PACKED ? 3 : 0;
+    localparam TCU_PE_SEL_W  = MTX_PACKED ? 5 : 0;
     localparam TCU_PE_CTRL_W = INST_OP_BITS + INST_ARGS_BITS + TCU_PE_SEL_W;
 
     // Step counts
@@ -397,25 +397,35 @@ package VX_tcu_pkg;
             && !((fmt >= TCU_FMT_WIDTH'(TCU_MXFP8_ID)) && (fmt <= TCU_FMT_WIDTH'(TCU_LNSF4_ID)));
     endfunction
 
-    // A packed WMMA's operand word selects (#1098), decoded ahead of the
-    // dispatch buffer's per-row control copies, so the array's operand
-    // selects read them from registers: {along K, A's word when along K,
-    // B's word}. Along K, A and B read word k[0] (both words at once with
-    // FEDP2K); along M, B reads word k[0] and A the pass's word.
-    function automatic logic [2:0] tcu_pe_sel(input logic [INST_OP_BITS-1:0] op_type,
+    // A micro-op's packed selects (#1098), decoded ahead of the dispatch
+    // buffer's per-row control copies, so the array reads them from
+    // registers: {takes a result slot, takes one and runs two passes, along
+    // K, A's word when along K, B's word}. A WMMA along K reads A and B word
+    // k[0] (both words at once with FEDP2K); along M, B reads word k[0] and A
+    // the pass's word. A result slot is a compute micro-op's or a WG_COMMIT's.
+    function automatic logic [4:0] tcu_pe_sel(input logic [INST_OP_BITS-1:0] op_type,
                                               input logic [TCU_FMT_WIDTH-1:0] fmt_s,
-                                              input logic [3:0] step_k);
+                                              input logic [3:0] step_k,
+                                              input logic wb);
         logic wm_pk = 1'(MTX_PACKED) && (op_type == INST_TCU_WMMA);
         logic kpair = wm_pk && tcu_wmma_kpair(fmt_s);
         logic fedp2k = (TCU_FEDP2K_EN != 0);
-        return {kpair, kpair && step_k[0] && !fedp2k, wm_pk && !(kpair && fedp2k) && step_k[0]};
+    `ifdef TCU_WARP_WGMMA_ENABLE
+        logic two_pass = wm_pk || (1'(MTX_PACKED) && (op_type == INST_TCU_WGMMA));
+        logic slot = wb || (op_type == INST_TCU_WG_COMMIT);
+    `else
+        logic two_pass = wm_pk;
+        logic slot = wb;
+    `endif
+        return {slot, slot && two_pass, kpair, kpair && step_k[0] && !fedp2k, wm_pk && !(kpair && fedp2k) && step_k[0]};
     endfunction
 
     // A micro-op's per-row control copy (VX_tcu_dispatch_buf).
     function automatic logic [TCU_PE_CTRL_W-1:0] tcu_row_ctrl(input logic [INST_OP_BITS-1:0] op_type,
-                                                             input op_args_t op_args);
+                                                              input op_args_t op_args,
+                                                              input logic wb);
         if (MTX_PACKED) begin
-            return TCU_PE_CTRL_W'({op_type, op_args, tcu_pe_sel(op_type, op_args.tcu.fmt_s, op_args.tcu.step_k)});
+            return TCU_PE_CTRL_W'({op_type, op_args, tcu_pe_sel(op_type, op_args.tcu.fmt_s, op_args.tcu.step_k, wb)});
         end else begin
             return TCU_PE_CTRL_W'({op_type, op_args});
         end

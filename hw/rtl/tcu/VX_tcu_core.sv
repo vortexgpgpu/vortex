@@ -269,6 +269,20 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire takes_result_slot = execute_if.data.header.wb;
 `endif
     `UNUSED_VAR (takes_result_slot)
+    // The micro-op's result-slot flags (tcu_pe_sel): it takes a slot; it
+    // takes one and runs two passes. From a register where the array has
+    // control copies, so the slice hold adds no decode to admission.
+    wire slot_in, slot_pk_in;
+`ifdef TCU_WARP_WGMMA_ENABLE
+    if (MTX_PACKED) begin : g_slot_sel
+        assign {slot_in, slot_pk_in} = pe_ctrl[0][4:3];
+    end else begin : g_slot_dec
+        assign {slot_in, slot_pk_in} = {takes_result_slot, 1'b0};
+    end
+`else
+    assign {slot_in, slot_pk_in} = 2'(tcu_pe_sel(execute_if.data.op_type, fmt_s, step_k, execute_if.data.header.wb) >> 3);
+`endif
+    `UNUSED_VAR ({slot_in, slot_pk_in})
     wire setup_enqueue = execute_fire && is_wgmma_setup;
     wire fedp_enqueue  = execute_fire && !is_wgmma_setup;
 
@@ -448,12 +462,12 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [2:0] b_sel_wm;
 `ifdef TCU_WARP_WGMMA_ENABLE
     if (MTX_PACKED) begin : g_b_sel
-        assign b_sel_wm = pe_ctrl[0][TCU_PE_SEL_W-1:0];
+        assign b_sel_wm = pe_ctrl[0][2:0];
     end else begin : g_b_sel_none
         assign b_sel_wm = '0;
     end
 `else
-    assign b_sel_wm = tcu_pe_sel(execute_if.data.op_type, fmt_s, step_k);
+    assign b_sel_wm = 3'(tcu_pe_sel(execute_if.data.op_type, fmt_s, step_k, 1'b0));
 `endif
     wire b_w_wm    = b_sel_wm[0];
     wire b_kp2k_wm = b_sel_wm[2] && (FEDP2K != 0);
@@ -688,7 +702,8 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // the row's packed word selects, decoded ahead of its control copy
         wire [2:0] r_sel;
         if (MTX_PACKED) begin : g_r_sel
-            assign r_sel = pe_ctrl[i][TCU_PE_SEL_W-1:0];
+            assign r_sel = pe_ctrl[i][2:0];
+            `UNUSED_VAR (pe_ctrl[i][TCU_PE_SEL_W-1:3])
         end else begin : g_r_sel_none
             assign r_sel = '0;
         end
@@ -713,10 +728,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // memory: the row's A selects read the tile buffer directly
         wire [TCU_WG_A_DATA_SIZE-1:0][`VX_CFG_XLEN-1:0] r_rs1_data = tbuf_rs1_data;
         wire [OFF_W-1:0] r_a_off = (OFF_W'(r_step_m) & OFF_W'(TCU_A_SUB_BLOCKS-1)) << LG_A_BS;
-        `RUNTIME_ASSERT (~execute_if.valid || (pe_ctrl[i] == tcu_row_ctrl(execute_if.data.op_type, execute_if.data.op_args)),
+        `RUNTIME_ASSERT (~execute_if.valid || (pe_ctrl[i] == tcu_row_ctrl(execute_if.data.op_type, execute_if.data.op_args, execute_if.data.header.wb)),
             ("%t: *** %s FEDP row %0d control copy differs from the micro-op's", $time, INSTANCE_ID, i))
     `else
-        wire [2:0] r_sel = tcu_pe_sel(execute_if.data.op_type, fmt_s, step_k);
+        wire [2:0] r_sel = 3'(tcu_pe_sel(execute_if.data.op_type, fmt_s, step_k, 1'b0));
     `ifdef VX_CFG_TCU_WGMMA_ENABLE
         wire r_is_wgmma  = is_wgmma;
         wire r_wg_a_smem = wg_a_smem;
@@ -994,7 +1009,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // Admission, held until the micro-op's last slice. Every other term,
         // the hold included (a function of registers), is gathered before
         // the tile buffers' ready (exe_ready_deep) joins it, the deepest input.
-        wire slice_hold = takes_result_slot && ~slice_last;
+        // takes_result_slot && ~slice_last, from the slot flags
+        wire slice_hold = (slot_in && ~pe_last_in) || (slot_pk_in && ~pass_in_r);
+        `RUNTIME_ASSERT (~execute_if.valid || (slice_hold == (takes_result_slot && ~slice_last)),
+            ("%t: %s: slot flags out of step with the micro-op", $time, INSTANCE_ID))
         wire slice_room = ~landq_credits_full && (~fedp_done || result_if.ready);
         wire admit_side = exe_ready_side && slice_room && setup_ready && ~slice_hold;
         `UNUSED_VAR (admit_ready)
@@ -1108,6 +1126,7 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             `UNUSED_VAR ({slice_in_r, slice_out_r})
         end
         assign slice_last  = pe_last_in && (pass_in_r || ~packed_in);
+        `UNUSED_VAR (slice_last)
         assign array_issue = slice_issue;
         assign pass_in     = pass_in_r;
         assign pass_row    = pass_row_r;
