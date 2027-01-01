@@ -19,7 +19,10 @@
  *                     corner, and inside. The host computes the seamless
  *                     result of each (cube_ref_lod) and passes directions and
  *                     results in a uniform buffer; a neighbour texel from the
- *                     wrong face, row or end of the edge fails the check.
+ *                     wrong face, row or end of the edge fails the check, and
+ *                     so does a corner other than the mean of its three
+ *                     texels (the spec's recommended rule, which vortexpipe
+ *                     implements).
  *   cube_array_texels -- cube_texels on an array of two cubes (sample k reads
  *                     cube k mod 2), at LODs 0 and 1/2
  *   cube_lod_seam  -- the implicit LOD (textureQueryLod) of a 128x128 cube
@@ -174,12 +177,13 @@ face_dir(int f, double sc, double tc, double d[3])
 }
 
 /* the face of direction d (its major axis; axis `skip` excluded when >= 0)
- * and the face coordinates s, t in [0, 1] */
+ * and the face coordinates s, t in [0, 1]; on a tie z wins over y over x, the
+ * spec's recommended order (no sample or tap here lands on one) */
 static int
 dir_face(const double d[3], int skip, double *s, double *t)
 {
    int a = -1;
-   for (int k = 0; k < 3; k++)
+   for (int k = 2; k >= 0; k--)
       if (k != skip && (a < 0 || fabs(d[k]) > fabs(d[a])))
          a = k;
    const int f = 2 * a + (d[a] < 0);
@@ -208,14 +212,19 @@ texel_f(uint32_t cube, int face, uint32_t l, int32_t x, int32_t y, double o[4])
 
 /* The reference's neighbour rule: 0 the seamless one; for the check that the
  * samples tell it from wrong ones (cube_samples_sensitive), 1 clamps the tap
- * into its own face and 2 reads the other end of the neighbour's edge. */
+ * into its own face, 2 reads the other end of the neighbour's edge, 3 takes
+ * the face's own corner texel for a corner tap and 4 the mean of the two
+ * neighbours' corner texels. */
 static int ref_mode;
-static uint32_t ref_out;   /* taps past an edge the reference has read */
+static uint32_t ref_out;    /* taps past an edge the reference has read */
+static uint32_t ref_corner; /* of them, taps past two edges (a corner) */
 
 /* seamless tap (i, j) of face f, level l: a tap one past an edge is the texel
  * of the neighbouring face that holds the point of the shared edge at the
  * tap's position along it (found by direction, not by a table); a tap past
- * two edges is the mean of the three texels that meet at the corner */
+ * two edges is the mean of the three texels that meet at the corner -- the
+ * spec's recommended corner rule (it allows others), which vortexpipe
+ * implements */
 static void
 cube_tap_ref(uint32_t cube, int f, uint32_t l, int32_t i, int32_t j, double o[4])
 {
@@ -228,12 +237,15 @@ cube_tap_ref(uint32_t cube, int f, uint32_t l, int32_t i, int32_t j, double o[4]
       return;
    }
    if (iout && jout) {
+      ref_corner++;
       const int32_t ic = i < 0 ? 0 : n - 1, jc = j < 0 ? 0 : n - 1;
       double a[4], b[4], c[4];
       texel_f(cube, f, l, ic, jc, a);
       cube_tap_ref(cube, f, l, i, jc, b);
       cube_tap_ref(cube, f, l, ic, j, c);
-      for (int k = 0; k < 4; k++) o[k] = (a[k] + b[k] + c[k]) / 3.0;
+      for (int k = 0; k < 4; k++)
+         o[k] = ref_mode == 3 ? a[k] : ref_mode == 4 ? (b[k] + c[k]) / 2.0
+                                                     : (a[k] + b[k] + c[k]) / 3.0;
       return;
    }
    const double sc = iout ? (i < 0 ? -1.0 : 1.0) : 2.0 * (i + 0.5) / n - 1.0;
@@ -283,8 +295,13 @@ cube_ref_lod(uint32_t cube, const float dir[3], float lod, double o[4])
 }
 
 /* Every sample whose footprint leaves its face must fail the shader's check
- * (0.02 a channel) under either wrong neighbour rule, with a margin: else the
- * case could not tell a wrong neighbour table from a right one. */
+ * (0.02 a channel) under either wrong neighbour rule, and every sample whose
+ * footprint reaches a corner under either wrong corner rule, with a margin:
+ * else the case could not tell a wrong neighbour table or corner rule from
+ * the right one. The margin is 0.03, and 0.025 for the two-neighbour mean:
+ * it moves the result by a third of what the own-texel rule does (at most
+ * 0.029 with these texels, the corner tap at its heaviest), still above the
+ * tolerance plus the filter's worst weight and LOD rounding (about 0.004). */
 static bool
 cube_samples_sensitive(const struct cube_samples *cs, uint32_t cubes)
 {
@@ -292,17 +309,19 @@ cube_samples_sensitive(const struct cube_samples *cs, uint32_t cubes)
    for (uint32_t k = 0; k < cs->count[0]; k++) {
       double want[4], alt[4];
       ref_mode = 0;
-      ref_out = 0;
+      ref_out = ref_corner = 0;
       cube_ref_lod(k % cubes, cs->dir[k], cs->dir[k][3], want);
       if (!ref_out)
          continue;
-      for (int m = 1; m <= 2; m++) {
+      const int modes = ref_corner ? 4 : 2;
+      for (int m = 1; m <= modes; m++) {
          ref_mode = m;
          cube_ref_lod(k % cubes, cs->dir[k], cs->dir[k][3], alt);
          double e = 0.0;
          for (int c = 0; c < 4; c++) e = fmax(e, fabs(alt[c] - want[c]));
-         if (e < 0.03) {
-            fprintf(stderr, "FAILED: sample %u cannot tell neighbour rule %d (%.4f)\n", k, m, e);
+         if (e < (m == 4 ? 0.025 : 0.03)) {
+            fprintf(stderr, "FAILED: sample %u cannot tell %s rule %d (%.4f)\n", k,
+                    m <= 2 ? "neighbour" : "corner", m, e);
             ok = false;
          }
       }
@@ -312,16 +331,20 @@ cube_samples_sensitive(const struct cube_samples *cs, uint32_t cubes)
 }
 
 /* Face positions (in level-0 texels) whose footprint crosses each edge --
- * 0.05 texel inside it, so the footprint reaches 0.55 of a texel past it --
- * at two places along it; each corner, off its diagonal (on it, the two edge
- * taps weigh the same and a swapped pair of neighbours would cancel); and
- * two inside points. */
+ * 0.05 texel inside it, so the footprint reaches 0.45 of a texel past it (the
+ * outside tap weighs 0.45 at level 0, 0.475 at level 1) --
+ * at two places along it; each corner, close to it so that the corner tap
+ * weighs about 0.19 at level 0 (the corner rules differ in that tap only),
+ * but off its diagonal (on it, the two edge taps weigh the same and a swapped
+ * pair of neighbours would cancel); and two inside points. */
 static const float edge_pos[][2] = {
    { 0.05f, 1.55f }, { 0.05f, 5.55f }, { 7.95f, 1.55f }, { 7.95f, 5.55f },
    { 1.55f, 0.05f }, { 5.55f, 0.05f }, { 1.55f, 7.95f }, { 5.55f, 7.95f },
-   { 0.05f, 0.30f }, { 7.95f, 0.20f }, { 0.25f, 7.95f }, { 7.80f, 7.90f },
+   { 0.01f, 0.12f }, { 7.88f, 0.01f }, { 0.12f, 7.99f }, { 7.99f, 7.88f },
    { 2.95f, 3.70f }, { 4.30f, 5.15f },
 };
+_Static_assert(3 * 6 * sizeof(edge_pos) / sizeof(edge_pos[0]) <= TX_NS,
+               "cube_texels needs more samples than the Samples block holds");
 
 /* The sample list: every face position on every face at each LOD, sample k
  * on cube k mod `cubes`. */
@@ -332,7 +355,11 @@ fill_samples(struct cube_samples *cs, uint32_t cubes, const float *lods, uint32_
    uint32_t k = 0;
    for (uint32_t li = 0; li < nlods; li++)
       for (int f = 0; f < 6; f++)
-         for (uint32_t q = 0; q < npos && k < TX_NS; q++, k++) {
+         for (uint32_t q = 0; q < npos; q++, k++) {
+            if (k >= TX_NS) {
+               fprintf(stderr, "FAILED: more than %u cube samples\n", TX_NS);
+               exit(1);
+            }
             double d[3];
             face_dir(f, 2.0 * edge_pos[q][0] / TX_N - 1.0, 2.0 * edge_pos[q][1] / TX_N - 1.0, d);
             float *dir = cs->dir[k];
