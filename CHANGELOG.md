@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **A synthesis baseline re-recorded on another design than it merges with is reported, with the commits it did not
+  measure** (`ci/check_baseline_design.py`, each entry's `design` digest). *Why:* #1164 re-recorded the asic `core` before
+  #1158 and merged after it: 41,380 FF under master's RTL at the same config hash, which nothing showed.
 - **The nightly FPGA gate checks every full-system module boundary first** (`ci/interface_gate.sh`, V-IF-2 on `Vortex_gpu`,
   fullgpu64 at one core with and without L2, ~11 min each). *Why:* nothing elaborated the full system ahead of the images, so
   an unregistered request first failed in image B's gen_xo (1342 nets on master 3c03c8a1c).
@@ -284,6 +287,21 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **DXA least-loaded dispatch takes turns among equally loaded workers** (`VX_CFG_DXA_PREFER_IDLE`, RTL and SimX), from
   a pick registered a cycle ahead. It took the lowest index. *Why:* dxa_h200s Beacon 18 -> 16 levels (1057 -> 741 regs
   at 8+), +70 LUT; h200s SimX, warp-resident cycles -3.4 to +6.1% by row, no consistent change.
+- **ci.yml writes its caches in one job** (`caches`: the runtimes record, then the three store merges one at a time).
+  *Why:* the tail's four jobs each waited up to 43 min for a slot behind other runs' cells on master run 53150673196;
+  `complete`, the required check, stays its own 5-minute job.
+- **The LSU scheduler's index buffer takes its next slot from registers** (`IBUF_FREE_REG` in `VX_lsu_scheduler.sv`).
+  *Why:* the released slot, two LUTRAM lookups behind the D-cache response tag, fed the free-slot encoder: core_simt's
+  deepest ASIC path, 37 -> 35 Beacon stages for 70 cells, with the same full timing and rtlsim cycles.
+- **A synthesis or Beacon re-record removes the baseline entries of builds the catalog no longer has** (`ci/synth_gate.py`
+  `--update-baseline`). *Why:* six Yosys entries (core, top, gfx, gfxvm, tcu, tensor) outlived their builds, which
+  nothing gates or re-records, and removing them by hand would edit golden data.
+- **The Vivado DUT flow no longer runs `update_compile_order`** (`hw/syn/xilinx/dut/project.tcl`). *Why:* it took 521 s on
+  the fullgpu64 `cp` DUT (3 s on the default one) and changed nothing synthesis needs: the same list elaborates with
+  or without it, even with an importer listed first (2027-01-01).
+- **A run's wall budget (3 h, 7 h, 12 h) counts from its first job's start, not its creation** (`ci/run_deadline.py`).
+  *Why:* a master push run waited 31 min behind the previous one and 25 min for a runner, and its cells then ran out of
+  the 3 h before their cases began.
 - **At XLEN 64 the tensor library packs two fragment words per register** (#1098): WMMA pairs along K or M, WGMMA along M.
   *Why:* half the fragment registers; SimX sim_tensor/sim_parts at XLEN 64: instructions -11 to -36%, sgemm_tcu 2x2 on
   a100/h100/h200s 16 -> 20 resident warps. XLEN 32 images are byte-identical. Needs the packed SimX/RTL and toolchain.
@@ -658,6 +676,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The configuration refuses fewer TCU blocks than issue slots** (`VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH`), which
+  VX_tcu_unit and SimX assert. *Why:* the block-count check accepted any divisor, so a Verilator lint of fullgpu64 at one
+  block elaborated a TCU LSU tag one bit too wide (WIDTHTRUNC); the RTL assert fires only in a run. Case `ci-gen-config`.
+- **gen_sources.sh lists every package after the packages it imports** (`hw/scripts/package_order.py`), and fails on a
+  cycle. *Why:* it listed them in directory (hash) order, so an importer came first when the disk's order said so: the RTL
+  tree's list put `VX_raster_pkg` before `VX_om_pkg`, and firesim reordered `VX_trace_pkg` by hand. Case `ci-gen-sources`.
+- **A push run of an older commit no longer deletes master's toolchain cache** (`ci/cache_store.py prune`): only the head's
+  run prunes, and never the toolchain the head's VERSION pins. *Why:* on 12-31 #1137's push run deleted the v3.0.17 entry
+  #1141 had just saved, and every cell of that night's simx-64 leg failed at setup.
 - **The u55c images pass the module-interface check again** (V-IF-2): the cache cluster widens before its arbiter register,
   VX_mem_wrsp, the TEX core and Vortex_gpu's display DCR split register their requests. *Why:* image B's gen_xo stopped on
   1310 unregistered boundary nets. Case `fpga_gate: interface`.
@@ -667,6 +694,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A waiting LMEM DMA request no longer holds off every LSU pass** (`VX_lmem_unit`, SimX in lockstep): a ready pass goes first,
   at most 4 turns in a row (`PASS_BOUND`). *Why:* tensor refills starved the loads: fullgpu64 RTL `wgmma-fp16` 31,146 -> 26,916,
   WGMMA RS -4.9%; DXA writes now wait, `sgemm2_dxa -n64` +2.6% ([LSU](docs/designs/lsu_pipeline_design.md#52-local-path)).
+- **Vulkan placement checks follow the core's CTA size** (`cta_fits` in `tests/vulkan/common.mk`): `hostcoherent`,
+  `fallback_mix` and rqmulti `BARRIER` expect their 128- or 1024-wide workgroups on the device when one CTA holds them.
+  *Why:* on the rtx5080 profile all three failed their 4x4-core pins (`launches=12/12` vs `9/12`) with correct results.
 - **`make clean` removes the SimX runtime's objects** (`sw/runtime/obj`), and CI's build job checks that it leaves no
   `.o`; `dram_sim.o` waits for the Ramulator build. *Why:* a `dram_sim.o` compiled before third_party fetched spdlog held
   the host's fmt, survived `make clean`, and `libsimx.so` failed to link on an undefined `fmt::v9` symbol.

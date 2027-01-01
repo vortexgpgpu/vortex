@@ -317,6 +317,12 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
         ("%t: TMEM transfer of %0d registers from window register %0d", $time, 32'(ibuf_in.op_args.tcu.fmt_s) + 1, tmem_reg0))
 `endif
 
+    // Packed WMMA (XLEN 64), below.
+    wire pk_wmma;
+    wire [UOP_CTR_W-1:0] pk_uop_cnt;
+    wire [2:0] pk_ra_off, pk_rb_off, pk_rc_off;
+    wire [3:0] pk_step_m, pk_step_n, pk_step_k;
+
     // Dense RS with FEDP2K or packed registers adds one descriptor setup uop.
     // Other WGMMA modes fuse descriptor transport into their first compute uop.
     assign uop_count =
@@ -377,12 +383,6 @@ module VX_tcu_uops import VX_tcu_pkg::*, VX_gpu_pkg::*; (
     logic [`UP(CTR_W)-1:0] rs1_offset;
     logic [`UP(CTR_W)-1:0] rs2_offset;
     logic [`UP(CTR_W)-1:0] rs3_offset;
-
-    // Packed WMMA (XLEN 64), below.
-    wire pk_wmma;
-    wire [UOP_CTR_W-1:0] pk_uop_cnt;
-    wire [2:0] pk_ra_off, pk_rb_off, pk_rc_off;
-    wire [3:0] pk_step_m, pk_step_n, pk_step_k;
 
     // Bank-conflict-free register offsets: all three operands of a step land
     // in different GPR banks, so the RF read ports never stall. At XLEN 64

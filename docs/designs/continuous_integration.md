@@ -424,7 +424,7 @@ The profile smoke tests separately run vecadd and sgemm.
 profile set before configure and its own timeout, every case each Saturday
 from 12:00 UTC in one run, longest first. A weekly run has a 7 h wall budget
 (§4): a workflow whose one automatic trigger is a weekly cron sets
-`VX_CI_WEEKLY=true`, which `ci/run_deadline.py` counts the run's age against,
+`VX_CI_WEEKLY=true`, which `ci/run_deadline.py` counts the run's time against,
 and each case stops where the budget ends, read again where the case starts so
 the job's setup counts. The tier's hosted jobs take at most 14 of the 20 slots
 (`testcase.py` `LONG_HOSTED_SLOTS`), in a window no `ci.yml` leg, ASIC nightly
@@ -459,7 +459,7 @@ whole images, not catalog builds.
 |---|---|---|
 | `ci/testcases/logic_gate.yaml` | a person | the `platforms:` manifest; per build: the platforms it runs on, a design, a target clock, an area budget per synthesis platform (`lut_budget`, `area_budget_um2`), `configs`, optional `variants`, a group, optional `thresholds`, `known_issue`, `xlen`, `profile`, `interfaces` and `opt_in` |
 | `ci/testcases/{fpga,asic}_gate.yaml` | a person | only the cases that run the gates; `fpga_gate.yaml` also the U55C images (`images:`) and their workloads (`workloads:`) |
-| `ci/baselines/synthesis/{yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the resolved configuration, the config hash, the tool versions and environment |
+| `ci/baselines/synthesis/{yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the resolved configuration, the config hash, the tool versions and environment; `--update-baseline` removes the entries of builds the catalog no longer has in that group |
 | `ci/baselines/fpga_image/<image>.json` | `ci/fpga_image_gate.py --update-baseline` | the image's card cycles per workload, its kernel clock slack and config hash |
 
 Groups are `core`, `tensor`, `graphics`, `display`, `dxa`, `tfu`, `cp` and
@@ -809,7 +809,9 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 request, a push and a `ci.yml` nightly leg have 180 min. `asic_gate.yml` and every weekly run (a `ci.yml` weekly leg,
 `long_tier.yml`, the scheduled `apptainer-ci.yml`) have 420 min, `fpga_gate.yml` 720 min (§4.4). Each job states
 `timeout-minutes` within its workflow's budget, and within GitHub's 360 min on a hosted runner; along any chain of
-`needs` the timeouts add up to at most the budget. A job over 30 min first runs `ci/run_deadline.py`, which stops it
+`needs` the timeouts add up to at most the budget. A budget counts from the run's first job start (the earliest
+`started_at` of the jobs that got a runner, else `run_started_at`): the time a run waits in its concurrency group or
+for its first runner does not count, its setup does. A job over 30 min first runs `ci/run_deadline.py`, which stops it
 once the run has spent its budget (a job that waited for a runner) and bounds the job's own command by what is left:
 the ASIC gate passes `--budget 420` and the FPGA gate `--budget 720`, a weekly run sets `VX_CI_WEEKLY=true`, and
 every other run takes the default 180. A case's `timeout` fits the job that runs its tier.
@@ -844,8 +846,7 @@ The planner lists the jobs longest first, as GitHub starts them in matrix order.
 | `build` | one build tree per XLEN, uploaded as an artifact |
 | `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run and a change to an RTL input or the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, and no job for an XLEN whose test cases, before their Makefiles resolve CONFIGS, have no build the base lacked and no test Makefile changed (`lint_adds_builds`), none otherwise, a SimX-only change included (`testcase.py lint-scope`); a push plans each XLEN and each shard from its own last pass (`testcase.py lint-plan`, §4.1), so a red shard runs again alone |
 | `tests` | one job per cell, shard or pack: `pytest ci -m "<expression>"` (`testcase.py expr`: the cell's categories, driver and tiers), JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
-| `stores` | after a default-branch run's cells, one job per shared build store (the fsim class store of each XLEN, the SimX ccache): merges what the cells packed, trims the store to its limit, saves it as one cache entry and deletes the entries it superseded; once per run it also deletes the toolchain entries of another release (once the current one is saved), the copies other branches hold of the default branch's entries, and the toolchain and Beacon reference entries of closed pull requests (`ci/cache_store.py prune`); advisory, and no job needs it |
-| `runtimes` | on a push or a scheduled leg (a dispatch) of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
+| `caches` | the run's runtimes record and build-store merges in one job after its cells, so they wait for one hosted slot behind other runs' cells, not one per store. On a push or a scheduled leg (a dispatch) of the default branch it merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>`. After a default-branch run's cells it merges each shared build store (the fsim class store of each XLEN, the SimX ccache) one at a time (`.github/actions/merge-store`): what the cells packed goes into the store, which is trimmed to its limit and saved as one cache entry, and the entries it superseded are deleted. Once per run it also deletes the toolchain entries of another release (once the current one is saved), the copies other branches hold of the default branch's entries, and the toolchain and Beacon reference entries of closed pull requests (`ci/cache_store.py prune`). Advisory: a failed write turns the job red, not the run, and no job needs it |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
 
@@ -901,9 +902,9 @@ cache entry, written once per default-branch run:
 |---|---|---|
 | restore | every cell | the newest `fsim-store-<os>-<tools>-x86-64-v3-<xlen>-*` and `ccache-<os>-*`, where `<tools>` is the digest of fsim's install, `tools/foldsim` (`cache_store.py tools-id`, in `setup`); without an fsim store on these tools, the newest `fsim-store-<os>-<toolchain>-x86-64-v3-<xlen>-*` |
 | pack | every default-branch cell | the files the cell wrote into each store after its restore (what it compiled, and the entries it used), as a tar in a 1-day artifact, which counts against no cache budget (`cache_store.py pack`) |
-| merge | `stores` | the tars into the restored store; a tar of other tools or another XLEN is skipped. A file is replaced by a newer one, but an fsim entry is taken whole from one build: its objects carry the unit index that build gave it, which its `meta.json` records. An entry the store lacks comes from the tar with its newest `meta.json`; one it holds keeps its files, and a newer `meta.json` (a hit) only refreshes its last use; a `meta.json` without its files is dropped (`cache_store.py merge`) |
-| trim | `stores` | fsim's store to 3 GB (xlen 32) or 4 GB (xlen 64), over one run's classes (2.5 GB, 3.7 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 3 GB, over one run's SimX objects (`ccache --cleanup`). A store left over its limit is not saved |
-| save | `stores` | the store under a new key; the entries it superseded, those of other tools or another branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`). An fsim leg deletes only its own XLEN's entries of other tools: the other leg may start later and restores its own as its base |
+| merge | `caches` | the tars into the restored store; a tar of other tools or another XLEN is skipped. A file is replaced by a newer one, but an fsim entry is taken whole from one build: its objects carry the unit index that build gave it, which its `meta.json` records. An entry the store lacks comes from the tar with its newest `meta.json`; one it holds keeps its files, and a newer `meta.json` (a hit) only refreshes its last use; a `meta.json` without its files is dropped (`cache_store.py merge`) |
+| trim | `caches` | fsim's store to 3 GB (xlen 32) or 4 GB (xlen 64), over one run's classes (2.5 GB, 3.7 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 3 GB, over one run's SimX objects (`ccache --cleanup`). A store left over its limit is not saved |
+| save | `caches` | the store under a new key; the entries it superseded, those of other tools or another branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`). An fsim store deletes only its own XLEN's entries of other tools: the other XLEN's store restores its own as its base |
 
 - one store per XLEN, not per cell: per-cell entries of about 480 MB, one per
   cell per run, would overflow the repository's 10 GB cache budget within a
@@ -1391,8 +1392,8 @@ cancels a run only for a newer push. Two jobs free them.
 `release` needs no free slot: a concurrency cancel is GitHub's, made when the
 job is queued, so a full queue cannot delay it. Its group must stay equal to
 the one `ci.yml`'s `concurrency:` gives a `pull_request` event. A plain cancel
-still runs the jobs that ask for `always()` (`complete`, `runtimes`), and they
-wait for a slot; the sweep's force-cancel stops them too. A reopened pull
+still runs the job that asks for `always()` (`complete`), and it waits for a
+slot; the sweep's force-cancel stops it too. A reopened pull
 request is open again, so its runs stay. The sweep lists the runs before the
 open pull requests, so a run's pull request, if open, is always in the list;
 any API failure cancels nothing. It skips its own run, itself a `pull_request`
