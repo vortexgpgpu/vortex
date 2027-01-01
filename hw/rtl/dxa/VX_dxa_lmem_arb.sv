@@ -143,6 +143,7 @@ module VX_dxa_lmem_arb import VX_gpu_pkg::*; #(
             `UNUSED_VAR (can)
             `UNUSED_VAR (last_in[BASE])
             `UNUSED_VAR (tag_value_in[BASE])
+            `UNUSED_VAR (head_in[BASE])
         end
 
         assign lead_in_group[BASE +: SIZE]    = lead;
