@@ -46,9 +46,12 @@
 #                                 SSI partitioner runs unless a design is known to
 #                                 need spreading, and a floorplan can only hurt a
 #                                 design that already places and routes)
-#   SLR_PBLOCKS_FILL_CEILING=f   per-SLR LUT fill cap, 0..1 of the kernel's share
-#                                 (default 0.60: placed CLB fill runs about 1.4x
-#                                 LUT fill, so 0.60 keeps an SLR near 85 % CLB)
+#   SLR_PBLOCKS_FILL_CEILING=f   per-SLR LUT fill cap, 0..1 of the kernel's share,
+#                                 in the LUTs of the netlist before opt_design
+#                                 (default 0.67: that netlist counts about 1.12x
+#                                 the placed LUTs, and placed CLB fill runs about
+#                                 1.4x placed LUT fill, so an SLR stays near 85 %
+#                                 CLB)
 #   SLR_PBLOCKS_HARD_CEILING=f   per-SLR BRAM/DSP/URAM fill cap, 0..1 (default 0.95)
 #   SLR_PBLOCKS_ANCHOR=i         index of the anchor SLR (default: the middle one)
 #   SLR_PBLOCKS_MEMORY=i         index of the SLR that holds the platform's memory
@@ -101,6 +104,10 @@
 # Resources budgeted, in report order. LUT is soft logic; the rest are hard
 # blocks and share the hard-block ceiling.
 set ::SLR_RES {LUT BRAM DSP URAM}
+
+# LUTs of the netlist before opt_design per placed LUT, measured on the U55C
+# flat image (222.9k against 199.6k per socket): the printout's placed estimate.
+set ::SLR_PREOPT_LUT_RATIO 1.12
 
 # A crossing net with more loads than this is a broadcast (reset, flush): it
 # takes an SLL but cannot sit in a Laguna flop pair, and is counted apart.
@@ -388,6 +395,7 @@ proc slr_crossings {slrs regions} {
     }
     for {set b 0} {$b < $nslr - 1} {incr b} { set cross($b) 0 }
     set two_hop 0
+    set hops {}
     set broadcast 0
     set to_glue 0
     set gaps {}
@@ -441,7 +449,11 @@ proc slr_crossings {slrs regions} {
                     set lo [expr {min($ls, $sidx)}]
                     set hi [expr {max($ls, $sidx)}]
                     for {set b $lo} {$b < $hi} {incr b} { incr cross($b) }
-                    if {$hi - $lo > 1} { incr two_hop ; continue }
+                    if {$hi - $lo > 1} {
+                        incr two_hop
+                        lappend hops "[get_property NAME $n] : $dname -> [get_property NAME [lindex $remote($ls) 0]]"
+                        continue
+                    }
                     if {$fan > $::SLR_BROADCAST_FANOUT} { incr broadcast ; continue }
                     set ok_drv [slr_is_ff $dref]
                     set rloads $remote($ls)
@@ -494,6 +506,8 @@ proc slr_crossings {slrs regions} {
     }
     puts "SLR-PBLOCKS: USER_SLL_REG on [llength $txc] TX and [llength $rx] RX flip-flop(s)"
     puts "SLR-PBLOCKS: $two_hop net(s) cross two boundaries, $broadcast broadcast net(s) over $::SLR_BROADCAST_FANOUT loads, $to_glue load(s) in logic no pblock holds"
+    foreach h [lrange $hops 0 19] { puts "SLR-PBLOCKS:   two boundaries: $h" }
+    if {[llength $hops] > 20} { puts "SLR-PBLOCKS:   ... [expr {[llength $hops] - 20}] more crossing two boundaries" }
     puts "SLR-PBLOCKS: [llength $gaps] crossing(s) with an endpoint that is not a flip-flop data pin (slr_crossings.rpt)"
     foreach g [lrange $gaps 0 49] { puts "SLR-PBLOCKS:   [lindex $g 1]" }
     if {[llength $gaps] > 50} { puts "SLR-PBLOCKS:   ... [expr {[llength $gaps] - 50}] more in slr_crossings.rpt" }
@@ -507,7 +521,7 @@ proc slr_pblocks_run {} {
     if {!([info exists ::env(USE_SLR_PBLOCKS)] && $::env(USE_SLR_PBLOCKS) eq "1")} {
         return
     }
-    set ceil 0.60
+    set ceil 0.67
     if {[info exists ::env(SLR_PBLOCKS_FILL_CEILING)]} {
         set ceil $::env(SLR_PBLOCKS_FILL_CEILING)
     }
@@ -549,7 +563,9 @@ proc slr_pblocks_run {} {
     # ---- hard-block inventory, gathered once ----
     set ::SLR_B36  [get_cells -quiet -hierarchical -filter {REF_NAME =~ RAMB36* || REF_NAME =~ FIFO36*}]
     set ::SLR_B18  [get_cells -quiet -hierarchical -filter {REF_NAME =~ RAMB18* || REF_NAME =~ FIFO18*}]
-    set ::SLR_DSP  [get_cells -quiet -hierarchical -filter {REF_NAME =~ DSP*}]
+    # Before opt_design a DSP48E2 is a macro of internal DSP_* primitives: the
+    # macro is the one site it takes.
+    set ::SLR_DSP  [get_cells -quiet -hierarchical -filter {REF_NAME =~ DSP* && PRIMITIVE_LEVEL != INTERNAL}]
     set ::SLR_URAM [get_cells -quiet -hierarchical -filter {REF_NAME =~ URAM*}]
 
     proc cells_re {re} { return [get_cells -quiet -hierarchical -regexp $re] }
@@ -899,6 +915,11 @@ proc slr_pblocks_run {} {
         foreach r $::SLR_RES {
             set pct [expr {$CAP($nm,$r) > 0 ? 100.0*$FILL($nm,$r)/$CAP($nm,$r) : 0.0}]
             append line [format "  %s %d/%d=%.1f%%" $r $FILL($nm,$r) $CAP($nm,$r) $pct]
+            if {$r eq "LUT" && $CAP($nm,$r) > 0} {
+                set placed [expr {$FILL($nm,$r) / $::SLR_PREOPT_LUT_RATIO}]
+                append line [format " (pre-opt; placed ~%d=%.1f%% at 1/%.2f)" [expr {int($placed)}] \
+                    [expr {100.0 * $placed / $CAP($nm,$r)}] $::SLR_PREOPT_LUT_RATIO]
+            }
         }
         puts "SLR-PBLOCKS:   $nm :$line"
     }
