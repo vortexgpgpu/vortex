@@ -1024,9 +1024,16 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         wire issue_side  = execute_if.valid && ~is_wgmma_setup && exe_ready_side && slice_room;
         wire slice_issue = exe_ready_deep && issue_side;
         wire slice_done  = slice_delay_pipe[0];
-        wire pass_wrap   = slice_issue && pe_last_in;
         // the pass after this slice: pass 1 follows a packed micro-op's pass 0
         wire pass_next   = ~pass_in_r && packed_in;
+        // The pass registers' next values should a slice issue, from the
+        // shallow terms alone; the tile buffers' ready (exe_ready_deep, the
+        // deepest input, with the widest fanout) joins them in the last LUT.
+        wire pass_adv    = issue_side && pe_last_in;
+        wire pass_in_n   = pass_adv ? pass_next : pass_in_r;
+        wire [PE_M-1:0] pass_row_n = pass_adv ? {PE_M{pass_next}} : pass_row_r;
+        // pass 1 runs the micro-op that ran pass 0
+        wire pass_bsub_n = pass_adv ? (pass_next && kpair_in) : pass_bsub_r;
 
         always @(posedge clk) begin
             if (reset) begin
@@ -1046,11 +1053,10 @@ module VX_tcu_core import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 if (slice_issue && (PE_RATIO > 1)) begin
                     slice_in_r <= slice_in_r + SLICE_W'(1);
                 end
-                if (pass_wrap) begin
-                    pass_in_r  <= pass_next;
-                    pass_row_r <= {PE_M{pass_next}};
-                    // pass 1 runs the micro-op that ran pass 0
-                    pass_bsub_r <= pass_next && kpair_in;
+                if (exe_ready_deep) begin
+                    pass_in_r   <= pass_in_n;
+                    pass_row_r  <= pass_row_n;
+                    pass_bsub_r <= pass_bsub_n;
                 end
                 if (slice_done) begin
                     if (PE_RATIO > 1) begin
