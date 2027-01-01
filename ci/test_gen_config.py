@@ -239,6 +239,19 @@ def test_cflags_of_a_rejected_configuration_exit_non_zero():
                                "(VX_config.toml [[check]])"
 
 
+def test_a_64_bit_profile_is_refused_by_a_32_bit_build():
+    # h200s names no xlen itself: it inherits h100's 64 through h200.
+    def gen(xlen):
+        return subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
+                               "--profile=h200s", f"--xlen={xlen}", "--merge-configs", "--cflags="],
+                              capture_output=True, text=True, check=False)
+    p = gen(32)
+    assert p.returncode != 0
+    assert "models a 64-bit machine" in p.stderr
+    p = gen(64)
+    assert p.returncode == 0, p.stderr
+
+
 def test_a_knob_the_toml_does_not_define_is_rejected():
     # The knob VX_CFG_NUM_DXA_CORES replaced: nothing would read it.
     with pytest.raises(ValueError, match="VX_CFG_NUM_DXA_UNITS"):
