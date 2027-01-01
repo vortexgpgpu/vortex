@@ -147,6 +147,109 @@ void check_line(Sink *sink, uint64_t addr, uint8_t value, bool completes) {
   }
 }
 
+// Row assembly of one worker, with bank rows of two memory lines (as the
+// RTL unit test hw/unittest/dxa_core):
+// - tile rows narrower than a bank row share it, and the beats of one bank
+//   row leave as one write;
+// - a tile row as wide as a bank row fills it alone, so the beat of its first
+//   line is written without waiting for the second line.
+void set_desc(DxaCore *dxa, uint64_t base, uint32_t rank, uint32_t size0, uint32_t size1,
+              uint32_t pitch, uint32_t tile0, uint32_t tile1) {
+  constexpr uint32_t dcr = VX_DCR_DXA_DESC_BASE;
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_BASE_LO_OFF, uint32_t(base));
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_BASE_HI_OFF, uint32_t(base >> 32));
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_SIZE0_OFF, size0);
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_SIZE1_OFF, size1);
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_STRIDE0_OFF, pitch);
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_META_OFF, rank); // 1-byte elements, row-major
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_ESTRIDE0_OFF, 1);
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_ESTRIDE1_OFF, 1);
+  dxa->dcr_write(dcr + VX_DCR_DXA_DESC_TILESIZE01_OFF, tile0 | (tile1 << 16));
+}
+
+std::vector<MemReq> collect_reads(Sink *sink, size_t n) {
+  std::vector<MemReq> reads;
+  for (uint32_t i = 0; i < 200 && reads.size() < n; ++i) {
+    tick();
+    MemReq read;
+    while (pop_front(sink->gmem.at(0), &read)) {
+      reads.push_back(read);
+    }
+  }
+  if (reads.size() != n)
+    fail("unexpected number of GMEM reads");
+  return reads;
+}
+
+void test_row_wait(DxaCore *dxa, Driver *driver, Sink *sink, Core *core) {
+  constexpr uint32_t line_size = VX_CFG_L2_WORD_SIZE;
+  constexpr uint32_t row = DxaCore::LMEM_ROW_SIZE;
+  constexpr uint32_t ports = DxaCore::LMEM_PORTS_PER_CORE;
+  DxaReq req{};
+  req.core = core;
+  req.uuid = 1;
+  req.desc_slot = 0;
+  req.cta_mask = 1;
+
+  // Four tile rows of a quarter bank row, one per line.
+  constexpr uint64_t nbase = 0x10000;
+  set_desc(dxa, nbase, 2, row / 4, 4, line_size, row / 4, 4);
+  req.smem_addr = 8 * row;
+  driver->req_out.send(req);
+  auto reads = collect_reads(sink, 4);
+  for (uint32_t r = 0; r < 4; ++r) {
+    for (auto &read : reads) {
+      if (read.addr == nbase + r * line_size) {
+        send_response(driver, read, uint8_t(0x10 + r));
+        tick(2);
+      }
+    }
+  }
+  tick(100);
+  std::cout << "narrow rows: " << sink->lmem.at(0).size() << " write(s)" << std::endl;
+  if (sink->lmem.at(0).size() != 1)
+    fail("the beats of a bank row shared by narrow tile rows must leave as one write");
+  for (uint32_t p = 0; p < ports; ++p) {
+    auto &w = sink->lmem.at(p).front();
+    if (w.byteen != ~uint64_t(0) || !w.flags.dxa_notify_done)
+      fail("narrow rows: a part of the bank row is missing");
+    for (uint32_t b = 0; b < 64; ++b) {
+      if ((*w.data)[b] != uint8_t(0x10 + (p * 64 + b) / (row / 4)))
+        fail("narrow rows: unexpected bytes");
+    }
+    sink->lmem.at(p).clear();
+  }
+
+  // One tile row as wide as a bank row.
+  constexpr uint64_t wbase = 0x20000;
+  set_desc(dxa, wbase, 1, row, 1, 0, row, 1);
+  req.smem_addr = 16 * row;
+  driver->req_out.send(req);
+  reads = collect_reads(sink, 2);
+  for (auto &read : reads) {
+    if (read.addr == wbase)
+      send_response(driver, read, 0x20);
+  }
+  tick(32); // half of the row buffer's hold
+  std::cout << "wide row: " << sink->lmem.at(0).size() << " write(s) within 32 cycles" << std::endl;
+  if (sink->lmem.at(0).size() != 1)
+    fail("a beat of a tile row as wide as a bank row must not wait for the rest of the row");
+  for (auto &read : reads) {
+    if (read.addr == wbase + line_size)
+      send_response(driver, read, 0x21);
+  }
+  tick(100);
+  // the completion rides on the parts a write enables: the second half here
+  if (sink->lmem.at(0).size() != 2 || !sink->lmem.at(ports - 1).back().flags.dxa_notify_done)
+    fail("wide row: the second line must complete the transfer");
+  for (uint32_t k = 0; k < 2; ++k) {
+    for (uint32_t p = 0; p < ports; ++p) {
+      if ((sink->lmem.at(p).at(k).byteen != 0) != (p == k))
+        fail("wide row: each line writes its half of the bank row");
+    }
+  }
+}
+
 } // namespace
 
 int main() {
@@ -207,6 +310,14 @@ int main() {
     fail("D-cache did not follow the held DXA request");
   }
 
+  // The row cases take a bank row of two lines.
+  if constexpr (VX_CFG_DXA_LMEM_ROW && !VX_CFG_DXA_PREFER_IDLE && VX_CFG_NUM_DXA_CORES == 1
+                && DxaCore::LMEM_ROW_SIZE == 2 * VX_CFG_L2_WORD_SIZE) {
+    test_row_wait(dxa.get(), driver.get(), sink.get(), core);
+    std::cout << "PASSED" << std::endl;
+    return 0;
+  }
+
   constexpr uint32_t slot = 0;
   constexpr uint32_t line_size = VX_CFG_L2_WORD_SIZE;
   constexpr uint32_t transfer_size = 3 * line_size;
@@ -250,8 +361,8 @@ int main() {
       auto &read = sink->gmem.at(i).front();
       driver->rsp_out.at(i).send(MemRsp(read.tag, 0, 1, make_response_data(0xaa)));
     }
-    // Each worker's beat is a lone, non-final part of a row, so its row
-    // buffer holds it up to DXA_ROW_HOLD (64) cycles for more of the row.
+    // Each worker's beat is a lone, non-final part of a row as wide as the
+    // bank row; it waits for nothing and goes with the other worker's beat.
     tick(8 + 64);
     auto writes = dxa->perf_stats().lmem_writes;
     std::cout << "First read cycles " << first[0] << " " << first[1] << ", worker writes " << writes << std::endl;

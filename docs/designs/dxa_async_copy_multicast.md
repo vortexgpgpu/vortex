@@ -159,6 +159,12 @@ newest beat's row-end flag:
 - A worker's row-major lines are contiguous in the local memory, so a beat
   that reaches its bank row's end is the last of that row from the worker,
   and one short of it has more of the row coming.
+- Only tile rows narrower than a bank row wait for each other: the next tile
+  rows of the transfer fill the rest of the bank row. A tile row as wide as
+  a bank row or wider fills it alone, from lines that return in any order,
+  so its beats end their rows. The transfer's setup takes this from the
+  descriptor (tile row = dimension-0 tile × element size) into the
+  context's metadata.
 - A scatter (K-major or tiled) writes an element per beat, and a multicast
   replays each beat to rows apart. Their beats end their rows.
 
@@ -175,25 +181,36 @@ byte enables.
 
 A narrow tile row then costs a fraction of a bank cycle instead of a whole
 one (SimX cycles, one SM; "row end" releases a head by its row-end flag and
-the hold, "partner" also lets a held head go as a partner):
+the hold, "partner" also lets a held head go as a partner, "narrow only"
+holds only heads of tile rows narrower than a bank row, the design):
 
-| Case | Without assembly | Row end | Partner | Bank-row writes |
+| Case | Without assembly | Row end | Partner | Narrow only |
 |---|---:|---:|---:|---:|
-| h200s `sgemm_tcu_umma` 128x128x256, K-tile 16 fp16 (32-byte tile rows) | 28,370 | 25,658 | 24,314 | 14,602 → 11,785 → 10,955 |
-| h200s `sgemm_tcu_umma` 256x256x256 | 99,666 | 88,784 | 88,057 | |
-| h200s `sgemm_tcu_umma` 128x128x1024 | 83,210 | 77,109 | 74,514 | |
-| h200s `sgemm_tcu_umma` 128x128x256, `KB=4` | 34,992 | 35,733 | 35,026 | |
-| h200s `sgemm_tcu_umma` 256x256x256, `KB=2` | 89,788 | 85,622 | 87,432 | |
-| h200s `sgemm2_dxa -n64 -t8 -m2` | 82,293 | 73,675 | 75,227 | |
-| fullgpu64 `sgemm_tcu_wg` 128x128x64, two DXA workers (`dxa-ports-noc`) | 19,769 | 19,451 | 19,615 | |
+| h200s `sgemm_tcu_umma` 128x128x256, K-tile 16 fp16 (32-byte tile rows) | 28,370 | 25,658 | 24,314 | 24,314 |
+| h200s `sgemm_tcu_umma` 256x256x256 | 99,666 | 88,784 | 88,057 | 88,057 |
+| h200s `sgemm_tcu_umma` 128x128x1024 | 83,210 | 77,109 | 74,514 | 74,514 |
+| h200s `sgemm_tcu_umma` 128x128x256, `KB=4` | 34,992 | 35,733 | 35,026 | 34,992 |
+| h200s `sgemm_tcu_umma` 256x256x256, `KB=2` | 89,788 | 85,622 | 87,432 | 87,432 |
+| h200s `sgemm2_dxa -n64 -t8 -m2` | 82,293 | 73,675 | 75,227 | 88,338 |
+| fullgpu64 `sgemm_tcu_wg` 128x128x64, two DXA workers (`dxa-ports-noc`) | 19,769 | 19,451 | 19,615 | 19,765 |
 
-Without the row-end flag, a 64-cycle hold kept every lone head waiting.
-That made the WGMMA case 8.7% slower than without assembly. With partners,
-`sgemm2_dxa` and `KB=2` write fewer bank rows than with the row end alone
-(3,314 → 3,156 and 28,879 → 27,520) but take 2% more cycles, still fewer
-than without assembly. Beacon (the `logic_gate` dxa
-entry with `DXA_LMEM_ROW=1`, 4 workers) measures +2,127 LUTs and no more
-flip-flops, with the worker buffer at 11 logic levels.
+The UMMA128 bank-row writes go from 14,602 to 11,785 (row end) and 10,955
+(partner, narrow only). Without the row-end flag, a 64-cycle hold kept
+every lone head waiting. That made the WGMMA case 8.7% slower than without
+assembly. The WGMMA A tiles are 64 fp16, as wide as the 128-byte bank row:
+holding their halves buys nothing, and in the RTL it costs 2.9% over no
+assembly (19,895 against 19,343 fsim cycles). Holding only narrow rows
+gives that case back its unassembled behaviour and keeps every UMMA gain.
+
+`sgemm2_dxa` mixes 128-byte rows (32 fp32) with 32-byte ones (8 fp32) and
+its total swings with the kernel's phase: the DXA is busy for about 72,000
+cycles in every variant above, and "narrow only" has the DXA busy for fewer
+cycles than without assembly (71,630 against 72,544) with fewer bank-row
+writes (3,659 against 5,199), yet the kernel ends 6,000 cycles later.
+Beacon (the `logic_gate` dxa entry with `DXA_LMEM_ROW=1`, 4 workers)
+measures +2,127 LUTs and no more flip-flops for assembly, with the worker
+buffer at 11 logic levels; the narrow-row compare adds 28 LUTs and 12
+flip-flops and no logic level.
 
 On one h200s SM (RV64, 16 workers, 128-byte rows, two read ports,
 `VX_CFG_DXA_PREFER_IDLE=0`) the copy bandwidth benchmark `dxa_copy -d2`

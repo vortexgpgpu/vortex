@@ -889,10 +889,12 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             .meta_in    ({fb_meta.uuid,
                           SMEM_TAG_VALUE_W'(SMEM_TAG_VALUE_W'(fb_meta.core_id) << ENGINE_VALUE_W)}),
             // A row-major line continues where the last one ended, so a beat
-            // short of the row's end has more of the row coming. A scatter
+            // short of the row's end has more of the row coming. Tile rows as
+            // wide as a bank row fill it alone, from lines that return in any
+            // order, so their beats do not wait for each other. A scatter
             // writes an element per beat and a multicast replays each beat to
-            // rows apart: theirs do not wait.
-            .row_end_in (scatter || is_multicast || has_full_word),
+            // rows apart: theirs do not wait either.
+            .row_end_in (scatter || is_multicast || ~fb_meta.row_wait || has_full_word),
             .valid_out  (smem_bus_if.req_valid),
             .head_out   (smem_head),
             .ready_out  (smem_bus_if.req_ready),
@@ -905,6 +907,7 @@ module VX_dxa_smem_wr import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign smem_bus_if.req_data.attr = DXA_LMEM_ATTR_W'(row_done_out);
         `UNUSED_PARAM (OUT_BUF)
     end else begin : g_out_buf
+        `UNUSED_VAR (fb_meta.row_wait)
         assign smem_head = smem_bus_if.req_valid;
         VX_elastic_buffer #(
             .DATAW   (SMEM_REQ_DATAW),

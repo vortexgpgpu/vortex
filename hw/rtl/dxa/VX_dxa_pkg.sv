@@ -100,6 +100,7 @@ package VX_dxa_pkg;
         logic [BAR_ADDR_W-1:0] bar_addr;
         logic                  notify;
         logic [31:0]           cfill;
+        logic                  row_wait;  // tile rows narrower than a bank row: a row shares its bank row
     `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
         logic                  swizzle;   // row-major, in the WGMMA swizzled layout
     `endif

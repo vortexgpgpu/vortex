@@ -11,15 +11,25 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// DXA core unit test — smoke / connectivity check.
-// Drives reset and a handful of clock cycles to verify that VX_dxa_core
-// elaborates and resets cleanly.
+// DXA core unit test. Without DXA_LMEM_ROW: reset and idle cycles (the core
+// elaborates and resets cleanly). With DXA_LMEM_ROW and bank rows wider than
+// a memory line, the row assembly of one worker:
+// - tile rows narrower than a bank row share it, and the beats of one bank
+//   row leave as one write;
+// - a tile row as wide as a bank row fills it alone, so the beat of its first
+//   line is written without waiting for the second line.
 
 #include <iostream>
 #include <cassert>
 #include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <type_traits>
+#include <vector>
 #include "VVX_dxa_core_top.h"
 #include "VX_config.h"
+#include "VX_types.h"
+#include "dxa_meta.h"
 #include "verilated.h"
 #ifdef VCD_OUTPUT
 #include "verilated_vcd_c.h"
@@ -68,6 +78,183 @@ static void reset_dut(int cycles = 4) {
     dut->reset = 0;
 }
 
+#if VX_CFG_DXA_LMEM_ROW
+
+[[noreturn]] static void fail(const char* msg) {
+    std::cout << "FAILED: " << msg << std::endl;
+    std::exit(1);
+}
+
+constexpr uint32_t ROW_BYTES  = VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8); // bank row
+constexpr uint32_t LINE_BYTES = VX_CFG_L2_WORD_SIZE;                        // memory line
+static_assert(ROW_BYTES == 2 * LINE_BYTES, "the row cases take a bank row of two lines");
+
+using gtag_t = std::remove_reference_t<decltype(dut->gmem_req_tag)>;
+
+struct Read { uint64_t addr; gtag_t tag; };
+struct Write { uint64_t cycle; uint64_t addr; std::vector<uint8_t> byteen; std::vector<uint8_t> data; bool done; };
+
+static uint64_t cycle = 0;
+static std::deque<Read> reads;
+static std::vector<Write> writes;
+
+template <typename T> static uint8_t byte_of(const T& v, uint32_t i) {
+    return reinterpret_cast<const uint8_t*>(&v)[i];
+}
+template <typename T> static void set_byte(T& v, uint32_t i, uint8_t b) {
+    reinterpret_cast<uint8_t*>(&v)[i] = b;
+}
+
+static uint8_t pattern(uint64_t byte_addr) { return uint8_t(byte_addr * 7 + 3); }
+
+// One clock; records the memory reads issued and the LMEM writes taken.
+static void step() {
+    clock_cycle();
+    ++cycle;
+    if (dut->gmem_req_valid & 1) {
+        if (dut->gmem_req_rw & 1) fail("unexpected memory write");
+        reads.push_back({uint64_t(dut->gmem_req_addr) * LINE_BYTES, dut->gmem_req_tag});
+    }
+    if (dut->lmem_req_valid & 1) {
+        Write w;
+        w.cycle = cycle;
+        w.addr = uint64_t(dut->lmem_req_addr) * ROW_BYTES;
+        w.byteen.resize(ROW_BYTES);
+        w.data.resize(ROW_BYTES);
+        for (uint32_t i = 0; i < ROW_BYTES; ++i) {
+            w.byteen[i] = (byte_of(dut->lmem_req_byteen, i / 8) >> (i % 8)) & 1;
+            w.data[i] = byte_of(dut->lmem_req_data, i);
+        }
+        w.done = (dut->lmem_req_done & 1) != 0;
+        writes.push_back(w);
+    }
+}
+
+static void dcr_write(uint32_t addr, uint32_t value) {
+    dut->dcr_req_valid = 1;
+    dut->dcr_req_rw    = 1;
+    dut->dcr_req_addr  = addr;
+    dut->dcr_req_data  = value;
+    step();
+    dut->dcr_req_valid = 0;
+}
+
+// Descriptor slot 0: a byte tensor of rows `size0` bytes long, `pitch` apart.
+static void set_desc(uint64_t base, uint32_t rank, uint32_t size0, uint32_t size1,
+                     uint32_t pitch, uint32_t tile0, uint32_t tile1) {
+    const uint32_t d = VX_DCR_DXA_DESC_BASE;
+    dcr_write(d + VX_DCR_DXA_DESC_BASE_LO_OFF, uint32_t(base));
+    dcr_write(d + VX_DCR_DXA_DESC_BASE_HI_OFF, uint32_t(base >> 32));
+    dcr_write(d + VX_DCR_DXA_DESC_SIZE0_OFF, size0);
+    dcr_write(d + VX_DCR_DXA_DESC_SIZE1_OFF, size1);
+    dcr_write(d + VX_DCR_DXA_DESC_STRIDE0_OFF, pitch);
+    dcr_write(d + VX_DCR_DXA_DESC_META_OFF, rank << DXA_DESC_META_DIM_LSB); // 1-byte elements, row-major
+    dcr_write(d + VX_DCR_DXA_DESC_ESTRIDE0_OFF, 1);
+    dcr_write(d + VX_DCR_DXA_DESC_ESTRIDE1_OFF, 1);
+    dcr_write(d + VX_DCR_DXA_DESC_TILESIZE01_OFF, tile0 | (tile1 << 16));
+    dcr_write(d + VX_DCR_DXA_DESC_CFILL_OFF, 0);
+    dcr_write(d + VX_DCR_DXA_DESC_SMEM_STRIDE_OFF, 0);
+}
+
+// dxa_req_data_t, from its LSB: cta_mask, coords[0..4], meta, smem_addr, then
+// wid, uuid and core_id (all 0 here: core 0, warp 0).
+static void issue(uint32_t smem_addr) {
+    constexpr uint32_t CTA_MASK_LSB  = 0;
+    constexpr uint32_t META_LSB      = VX_CFG_NUM_WARPS + 5 * 32;
+    constexpr uint32_t SMEM_ADDR_LSB = META_LSB + 32;
+    auto& req = dut->dxa_req_data;
+    std::memset(&req, 0, sizeof(req));
+    auto set_bits = [&](uint32_t lsb, uint32_t width, uint64_t value) {
+        for (uint32_t i = 0; i < width; ++i) {
+            const uint32_t b = lsb + i;
+            uint8_t& byte = reinterpret_cast<uint8_t*>(&req)[b / 8];
+            byte = uint8_t((byte & ~(1u << (b % 8))) | (((value >> i) & 1) << (b % 8)));
+        }
+    };
+    set_bits(CTA_MASK_LSB, 1, 1);        // one CTA
+    set_bits(META_LSB, 32, 0);           // descriptor slot 0, barrier 0
+    set_bits(SMEM_ADDR_LSB, 32, smem_addr);
+    dut->dxa_req_valid = 1;
+    for (int i = 0; i < 100 && !dut->dxa_req_ready; ++i) step();
+    if (!dut->dxa_req_ready) fail("the DXA did not take the request");
+    step();
+    dut->dxa_req_valid = 0;
+}
+
+static void wait_reads(size_t n) {
+    for (int i = 0; i < 200 && reads.size() < n; ++i) step();
+    if (reads.size() != n) fail("unexpected number of memory reads");
+}
+
+// Returns the read of line `addr` with that line's pattern, for one cycle.
+static void respond(uint64_t addr) {
+    for (auto it = reads.begin(); it != reads.end(); ++it) {
+        if (it->addr != addr) continue;
+        dut->gmem_rsp_valid = 1;
+        dut->gmem_rsp_tag = it->tag;
+        for (uint32_t i = 0; i < LINE_BYTES; ++i) set_byte(dut->gmem_rsp_data, i, pattern(addr + i));
+        reads.erase(it);
+        for (int i = 0; i < 100 && !(dut->gmem_rsp_ready & 1); ++i) step();
+        step();
+        dut->gmem_rsp_valid = 0;
+        return;
+    }
+    fail("no read of the line to answer");
+}
+
+static void run_idle(int n) { for (int i = 0; i < n; ++i) step(); }
+
+// Four 32-byte tile rows, one per memory line, fill one bank row.
+static void test_narrow_rows() {
+    const uint64_t gbase = 0x10000;
+    const uint32_t tile0 = ROW_BYTES / 4, smem = 8 * ROW_BYTES;
+    set_desc(gbase, 2, tile0, 4, LINE_BYTES, tile0, 4);
+    writes.clear();
+    issue(smem);
+    wait_reads(4);
+    for (uint32_t r = 0; r < 4; ++r) respond(gbase + r * LINE_BYTES);
+    run_idle(100);
+    std::cout << "narrow rows: " << writes.size() << " write(s)" << std::endl;
+    if (writes.size() != 1) fail("the beats of a bank row shared by narrow tile rows must leave as one write");
+    const auto& w = writes[0];
+    if (w.addr != smem || !w.done) fail("narrow rows: unexpected address or completion");
+    for (uint32_t i = 0; i < ROW_BYTES; ++i) {
+        const uint32_t r = i / tile0, c = i % tile0;
+        if (!w.byteen[i] || w.data[i] != pattern(gbase + r * LINE_BYTES + c))
+            fail("narrow rows: unexpected bytes");
+    }
+}
+
+// One tile row as wide as a bank row: its first line is written at once.
+static void test_wide_row() {
+    const uint64_t gbase = 0x20000;
+    const uint32_t smem = 16 * ROW_BYTES;
+    set_desc(gbase, 1, ROW_BYTES, 1, 0, ROW_BYTES, 1);
+    writes.clear();
+    issue(smem);
+    wait_reads(2);
+    const uint64_t t0 = cycle;
+    respond(gbase);
+    run_idle(32); // half of DXA_ROW_HOLD
+    std::cout << "wide row: " << writes.size() << " write(s) within 32 cycles";
+    if (!writes.empty()) std::cout << ", first after " << (writes[0].cycle - t0) << " cycles";
+    std::cout << std::endl;
+    if (writes.size() != 1) fail("a beat of a tile row as wide as a bank row must not wait for the rest of the row");
+    respond(gbase + LINE_BYTES);
+    run_idle(100);
+    if (writes.size() != 2 || !writes[1].done) fail("wide row: the second line must complete the transfer");
+    for (uint32_t k = 0; k < 2; ++k) {
+        for (uint32_t i = 0; i < ROW_BYTES; ++i) {
+            const bool mine = (i / LINE_BYTES) == k;
+            if (writes[k].byteen[i] != mine || (mine && writes[k].data[i] != pattern(gbase + i)))
+                fail("wide row: unexpected bytes");
+        }
+    }
+    if (writes[0].addr != smem || writes[1].addr != smem) fail("wide row: unexpected address");
+}
+
+#endif // VX_CFG_DXA_LMEM_ROW
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
 
@@ -94,9 +281,9 @@ int main(int argc, char** argv) {
     dut->dcr_req_valid  = 0;
     dut->dcr_req_rw     = 0;
     dut->dxa_req_valid  = 0;
+    dut->gmem_rsp_valid = 0;
     auto all_ready = [](uint32_t ports) { return (ports >= 32) ? ~0u : ((1u << ports) - 1); };
     dut->gmem_req_ready = all_ready(VX_CFG_NUM_DXA_CORES);
-    dut->gmem_rsp_valid = 0;
     dut->lmem_req_ready = all_ready(VX_CFG_SOCKET_SIZE);
 
     reset_dut();
@@ -104,6 +291,11 @@ int main(int argc, char** argv) {
     // ---- run a few idle cycles -------------------------------------------
     for (int i = 0; i < MAX_SIM_CYCLES; i++)
         clock_cycle();
+
+#if VX_CFG_DXA_LMEM_ROW
+    test_narrow_rows();
+    test_wide_row();
+#endif
 
     std::cout << "PASSED" << std::endl;
 

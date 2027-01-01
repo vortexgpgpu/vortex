@@ -208,6 +208,7 @@ public:
     uint32_t outstanding = 0;    // lines issued and not yet written
     uint32_t writes_emitted = 0; // count for perf
     bool swizzled = false;       // row-major, written in the WGMMA swizzled layout
+    bool row_wait = false;       // tile rows narrower than a bank row share it
   };
 
   struct Worker {
@@ -589,6 +590,10 @@ private:
     // invalid descriptor.
     x.desc = descriptors_.at(req.desc_slot);
     x.smem_stride = x.desc.smem_stride;
+    // A tile row narrower than a bank row shares its bank row with the next
+    // tile rows, which follow it in the local memory; the row buffer waits
+    // for them. A row as wide as a bank row or wider fills it alone.
+    x.row_wait = uint32_t(x.desc.tile_sizes[0]) * desc_elem_bytes(x.desc.meta) < DxaCore::LMEM_ROW_SIZE;
     uint32_t rank = desc_rank(x.desc.meta);
     VX_ASSERT(rank >= 1 && rank <= 5, "invalid DXA rank " << rank << " in descriptor slot " << req.desc_slot);
     DestSwizzle swizzle = desc_swizzle(x.desc.meta);
@@ -1031,10 +1036,12 @@ private:
       beat.core = socket_local_cid;
       beat.last = notify;
       // A row-major line continues where the last one ended, so a beat that
-      // stops short of the row's end has more of the row coming. A scatter
-      // writes an element per beat and a multicast replays each beat to rows
-      // apart: theirs do not wait.
-      beat.row_last = lw.scatter || x.is_multicast || ((end & ~kRowMask) == 0);
+      // stops short of the row's end has more of the row coming. Tile rows as
+      // wide as a bank row fill it alone, from lines that return in any
+      // order, so their beats do not wait for each other. A scatter writes an
+      // element per beat and a multicast replays each beat to rows apart:
+      // theirs do not wait either.
+      beat.row_last = lw.scatter || x.is_multicast || !x.row_wait || ((end & ~kRowMask) == 0);
     } else {
       lead_core_ = socket_local_cid;
       rr_write_ = (w.worker_id + 1) % workers_.size();
