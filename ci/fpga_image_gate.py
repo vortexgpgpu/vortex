@@ -129,6 +129,9 @@ CARD_USERS = ("blackbox.sh --driver=xrt", "blackbox.sh --driver=foldsim", "fpga_
 # Each flow: where it builds, what it leaves, and how its image runs. Both link
 # with v++, so both resume from the same vpl steps.
 VPL_RUNS = os.path.join("_x", "link", "vivado", "vpl", "prj", "prj.runs", "impl_1")
+# What the SLR floorplan writes in the implementation run when it stops the
+# build (hw/scripts/xilinx_slr_pblocks.tcl): a resume would stop the same way.
+FLOORPLAN_VERDICT = "slr_floorplan.verdict"
 TIMING_NAME = "impl_1_hw_bb_locked_timing_summary_routed.rpt"
 FLOWS = {
     "xrt": {"dir": os.path.join("hw", "syn", "xilinx", "xrt"),
@@ -610,7 +613,8 @@ def finish_build(image, bdir, log, proc):
     it ran, not the ones before it), and so does one that fails after
     init_design, which writes none (a resume re-runs it from the synthesis it
     reads), up to MAX_FAILED_RESUMES times; then its runs are moved aside,
-    kept, and the failure stands."""
+    kept, and the failure stands. A build the SLR floorplan stopped is not
+    resumed: its verdict does not change until its sources do."""
     rc = proc.wait()
     proc.log_handle.close()
     # With the clock held, a kernel clock miss can fail make after the image is
@@ -618,7 +622,10 @@ def finish_build(image, bdir, log, proc):
     imaged = os.path.exists(os.path.join(bdir, FLOWS[image["flow"]]["image"]))
     impl = os.path.join(bdir, FLOWS[image["flow"]]["runs"])
     error = "" if not rc or imaged else "the image build failed (exit %d); see %s" % (rc, log)
-    if error and (has_checkpoints(impl) or resume_step(bdir, image) == IMPL_RESUME[-1][1]):
+    verdict = floorplan_verdict(impl)
+    if error and verdict:
+        error += "; the SLR floorplan stopped it, which a resume repeats: %s" % verdict
+    elif error and (has_checkpoints(impl) or resume_step(bdir, image) == IMPL_RESUME[-1][1]):
         failures = read_failures(bdir) + 1
         with open(os.path.join(bdir, FAILURES), "w") as fh:
             fh.write("%d\n" % failures)
@@ -631,6 +638,15 @@ def finish_build(image, bdir, log, proc):
     with open(os.path.join(bdir, DONE), "w") as fh:
         fh.write("%d\n" % rc)
     return error
+
+
+def floorplan_verdict(impl):
+    """The SLR floorplan's verdict when it stopped the build, else ''."""
+    try:
+        with open(os.path.join(impl, FLOORPLAN_VERDICT)) as fh:
+            return " ".join(fh.read().split())
+    except OSError:
+        return ""
 
 
 def read_failures(bdir):

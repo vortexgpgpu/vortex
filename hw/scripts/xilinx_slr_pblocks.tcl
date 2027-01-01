@@ -26,7 +26,9 @@
 # reconcile against the netlist, no ceiling-legal assignment exists, or the
 # SLR crossings exceed the SLLs, the hook raises an error. Handing the design to
 # the automatic partitioner instead would only surface as a routing failure
-# hours later.
+# hours later. The stop's reason is also written to slr_floorplan.verdict in
+# the run directory: the same netlist stops the same way, so a build flow
+# reads it as a failure that a resume would only repeat.
 #
 # Capacity model. Every resource an SLR can run out of is budgeted, not just
 # LUTs: a Vortex socket is DSP-dense (FPU + tensor cores) and cache-dense
@@ -105,6 +107,9 @@
 # blocks and share the hard-block ceiling.
 set ::SLR_RES {LUT BRAM DSP URAM}
 
+# The file a floorplan stop leaves in the run directory, holding its reason.
+set ::SLR_VERDICT slr_floorplan.verdict
+
 # LUTs of the netlist before opt_design per placed LUT, measured on the U55C
 # flat image (222.9k against 199.6k per socket): the printout's placed estimate.
 set ::SLR_PREOPT_LUT_RATIO 1.12
@@ -167,6 +172,9 @@ proc slr_fail {msg} {
         puts "SLR-PBLOCKS: SLR_PBLOCKS_FORCE=1: going on regardless (debug only)."
         return
     }
+    set f [open $::SLR_VERDICT w]
+    puts $f $msg
+    close $f
     error "SLR-PBLOCKS: $msg USE_SLR_PBLOCKS=1 asked for a floorplan, so the run stops here rather than fall back to the automatic SSI partitioner."
 }
 
@@ -545,6 +553,7 @@ proc slr_pblocks_run {} {
     foreach r $::SLR_RES {
         set CEIL($r) [expr {$r eq "LUT" ? $ceil : $hceil}]
     }
+    file delete -force $::SLR_VERDICT
     set ::SLR_FORCE [expr {[info exists ::env(SLR_PBLOCKS_FORCE)] && $::env(SLR_PBLOCKS_FORCE) eq "1"}]
     array unset ::SLR_CLAIMED
     array set ::SLR_CLAIMED {}

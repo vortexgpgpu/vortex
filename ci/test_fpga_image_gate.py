@@ -421,6 +421,31 @@ def test_a_resume_failing_before_its_first_checkpoint_stays_resumable(tmp_path, 
 
 
 @pytest.mark.parametrize("image", [FLAT, FOLD], ids=["flat", "fold"])
+def test_a_build_the_floorplan_stopped_is_not_resumed(tmp_path, sources, monkeypatch, image):
+    monkeypatch.setattr(fig.time, "time", lambda: 1000)
+    tree = str(tmp_path)
+    bdir = fig.build_dir(tree, image)
+    os.makedirs(bdir)
+    fig.write_stamp(bdir, "h", "abc", "r1", "t1", tree + ".src@abc")
+    os.makedirs(tree + ".src@abc")
+    # the same early stop as a resumable one, but the floorplan's verdict
+    _mark(bdir, image, "impl_1", "init_design")
+    impl = os.path.join(bdir, fig.FLOWS[image["flow"]]["runs"])
+    with open(os.path.join(impl, fig.FLOORPLAN_VERDICT), "w") as fh:
+        fh.write("INFEASIBLE — atom socket exceeds ceiling headroom on every SLR.\n")
+    error, log, proc, resumed = fig.start_build(tree, image, 32, "h", ("new", "r2", "t1"),
+                                                "vpl.impl.opt_design", False)
+    assert error == "" and resumed == "vpl.impl.opt_design"
+    proc.rc = 1
+    error = fig.finish_build(image, bdir, log, proc)
+    assert "the SLR floorplan stopped it" in error and "INFEASIBLE" in error
+    assert "resumes" not in error
+    assert os.path.exists(os.path.join(bdir, fig.DONE))
+    assert fig.read_failures(bdir) == 0
+    assert fig.build_state(bdir, image, "h", "r2", "t1") != "interrupted"
+
+
+@pytest.mark.parametrize("image", [FLAT, FOLD], ids=["flat", "fold"])
 def test_only_a_finished_image_is_deleted(tmp_path, sources, image):
     tree = str(tmp_path)
     bdir = fig.build_dir(tree, image)
