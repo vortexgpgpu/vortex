@@ -805,15 +805,16 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 
 ## 4. Workflows
 
-**Every run fails at its wall budget: 3 h, or 7 h for a gate that runs once a night on its own and for a weekly
-run.** A pull request, a push and a `ci.yml` nightly leg have 180 min. `asic_gate.yml`, `fpga_gate.yml` and every
-weekly run (a `ci.yml` weekly leg, `long_tier.yml`, the scheduled `apptainer-ci.yml`) have 420 min. Each job states
+**Every run fails at its wall budget: 3 h, 7 h for the ASIC gate and a weekly run, 12 h for the FPGA gate.** A pull
+request, a push and a `ci.yml` nightly leg have 180 min. `asic_gate.yml` and every weekly run (a `ci.yml` weekly leg,
+`long_tier.yml`, the scheduled `apptainer-ci.yml`) have 420 min, `fpga_gate.yml` 720 min (§4.4). Each job states
 `timeout-minutes` within its workflow's budget, and within GitHub's 360 min on a hosted runner; along any chain of
 `needs` the timeouts add up to at most the budget. A job over 30 min first runs `ci/run_deadline.py`, which stops it
 once the run has spent its budget (a job that waited for a runner) and bounds the job's own command by what is left:
-the two gates pass `--budget 420`, a weekly run sets `VX_CI_WEEKLY=true`, and every other run takes the default 180. A
-case's `timeout` fits the job that runs its tier. `ci/test_workflow_budget.py` enforces all of it. A gate or tier that
-cannot fit is split or loses coverage; it does not get a longer timeout.
+the ASIC gate passes `--budget 420` and the FPGA gate `--budget 720`, a weekly run sets `VX_CI_WEEKLY=true`, and
+every other run takes the default 180. A case's `timeout` fits the job that runs its tier.
+`ci/test_workflow_budget.py` enforces all of it. A gate or tier that cannot fit is split or loses coverage; it does not
+get a longer timeout.
 
 **Every plan fits the budget too.** `ci/wall_budget.py` estimates each run `ci.yml` can make from the planner's own
 jobs and the recorded runtimes: plan, setup and build (20 min), then the jobs in matrix order on the 20 hosted slots,
@@ -1214,9 +1215,19 @@ kernel variant (`-DSPARSE=1`) over its image's CONFIGS. Ray tracing runs on
 `fold` alone (`rt_raycast`, a workload's `images:`): `flat` leaves the RTU
 out to fit, so the folded image keeps it in coverage.
 
-A run fails at 7 h (`timeout-minutes: 420`); an image build can take longer
-(the October U55C builds took 19-20 h). The build trees live outside the
-checkout, under `~/.cache/vortex/fpga_image/<image>`, so a checkout's clean
+Ahead of the images, `ci/interface_gate.sh` (the catalog's `interface` case)
+runs the module-interface check (V-IF-2) on the full-system top
+(`Vortex_gpu`): a Vivado `-rtl` elaboration of `fullgpu64` at one cluster,
+socket and core with `u55c_gate`'s core and cache sizes, with its L2 and
+without, about 11 minutes each (17 GB). The XRT image runs the same check
+beside its v++ build; this one fails in minutes, ahead of the images, and on
+configurations neither image builds. Its verdict joins the run's, and a run
+where it reached none records no SHA.
+
+A run fails at 12 h (`timeout-minutes: 720`); an image build can take longer
+(the October U55C builds took 19-20 h). The 12 h cap is provisional: it is set
+again from the wall time of the first green image. The build trees live outside
+the checkout, under `~/.cache/vortex/fpga_image/<image>`, so a checkout's clean
 does not delete their checkpoints. The image gate never restarts a build.
 The run's deadline interrupts it with SIGINT, which reaches make, v++ and
 Vivado together; the gate waits for them to stop rather than killing make,
@@ -1257,19 +1268,33 @@ by `asic_gate` (Yosys) and `logic_gate` (Beacon).
 
 GitHub cannot condition a schedule on the repository: a cron workflow that
 checks for changes leaves an empty run behind on every quiet night. So the
-workflow has **no schedule**. Cron on the runner's host runs
-[`ci/fpga_gate_dispatch.sh`](../../ci/fpga_gate_dispatch.sh) nightly; it
+workflow has **no schedule**. `ci/schedule_dispatch.sh` (cron on the
+runner's host, every 15 min) runs
+[`ci/fpga_gate_dispatch.sh`](../../ci/fpga_gate_dispatch.sh), which goes on
+only within the gate's slot, 10:00 UTC Sunday to Friday (`schedules.FPGA_GATE`,
+read in UTC whatever the host's time zone), and
 dispatches when the runner is up, no gate run is queued or in progress, and
 either master received an RTL update since the last gated commit (the state
 file `fpga_gate.<repo>.sha`) or an image is still owed
 (`fpga_image_gate.py --pending`): an interrupted build, which the night's
 run resumes, or a built image whose workloads never ran. So an image that
-needs 20 h takes three nights, each run ending at its 7 h cap, and a night
+needs 20 h takes two nights, each run ending at its 12 h cap, and a night
 with no new RTL still resumes it.
+
+**The runner is shared**, one job at a time: `sim_parts.yml` nightly from
+05:00 UTC (dispatched on time, `schedules.SIM_PARTS`: GitHub delivered its cron
+at 11:30-14:00, into the gate's window), the long tier's `lint_self_hosted`
+cases on Saturdays from 12:00, and `logic_gate.yml`'s `gpu` and `split` groups
+on demand. A gate run starts within an hour of its slot and ends by 23:00, so
+it meets neither sim_parts (05:00-09:00 at the latest) nor the long tier (12:00
+to 20:00; so no gate run on Saturday); `ci/wall_budget.py` checks both
+windows. A `gpu` or `split` dispatch waits for the gate's run, up to 12 h, and
+its 3 h deadline step stops it once it has waited 2.5 h: dispatch it outside
+10:00-23:00 UTC, Sunday to Friday.
 
 | behavior | detail |
 |---|---|
-| when it runs | an RTL update: the dispatcher found a change under `hw/` (but the ASIC flows `hw/syn/yosys`, `hw/syn/synopsys` and the testbenches `hw/unittest`), in the configuration TOMLs, in `profiles/u55c_gate.json` or the profiles the images build on (`fullgpu32`, `fullgpu64`), or in `fpga_gate.yaml` (the fold image's configs). Or a manual dispatch |
+| when it runs | an RTL update: the dispatcher found a change under `hw/` (but the ASIC flows `hw/syn/yosys`, `hw/syn/synopsys` and the testbenches `hw/unittest`), in the configuration TOMLs, in `profiles/u55c_gate.json` or the profiles the images build on (`fullgpu32`, `fullgpu64`), in `fpga_gate.yaml` (the fold image's configs), or in `ci/interface_gate.sh`. Or a manual dispatch |
 | when the SHA is recorded | once the gate reaches a verdict, pass or regression. A red master is not rebuilt every night — the failed run is the record. A build error or an interrupted build does not record: the next night's dispatcher retries it, or resumes it with no new RTL |
 | host setup | the crontab line in the script's header, and `gh` authenticated with a token that can dispatch workflows |
 | diagnosis | the workflow summary is the gate's table: every image's clock check and every workload's cycles against its baseline, with the reason behind each verdict that is not a pass |
