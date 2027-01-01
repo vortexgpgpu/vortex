@@ -149,9 +149,11 @@ FLOWS = {
 # profile of its own; they reach the build and the workloads as CONFIGS.
 # `slr_floorplan` (optional, xrt flow): place each socket in one SLR
 # (USE_SLR_PBLOCKS, hw/scripts/xilinx_slr_pblocks.tcl).
+# `foldsim_flags` (optional, foldsim flow): driver options added to
+# hw/syn/foldsim's default set (FOLDSIM_EXTRA_FLAGS).
 IMAGE_KEYS = {"id", "profile", "configs", "flow", "platform", "clock_mhz", "tolerance",
-              "run_timeout_s", "slr_floorplan"}
-OPTIONAL_KEYS = {"configs", "run_timeout_s", "slr_floorplan"}
+              "run_timeout_s", "slr_floorplan", "foldsim_flags"}
+OPTIONAL_KEYS = {"configs", "run_timeout_s", "slr_floorplan", "foldsim_flags"}
 # `images` (optional): the images a workload runs on (default: every image).
 # `configs` (optional): -D flags the workload's kernel is built with, on top
 # of its image's CONFIGS (a kernel variant, such as a sparse operand).
@@ -188,6 +190,10 @@ def spec_errors(doc):
             errors.append("image %s: slr_floorplan is true or false" % name)
         elif image.get("slr_floorplan") and image.get("flow") != "xrt":
             errors.append("image %s: slr_floorplan needs the xrt flow" % name)
+        if "foldsim_flags" in image and not isinstance(image["foldsim_flags"], str):
+            errors.append("image %s: foldsim_flags is a string" % name)
+        elif image.get("foldsim_flags") and image.get("flow") != "foldsim":
+            errors.append("image %s: foldsim_flags needs the foldsim flow" % name)
         if image.get("profile") and not os.path.exists(
                 os.path.join(ROOT, "profiles", image["profile"] + ".json")):
             errors.append("image %s: no profile %r (profiles/%s.json)"
@@ -319,6 +325,8 @@ def _identity(image, configs, xlen):
               image["profile"], str(xlen), " ".join(configs.split())]
     if image.get("slr_floorplan"):
         fields.append("slr_floorplan")
+    if image.get("foldsim_flags"):
+        fields.append("foldsim_flags " + " ".join(image["foldsim_flags"].split()))
     return fields
 
 
@@ -554,8 +562,11 @@ def build_env(image, xlen, resume_from):
     env.pop("VPP_FLAGS", None)
     env.pop("CONFIGS", None)
     env.pop("USE_SLR_PBLOCKS", None)
+    env.pop("FOLDSIM_EXTRA_FLAGS", None)
     if image.get("slr_floorplan"):
         env["USE_SLR_PBLOCKS"] = "1"
+    if image.get("foldsim_flags"):
+        env["FOLDSIM_EXTRA_FLAGS"] = " ".join(image["foldsim_flags"].split())
     if image.get("configs"):
         env["CONFIGS"] = image["configs"]
     if resume_from:

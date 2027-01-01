@@ -112,6 +112,8 @@ FOLDSIM_FREQ ?= 250
 # --domains and --relay.
 FOLDSIM_FLAGS ?= --region-loads 2048 --registered-state --commit-select --state-stages 2 \
                  --pipeline-multipliers --staged-ram-writes --staged-tokens --fold-pipelines
+# Options an image adds to the set (fpga_gate.yaml foldsim_flags).
+FOLDSIM_FLAGS += $(FOLDSIM_EXTRA_FLAGS)
 
 # The region the driver checks the simulator against (its SLR check, and the
 # copies' and state's policies): Foldsim's region of the card (--region
