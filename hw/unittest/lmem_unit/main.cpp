@@ -156,7 +156,9 @@ static std::deque<Req> todo[kBlocks];
 static std::vector<uint64_t> fires;
 static std::vector<Rsp> rsps;
 static bool dma_fired = false;
-static std::vector<uint64_t> dma_fires;
+static std::vector<uint64_t> dma_fires;    // cycles a DMA row read was taken
+static std::vector<uint64_t> dma_wr_fires; // cycles a DMA row write was taken
+static bool rsp_hold = false;              // the blocks do not take responses
 
 static uint64_t pattern(uint32_t word) {
   return (0x5a5a000000000000ull ^ (uint64_t(word) * 0x0001000100010001ull) ^ 0x1234) & kDataMask;
@@ -199,12 +201,15 @@ static void step() {
     }
   }
   for (uint32_t k = 0; k < kBlocks; ++k) {
-    set_bits(sim()->rsp_ready, k, 1, 1);
+    set_bits(sim()->rsp_ready, k, 1, !rsp_hold);
   }
   sim()->eval();
   dma_fired = sim()->dma_req_valid && sim()->dma_req_ready;
   if (dma_fired) {
     dma_fires.push_back(cycle);
+  }
+  if (sim()->dma_wr_valid && sim()->dma_wr_ready) {
+    dma_wr_fires.push_back(cycle);
   }
   for (uint32_t k = 0; k < kBlocks; ++k) {
     if (!todo[k].empty() && get_bits(sim()->req_ready, k, 1)) {
@@ -381,18 +386,23 @@ static constexpr uint32_t kPassBound = 4;
 // A pass issued in cycle t reaches the banks in t + 1 and responds in t + 3.
 static constexpr uint32_t kPassToRsp = 3;
 
-// The longest run of cycles without a DMA access, between two accesses.
-static uint32_t longest_dma_wait() {
+// The longest run of cycles without an event, between two events.
+static uint32_t longest_gap(const std::vector<uint64_t> &at) {
   uint32_t longest = 0;
-  for (size_t i = 1; i < dma_fires.size(); ++i) {
-    const uint32_t gap = uint32_t(dma_fires[i] - dma_fires[i - 1] - 1);
+  for (size_t i = 1; i < at.size(); ++i) {
+    const uint32_t gap = uint32_t(at[i] - at[i - 1] - 1);
     longest = (gap > longest) ? gap : longest;
   }
   return longest;
 }
 
-static bool check_dma_wait(const char *name) {
-  const uint32_t longest = longest_dma_wait();
+// The longest run of cycles without a DMA read, between two reads.
+static uint32_t longest_dma_wait() {
+  return longest_gap(dma_fires);
+}
+
+static bool check_dma_wait(const char *name, const std::vector<uint64_t> &at = dma_fires) {
+  const uint32_t longest = longest_gap(at);
   if (longest != kPassBound) {
     std::printf("FAILED: %s: longest DMA wait %u cycles, expected PASS_BOUND (%u)\n", name, longest, kPassBound);
     ++errors;
@@ -492,6 +502,108 @@ static void dma_cases() {
     std::printf("FAILED: the loads must keep flowing beside the DMA reads\n");
     ++errors;
   }
+}
+
+// The DMA write port (the DXA's row writes), and the turn's conditions:
+// - a DMA read or write request alone takes the banks every cycle after the
+//   one that books them: with no pass waiting there is no turn;
+// - loads back to back beside a DMA write stream: a write access restarts the
+//   turn count as a read does, so the loads keep flowing and the writes wait
+//   at most PASS_BOUND cycles;
+// - loads whose responses are not taken stop when their response credits run
+//   out; a pass that cannot issue takes no turn, so the DMA reads go every
+//   cycle.
+static void dma_port_cases() {
+  const uint32_t kAlone = 100;
+  const uint32_t rows = uint32_t(uint64_t(VX_CFG_LMEM_SIZE) / (kWord * kBanks));
+
+  sim()->dma_req_rw = 0;
+  sim()->dma_req_addr = 1;
+  sim()->dma_req_valid = 1;
+  dma_fires.clear();
+  for (uint32_t n = 0; n < kAlone; ++n) {
+    step();
+  }
+  sim()->dma_req_valid = 0;
+  const size_t rd_alone = dma_fires.size();
+  for (uint32_t n = 0; n < 16; ++n) {
+    step();
+  }
+
+  // a row write to the last row, which no other case uses
+  clear_bits(sim()->dma_wr_data);
+  clear_bits(sim()->dma_wr_byteen);
+  for (uint32_t i = 0; i < kBanks * kWord; ++i) {
+    set_bits(sim()->dma_wr_byteen, i, 1, 1);
+  }
+  sim()->dma_wr_rw = 1;
+  sim()->dma_wr_addr = rows - 1;
+  sim()->dma_wr_valid = 1;
+  dma_wr_fires.clear();
+  for (uint32_t n = 0; n < kAlone; ++n) {
+    step();
+  }
+  const size_t wr_alone = dma_wr_fires.size();
+  std::printf("DMA alone: %zu reads, %zu writes in %u cycles\n", rd_alone, wr_alone, kAlone);
+  if (rd_alone != kAlone - 1 || wr_alone != kAlone - 1) {
+    std::printf("FAILED: a DMA request alone takes the banks every cycle after the first, expected %u\n", kAlone - 1);
+    ++errors;
+  }
+
+  const uint32_t kCycles = 400;
+  for (uint32_t n = 0; n < kCycles; ++n) {
+    todo[0].push_back(read({0}, 2));
+  }
+  rsps.clear();
+  dma_wr_fires.clear();
+  for (uint32_t n = 0; n < kCycles; ++n) {
+    step();
+  }
+  const size_t responses = rsps.size();
+  const size_t writes = dma_wr_fires.size();
+  std::vector<uint64_t> rsp_at;
+  for (const auto &r : rsps) {
+    rsp_at.push_back(r.cycle);
+  }
+  const uint32_t rsp_gap = longest_gap(rsp_at);
+  todo[0].clear();
+  sim()->dma_wr_valid = 0;
+  for (uint32_t n = 0; n < 32; ++n) {
+    step();
+  }
+  std::printf("loads beside a DMA write stream: %zu DMA writes, %zu responses in %u cycles, longest response gap %u, "
+              "longest DMA write wait %u\n",
+              writes, responses, kCycles, rsp_gap, longest_gap(dma_wr_fires));
+  check_dma_wait("loads beside a DMA write stream", dma_wr_fires);
+  if (responses < kCycles / 2 || rsp_gap > kPassBound) {
+    std::printf("FAILED: the loads must keep flowing beside the DMA writes\n");
+    ++errors;
+  }
+
+  // loads that fill their response credits, beside a DMA read stream
+  rsp_hold = true;
+  for (uint32_t n = 0; n < 64; ++n) {
+    todo[0].push_back(read({0}, 2));
+  }
+  sim()->dma_req_valid = 1;
+  for (uint32_t n = 0; n < 32; ++n) {
+    step();
+  }
+  dma_fires.clear();
+  for (uint32_t n = 0; n < kAlone; ++n) {
+    step();
+  }
+  const size_t rd_held = dma_fires.size();
+  sim()->dma_req_valid = 0;
+  rsp_hold = false;
+  rsps.clear();
+  drain();
+  std::printf("DMA reads beside loads without response credits: %zu in %u cycles\n", rd_held, kAlone);
+  if (rd_held != kAlone) {
+    std::printf("FAILED: a pass without response credits must not take a turn, expected %u DMA reads\n", kAlone);
+    ++errors;
+  }
+  rsps.clear();
 }
 
 // An atomic add among loads beside the DMA read stream: it returns the old
@@ -631,6 +743,7 @@ int main(int argc, char **argv) {
   }
 
   dma_cases();
+  dma_port_cases();
   if (VX_CFG_EXT_A_ENABLED) {
     amo_case();
   }

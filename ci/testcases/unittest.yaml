@@ -96,11 +96,12 @@ tests:
   # the first at once, a third after a cycle, and back-to-back two-pass reads
   # keep one pass a cycle. With multi-request, a pair of one block's store and
   # the other's read of the same word: the read joins no store, both ways
-  # round. Beside a DMA row-read stream, a waiting DMA request gives loads
-  # exactly PASS_BOUND turns in a row, and an atomic add's two write-back
-  # cycles take neither a pass nor a DMA access. The shared engine, the
-  # multi-request engine, row engines, 32 lanes on 16 banks, and atomics with
-  # randomized register state at reset.
+  # round. Beside a DMA row-read or row-write stream, a waiting DMA request
+  # gives loads exactly PASS_BOUND turns in a row; alone, or beside loads
+  # without response credits, it takes the banks every cycle; an atomic add's
+  # two write-back cycles take neither a pass nor a DMA access. The shared
+  # engine, the multi-request engine, row engines, 32 lanes on 16 banks, and
+  # atomics with randomized register state at reset.
   - id: hw-lmem-unit
     via: script
     run: >-
