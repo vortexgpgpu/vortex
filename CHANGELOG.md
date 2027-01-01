@@ -7,6 +7,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ## [Unreleased]
 
+- **Global barrier Core ID.** Queue the complete request payload so its Core ID follows the request data path
+  through the module-interface registration check in multi-socket FPGA builds.
+
 ### Added
 
 - **A synthesis baseline re-recorded on another design than it merges with is reported, with the commits it did not
