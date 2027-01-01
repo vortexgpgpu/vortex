@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **A synthesis baseline re-recorded on another design than it merges with is reported, with the commits it did not
+  measure** (`ci/check_baseline_design.py`, each entry's `design` digest). *Why:* #1164 re-recorded the asic `core` before
+  #1158 and merged after it: 41,380 FF under master's RTL at the same config hash, which nothing showed.
 - **The nightly FPGA gate checks every full-system module boundary first** (`ci/interface_gate.sh`, V-IF-2 on `Vortex_gpu`,
   fullgpu64 at one core with and without L2, ~11 min each). *Why:* nothing elaborated the full system ahead of the images, so
   an unregistered request first failed in image B's gen_xo (1342 nets on master 3c03c8a1c).

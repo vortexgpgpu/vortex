@@ -291,6 +291,29 @@ jobs:
         run: bash ci/check_foldsim_discovery.sh
 
   # ---------------------------------------------------------------------------
+  # baseline-design — whether a synthesis baseline the pull request
+  # re-records was measured on the design it merges with
+  # (ci/check_baseline_design.py): the checkout is the merge commit, so a
+  # re-record measured before the base moved is reported, with the design
+  # commits it did not measure, as a warning and in the step summary. It does
+  # not fail: a long re-record is not redone for every commit that lands.
+  # ---------------------------------------------------------------------------
+  baseline-design:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Re-recorded synthesis baselines were measured on this design
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 ci/check_baseline_design.py "origin/$BASE_REF"
+
+  # ---------------------------------------------------------------------------
   # style — the mechanical style rules (docs/guidelines/verilog/style.md,
   # cpp/style.md) and the mechanical part of X-CMT-1 (comments_naming.md), on
   # the lines a pull request adds. Report-only for findings: it lists them and

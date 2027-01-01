@@ -274,6 +274,14 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_record_runtimes.py"
     touches: [ci/record_runtimes.py, ci/test_record_runtimes.py]
+  # ci/check_baseline_design.py: a synthesis baseline re-recorded on one tree
+  # and rebased over a design commit is reported with that commit (exit 1 with
+  # --strict); re-recorded where it lands, it is clean.
+  - id: ci-baseline-design
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_check_baseline_design.py"
+    touches: [ci/check_baseline_design.py, ci/test_check_baseline_design.py, ci/synth_gate.py]
   # ci/cache_store.py: what a cell packs for the shared fsim and ccache stores,
   # what the merge keeps (never a tar of another toolchain or an oversized
   # store), and which cache entries it deletes.
