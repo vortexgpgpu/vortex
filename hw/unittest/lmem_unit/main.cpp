@@ -127,7 +127,7 @@ static uint64_t get_bits(const VlWide<N> &sig, uint32_t lsb, uint32_t width) {
 
 struct Req {
   bool rw = false;
-  bool amo = false;     // an atomic (block 0 only): amo_op on lane 0
+  bool amo = false; // an atomic (block 0 only): amo_op on lane 0
   uint32_t amo_op = 0;
   uint32_t mask = 0;
   uint32_t tag = 0;

@@ -137,7 +137,7 @@ protected:
   uint32_t sel2_block_ = 0;
   std::vector<bool> ready_sent_; // per block, the level last sent on ReqReadyOut
   bool dma_slot_;     // a DMA request was seen the cycle before
-  bool pass_turn_;      // a pass waiting beside a DMA request has this cycle
+  bool pass_turn_;    // a pass waiting beside a DMA request has this cycle
   uint32_t pass_yield_; // turns a waiting DMA request gave since its last access
   bool dma_rd_first_; // the shared port's round-robin choice
   mutable PerfStats perf_stats_;
