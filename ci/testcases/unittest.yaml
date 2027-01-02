@@ -181,6 +181,7 @@ tests:
   # five (a last group of one).
   - id: hw-dxa-lmem-arb-eq
     via: script
+    tier: nightly
     xlen: [64]
     run: >-
       make -C hw/unittest/dxa_lmem_arb_eq clean && make -C hw/unittest/dxa_lmem_arb_eq run &&
