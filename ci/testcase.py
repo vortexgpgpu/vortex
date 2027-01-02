@@ -542,12 +542,12 @@ def _expand_sweep(entry):
 
 
 def lint_config_knobs(cases, root):
-    """Every -DVX_CFG_* a case sets names a knob of VX_config.toml, and no -D
-    names a knob without its VX_CFG_ prefix.
+    """Every -DVX_CFG_* a case sets names a knob of VX_config.toml, no -D names a
+    knob without its VX_CFG_ prefix, and none turns a boolean off with a value.
 
     gen_config.py rejects such a build; the lint names the case before any
-    build, by the same rules (gen_config.unknown_knobs, unprefixed_knobs). The synthesis builds'
-    flags are ci/config_lint.py's.
+    build, by the same rules (gen_config.unknown_knobs, unprefixed_knobs,
+    valued_bool_flags). The synthesis builds' flags are ci/config_lint.py's.
     """
     import gen_config
     cfg = gen_config._load_config(os.path.join(root, "VX_config.toml"))
@@ -561,6 +561,8 @@ def lint_config_knobs(cases, root):
         for name in gen_config.unprefixed_knobs(cfg, defs):
             errors.append("{}: configs set {}, a knob without its VX_CFG_ prefix "
                           "(use -DVX_CFG_{})".format(c.id, name, name))
+        for flag in gen_config.valued_bool_flags(cfg, defs):
+            errors.append("{}: configs set {}".format(c.id, flag))
     return errors
 
 
@@ -1771,6 +1773,25 @@ def lint_scope(changed):
     return "none"
 
 
+# What ci.yml's baseline-design job reads: the synthesis baselines and the
+# check with the digest it compares them on.
+_BASELINE_DESIGN_PATHS = ("ci/baselines/synthesis/", "ci/check_baseline_design.py", "ci/synth_gate.py")
+
+
+def cmd_baseline_design(args):
+    """Whether a pull request's diff runs ci.yml's baseline-design job: true
+    when it changes a synthesis baseline or the check, or is indeterminate."""
+    ref = args.changed_from
+    changed = None if not ref or set(ref) <= set("0") else _changed_files(ref)
+    print("true" if baseline_design_planned(changed) else "false")
+    return 0
+
+
+def baseline_design_planned(changed):
+    """cmd_baseline_design's answer for the files `changed` (None: indeterminate)."""
+    return changed is None or any(f.startswith(_BASELINE_DESIGN_PATHS) for f in changed)
+
+
 def _lint_job(xlen, shard=1, shards=LINT_SHARDS, base=""):
     return {"xlen": xlen, "shard": shard, "shards": shards, "from": base}
 
@@ -2572,6 +2593,10 @@ def main(argv=None):
     ls = sub.add_parser("lint-scope", help="what of rtl-lint a diff needs: full, changed or none")
     ls.add_argument("--changed-from", dest="changed_from")
     ls.set_defaults(func=cmd_lint_scope)
+
+    bd = sub.add_parser("baseline-design", help="whether a diff runs the baseline-design job: true or false")
+    bd.add_argument("--changed-from", dest="changed_from")
+    bd.set_defaults(func=cmd_baseline_design)
 
     r = sub.add_parser("rtl-lint", help="Verilator's lint of the RTL builds that run on another engine")
     r.add_argument("--xlen")

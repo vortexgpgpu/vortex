@@ -52,7 +52,7 @@ run-name: ${{ github.event.inputs.leg && format('CI leg {0}', github.event.input
 env:
   VX_CI_WEEKLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}
 
-# ccache stays on, with one store the cells share across runs (the stores job
+# ccache stays on, with one store the cells share across runs (the caches job
 # below): it keys an object on its compiler, its flags and the contents of
 # every header it read, so a hit is an object of the same inputs. Within a job
 # it turns a cell's repeated sim builds and its config-invariant objects
@@ -100,6 +100,7 @@ jobs:
       profile: ${{ steps.q.outputs.profile }}
       toolchain: ${{ steps.vers.outputs.toolchain }}
       rtl_lint_matrix: ${{ steps.q.outputs.rtl_lint_matrix }}
+      baseline_design: ${{ steps.q.outputs.baseline_design }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -156,7 +157,7 @@ jobs:
           python3 ci/testcase.py lint
           python3 ci/smoke_budget.py
       # The per-case times the shards are balanced on, as the newest master
-      # run recorded them (the runtimes job below); the committed table until
+      # run recorded them (the caches job below); the committed table until
       # one has. The entries are keyed on the committed table, so committing a
       # new one starts their chain over from it.
       - name: Key the recorded runtimes
@@ -258,6 +259,11 @@ jobs:
           echo "cells_cold=$cells_cold" >> "$GITHUB_OUTPUT"
           echo "rtl_lint_matrix=$lint" >> "$GITHUB_OUTPUT"
           echo "rtl-lint: $lint"
+          # The baseline-design job, on a pull request whose diff changes a
+          # synthesis baseline or its check (testcase.py baseline-design).
+          bd=false
+          [ "$EVENT" = "pull_request" ] && bd=$(python3 ci/testcase.py baseline-design --changed-from="$PR_BASE")
+          echo "baseline_design=$bd" >> "$GITHUB_OUTPUT"
           # A red rtl-lint shard runs again even when no cell is planned.
           [ "$cells" = "[]" ] && [ "$lint" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
           # full toolchain (SST build + gem5) only when a cell needs sst or gem5
@@ -289,6 +295,31 @@ jobs:
         run: bash ci/check_geom_setup_gen.sh
       - name: Foldsim discovers the classes (no manifest, class or lift list)
         run: bash ci/check_foldsim_discovery.sh
+
+  # ---------------------------------------------------------------------------
+  # baseline-design — whether a synthesis baseline the pull request
+  # re-records was measured on the design it merges with
+  # (ci/check_baseline_design.py): the checkout is the merge commit, so a
+  # re-record measured before the base moved is reported, with the design
+  # commits it did not measure, as a warning and in the step summary. It does
+  # not fail: a long re-record is not redone for every commit that lands.
+  # Planned only for a diff that changes a baseline or the check.
+  # ---------------------------------------------------------------------------
+  baseline-design:
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.baseline_design == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Re-recorded synthesis baselines were measured on this design
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 ci/check_baseline_design.py "origin/$BASE_REF"
 
   # ---------------------------------------------------------------------------
   # style — the mechanical style rules (docs/guidelines/verilog/style.md,
@@ -575,16 +606,16 @@ jobs:
       # fsim's simulation threads: a hosted runner's 4 vCPUs are 2 cores, and
       # rtlsim's host thread takes one of them.
       FSIM_THREADS: 2
-      # fsim's class store (restored below, merged by the stores job): every
+      # fsim's class store (restored below, merged by the caches job): every
       # class compiled for x86-64-v3, which every hosted runner runs, so runners
-      # of different CPUs share its entries. The cap is over the stores job's
+      # of different CPUs share its entries. The cap is over the stores'
       # limits (3 GB, 4 GB) by one cell's classes (about 0.5 GB), so a cell
       # never trims what it restored.
       FOLDSIM_CPU_CACHE: ${{ github.workspace }}/.fsim_classes
       FOLDSIM_CPU_CACHE_MAX: 4608M
       FOLDSIM_CPU_MARCH: x86-64-v3
       # The SimX (and harness) objects, through ccache: restored below, merged
-      # by the stores job.
+      # by the caches job.
       CCACHE_DIR: ${{ github.workspace }}/.ccache
       # A hung case fails alone instead of running into the job's limit: each
       # case is killed after 4x the wall time CI recorded for it (ci/runtimes.json,
@@ -697,7 +728,7 @@ jobs:
         if: steps.mb.outputs.base
         run: python3 -c "import sys; sys.path.insert(0, 'ci'); import synth_gate; print('\n'.join(synth_gate.reference_cache_done('.beacon_ref')))" > "$RUNNER_TEMP/beacon_ref_done"
       # One fsim store per XLEN on fsim's tools and one SimX ccache, the
-      # newest the stores job saved. fsim checks every entry against the tools
+      # newest the caches job saved. fsim checks every entry against the tools
       # that read it, and ccache every object against its compiler and inputs,
       # so a restore decides only how much is reused, never what is built.
       # Without a store on these tools, one keyed on this toolchain release
@@ -719,7 +750,7 @@ jobs:
           key: ccache-${{ runner.os }}-
           restore-keys: ccache-${{ runner.os }}-
       # What the cell writes into the stores after this stamp is what it packs
-      # for the stores job. (Nothing per run goes into an FSIM_* or FOLDSIM_*
+      # for the caches job. (Nothing per run goes into an FSIM_* or FOLDSIM_*
       # variable: fsim keys its models on those as build settings.)
       - name: Stamp the restored stores
         run: |
@@ -756,7 +787,7 @@ jobs:
           SHARD=()
           [ -n "${{ matrix.shards }}" ] && SHARD=(--shard="${{ matrix.shard }}/${{ matrix.shards }}")
           # Interrupted before the job's timeout, pytest still writes the junit
-          # report, so the runtimes job records the cases a too-long shard did
+          # report, so the caches job records the cases a too-long shard did
           # finish and the next plan splits it; a cancelled job records nothing.
           # The limit is what the run's budget leaves (the deadline step),
           # at most 130 min of the job's 140.
@@ -852,7 +883,7 @@ jobs:
           key: beacon-ref-${{ steps.mb.outputs.base }}-${{ steps.mb.outputs.flow }}-${{ steps.refsave.outputs.id }}
 
       # What the cell compiled into the stores, and the entries it used, for
-      # the stores job to merge: a 1-day artifact, which counts against no
+      # the caches job to merge: a 1-day artifact, which counts against no
       # cache budget. A cell saves no cache entry. Only the default branch
       # packs: a pull request restores the default branch's stores, and what
       # it compiled serves that pull request alone.
@@ -884,156 +915,138 @@ jobs:
           if-no-files-found: ignore
 
   # ---------------------------------------------------------------------------
-  # stores — after a default-branch run's cells, merge what they packed into
-  # the fsim class store of each XLEN and the SimX ccache, trim each to its
-  # limit, save it as one cache entry, and delete the entries it superseded
-  # and the stale toolchain and Beacon entries (ci/cache_store.py). Three
-  # entries in all (about 6 GB), so the toolchain, third_party and runtimes
-  # keep their share of the repository's 10 GB cache budget. Advisory: a failed merge leaves the previous stores in place.
+  # caches — the run's cache writes in one job, after its cells, so they wait
+  # for one hosted slot, not one per store, behind other runs' cells:
+  # - the case times a default-branch push or scheduled leg measured, merged
+  #   into the newest recorded table, for the next plan to balance shards on
+  #   (cases the run did not report keep their time);
+  # - what a default-branch run's cells packed, merged into the fsim class
+  #   store of each XLEN and the SimX ccache one at a time, each trimmed to its
+  #   limit and saved as one cache entry; the entries they superseded and the
+  #   stale toolchain and Beacon entries are deleted (ci/cache_store.py).
+  #   Three entries in all (about 6 GB), so the toolchain, third_party and
+  #   runtimes keep their share of the repository's 10 GB cache budget.
+  # Advisory: a failed record or merge leaves the previous table or store in
+  # place, and no job needs this one.
   # ---------------------------------------------------------------------------
-  stores:
+  caches:
     needs: [plan, setup, tests]
-    if: ${{ !cancelled() && needs.plan.outputs.run == 'true' && needs.plan.outputs.cells != '[]' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
+    # on the default branch only, and only with a record or stores to write
+    if: >-
+      always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.sim_tool == '')) &&
+        (needs.tests.result == 'success' || needs.tests.result == 'failure')) ||
+       (!cancelled() && needs.plan.outputs.run == 'true' && needs.plan.outputs.cells != '[]'))
     runs-on: ubuntu-22.04
+    # the record and the three merges took 6.5 min on a cold run's stores;
+    # each step has its own bound, so a slow one leaves time for the rest
+    timeout-minutes: 10
+    continue-on-error: true
     permissions:
       actions: write
       contents: read
       pull-requests: read
-    timeout-minutes: 10
-    continue-on-error: true
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          # one run's classes: 2.5 GB (xlen 32), 3.7 GB (xlen 64); one run's
-          # SimX objects: up to 3 GB (2.1 GB new over a 0.9 GB restore)
-          - {store: fsim, xlen: 32, path: .fsim_classes, max: 3072M}
-          - {store: fsim, xlen: 64, path: .fsim_classes, max: 4096M}
-          - {store: ccache, xlen: '', path: .ccache, max: 3G}
-    name: stores (${{ matrix.store }}${{ matrix.xlen && format(', {0}', matrix.xlen) || '' }})
     env:
-      # fsim's tools, the store's identity; blank for the ccache
-      TOOLS: ${{ matrix.store == 'fsim' && needs.setup.outputs.fsim_tools || '' }}
+      # A push measures the smoke cells, the scheduled legs (dispatches) the
+      # others; each run's times are merged into the newest recorded table. A
+      # dispatch onto another engine (sim_tool) records nothing: the table holds
+      # the fsim times the planner shards on.
+      RECORD: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.sim_tool == '')) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.tests.result == 'success' || needs.tests.result == 'failure') }}
+      STORES: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.cells != '[]' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     steps:
       - uses: actions/checkout@v4
-      # The cache key of this store without its run suffix, as the cells
-      # restore it (PREFIX, else RELEASE), and the key of its family on the
-      # current tools. The store saved under PREFIX holds the one restored,
-      # so a RELEASE entry goes only after it.
-      - name: Key the store
-        env:
-          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
+        if: always() && (env.RECORD == 'true' || (!cancelled() && env.STORES == 'true'))
+      - name: Key the recorded runtimes
+        id: runtimes_key
+        if: always() && env.RECORD == 'true'
+        run: echo "prefix=runtimes-$(git hash-object ci/runtimes.json | cut -c1-12)-" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v4
+        if: always() && env.RECORD == 'true'
+        with:
+          path: ci/runtimes.json
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+          restore-keys: ${{ steps.runtimes_key.outputs.prefix }}
+      - uses: actions/download-artifact@v4
+        id: junit
+        if: always() && env.RECORD == 'true'
+        with:
+          pattern: junit-*
+          path: junit
+          merge-multiple: true
+      - name: Record the runtimes
+        id: record
+        timeout-minutes: 2
+        if: always() && env.RECORD == 'true' && steps.junit.outcome == 'success'
         run: |
-          if [ "${{ matrix.store }}" = fsim ]; then
-            echo "CURRENT=fsim-store-$RUNNER_OS-$TOOLS-" >> "$GITHUB_ENV"
-            echo "PREFIX=fsim-store-$RUNNER_OS-$TOOLS-x86-64-v3-${{ matrix.xlen }}-" >> "$GITHUB_ENV"
-            echo "RELEASE=fsim-store-$RUNNER_OS-$TOOLCHAIN-x86-64-v3-${{ matrix.xlen }}-" >> "$GITHUB_ENV"
-          else
-            echo "CURRENT=ccache-$RUNNER_OS-" >> "$GITHUB_ENV"
-            echo "PREFIX=ccache-$RUNNER_OS-" >> "$GITHUB_ENV"
-            echo "RELEASE=ccache-$RUNNER_OS-" >> "$GITHUB_ENV"
-          fi
-      # fsim trims its store; nothing else of the toolchain is used.
+          pip install --quiet pyyaml
+          python3 ci/record_runtimes.py --junit-dir junit --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+      - uses: actions/cache/save@v4
+        if: always() && env.RECORD == 'true' && steps.record.outcome == 'success'
+        with:
+          path: ci/runtimes.json
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+      # Once per run, and only by the run of the branch's head: the toolchain
+      # entries of another release, the copies other branches hold of this
+      # branch's entries, and the toolchain and Beacon reference entries of
+      # closed pull requests, whether or not a store merges.
+      - name: Delete the stale cache entries
+        if: ${{ !cancelled() && env.STORES == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
+        run: python3 ci/cache_store.py prune --ref "$REF" --head "$GITHUB_SHA" --toolchain "$RUNNER_OS-toolchain-$TOOLCHAIN-"
+      # fsim trims its stores; nothing else of the toolchain is used.
       - name: Restore the toolchain
-        if: matrix.store == 'fsim'
+        id: toolchain
+        if: ${{ !cancelled() && env.STORES == 'true' }}
         uses: actions/cache/restore@v4
         with:
           path: tools
           key: ${{ runner.os }}-toolchain-${{ needs.plan.outputs.toolchain }}-lite
           restore-keys: ${{ runner.os }}-toolchain-${{ needs.plan.outputs.toolchain }}-
           fail-on-cache-miss: true
+      # One run's classes: 2.5 GB (xlen 32), 3.7 GB (xlen 64). One store at a
+      # time: each frees its disk before the next restores.
+      - name: Merge the fsim store (32)
+        timeout-minutes: 3
+        if: ${{ !cancelled() && env.STORES == 'true' && steps.toolchain.outcome == 'success' }}
+        uses: ./.github/actions/merge-store
+        with:
+          store: fsim
+          xlen: '32'
+          path: .fsim_classes
+          max: 3072M
+          tools: ${{ needs.setup.outputs.fsim_tools }}
+          toolchain: ${{ needs.plan.outputs.toolchain }}
+          token: ${{ github.token }}
+      - name: Merge the fsim store (64)
+        timeout-minutes: 3
+        if: ${{ !cancelled() && env.STORES == 'true' && steps.toolchain.outcome == 'success' }}
+        uses: ./.github/actions/merge-store
+        with:
+          store: fsim
+          xlen: '64'
+          path: .fsim_classes
+          max: 4096M
+          tools: ${{ needs.setup.outputs.fsim_tools }}
+          toolchain: ${{ needs.plan.outputs.toolchain }}
+          token: ${{ github.token }}
+      # One run's SimX objects: up to 3 GB (2.1 GB new over a 0.9 GB restore).
       - name: Install ccache
-        if: matrix.store == 'ccache'
+        id: ccache
+        if: ${{ !cancelled() && env.STORES == 'true' }}
         run: sudo apt-get install -y -qq ccache
-      - name: Restore the store
-        uses: actions/cache/restore@v4
+      - name: Merge the ccache
+        timeout-minutes: 4
+        if: ${{ !cancelled() && env.STORES == 'true' && steps.ccache.outcome == 'success' }}
+        uses: ./.github/actions/merge-store
         with:
-          path: ${{ matrix.path }}
-          key: ${{ env.PREFIX }}
-          restore-keys: |
-            ${{ env.PREFIX }}
-            ${{ env.RELEASE }}
-      # No cell may have compiled anything.
-      - uses: actions/download-artifact@v4
-        continue-on-error: true
-        with:
-          pattern: ${{ matrix.store == 'fsim' && format('fsim-new-{0}-*', matrix.xlen) || 'ccache-new-*' }}
-          path: ${{ runner.temp }}/new
-      - name: Merge and trim
-        id: merge
-        run: |
-          shopt -s nullglob
-          TOOLDIR=$GITHUB_WORKSPACE/tools python3 ci/cache_store.py merge --kind ${{ matrix.store }} \
-            --store ${{ matrix.path }} --tools "$TOOLS" --xlen "${{ matrix.xlen }}" --max ${{ matrix.max }} \
-            "$RUNNER_TEMP"/new/*/*.tar
-      - name: Save the store
-        if: steps.merge.outputs.save
-        uses: actions/cache/save@v4
-        with:
-          path: ${{ matrix.path }}
-          key: ${{ env.PREFIX }}${{ github.run_id }}-${{ github.run_attempt }}
-      # The per-cell fsim entries the stores replaced go with the first leg.
-      # An fsim leg deletes only its own XLEN's entries of other tools: the
-      # other leg, which may start later, restores its own as its base.
-      - name: Delete the superseded entries
-        if: steps.merge.outputs.save
-        env:
-          GH_TOKEN: ${{ github.token }}
-          FAMILY: ${{ matrix.store == 'fsim' && 'fsim-store-' || 'ccache-' }}${{ runner.os }}-
-          TAG: ${{ matrix.store == 'fsim' && format('-x86-64-v3-{0}-', matrix.xlen) || '' }}
-          REF: ${{ github.ref }}
-        run: |
-          python3 ci/cache_store.py entries --ref "$REF" --family "$FAMILY" \
-            --current "$CURRENT" --keep "$PREFIX" --tag="$TAG" --drop fsim-classes-
-      # Once per run, in the ccache leg, and only by the run of the branch's
-      # head: the toolchain entries of another release, the copies other
-      # branches hold of this branch's entries, and the toolchain and Beacon
-      # reference entries of closed pull requests, whether or not this store
-      # merged.
-      - name: Delete the stale cache entries
-        if: ${{ !cancelled() && matrix.store == 'ccache' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REF: ${{ github.ref }}
-          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
-        run: python3 ci/cache_store.py prune --ref "$REF" --head "$GITHUB_SHA" --toolchain "$RUNNER_OS-toolchain-$TOOLCHAIN-"
-
-  # ---------------------------------------------------------------------------
-  # runtimes — a default-branch push records the case times its cells measured,
-  # for the next plan to balance shards on. Cases the run did not report keep
-  # their time.
-  # ---------------------------------------------------------------------------
-  runtimes:
-    needs: [tests]
-    # A push measures the smoke cells, the scheduled legs (dispatches) the
-    # others; each run's times are merged into the newest recorded table. A
-    # dispatch onto another engine (sim_tool) records nothing: the table holds
-    # the fsim times the planner shards on.
-    if: always() && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.sim_tool == '')) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.tests.result == 'success' || needs.tests.result == 'failure')
-    runs-on: ubuntu-22.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@v4
-      - name: Key the recorded runtimes
-        id: runtimes_key
-        run: echo "prefix=runtimes-$(git hash-object ci/runtimes.json | cut -c1-12)-" >> "$GITHUB_OUTPUT"
-      - uses: actions/cache/restore@v4
-        with:
-          path: ci/runtimes.json
-          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
-          restore-keys: ${{ steps.runtimes_key.outputs.prefix }}
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: junit-*
-          path: junit
-          merge-multiple: true
-      - run: pip install --quiet pyyaml
-      - name: Record
-        run: python3 ci/record_runtimes.py --junit-dir junit --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
-      - uses: actions/cache/save@v4
-        with:
-          path: ci/runtimes.json
-          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+          store: ccache
+          path: .ccache
+          max: 3G
+          toolchain: ${{ needs.plan.outputs.toolchain }}
+          token: ${{ github.token }}
 
   complete:
     runs-on: ubuntu-22.04

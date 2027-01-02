@@ -19,12 +19,26 @@ tests:
     via: script
     run: "make -C tests/unittest/addr_map run"
     touches: [sim/common/addr_map.h, tests/unittest/addr_map]
+  # Runs 3 and 4 stage a transfer behind a running one on a stalled memory:
+  # its first read reaches memory three cycles after the running one's last,
+  # as each full worker request buffer takes a read the cycle after a slot
+  # frees. Two workers on one port, then two ports of two workers. The same
+  # case runs on the RTL DXA core in hw-dxa-core-handover. Run 5 takes UMMA,
+  # where a DXA completion also crosses the posted-update arbiter's output
+  # register, a cycle later to the waiting warp.
   - id: dxa-ooo
     via: script
-    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa, sim/simx/socket.cpp, sim/simx/socket.h, sim/common/simobject_lib.h]
+    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa, sim/simx/socket.cpp, sim/simx/socket.h, sim/common/simobject_lib.h,
+      sim/common/simobject.h, sim/simx/barrier_unit.cpp, sim/simx/mem/local_mem.cpp]
     run: >-
       make -C tests/unittest/dxa_ooo run &&
-      make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1"
+      make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1" &&
+      make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2" &&
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=4 -DVX_CFG_DCACHE_NUM_BANKS=2
+      -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2" &&
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE"
   # RV64 only: 16 banks of 8 bytes make a row of two 64-byte lines to pack. At
   # RV32 a row is one line, and the check for two packed writes fails.
   - id: dxa-packed-workers
@@ -37,6 +51,29 @@ tests:
       -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DCACHE_NUM_BANKS=2
       -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2
       -DVX_CFG_DXA_PREFER_IDLE=1 -DVX_CFG_DXA_LMEM_ROW=1"
+  # The least-loaded DXA dispatch, a read port per worker: a request goes to an
+  # idle worker rather than behind a running transfer, requests that find the
+  # workers equally loaded take turns, a freed slot is offered on a pinned
+  # cycle (two workers), and the turn skips a busy worker (four workers).
+  - id: dxa-dispatch-balance
+    via: script
+    tier: nightly
+    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa]
+    run: >-
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2
+      -DVX_CFG_DCACHE_NUM_BANKS=2 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2
+      -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_PREFER_IDLE=1" &&
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=4
+      -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=4
+      -DVX_CFG_DXA_MEM_PORTS=4 -DVX_CFG_DXA_PREFER_IDLE=1"
+  # The same checks on the RTL dispatcher, four workers.
+  - id: hw-dxa-dispatch
+    via: script
+    tier: nightly
+    run: "make -C hw/unittest/dxa_dispatch run"
+    touches: [hw/rtl/dxa/VX_dxa_dispatch.sv, hw/rtl/libs/VX_priority_encoder.sv, hw/unittest/dxa_dispatch]
   # One DXA worker's row assembly, with bank rows of two 64-byte lines (RV64,
   # 16 banks): tile rows narrower than a bank row share it and leave as one
   # write; a tile row as wide as a bank row does not wait for its second line.
@@ -139,9 +176,10 @@ tests:
   # The DXA row-packing arbiter behind its registered worker buffers against a
   # cycle model of its group rule, under random beats and output stalls: the
   # same ready, valid and write every cycle, and every beat written once, with
-  # some inputs holding their beat so that it goes only as a partner. Five
-  # inputs and two parts a row, then six inputs (groups of four and two) and
-  # four parts a row.
+  # some inputs holding their beat so that it goes only as a partner; first,
+  # directed shots pin the order on their own (lead, partner, each part's
+  # writer). Five inputs and two parts a row, then six inputs (groups of four
+  # and two) and four parts a row.
   - id: hw-dxa-lmem-arb
     via: script
     xlen: [64]
@@ -149,6 +187,20 @@ tests:
       make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run &&
       make -C hw/unittest/dxa_lmem_arb clean && make -C hw/unittest/dxa_lmem_arb run ARB_INPUTS=6 ARB_PARTS=4
     touches: [hw/rtl/dxa/VX_dxa_lmem_arb.sv, hw/unittest/dxa_lmem_arb]
+  # The DXA row arbiter against a behavioural reference of its rule, on random
+  # inputs driven inside the SV top, so it runs at the 16 inputs the real
+  # shapes use (the harness above packs inputs into 64-bit ports): each input's
+  # ready, the output valid and the write must agree every cycle, over a sparse
+  # and a dense (mostly paired) mix. Sixteen inputs and two parts a row, then
+  # five (a last group of one).
+  - id: hw-dxa-lmem-arb-eq
+    via: script
+    tier: nightly
+    xlen: [64]
+    run: >-
+      make -C hw/unittest/dxa_lmem_arb_eq clean && make -C hw/unittest/dxa_lmem_arb_eq run &&
+      make -C hw/unittest/dxa_lmem_arb_eq clean && make -C hw/unittest/dxa_lmem_arb_eq run ARB_INPUTS=5
+    touches: [hw/rtl/dxa/VX_dxa_lmem_arb.sv, hw/unittest/dxa_lmem_arb_eq]
   # The same two row cases as dxa-row-wait, on the RTL DXA core.
   - id: hw-dxa-core-rows
     via: script
@@ -156,6 +208,19 @@ tests:
     run: >-
       make -C hw/unittest/dxa_core clean && make -C hw/unittest/dxa_core run
       CONFIGS="-DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DXA_LMEM_ROW=1"
+    touches: [hw/rtl/dxa, hw/unittest/dxa_core]
+  # The stalled-handover runs of dxa-ooo, on the RTL DXA core. The top's
+  # memory ports are the socket's DXA_MEM_PORTS here (its default, one per
+  # worker, is the Beacon dxa DUT's boundary).
+  - id: hw-dxa-core-handover
+    via: script
+    tier: nightly
+    run: >-
+      make -C hw/unittest/dxa_core clean && make -C hw/unittest/dxa_core run
+      CONFIGS="-DVX_CFG_NUM_DXA_CORES=2" PARAMS="-GGMEM_OUT_PORTS=1" &&
+      make -C hw/unittest/dxa_core clean && make -C hw/unittest/dxa_core run
+      CONFIGS="-DVX_CFG_NUM_DXA_CORES=4 -DVX_CFG_DCACHE_NUM_BANKS=2
+      -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2" PARAMS="-GGMEM_OUT_PORTS=2"
     touches: [hw/rtl/dxa, hw/unittest/dxa_core]
   # The DXA worker row buffer against a cycle model of its rule under random
   # tile-row beats, gaps and output stalls: the same ready, valid and write
@@ -274,6 +339,14 @@ tests:
     xlen: [32]
     run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_record_runtimes.py"
     touches: [ci/record_runtimes.py, ci/test_record_runtimes.py]
+  # ci/check_baseline_design.py: a synthesis baseline re-recorded on one tree
+  # and rebased over a design commit is reported with that commit (exit 1 with
+  # --strict); re-recorded where it lands, it is clean.
+  - id: ci-baseline-design
+    via: script
+    xlen: [32]
+    run: python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_check_baseline_design.py"
+    touches: [ci/check_baseline_design.py, ci/test_check_baseline_design.py, ci/synth_gate.py]
   # ci/cache_store.py: what a cell packs for the shared fsim and ccache stores,
   # what the merge keeps (never a tar of another toolchain or an oversized
   # store), and which cache entries it deletes.
@@ -525,7 +598,7 @@ tests:
     tier: full
     via: script
     run: "make -C tests/unittest/umma_contract run"
-    touches: [sim/simx/tcu, tests/unittest/umma_contract, hw/rtl/tcu/VX_tcu_umma.sv]
+    touches: [sim/simx/tcu, tests/unittest/umma_contract, hw/rtl/tcu/VX_tcu_umma.sv, VX_config.toml]
   # vx_wgmma legality under register windows from vx_rwin and vx_rpfx.
   - id: simx-wgmma-decode
     tier: smoke

@@ -276,13 +276,14 @@ def test_a_leg_without_its_tag_deletes_the_other_xlens_base():
 
 
 def _workflow_entries_argv(env):
-    """The stores job's `cache_store.py entries` command line, as bash
+    """The store merge's `cache_store.py entries` command line, as bash
     expands it under `env`."""
     import shlex
     import yaml
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "ci.yml")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "actions",
+                        "merge-store", "action.yml")
     with open(path) as fh:
-        steps = yaml.safe_load(fh)["jobs"]["stores"]["steps"]
+        steps = yaml.safe_load(fh)["runs"]["steps"]
     run = next(s["run"] for s in steps if "cache_store.py entries" in s.get("run", ""))
     line = run.replace("\\\n", " ").split("cache_store.py", 1)[1]
     for k, v in env.items():

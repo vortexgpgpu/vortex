@@ -34,6 +34,7 @@ namespace {
 
 constexpr uint32_t kDxaMemPorts = VX_CFG_DXA_MEM_PORTS;
 static_assert(kDxaMemPorts > 0 && kDxaMemPorts <= VX_CFG_NUM_DXA_CORES && kDxaMemPorts <= VX_CFG_L1_MEM_PORTS);
+static_assert(VX_CFG_NUM_DXA_CORES <= 32, "the dispatcher keeps one candidate bit per worker");
 
 // LMEM "word" granularity for splitting DXA writes. The LocalMem bank
 // model applies byteen relative to a VX_CFG_MEM_BLOCK_SIZE-aligned address,
@@ -264,6 +265,9 @@ public:
   void reset() {
     cycle_ = 0;
     rr_write_ = 0;
+    dispatch_rr_ = workers_.size() - 1; // as if the last worker took the last request
+    dispatch_pick_ = -1;
+    dispatch_idle_ = ~0u;
     queue_.clear();
     desc_present_ = false;
     // perf_stats_ survives: the MPM counters run from device reset.
@@ -385,16 +389,13 @@ public:
 
     // 3) Start a set-up transfer once the worker can take it; otherwise let
     //    the worker's setup engine take the next request.
-    bool prefer_idle = false;
-    if constexpr (VX_CFG_DXA_PREFER_IDLE != 0) {
-      for (const auto &w : workers_) {
-        prefer_idle |= w.dispatch_ready && w.state == WState::IDLE;
-      }
-    }
     // One request is presented at a time, with its descriptor, and taken by
     // one setup slot.
-    bool dispatched = false;
-    for (auto& w : workers_) {
+    const uint32_t num_workers = workers_.size();
+    uint32_t available = 0; // the registered free-slot snapshot (bit per worker)
+    uint32_t idle_now = 0;  // workers with no active transfer
+    for (uint32_t i = 0; i < num_workers; ++i) {
+      auto &w = workers_[i];
       // Preferring idle workers, a setup slot becomes selectable one cycle
       // after it becomes idle; otherwise the first idle one takes the request,
       // even in the cycle its staged transfer starts and frees it.
@@ -404,15 +405,61 @@ public:
         w.staged = false;
         start_worker(w, w.staged_req);
       }
-      if (desc_present_ && selectable && !w.staged && !queue_.empty() && !dispatched && (!prefer_idle || w.state == WState::IDLE)) {
-        dispatched = true;
-        w.dispatch_ready = false;
-        w.staged_req   = queue_.front();
-        w.staged_ready = cycle_ + this->setup_latency(w.staged_req);
-        w.staged       = true;
-        queue_.pop_front();
+      if (selectable && !w.staged) {
+        available |= 1u << i;
+      }
+      if (w.state == WState::IDLE) {
+        idle_now |= 1u << i;
       }
     }
+    int target = -1;
+    if constexpr (VX_CFG_DXA_PREFER_IDLE != 0) {
+      // The worker picked last cycle, always free. Mirrors: VX_dxa_dispatch.
+      target = dispatch_pick_;
+    } else {
+      // The first ready worker.
+      for (uint32_t i = 0; i < num_workers && target < 0; ++i) {
+        if (available & (1u << i)) {
+          target = int(i);
+        }
+      }
+    }
+    bool dispatched = false;
+    if (desc_present_ && !queue_.empty() && target >= 0) {
+      auto &w = workers_[target];
+      VX_ASSERT(!w.staged, "the dispatcher offered a request to a busy setup slot");
+      dispatched = true;
+      w.dispatch_ready = false;
+      w.staged_req = queue_.front();
+      w.staged_ready = cycle_ + this->setup_latency(w.staged_req);
+      w.staged = true;
+      queue_.pop_front();
+    }
+    if constexpr (VX_CFG_DXA_PREFER_IDLE != 0) {
+      // Pick next cycle's worker from registered levels: the least loaded
+      // (idle as of last cycle, else any free slot), taking turns from the
+      // last worker that took a request. A pick that is the worker offered a
+      // request now is dropped for a cycle.
+      const uint32_t preferred = available & dispatch_idle_;
+      const uint32_t pool = preferred ? preferred : available;
+      int pick = -1;
+      for (uint32_t i = dispatch_rr_ + 1; i < num_workers && pick < 0; ++i) {
+        if (pool & (1u << i)) {
+          pick = int(i);
+        }
+      }
+      for (uint32_t i = 0; i < num_workers && pick < 0; ++i) {
+        if (pool & (1u << i)) {
+          pick = int(i);
+        }
+      }
+      dispatch_pick_ = (dispatched && pick == target) ? -1 : pick;
+      if (dispatched) {
+        dispatch_rr_ = uint32_t(target);
+      }
+      dispatch_idle_ = idle_now;
+    }
+    __unused(idle_now);
 
     // The shared registered descriptor read holds the head until accepted.
     // A pop returns the port to idle even if another request is queued.
@@ -1307,6 +1354,12 @@ private:
   bool                   desc_present_ = false;
   std::vector<Worker> workers_;
   uint32_t rr_write_ = 0;
+  // Least-loaded dispatch (VX_CFG_DXA_PREFER_IDLE): the worker that took the
+  // last request, the worker picked for the next one (-1: none), and the
+  // workers idle last cycle.
+  uint32_t dispatch_rr_ = 0;
+  int dispatch_pick_ = -1;
+  uint32_t dispatch_idle_ = 0;
   uint32_t lead_core_ = UINT32_MAX;
   // Row packing: the arbiter's groups and their round-robin states, each the
   // last one granted.
@@ -1348,6 +1401,10 @@ DxaCore::DxaCore(const SimContext &ctx, const char *name, Socket *socket)
 #endif
       gmem_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, VX_CFG_NUM_DXA_CORES, 1, arb_delay, 0);
       for (uint32_t w = 0; w < VX_CFG_NUM_DXA_CORES; ++w) {
+        // The input is the worker's two-entry request buffer, whose ready is
+        // registered (VX_dxa_gmem_req): a slot the arbiter frees takes a
+        // read the next cycle.
+        gmem_arb_->ReqIn.at(w).set_registered_ready(true);
         worker_req_out.at(w).bind(&gmem_arb_->ReqIn.at(w));
         gmem_arb_->RspOut.at(w).bind(&worker_rsp_in.at(w));
       }
@@ -1357,6 +1414,7 @@ DxaCore::DxaCore(const SimContext &ctx, const char *name, Socket *socket)
       snprintf(sname, 100, "%s-gmem-arb%d", name, i);
       auto arb = DxaReadArb::Create(sname, port_workers(i));
       for (uint32_t j = 0; j < port_workers(i); ++j) {
+        arb->inputs.at(j).set_registered_ready(true); // as gmem_arb_'s inputs
         worker_req_out.at(i + j * kDxaMemPorts).bind(&arb->inputs.at(j));
       }
       gmem_req_out.at(i) = &arb->output;

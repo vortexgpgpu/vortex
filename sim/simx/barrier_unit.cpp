@@ -22,13 +22,15 @@
 using namespace vortex;
 
 // Cycles from a barrier op's arrival on req_in to its effect in the barrier
-// store: req_in registers the op a cycle after it read the store, and with
-// several SFU blocks the request is also registered out of its block. A
-// transaction-barrier completion crosses the completion queue and a register
-// before it applies; a global-barrier release applies as it arrives. A release
-// then reaches the warp scheduler registered.
-static constexpr uint32_t kOpApplyLag    = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
-static constexpr uint32_t kEventApplyLag = 2;
+// store. None: req_in registers the op a cycle after it read the store, and
+// with several SFU blocks the register out of the op's block is the SFU's
+// warp-control queue, whose grant already comes a cycle after the op enters
+// it. A transaction-barrier completion arrives on release_in from the head of
+// its completion queue, which addresses the store's registered read, and
+// applies the cycle after; a global-barrier release applies as it arrives. A
+// release then reaches the warp scheduler registered.
+static constexpr uint32_t kOpApplyLag = 0;
+static constexpr uint32_t kEventApplyLag = 1;
 
 // With UMMA, a completion also crosses the output register of the arbiter
 // that merges it with the tensor core's posted arrivals.

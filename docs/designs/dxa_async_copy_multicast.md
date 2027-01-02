@@ -149,10 +149,14 @@ arbiter's ready reaches back into a worker only to pop its buffer's head; a
 beat reaches the LMEM one cycle later than without packing. The write is
 selected as a tree, each group's parts over its own four inputs and then the
 granted group's, so sixteen workers (h200s) cost a group select, not a
-sixteen-way one. The idle-first dispatch gives the first concurrent copies
-to the lowest workers, which share a group. The DXA write counter counts
-worker beats before packing. The LMEM counter counts the resulting
-bank-row writes.
+sixteen-way one. For every beat that could lead, the arbiter forms the
+partner it would take and the beat that writes each part beside the
+round-robins, from the inputs alone; the lead grant then only selects the
+part writers (a binary select in the group), so the partner search drives
+no wide select. The least-loaded dispatch takes turns over the workers,
+so concurrent copies go to neighbours, which mostly share a group. The DXA
+write counter counts worker beats before packing. The LMEM counter counts
+the resulting bank-row writes.
 
 **Row assembly.** The worker buffer also assembles rows, as a TMA unit
 fills shared memory with whole rows. A beat to the same row and core as the
@@ -220,7 +224,9 @@ adds 28 LUTs and 12 flip-flops and no logic level. At the shape `h200s`
 ships (16 workers, two ports, `VX_CFG_DXA_PREFER_IDLE`; the `logic_gate`
 entry `dxa_h200s`) it measures +11,713 LUTs (+4.9%), the buffer and the
 arbiter at 10 levels, and the same slowest register as without assembly
-(the worker setup's, 9 levels). There the buffer's merge compares the
+(the worker setup's, 9 levels). Forming the partner and the part writers
+beside the round-robins, as above, takes 3,152 of those LUTs back and puts
+the arbiter at 9 levels. There the buffer's merge compares the
 newest entry's address with the beat's base and multicast offset without
 adding them, and its count moves by a select.
 
@@ -314,9 +320,14 @@ inputs.
 3. **Socket engine.** A shared queue feeds a single descriptor read.
    By default the dispatcher sends the result to a ready setup slot, even
    when that worker is draining an earlier copy. With `VX_CFG_DXA_PREFER_IDLE=1`
-   it first tries workers with no active transfer. It uses the previous
-   cycle's availability, excluding slots just offered a request. A stalled
-   offer stays with the selected worker until it accepts the request.
+   it sends it to the least-loaded worker: one with no active transfer, else
+   one whose transfer is running. Workers equally loaded take turns, a
+   round-robin from the last worker picked, so a stream of copies spreads
+   over the workers instead of always starting on worker 0. The pick is made
+   a cycle ahead from registered levels (the previous cycle's free slots and
+   idle workers), excluding slots offered a request since, so the chosen
+   worker is always ready when offered and the pick adds no logic to the
+   queue's pop path.
 4. **Setup.** `VX_dxa_setup` latches metadata, decodes rank/elem/LAYOUT,
    computes the initial GMEM base, row length, rolling-cursor deltas, OOB
    limits, and (LAYOUT=1, rank ≤ 2) `dest_kmajor` + `per_lane_stride_bytes`.

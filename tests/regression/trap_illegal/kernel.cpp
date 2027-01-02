@@ -116,8 +116,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // C/D at x21 (not 0 mod 4), A at x12 (not 2 mod 4)
   TRAP_PROBE("", ".word 0x85870a8b", cause[PROBE_WMMA_C_ALIGN], epc_offset[PROBE_WMMA_C_ALIGN]);
   TRAP_PROBE("", ".word 0x85860a0b", cause[PROBE_WMMA_A_ALIGN], epc_offset[PROBE_WMMA_A_ALIGN]);
-  // C/D at x28: its 8 registers leave the window
-  TRAP_PROBE("", ".word 0x85870e0b", cause[PROBE_WMMA_C_WINDOW], epc_offset[PROBE_WMMA_C_WINDOW]);
+  // C/D at x28: its 8 registers leave the window at XLEN 32; at XLEN 64 the
+  // dense group is 4 registers, x28-x31, and the vx_wmma runs
+  TRAP_PROBE("", ".word 0x85870e0b", cause[PROBE_WMMA_C_X28], epc_offset[PROBE_WMMA_C_X28]);
+  // A at x30: its 8 registers, or 4 at XLEN 64, leave the window
+  TRAP_PROBE("", ".word 0x858f0a0b", cause[PROBE_WMMA_A_WINDOW], epc_offset[PROBE_WMMA_A_WINDOW]);
   // C/D, then B, at x0
   TRAP_PROBE("", ".word 0x8587000b", cause[PROBE_WMMA_C_X0], epc_offset[PROBE_WMMA_C_X0]);
   TRAP_PROBE("", ".word 0x84070a0b", cause[PROBE_WMMA_B_X0], epc_offset[PROBE_WMMA_B_X0]);

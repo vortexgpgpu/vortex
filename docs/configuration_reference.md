@@ -24,7 +24,8 @@ Conventions:
   (`--merge-configs`) rewrite it to `X_DISABLE`, or drop it for a knob that is off by
   default, and refuse it for a knob that is on (by default or in the profile) and has no
   `_DISABLE` form; the flows that take `CONFIGS` raw (`sim/rtlsim`, a direct SimX build)
-  need the `X_DISABLE` form ([build_configuration_system.md](designs/build_configuration_system.md) §4.1).
+  refuse it and name the form to use; most `hw/unittest` benches do not run the
+  generator and still read it as on ([build_configuration_system.md](designs/build_configuration_system.md) §4.1).
 - An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).
 - A knob named after a feature (`VX_CFG_X_*` for `VX_CFG_X_ENABLE`, and `VX_CFG_Y_*` for
   `VX_CFG_EXT_Y_ENABLE`) has no effect while the feature is off; one whose name does not
@@ -373,7 +374,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | knob | default | description |
 |---|---|---|
 | `VX_CFG_DXA_MEM_PORTS` | `1` | Global read ports shared with the socket data cache, one per worker at most. |
-| `VX_CFG_DXA_PREFER_IDLE` | `0` | Prefer an idle worker over staging behind a running transfer. |
+| `VX_CFG_DXA_PREFER_IDLE` | `0` | Dispatch to the least-loaded worker: an idle one over staging behind a running transfer, equally loaded workers taking turns. |
 | `VX_CFG_DXA_LMEM_ROW` | `0` | Pack non-completing beats into disjoint cache-line parts of a wide LMEM bank row. |
 | `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_SOCKET_SIZE / 8))` | DXA: copy workers in each socket's DXA engine (one engine per socket), one per 8 cores of the socket. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |

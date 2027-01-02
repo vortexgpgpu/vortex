@@ -9,6 +9,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **`vxbin.py` reads version-2 register notes:** exact counts from 32 up, not whole windows; `VXREGS` stays version 1.
+  *Why:* a kernel naming x0–x39 is charged 64 registers from a version-1 note: 16 of rtx5080's 48 warps are resident, 24
+  at the exact count (SimX, `VX_CSR_RESIDENT_WARPS`). It lands before the toolchain that writes version 2.
+- **A synthesis baseline re-recorded on another design than it merges with is reported, with the commits it did not
+  measure** (`ci/check_baseline_design.py`, each entry's `design` digest). *Why:* #1164 re-recorded the asic `core` before
+  #1158 and merged after it: 41,380 FF under master's RTL at the same config hash, which nothing showed.
 - **The nightly FPGA gate checks every full-system module boundary first** (`ci/interface_gate.sh`, V-IF-2 on `Vortex_gpu`,
   fullgpu64 at one core with and without L2, ~11 min each). *Why:* nothing elaborated the full system ahead of the images, so
   an unregistered request first failed in image B's gen_xo (1342 nets on master 3c03c8a1c).
@@ -284,6 +290,18 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **DXA least-loaded dispatch takes turns among equally loaded workers** (`VX_CFG_DXA_PREFER_IDLE`, RTL and SimX), from
+  a pick registered a cycle ahead. It took the lowest index. *Why:* dxa_h200s Beacon 18 -> 16 levels (1057 -> 741 regs
+  at 8+), +70 LUT; h200s SimX, warp-resident cycles -3.4 to +6.1% by row, no consistent change.
+- **ci.yml writes its caches in one job** (`caches`: the runtimes record, then the three store merges one at a time).
+  *Why:* the tail's four jobs each waited up to 43 min for a slot behind other runs' cells on master run 53150673196;
+  `complete`, the required check, stays its own 5-minute job.
+- **The DXA row arbiter forms each lead's partner and part writers beside its round-robins** (`VX_dxa_lmem_arb.sv`).
+  *Why:* the partner search drove the part selects (fanout 587). Beacon at 16 workers: the arbiter's output register
+  10 -> 9 levels, 248.8 -> 286 MHz predicted, -3,150 LUT (-1.3%); same order and cycles (`hw-dxa-lmem-arb-eq`).
+- **The LSU scheduler's index buffer takes its next slot from registers** (`IBUF_FREE_REG` in `VX_lsu_scheduler.sv`).
+  *Why:* the released slot, two LUTRAM lookups behind the D-cache response tag, fed the free-slot encoder: core_simt's
+  deepest ASIC path, 37 -> 35 Beacon stages for 70 cells, with the same full timing and rtlsim cycles.
 - **A synthesis or Beacon re-record removes the baseline entries of builds the catalog no longer has** (`ci/synth_gate.py`
   `--update-baseline`). *Why:* six Yosys entries (core, top, gfx, gfxvm, tcu, tensor) outlived their builds, which
   nothing gates or re-records, and removing them by hand would edit golden data.
@@ -439,9 +457,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Toolchain v3.0.15 (`TOOLCHAIN_REV`).** LLVM with register windows,
   register groups, the register note and an issue-slot scheduling model; frontends for Zfinx. *Why:* SimX geomean cycles vs
   master at 64 registers: -4.6 % (x32) and -3.1 % (x64) on the regression suite, -8.7 % and -5.5 % on OpenCL.
-- **MX formats need the DPI or TFR FEDP in the RTL.** `VX_tcu_pe` refuses MX with the DSP or FPNEW FEDP at elaboration.
-  *Why:* those FEDPs take no scale factors; Verilator stopped on the unused registers. SimX still builds the pair (its
-  `umma_contract` unit test uses the DSP FEDP for its latency).
+- **MX formats need the DPI or TFR FEDP.** `VX_config.toml` refuses MX with the DSP or FPNEW FEDP, for the RTL and SimX.
+  *Why:* those FEDPs take no scale factors; the RTL stopped at elaboration and SimX modelled a build the RTL cannot make.
+- **UMMA needs a dense A block to fill whole LMEM bank rows.** `VX_config.toml` refuses, for example, 8 threads without
+  FEDP2K on 16 banks. *Why:* `VX_tcu_abuf` stopped such an RTL build at elaboration, while SimX ran it.
 - **`WG_COMMIT` counts arrivals up to the local barrier's limit (1 to 2^`BAR_SIZE_W`), on both models.** *Why:* a warp may
   arrive, or commit a group again, in one generation; the count was held to the core's warps.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
@@ -667,6 +686,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX releases a barrier a cycle earlier with several SFU blocks, as the RTL does.** The cycle for the block's request
+  register is the warp-control queue's grant; the barrier unit counted it again. *Why:* a warp came back 5 cycles after its
+  barrier, the RTL's 4; cases `regression: bar-latency-*`; sim_gate mean gap 0.78 → 0.70 %.
+- **SimX: a warp waiting on a DXA transfer leaves its stall three cycles after the last row's LMEM bank write, as in the
+  RTL.** *Why:* the completion queue's cycle was counted twice, in LocalMem's release link and in the barrier unit's apply
+  lag, so every DXA consumer woke a cycle late. Case `dxa-ooo` (its completion-wake check).
+- **SimX: a DXA worker's read takes a freed request-buffer slot the cycle after** (registered ready, as VX_dxa_gmem_req's
+  VX_stream_buffer). *Why:* the worker arbiters tick before the workers, so behind a stalled memory a staged transfer
+  started, and freed its setup slot, a cycle early. Cases `dxa-ooo` (stalled handover) and `hw-dxa-core-handover` (RTL).
 - **The configuration refuses fewer TCU blocks than issue slots** (`VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH`), which
   VX_tcu_unit and SimX assert. *Why:* the block-count check accepted any divisor, so a Verilator lint of fullgpu64 at one
   block elaborated a TCU LSU tag one bit too wide (WIDTHTRUNC); the RTL assert fires only in a run. Case `ci-gen-config`.
@@ -685,6 +713,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A waiting LMEM DMA request no longer holds off every LSU pass** (`VX_lmem_unit`, SimX in lockstep): a ready pass goes first,
   at most 4 turns in a row (`PASS_BOUND`). *Why:* tensor refills starved the loads: fullgpu64 RTL `wgmma-fp16` 31,146 -> 26,916,
   WGMMA RS -4.9%; DXA writes now wait, `sgemm2_dxa -n64` +2.6% ([LSU](docs/designs/lsu_pipeline_design.md#52-local-path)).
+- **Vulkan placement checks follow the core's CTA size** (`cta_fits` in `tests/vulkan/common.mk`): `hostcoherent`,
+  `fallback_mix` and rqmulti `BARRIER` expect their 128- or 1024-wide workgroups on the device when one CTA holds them.
+  *Why:* on the rtx5080 profile all three failed their 4x4-core pins (`launches=12/12` vs `9/12`) with correct results.
 - **`make clean` removes the SimX runtime's objects** (`sw/runtime/obj`), and CI's build job checks that it leaves no
   `.o`; `dram_sim.o` waits for the Ramulator build. *Why:* a `dram_sim.o` compiled before third_party fetched spdlog held
   the host's fmt, survived `make clean`, and `libsimx.so` failed to link on an undefined `fmt::v9` symbol.
@@ -814,6 +845,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Aggregate test targets under `make -j`.** An app with its own `CONFIGS` builds its runtime and kernel library in a
   directory of that configuration, under a lock. *Why:* siblings relinked the shared libraries while one loaded them,
   and could load another configuration's simulator (`regression:isa-1:simx`, `sw:hip-1:simx`, ...).
+- **A device open no longer finds the registers of the session before it.** After reset each operand collector zeroes its GPR
+  banks, 64 cycles in the default configuration, before it takes an instruction. *Why:* reset does not clear a RAM, so on a
+  powered device the next session's kernels could read the last one's registers (`reopen_regs`).
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
   (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
@@ -859,8 +893,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`--merge-configs` turns an off boolean (`-DX=0`) off for `ifdef`:** `X_DISABLE` for an `X_ENABLE` knob, no flag for one
   off by default, a refusal for one on by default or in the profile with no `_DISABLE` form (`VX_CFG_TCU_FEDP2K` under
   `fullgpu64`, `h100`, `h200*`, where a later merge would restore it). *Why:* `logic_gate.py --configs
-  -DVX_CFG_TCU_FEDP2K=0` built FEDP2K. Flows that take CONFIGS raw (`sim/rtlsim`, direct SimX builds, the Altera, XRT
-  and OPAE flows) still need the `X_DISABLE` form.
+  -DVX_CFG_TCU_FEDP2K=0` built FEDP2K.
+- **A raw off boolean (`-DX=0`, `-DX_DISABLE=0`) is refused** by the flows that resolve CONFIGS without merging them
+  (`sim/rtlsim`, direct SimX, the Altera, XRT and OPAE flows, ...). *Why:* `make -C sim/rtlsim
+  CONFIGS=-DVX_CFG_EXT_F_ENABLE=0` still built F in the RTL.
 - **`PACKAGE_ASSERT` stops the build on a false condition** under Verilator (even with `-Wno-fatal`) and circt-verilog
   (fsim). *Why:* its packed `[-1:0]` range is a legal two-bit type, so the package checks in `VX_gpu_pkg` checked
   nothing under fsim, and Verilator caught one only through a warning.

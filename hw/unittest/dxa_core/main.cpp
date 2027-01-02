@@ -22,6 +22,9 @@
 //   as fast as the wide row's;
 // - a multicast writes each receiver's bank row apart, at once, without
 //   holding the last receiver's for more of its row.
+// With workers behind an arbiter, a transfer staged behind a running one on a
+// stalled memory: its first read reaches memory three cycles after the
+// running one's last.
 
 #include "VVX_dxa_core_top.h"
 #include "VX_config.h"
@@ -48,6 +51,10 @@
 #endif
 
 #define MAX_SIM_CYCLES 1000
+
+// The socket's configurations whose workers share a memory port, staging by
+// first ready.
+#define DXA_HANDOVER_CASE (VX_CFG_NUM_DXA_CORES > 1 && VX_CFG_DXA_MEM_PORTS < VX_CFG_NUM_DXA_CORES && !VX_CFG_DXA_PREFER_IDLE && !VX_CFG_DXA_LMEM_ROW && VX_CFG_DXA_CONTEXTS > 1)
 
 static VVX_dxa_core_top* dut;
 static uint64_t sim_time = 0;
@@ -83,7 +90,7 @@ static void reset_dut(int cycles = 4) {
     dut->reset = 0;
 }
 
-#if VX_CFG_DXA_LMEM_ROW
+#if VX_CFG_DXA_LMEM_ROW || DXA_HANDOVER_CASE
 
 [[noreturn]] static void fail(const char *msg) {
   std::cout << "FAILED: " << msg << std::endl;
@@ -92,13 +99,13 @@ static void reset_dut(int cycles = 4) {
 
 constexpr uint32_t ROW_BYTES = VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8); // bank row
 constexpr uint32_t LINE_BYTES = VX_CFG_L2_WORD_SIZE;                      // memory line
-static_assert(ROW_BYTES == 2 * LINE_BYTES, "the row cases take a bank row of two lines");
 
 using gtag_t = std::remove_reference_t<decltype(dut->gmem_req_tag)>;
 
 struct Read {
   uint64_t addr;
   gtag_t tag;
+  uint64_t cycle;
 };
 struct Write {
   uint64_t cycle;
@@ -121,17 +128,29 @@ static void set_byte(T &v, uint32_t i, uint8_t b) {
   reinterpret_cast<uint8_t *>(&v)[i] = b;
 }
 
-static uint8_t pattern(uint64_t byte_addr) { return uint8_t(byte_addr * 7 + 3); }
+// Port 0's field of a packed port array (a scalar or a wide word), `width` bits.
+template <typename T>
+static uint64_t port0_bits(const T &v, uint32_t width) {
+  uint64_t x = 0;
+  for (uint32_t b = 0; b < width; ++b)
+    x |= uint64_t((byte_of(v, b / 8) >> (b % 8)) & 1) << b;
+  return x;
+}
 
-// One clock; records the memory reads issued and the LMEM writes taken.
+// One clock; records the memory read taken at its edge on port 0 and the LMEM
+// write presented after it.
 static void step() {
+  constexpr uint32_t GMEM_ADDR_BITS = VX_CFG_MEM_ADDR_WIDTH - __builtin_ctz(LINE_BYTES);
+  dut->eval(); // the inputs set since the last edge
+  const bool read = dut->gmem_req_valid & dut->gmem_req_ready & 1;
+  const Read r{port0_bits(dut->gmem_req_addr, GMEM_ADDR_BITS) * LINE_BYTES, dut->gmem_req_tag, cycle};
+  if (read && (dut->gmem_req_rw & 1))
+    fail("unexpected memory write");
   clock_cycle();
   ++cycle;
-  if (dut->gmem_req_valid & 1) {
-    if (dut->gmem_req_rw & 1)
-      fail("unexpected memory write");
-    reads.push_back({uint64_t(dut->gmem_req_addr) * LINE_BYTES, dut->gmem_req_tag});
-  }
+  if (read)
+    reads.push_back(r);
+#if VX_CFG_DXA_LMEM_ROW
   if (dut->lmem_req_valid & 1) {
     Write w;
     w.cycle = cycle;
@@ -145,6 +164,7 @@ static void step() {
     w.done = (dut->lmem_req_done & 1) != 0;
     writes.push_back(w);
   }
+#endif
 }
 
 static void dcr_write(uint32_t addr, uint32_t value) {
@@ -200,6 +220,16 @@ static void issue(uint32_t smem_addr, uint32_t cta_mask = 1) {
   dut->dxa_req_valid = 0;
 }
 
+static void run_idle(int n) {
+  for (int i = 0; i < n; ++i)
+    step();
+}
+
+#if VX_CFG_DXA_LMEM_ROW
+static_assert(ROW_BYTES == 2 * LINE_BYTES, "the row cases take a bank row of two lines");
+
+static uint8_t pattern(uint64_t byte_addr) { return uint8_t(byte_addr * 7 + 3); }
+
 static void wait_reads(size_t n) {
   for (int i = 0; i < 200 && reads.size() < n; ++i)
     step();
@@ -224,11 +254,6 @@ static void respond(uint64_t addr) {
     return;
   }
   fail("no read of the line to answer");
-}
-
-static void run_idle(int n) {
-  for (int i = 0; i < n; ++i)
-    step();
 }
 
 // Four 32-byte tile rows, one per memory line, fill one bank row.
@@ -376,6 +401,44 @@ static void test_multicast_row() {
 
 #endif // VX_CFG_DXA_LMEM_ROW
 
+#if DXA_HANDOVER_CASE
+
+// A transfer staged behind a running one on the same worker, behind a stalled
+// memory: it starts two cycles after the running one issues its last read
+// into the worker's request buffer, whose ready is registered, and issues its
+// first read a cycle later. Its first read reaches memory three cycles after
+// the running one's last (the SimX case in tests/unittest/dxa_ooo).
+// The gap comes from the worker's buffer alone, so it holds with or without
+// an arbiter in front of memory; case hw-dxa-core-handover runs it with the
+// top's memory ports as the socket's (PARAMS=-GGMEM_OUT_PORTS=<DXA_MEM_PORTS>),
+// so the workers share their arbiters as in the GPU.
+static void test_stalled_handover() {
+  constexpr uint32_t lines = 8;
+  const uint64_t gbase = 0x40000;
+  set_desc(gbase, 1, lines * LINE_BYTES, 1, 0, lines * LINE_BYTES, 1);
+  reads.clear();
+  dut->gmem_req_ready = 0;
+  // Both requests take the first worker: the second reaches it once the first
+  // has started and freed its setup slot, and is staged behind it.
+  issue(0);
+  run_idle(20);
+  issue(lines * LINE_BYTES);
+  run_idle(40);
+  dut->gmem_req_ready = 1;
+  run_idle(100);
+  if (reads.size() != 2 * lines)
+    fail("stalled handover: unexpected number of reads");
+  const uint64_t last = reads[lines - 1].cycle, first = reads[lines].cycle;
+  std::cout << "stalled handover: last read of the first transfer at " << last
+            << ", first of the second at " << first << std::endl;
+  if (first - last != 3)
+    fail("stalled handover: the staged transfer's first read must reach memory three cycles after the last");
+}
+
+#endif // DXA_HANDOVER_CASE
+
+#endif // VX_CFG_DXA_LMEM_ROW || DXA_HANDOVER_CASE
+
 int main(int argc, char** argv) {
     Verilated::commandArgs(argc, argv);
 
@@ -418,6 +481,9 @@ int main(int argc, char** argv) {
     test_wide_row();
     test_full_row_beat();
     test_multicast_row();
+#endif
+#if DXA_HANDOVER_CASE
+    test_stalled_handover();
 #endif
 
     std::cout << "PASSED" << std::endl;

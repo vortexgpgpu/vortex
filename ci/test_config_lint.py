@@ -102,10 +102,10 @@ def test_excluded_feature_turned_on(tree):
 
 
 def test_stale_pin(tree):
-    # u55c_gate inherits fullgpu32's issue width 4: pinning it again changes nothing.
-    edit_profile(tree, "u55c_gate", lambda d: d["core"].update(VX_CFG_ISSUE_WIDTH=4))
+    # fullgpu32's 128 KB data cache, pinned again in u55c_gate, changes nothing.
+    edit_profile(tree, "u55c_gate", lambda d: d["core"].update(VX_CFG_DCACHE_SIZE=131072))
     errors = config_lint.errors(str(tree))
-    assert any("u55c_gate.json: pins VX_CFG_ISSUE_WIDTH" in e for e in errors)
+    assert any("u55c_gate.json: pins VX_CFG_DCACHE_SIZE" in e for e in errors)
 
 
 def test_inherited_pin_is_not_stale(tree, monkeypatch):
