@@ -86,5 +86,16 @@
     "args": "-m64 -n64 -k256",
     "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DUMMA_SPARSE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2",
     "driver": "rtlsim"
+  },
+  "sim_variants:umma-swizzle:rtlsim": {
+    "64": {
+      "config_hash": "3d7b5e8909403404",
+      "cycles": 18512,
+      "instrs": 7158
+    },
+    "app": "sgemm_tcu_umma",
+    "args": "-m64 -n64 -k256",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DUMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DKB=4 -DSWIZZLE=3 -DSWIZZLE_CHECK",
+    "driver": "rtlsim"
   }
 }
