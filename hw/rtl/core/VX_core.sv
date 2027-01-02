@@ -1253,12 +1253,21 @@ import VX_tcu_pkg::*;
     assign busy = sched_busy || mem_unit_busy;
 
 `ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // The clock stays on while the operand collectors zero their GPR banks after
+    // reset, one row per cycle (VX_opc_unit).
+    localparam GPR_CLEAR_CYCLES = SIMD_COUNT << `CLOG2(`VX_CFG_GPR_ROWS / `VX_CFG_NUM_GPR_BANKS);
+    localparam GPR_CLEAR_W      = `CLOG2(GPR_CLEAR_CYCLES + 1);
+    reg [GPR_CLEAR_W-1:0] gpr_clear_left_r;
     reg cg_busy_r;
     always @(posedge clk) begin
         if (reset) begin
+            gpr_clear_left_r <= GPR_CLEAR_W'(GPR_CLEAR_CYCLES);
             cg_busy_r <= 1'b0;
         end else begin
-            cg_busy_r <= busy || (| lsu_busy) || dcr_flush_if.req;
+            if (gpr_clear_left_r != 0) begin
+                gpr_clear_left_r <= gpr_clear_left_r - GPR_CLEAR_W'(1);
+            end
+            cg_busy_r <= busy || (| lsu_busy) || dcr_flush_if.req || (gpr_clear_left_r != 0);
         end
     end
     assign cg_busy = cg_busy_r;
