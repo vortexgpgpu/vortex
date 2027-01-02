@@ -195,16 +195,21 @@ graphics front end) are built once and serve every count.
 ### 2.6 Loading a kernel on a device with fewer registers
 
 The toolchain records the registers a kernel needs in an ELF note: section
-`.note.vortex`, owner `Vortex`, type 1, desc `[version 1][named][built_for]`.
-`named` is 32 × (the highest window that any register operand or window
-write of the code names + 1); `built_for` is the `-riscv-vortex-max-regs`
-value. No note means 32.
+`.note.vortex`, owner `Vortex`, type 1, desc `[version][named][built_for]`.
+`named` is at least the registers per thread the code names, never fewer.
+In version 1 it is 32 × (the highest window that any register operand or
+window write of the code names + 1); the pinned toolchain writes version 1.
+Version 2 carries an exact count instead, any count from 32 up, that covers
+every register of a register group (the tensor core's and the wide and matrix
+loads' groups count up to their last register): the register file bounds a
+group by its first register (`VX_opc_unit`). `built_for` is the
+`-riscv-vortex-max-regs` value. No note means 32.
 
 | tool | writes |
 |---|---|
 | assembler (also for `-c` from C) | a note for an object that names a register above `x31` or was built for more than 32 registers, counted from the instructions it encodes: compiled code, inline and module asm, `.insn`, and data in a code section read as possible window writes. A window write whose fields only the linker fills (a relocation) counts as window 7. A `.s` carries `.vortex_max_regs N`, so assembling it later keeps `built_for` |
 | linker (`ld.lld`) | one note for the linked image: `built_for` is the maximum over the input notes, and `named` is counted again from the linked code, after relocations and `--gc-sections`, so neither a stale input note nor a removed function changes it. An image with an XVortex input always gets a note, 32/32 without window code |
-| [`vxbin.py`](../../sw/kernel/scripts/vxbin.py) | the note's counts (the maxima, if it finds several) into a `VXREGS` trailer of the `.vxbin` ([`vxbin.h`](../../sw/common/vxbin.h)), whose header then reads version 3, which a loader that predates the trailer refuses; `named` also goes into every kernel's VXSYMTAB `regs` field, which sets the launch's register-file rows ([register_file.md](register_file.md)) |
+| [`vxbin.py`](../../sw/kernel/scripts/vxbin.py) | reads version-1 and version-2 notes; another version, or a count below 32, is a build error. It writes the note's counts (the maxima, if it finds several) into a `VXREGS` trailer of the `.vxbin` ([`vxbin.h`](../../sw/common/vxbin.h)), which keeps its own version 1 whichever note version they come from; the `.vxbin` header then reads version 3, which a loader that predates the trailer refuses. ⌈`named` / 4⌉ also goes into every kernel's VXSYMTAB `regs` field, which sets the launch's register-file rows ([register_file.md](register_file.md)) |
 
 The device reports its register count as `VX_CAPS_NUM_RV_REGS` (ISA caps
 bits 32+30..31, log2 of the count over 32; §6.3). `Module::place_image`

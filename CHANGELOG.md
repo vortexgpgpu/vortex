@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **`vxbin.py` reads version-2 register notes:** exact counts from 32 up, not whole windows; `VXREGS` stays version 1.
+  *Why:* a kernel naming x0–x39 is charged 64 registers from a version-1 note: 16 of rtx5080's 48 warps are resident, 24
+  at the exact count (SimX, `VX_CSR_RESIDENT_WARPS`). It lands before the toolchain that writes version 2.
 - **A synthesis baseline re-recorded on another design than it merges with is reported, with the commits it did not
   measure** (`ci/check_baseline_design.py`, each entry's `design` digest). *Why:* #1164 re-recorded the asic `core` before
   #1158 and merged after it: 41,380 FF under master's RTL at the same config hash, which nothing showed.
