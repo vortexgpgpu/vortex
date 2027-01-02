@@ -679,6 +679,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **The TFR TCU computes the 4-bit MX formats (MXFP4, NVFP4, LNSF4) without `VX_CFG_TCU_FP8_ENABLE`.** Their lane mask sat
+  inside the FP8 guard, so every output was 0 (#782); the zero gate had the same nesting and never gated them. Cases:
+  `sgemm_tcu-mx-rtlsim-{mxfp4,nvfp4,lnsf4}-nofp8-tfr-nt8`, and the no-FP8 legs of `unittest: run-tcu-unit`.
 - **SimX releases a barrier a cycle earlier with several SFU blocks, as the RTL does.** The cycle for the block's request
   register is the warp-control queue's grant; the barrier unit counted it again. *Why:* a warp came back 5 cycles after its
   barrier, the RTL's 4; cases `regression: bar-latency-*`; sim_gate mean gap 0.78 → 0.70 %.

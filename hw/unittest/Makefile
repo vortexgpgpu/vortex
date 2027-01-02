@@ -440,6 +440,8 @@ run-tcu-unit: run-tcu-uops run-tcu-unit-interleave
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_DPI) -DVX_CFG_NUM_THREADS=8" OPTS="--fmt=2 --ulp=0 --no-trace"
 	$(call tcu_mx_suite,2,1)
 	$(call tcu_mx_suite,4,2)
+	$(call tcu_mx_nofp8,2,1)
+	$(call tcu_mx_nofp8,4,2)
 
 # The native datapath's fp8 and block-scaled formats against the TfrFedp
 # reference model, bit for bit: fp8/bf8, MXFP8/MXBF8 (E8M0 scales), MXFP4 (E8M0)
@@ -458,6 +460,16 @@ TCU_MX_DIRECTED := 10:110:110 8:0:3 9:4:2 8:0xff:127 11:0x7f:0x38 12:0x40:0x40 1
 # the zero gate does): the masked elements are still NaN.
 TCU_MX_MASKED := 8:0xff:127 10:0xff:127 11:0x7f:0x38
 tcu_mx_opts = --fmt=$(word 1,$(subst :, ,$(1))) --sfa=$(word 2,$(subst :, ,$(1))) --sfb=$(word 3,$(subst :, ,$(1)))
+# The fp4 formats without the FP8 datapath (#782): VX_config.toml makes them need
+# only MX and FP4.
+TCU_MX_NOFP8 := $(filter-out -DVX_CFG_TCU_FP8_ENABLE,$(TCU_MX))
+# $(1)=NUM_REGS $(2)=SF
+define tcu_mx_nofp8
+	$(MAKE) -C tcu_fedp clean
+	$(MAKE) -C tcu_fedp NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX_NOFP8)"
+	$(foreach f,10 11 12,$(MAKE) -C tcu_fedp run NUM_REGS=$(1) SF=$(2) CONFIGS="$(TCU_MX_NOFP8)" OPTS="--fmt=$(f) --W=25 --ulp=0 --no-trace" &&) true
+endef
+
 # $(1)=NUM_REGS $(2)=SF
 define tcu_mx_suite
 	$(MAKE) -C tcu_fedp clean

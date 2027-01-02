@@ -357,3 +357,26 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DITYPE=mxfp4 -DOTYPE=fp32 -DVX_CFG_EXT_LDST_MATRIX_ENABLE
   args: -m 64 -n 64 -k 128
   touches: [hw/rtl/tcu, hw/rtl/core/VX_uop_packld.sv, hw/rtl/core/VX_decode.sv, sim/simx/tcu, sim/simx/fragment_layout.h, sim/simx/lsu_unit.cpp, sim/simx/decode.cpp, hw/rtl/VX_gpu_pkg.sv, sw/kernel/include/vx_tensor, sw/kernel/include/vx_intrinsics.h, tests/regression/sgemm_tcu/]
+# The fp4 formats without the FP8 datapath: VX_config.toml makes them need only
+# MX and FP4, and the app adds FP8 unless the configuration names it (#782).
+- id: sgemm_tcu-mx-rtlsim-mxfp4-nofp8-tfr-nt8
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: sgemm_tcu
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_DISABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE -DITYPE=mxfp4 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_TFR
+  args: -m 64 -n 64 -k 128
+- id: sgemm_tcu-mx-rtlsim-nvfp4-nofp8-tfr-nt8
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: sgemm_tcu
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_DISABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DITYPE=nvfp4 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_TFR
+  args: -m 64 -n 64 -k 128
+- id: sgemm_tcu-mx-rtlsim-lnsf4-nofp8-tfr-nt8
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: sgemm_tcu
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_DISABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DITYPE=lnsf4 -DOTYPE=fp32 -DVX_CFG_TCU_FEDP_TYPE_TFR
+  args: -m 64 -n 64 -k 128

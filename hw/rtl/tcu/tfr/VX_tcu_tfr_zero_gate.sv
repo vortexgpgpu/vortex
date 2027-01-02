@@ -86,6 +86,9 @@ module VX_tcu_tfr_zero_gate import VX_tcu_pkg::*; #(
                         vld_mask_k[e * 2 +: 2] = {2{a_i8_nz[e] && b_i8_nz[e]}};
                     end
                 end
+            `endif // VX_CFG_TCU_MX_ENABLE
+            `endif // VX_CFG_TCU_FP8_ENABLE
+            `ifdef VX_CFG_TCU_MX_ENABLE
             `ifdef VX_CFG_TCU_FP4_ENABLE
             `ifdef VX_CFG_TCU_MXFP4_ENABLE
                 TCU_MXFP4_ID: begin
@@ -107,10 +110,9 @@ module VX_tcu_tfr_zero_gate import VX_tcu_pkg::*; #(
                         vld_mask_k[e] = a_i4_nz[e] && b_i4_nz[e];
                     end
                 end
-            `endif
-            `endif
-            `endif
-            `endif
+            `endif // VX_CFG_TCU_LNSF4_ENABLE
+            `endif // VX_CFG_TCU_FP4_ENABLE
+            `endif // VX_CFG_TCU_MX_ENABLE
             `ifdef VX_CFG_TCU_INT8_ENABLE
                 TCU_I8_ID,
                 TCU_U8_ID: begin
