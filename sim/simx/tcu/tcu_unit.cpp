@@ -368,7 +368,40 @@ struct FEDP<vt::uint4, vt::int32>{
 
 using PFN_FEDP_N = uint32_t (*)(const reg_data_t*, const reg_data_t*, uint32_t, uint32_t);
 
+// A format the RTL was not built with must not be dispatched: the hardware gates
+// each format's operand validity mask behind that format's own ifdef
+// (hw/rtl/tcu/tfr/VX_tcu_tfr_zero_gate.sv), so an unbuilt format yields zeros
+// rather than an error. Reject it here, so the mismatch surfaces in simulation
+// instead of silently on silicon.
+//
+// fp16 and bf16 are always available: they are the TFR multiplier's base formats
+// and hw/rtl/tcu/tfr/VX_tcu_tfr_shared_mul.sv builds that multiplier for either
+// VX_CFG_TCU_FP16_ENABLE or VX_CFG_TCU_TF32_ENABLE.
+static constexpr bool tcu_input_format_built(uint32_t IT) {
+  switch (IT) {
+  case vt::tf32::id:
+    return VX_CFG_TCU_TF32_ENABLED;
+  case vt::fp8::id:
+  case vt::bf8::id:
+    return VX_CFG_TCU_FP8_ENABLED;
+  case vt::int8::id:
+  case vt::uint8::id:
+    return VX_CFG_TCU_INT8_ENABLED;
+  case vt::int4::id:
+  case vt::uint4::id:
+    return VX_CFG_TCU_INT4_ENABLED;
+  default:
+    return true;
+  }
+}
+
 static PFN_FEDP_N select_FEDP_N(uint32_t IT, uint32_t OT) {
+  if (!tcu_input_format_built(IT)) {
+    std::cout << "Error: mma input format " << IT << " is not built into this "
+                 "configuration (check VX_CFG_TCU_*_ENABLE matches the hardware)!"
+              << std::endl;
+    std::abort();
+  }
   switch (OT) {
   case vt::fp32::id:
     switch (IT) {
