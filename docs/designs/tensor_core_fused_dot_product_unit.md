@@ -512,6 +512,9 @@ doc does.
 - **Gain:** dynamic energy only; not measured (no gate measures power).
 - **Cost:** one register of `8N` mask bits per FEDP; `TFR` only. `LANE_MASK = 1`
   adds a `2N`-bit mask register and an AND per lane bit to `pipe_mul` and `pipe_aln`.
+- **Status:** a study feature no product GPU builds. It is off in every
+  profile and in every `logic_gate` and `asic_gate` build; the `tensor_wg`
+  case `sgemm_tcu_wg-fedp2k-zero-gate` tests it.
 
 ### 4.9 Performance model
 

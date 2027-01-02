@@ -921,7 +921,9 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   Cycles do not change.
 - **Cost:** zero detectors and one register of `FEDP_K × 8` mask bits per
   element. `TFR` backend only: `VX_define.vh` stops the build if the knob is
-  set without `TCU_FEDP_TYPE_TFR`. Off by default.
+  set without `TCU_FEDP_TYPE_TFR`.
+- **Status:** a study feature no product GPU builds: off by default and in
+  every profile, and no gate measures it (FEDP §4.8).
 
 ### 4.11 A landing queue instead of a grid-wide enable
 

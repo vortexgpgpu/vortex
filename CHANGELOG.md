@@ -290,6 +290,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **The TCU zero gate (`VX_CFG_TCU_ZERO_GATE_ENABLE`) is off in every profile and gate build** (fullgpu64/32, u55c_gate,
+  the `logic_gate`/`asic_gate` tensor builds); `ci/config_lint.py` holds it as a `research` feature. *Why:* an energy study no
+  product GPU builds; `tensor_wg` `sgemm_tcu_wg-fedp2k-zero-gate` still tests it.
 - **DXA least-loaded dispatch takes turns among equally loaded workers** (`VX_CFG_DXA_PREFER_IDLE`, RTL and SimX), from
   a pick registered a cycle ahead. It took the lowest index. *Why:* dxa_h200s Beacon 18 -> 16 levels (1057 -> 741 regs
   at 8+), +70 LUT; h200s SimX, warp-resident cycles -3.4 to +6.1% by row, no consistent change.

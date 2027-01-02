@@ -393,7 +393,7 @@ builds:
 # --- tensor ------------------------------------------------------------------
 
 # TFR tensor core at fullgpu64's tensor settings: every datatype, sparsity,
-# WGMMA, the swizzle, FEDP2K and the zero gate, 32 lanes, the profile's LMEM.
+# WGMMA, the swizzle and FEDP2K, 32 lanes, the profile's LMEM.
 # Not the whole profile: the wrapper is one unit on one issue slot (one TCU
 # block, one LSU block) and is built without F, which the profile's graphics,
 # TFU and wide loads need; none of them is in the unit. Beacon only (158 % of
@@ -409,7 +409,7 @@ builds:
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
     -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE
     -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE
-    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE
+    -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE_WGMMA
 
 # --- graphics ----------------------------------------------------------------
 
@@ -564,7 +564,7 @@ builds:
     -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2
     -DVX_CFG_NUM_SFU_BLOCKS=2
     -DVX_CFG_EXT_TCU_DISABLE -DVX_CFG_TCU_TYPE_WMMA -DVX_CFG_TCU_SWIZZLE_DISABLE
-    -DVX_CFG_TCU_SPARSE_DISABLE -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_ZERO_GATE_DISABLE
+    -DVX_CFG_TCU_SPARSE_DISABLE -DVX_CFG_TCU_MX_DISABLE
     -DVX_CFG_EXT_TFU_DISABLE
     -DVX_CFG_LMEM_DISABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE
     -DVX_CFG_EXT_DXA_DISABLE -DVX_CFG_BAR_ARRIVE_TX_DISABLE
@@ -613,7 +613,7 @@ builds:
   configs: >-
     -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
-    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+    -DVX_CFG_TCU_FP16_ENABLE
   variants:
     wmma:
       configs: -DVX_CFG_TCU_TYPE_WMMA
@@ -637,7 +637,7 @@ builds:
   configs: >-
     -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
-    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+    -DVX_CFG_TCU_FP16_ENABLE
 
 # The UMMA engine with the tile buffers its steps read, at tcu_umma's
 # configuration: every operand field is a port, and a block takes a step when
@@ -654,7 +654,7 @@ builds:
   configs: >-
     -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
-    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+    -DVX_CFG_TCU_FP16_ENABLE
 
 # tcu_umma_tbuf with the tile-buffer options on: B fetched two blocks ahead,
 # and the A rows of one LMEM bank row read together.
@@ -674,7 +674,7 @@ builds:
   configs: >-
     -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
-    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+    -DVX_CFG_TCU_FP16_ENABLE
     -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1
 
 # tcu_umma_tbuf with swizzled operands (VX_CFG_TCU_SWIZZLE_ENABLE) and B fetched
@@ -691,14 +691,14 @@ builds:
   configs: >-
     -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
     -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
-    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+    -DVX_CFG_TCU_FP16_ENABLE
     -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_SWIZZLE_ENABLE
 
 # The tensor core's per-block datapath (VX_tcu_core: the FEDP array, operand
-# and metadata paths) with every format, sparsity and the zero gate, at
-# fullgpu64's FEDP. TCU_PE_RATIO=4 time-shares each dot-product unit over four
-# lane groups: at ratio 1 every format costs 1.99 M LUT and 17.9k DSPs. By
-# division ~450k LUT (35 %) and ~4.4k DSPs (48 %), unmeasured.
+# and metadata paths) with every format and sparsity, at fullgpu64's FEDP.
+# TCU_PE_RATIO=4 time-shares each dot-product unit over four lane groups: at
+# ratio 1 every format costs 1.99 M LUT and 17.9k DSPs. By division ~450k LUT
+# (35 %) and ~4.4k DSPs (48 %), unmeasured.
 - id: tcu_fedp
   platforms: [yosys, fpga]
   group: split
@@ -712,7 +712,6 @@ builds:
     -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE
     -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE
     -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE
-    -DVX_CFG_TCU_ZERO_GATE_ENABLE
 
 # The whole GPU's interconnect: Vortex_gpu at fullgpu64 (4 clusters x 4
 # sockets x 4 cores) with every unit that has a build of its own a black box

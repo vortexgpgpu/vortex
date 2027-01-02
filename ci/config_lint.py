@@ -12,6 +12,8 @@ strings, [] when it passes:
                 sets one side of one exclusive choice and what that side needs
   split         a synthesis build (yosys) turns a unit off, or narrows
                 its lanes, only if another build on the platform measures it
+  research      a research feature (EXCLUDED) is on in no profile and no
+                synthesis build
   stale pins    the PINNED_PROFILES pin no value their toml derivation
                 would produce anyway
   builds        logic_gate.yaml's manifest and builds (synth_gate.py
@@ -139,6 +141,10 @@ EXCLUDED = {
         "category": "no RTL",
         "reason": "node-fetch merging is not built: the RTL and SimX reject any depth but "
                   "0, and the fullgpu feature-completion change erases the knob"},
+    "VX_CFG_TCU_ZERO_GATE_ENABLE": {
+        "category": "research",
+        "reason": "the FEDP zero gate, a dynamic-energy study no product GPU builds; "
+                  "the tensor_wg sgemm_tcu_wg-fedp2k-zero-gate case tests it"},
     "VX_CFG_CLOCK_GATING_ENABLE": {
         "category": "target",
         "reason": "ASIC flows only (integrated clock-gating cells); every other flow refuses it"},
@@ -158,8 +164,10 @@ FEATURE_VALUES = {
     "VX_CFG_L2_SLICE_BIND": 0,
     "VX_CFG_RTU_MERGE_DEPTH": 0,
 }
+# `research`: a feature kept for studies that no product GPU builds; no
+# profile turns it on and no gate measures it.
 CATEGORIES = {"xlen", "simulation", "exclusive", "image", "debug", "target", "topology",
-              "no RTL"}
+              "no RTL", "research"}
 # The categories whose entries name the build that measures the feature.
 MEASURED = {"exclusive", "image"}
 
@@ -410,6 +418,28 @@ def split_errors(ctx, platform_builds):
     return errors
 
 
+def research_errors(ctx, platform_builds):
+    """A research feature is on in no profile and in no synthesis build."""
+    errors = []
+    knobs = sorted(k for k, e in EXCLUDED.items() if e.get("category") == "research")
+    pdir = os.path.join(ctx.root, "profiles")
+    for fname in sorted(os.listdir(pdir)):
+        if not fname.endswith(".json"):
+            continue
+        prof = gen_config.load_profile(fname[:-len(".json")], pdir)
+        for k in knobs:
+            if prof.values.get(k):
+                errors.append("profiles/%s: turns on %s, a research feature no profile "
+                              "builds (ci/config_lint.py EXCLUDED)" % (fname, k))
+    for platform, builds in sorted(platform_builds.items()):
+        for b in builds:
+            for k in knobs:
+                if b["values"].get(k):
+                    errors.append("%s: build %s on %s turns on %s, a research feature no "
+                                  "gate measures" % (SPEC, b["id"], platform, k))
+    return errors
+
+
 def stale_pin_errors(ctx):
     errors = []
     pdir = os.path.join(ctx.root, "profiles")
@@ -470,7 +500,8 @@ def errors(root):
         builds, errs = _platform_builds(ctx, synth_gate.TOOLS[p["tool"]])
         platform_builds[name] = builds
         out += errs
-    return out + build_errors(ctx, platform_builds) + split_errors(ctx, platform_builds)
+    return (out + build_errors(ctx, platform_builds) + split_errors(ctx, platform_builds)
+            + research_errors(ctx, platform_builds))
 
 
 if __name__ == "__main__":

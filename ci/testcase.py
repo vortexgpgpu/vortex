@@ -1904,10 +1904,9 @@ _VARIANT_NEEDS = {
 _VARIANT_KNOBS = _VARIANT_CHOICES | set(_VARIANT_NEEDS)
 
 
-# A UMMA variant at the DSP FEDP: the FEDP type and what it requires (the zero
-# gate is TFR's only, and the DSP FEDP has no scale-factor input for MX).
-_VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_ZERO_GATE_DISABLE",
-                   "VX_CFG_TCU_MX_DISABLE"}
+# A UMMA variant at the DSP FEDP: the FEDP type and what it requires (the DSP
+# FEDP has no scale-factor input for MX).
+_VARIANT_KNOBS |= {"VX_CFG_TCU_FEDP_TYPE_DSP", "VX_CFG_TCU_MX_DISABLE"}
 
 
 # A register-file variant: the registers per thread and the rows that hold
