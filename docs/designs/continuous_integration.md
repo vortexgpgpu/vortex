@@ -512,7 +512,8 @@ a feature (`FEATURE_VALUES`, with the value that leaves it off), is on in
 `fullgpu64` or excluded with a category and a reason (a width, simulation only,
 an exclusive choice with the build that measures the other side, a feature the
 `sim_gate` image leaves off with what measures it and the change that turns it
-on, a target, a topology, no RTL); a platform
+on, a target, a topology, no RTL, or a research feature, which no profile and
+no synthesis build turns on); a platform
 `shape` sets shape knobs only; a variant takes one side of one exclusive
 choice; a split build turns off only what another build measures; and the
 `u55c` profile pins no value the toml derives.

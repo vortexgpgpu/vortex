@@ -357,7 +357,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TCU_LNSF4_ENABLE` | `false` | Tensor core: LNSF4 format, FP4 elements in 16-element blocks with LNS8 (Q4.3 log2) scales; needs MX and FP4. |
 | `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | `5` | Tensor core: fraction bits of the LNSF4 antilog table (2^(k/8) stored as [1.AL] fixed point), the width of its scale multiply; 2..8. At 5 the worst-case antilog error is about 1%; more bits add area for little accuracy. |
 | `VX_CFG_TCU_SPARSE_ENABLE` | `false` | Tensor core: 2:4 structured sparsity, with metadata selecting which B elements meet each compressed A element. |
-| `VX_CFG_TCU_ZERO_GATE_ENABLE` | `false` | Tensor core: zero gate that drops dot-product terms whose A or B element is zero, to save dynamic energy (TFR backend only). |
+| `VX_CFG_TCU_ZERO_GATE_ENABLE` | `false` | Tensor core: zero gate that drops dot-product terms whose A or B element is zero, to save dynamic energy (TFR backend only). A study feature no product GPU builds: no profile turns it on, and no gate measures it. |
 | `VX_CFG_TCU_TYPE` | `"WMMA"` | Instruction architecture. WGMMA adds warpgroup instructions to WMMA. UMMA uses the same shared operand buffers with a single-thread issuer. Values: `"WMMA", "WGMMA", "UMMA"`. |
 | `VX_CFG_TCU_WMMA_ENABLE` | `true` | Keep warp MMA and its metadata instructions alongside UMMA. |
 | `VX_CFG_TCU_TMEM_COLS` | `128` | Tensor memory capacity in 32-bit columns per lane. |
