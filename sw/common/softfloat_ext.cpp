@@ -1017,7 +1017,8 @@ float32_t nvfp4_to_f32(nvfloat4_t a) {
   uint32_t fflags = 0;
   float4_t base = {static_cast<uint8_t>(a.v & 0x0f)};
   auto base_value = vortex::bit_cast<float>(f4e2m1_to_f32(base).v);
-  auto scale_factor = cvt_custom_to_f32(a.sf, 4, 3, softfloat_roundingMode, &fflags);
+  // UE4M3 block scale: bit 7 is padding, 0x7F/0xFF are NaN.
+  auto scale_factor = cvt_custom_to_f32(a.sf & 0x7f, 4, 3, softfloat_roundingMode, &fflags);
   float out = base_value * scale_factor;
   softfloat_exceptionFlags |= fflags;
   float32_t res;
@@ -1027,7 +1028,8 @@ float32_t nvfp4_to_f32(nvfloat4_t a) {
 
 nvfloat4_t f32_to_nvfp4(float32_t a, sffloat8_t scale_factor) {
   uint32_t fflags = 0;
-  float scale = cvt_custom_to_f32(scale_factor.sf, 4, 3, softfloat_roundingMode, &fflags);
+  // UE4M3 block scale: bit 7 is padding, 0x7F/0xFF are NaN.
+  float scale = cvt_custom_to_f32(scale_factor.sf & 0x7f, 4, 3, softfloat_roundingMode, &fflags);
   if (!std::isfinite(scale) || scale == 0.0f) {
     scale = 1.0f;
   }

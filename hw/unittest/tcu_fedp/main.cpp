@@ -1106,9 +1106,9 @@ public:
   // NVFP4 block scales against the UE4M3 definition rather than TfrFedp,
   // which shares the datapath's decode: an exponent field of 0 is subnormal
   // (no hidden bit, exponent 1). With every element 1.0 and c = 0, d is
-  // exactly total_elements * scale_a * scale_b. Each non-NaN scale is swept on
-  // A with B at 1.0 (0x38), then on B; the datapath and TfrFedp must both give
-  // the exact value.
+  // exactly total_elements * scale_a * scale_b. Every byte encoding (0x00..0xFF,
+  // bit 7 padding and 0x7F/0xFF NaN included) is swept on A with B at 1.0 (0x38),
+  // then on B; the datapath and TfrFedp must both give the exact value.
   bool test_nvfp4_scales() {
     if (config_.fmt_s != 11) {
       std::cout << "--scale-sweep needs --fmt=11 (nvfp4)" << std::endl;
@@ -1138,10 +1138,13 @@ public:
 
     int checked = 0;
     for (int side = 0; side < 2; ++side) {
-      for (int sf = 0; sf < 0x7f; ++sf) { // 0x7f is NaN
+      for (int sf = 0; sf < 256; ++sf) { // bit 7 is padding; 0x7f and 0xff are NaN
         const uint8_t sfa = side ? 0x38 : uint8_t(sf);
         const uint8_t sfb = side ? uint8_t(sf) : 0x38;
-        const float expected = float(total_elements * ue4m3(sfa) * ue4m3(sfb));
+        const bool expect_nan = (sf & 0x7f) == 0x7f;
+        const float expected = expect_nan
+            ? NAN
+            : float(total_elements * ue4m3(sfa) * ue4m3(sfb));
         uint8_t sf_slot_a[SF], sf_slot_b[SF];
         for (int k = 0; k < SF; ++k) {
           sf_slot_a[k] = sfa;
@@ -1157,7 +1160,10 @@ public:
 #else
         const float model = expected;
 #endif
-        if (dut_result != expected || model != expected) {
+        const bool ok = expect_nan
+            ? (std::isnan(dut_result) && std::isnan(model))
+            : (dut_result == expected && model == expected && !std::signbit(dut_result));
+        if (!ok) {
           std::cout << "NVFP4 scale sweep failed: sf_a=0x" << std::hex << int(sfa)
                     << ", sf_b=0x" << int(sfb) << std::dec << std::endl;
           print_float("  expected=", expected, true);

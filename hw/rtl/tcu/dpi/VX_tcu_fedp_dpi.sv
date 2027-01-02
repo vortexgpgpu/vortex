@@ -195,8 +195,9 @@ module VX_tcu_fedp_dpi import VX_tcu_pkg::*; #(
                             dpi_fadd(enable, int'(0), temp, group_prod, 3'b0, group_prod, fflags);
                         end
                     end
-                    dpi_f2f(enable, int'(0), int'(4), {56'hffffffffffffff, sf_a[s]}, 3'b0, a_f, fflags);
-                    dpi_f2f(enable, int'(0), int'(4), {56'hffffffffffffff, sf_b[s]}, 3'b0, b_f, fflags);
+                    // UE4M3 block scale: bit 7 is padding, 0x7F/0xFF are NaN.
+                    dpi_f2f(enable, int'(0), int'(4), {56'hffffffffffffff, sf_a[s] & 8'h7f}, 3'b0, a_f, fflags);
+                    dpi_f2f(enable, int'(0), int'(4), {56'hffffffffffffff, sf_b[s] & 8'h7f}, 3'b0, b_f, fflags);
                     dpi_fmul(enable, int'(0), a_f, b_f, 3'b0, temp, fflags);
                     dpi_fmul(enable, int'(0), group_prod, temp, 3'b0, group_prod, fflags);
                     dpi_fadd(enable, int'(0), group_prod, prod, 3'b0, prod, fflags);
