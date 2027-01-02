@@ -679,6 +679,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX releases a barrier a cycle earlier with several SFU blocks, as the RTL does.** The cycle for the block's request
+  register is the warp-control queue's grant; the barrier unit counted it again. *Why:* a warp came back 5 cycles after its
+  barrier, the RTL's 4; cases `regression: bar-latency-*`; sim_gate mean gap 0.78 → 0.70 %.
 - **The configuration refuses fewer TCU blocks than issue slots** (`VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH`), which
   VX_tcu_unit and SimX assert. *Why:* the block-count check accepted any divisor, so a Verilator lint of fullgpu64 at one
   block elaborated a TCU LSU tag one bit too wide (WIDTHTRUNC); the RTL assert fires only in a run. Case `ci-gen-config`.
