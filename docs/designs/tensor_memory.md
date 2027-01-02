@@ -242,11 +242,15 @@ platform, cells and stages on ASIC):
 | B_AHEAD 0 → 2 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 35,405 → 19,277 / 35,399 → 19,271 | +0.6% LUT, 16 → 15 levels; ASIC +0.3% cells, 36 → 34 stages |
 | A_BANKROW 0 → 1 | 32 threads, 16 banks, `umma_ops -n128 -i64` | 24,342 → 21,270 / 24,336 → 21,264 | not built at this shape |
 | A_BANKROW 0 → 1 | 8 threads, 8 warps, `umma_ops -n128 -i64` | 35,405 → 33,869 / 35,399 → 33,863 | +10.2% LUT, 16 → 25 levels; ASIC +6.1% cells, 36 → 38 stages |
-| SWIZZLE off → on | XLEN 32, 8 threads, 8 warps, 16 banks, B_AHEAD 2, `sgemm_tcu_umma` 512³ with 64-byte stage rows (`-DKB=4 -DPIPE_N=3 -DTMEM_NCHUNK=4`) | 1,091,001 → 864,522 / 1,090,274 → 864,687 | +1.1% LUT, 15 levels; ASIC +0.8% cells, 36 stages |
+| SWIZZLE off → on | XLEN 32, 8 threads, 8 warps, 16 banks, B_AHEAD 2, `sgemm_tcu_umma` 512³ with 64-byte stage rows (`-DKB=4 -DPIPE_N=3 -DTMEM_NCHUNK=4`) | 1,091,001 → 864,522 / 1,090,274 → 864,687 | +1.1% LUT, 15 levels; ASIC +0.8% cells, 36 stages; the DXA's swizzled writes add 0.1% LUT and 0.08% cells more |
 
 On one `h200s` core, B_AHEAD=2 adds 0.3% to the core's LUTs and 0.1% to its
-ASIC cells, A_BANKROW 3.5% and 1.8%, and the swizzle 0.1% and 0.07%. None
-changes the core's depth (26 levels; ASIC 44 stages).
+ASIC cells, A_BANKROW 3.5% and 1.8%, and the swizzle 0.1% and 0.07%. The
+swizzle also builds the DXA's swizzled writes, outside the core: on the
+sixteen workers of `h200s`'s DXA they add 7,047 LUTs and 41,536 cells, so
+swizzled operands cost 9,641 LUTs (0.36% of the core) and 62,514 cells (0.20%)
+in all, against A_BANKROW's 95,693 and 554,516. None changes the core's depth
+(26 levels; ASIC 44 stages).
 
 The TCU class in [VX_types.toml](../../VX_types.toml) defines these
 `VX_CSR_MPM_TCU_*` counters per core.
