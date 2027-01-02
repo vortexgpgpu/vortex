@@ -1200,7 +1200,9 @@ container.
 On the self-hosted runner with Vivado and the U55C card. It gates master's
 head. One job, `images`, builds two whole GPUs as U55C images in parallel,
 then runs the `workloads:` of `fpga_gate.yaml` on the card, one image after
-the other:
+the other. The job takes the toolchain `VERSION` pins through `setup-vortex`,
+as every other job does: its `TOOLDIR` reaches the image trees over the one
+their `config.mk` names.
 
 | image | profile | flow | kernel clock |
 |---|---|---|---|
