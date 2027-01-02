@@ -2,7 +2,7 @@
 """Collapse the Yosys/OpenSTA report set into one synth_summary.csv.
 
 The Xilinx flow's project.tcl already emits a single synth_summary.csv, and
-ci/fpga_gate.py reads only that file. The Yosys flow instead scatters its
+ci/synth_gate.py reads only that file. The Yosys flow instead scatters its
 numbers across reports/{stat_lib,sram_area,wns,tns,power}.rpt, so a gate over
 this flow would need a parser per report. Emitting the same one-row CSV here
 keeps report-format knowledge next to the tool that produces it, and lets the
@@ -45,8 +45,12 @@ def slack(path):
 def area(path):
     """Total and sequential cell area, plus cell count, from `stat -liberty`."""
     text = read(path)
+    # A netlist that kept units reports each module, then the design's totals
+    # (each unit once per instance) under "design hierarchy".
+    if "=== design hierarchy ===" in text:
+        text = text.split("=== design hierarchy ===", 1)[1]
     out = {}
-    m = re.search(r"Chip area for module\s+'\\?[^']*':\s*([\d.]+)", text)
+    m = re.search(r"Chip area for (?:top )?module\s+'\\?[^']*':\s*([\d.]+)", text)
     if m:
         out["cell_area_um2"] = round(float(m.group(1)), 3)
     m = re.search(r"used for sequential elements:\s*([\d.]+)", text)

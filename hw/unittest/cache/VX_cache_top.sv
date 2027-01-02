@@ -86,7 +86,11 @@ module VX_cache_top import VX_gpu_pkg::*; #(
     parameter bit SLICE_BIND            = 0,
     parameter SLICE_GRANULE         = L2_SLICE_GRANULE,
 
-    parameter MEM_TAG_WIDTH         = cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH)
+    // The cache's memory tag; the uncached bypass widens it by a select bit
+    // over the wider of the fill and bypass tags (as in VX_cache_wrap)
+    parameter MEM_TAG_WIDTH         = NC_ENABLE ? (`MAX(cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH),
+                                                        cache_bypass_tag_width(NUM_REQS, (SLICE_BIND ? 1 : MEM_PORTS), SECTOR_SIZE, WORD_SIZE, TAG_WIDTH)) + 1)
+                                                : cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH)
  ) (
     input wire clk,
     input wire reset,

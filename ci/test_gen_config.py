@@ -69,9 +69,8 @@ def test_tfr_fpga_latency_takes_the_normalize_cycle_at_every_width(threads, fedp
 
 
 @pytest.mark.parametrize("shared", ["MULTI_REQ_ENABLE", "STORE_MERGE_ENABLE"])
-@pytest.mark.parametrize("option", ["WR_ROW_ENABLE", "TCU_RDPORT_ENABLE"])
-def test_lmem_exclusive_engines(shared, option):
-    flags = f"-DVX_CFG_LMEM_{option}"
+def test_lmem_exclusive_engines(shared):
+    flags = "-DVX_CFG_LMEM_WR_ROW_ENABLE"
     gc.resolve_config(VX_CONFIG, flags, xlen=32)
     with pytest.raises(ValueError, match=f"LMEM_{shared}"):
         gc.resolve_config(VX_CONFIG, flags + f" -DVX_CFG_LMEM_{shared}", xlen=32)
@@ -240,6 +239,19 @@ def test_cflags_of_a_rejected_configuration_exit_non_zero():
                                "(VX_config.toml [[check]])"
 
 
+def test_a_64_bit_profile_is_refused_by_a_32_bit_build():
+    # h200s names no xlen itself: it inherits h100's 64 through h200.
+    def gen(xlen):
+        return subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), f"--config={VX_CONFIG}",
+                               "--profile=h200s", f"--xlen={xlen}", "--merge-configs", "--cflags="],
+                              capture_output=True, text=True, check=False)
+    p = gen(32)
+    assert p.returncode != 0
+    assert "models a 64-bit machine" in p.stderr
+    p = gen(64)
+    assert p.returncode == 0, p.stderr
+
+
 def test_a_knob_the_toml_does_not_define_is_rejected():
     # The knob VX_CFG_NUM_DXA_CORES replaced: nothing would read it.
     with pytest.raises(ValueError, match="VX_CFG_NUM_DXA_UNITS"):
@@ -350,6 +362,19 @@ def test_an_issue_width_is_a_power_of_two(xlen):
         with pytest.raises(ValueError, match="VX_CFG_ISSUE_WIDTH must be a power of two"):
             gc.resolve_config(VX_CONFIG, flags, xlen=xlen)
     gc.resolve_config(VX_CONFIG, "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_WARPS=16", xlen=xlen)
+
+
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_the_tensor_core_takes_one_block_per_issue_slot(xlen):
+    # VX_tcu_unit and SimX's core assert it; fewer blocks elaborated to a
+    # truncated tag in the TCU's shared LSU client
+    base = "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_WARPS=16"
+    for blocks in (1, 2):
+        with pytest.raises(ValueError, match="one TCU block per issue slot"):
+            gc.resolve_config(VX_CONFIG, base + " -DVX_CFG_NUM_TCU_BLOCKS=%d" % blocks, xlen=xlen)
+    gc.resolve_config(VX_CONFIG, base + " -DVX_CFG_NUM_TCU_BLOCKS=4", xlen=xlen)
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_NUM_TCU_BLOCKS=1", xlen=xlen)
+    gc.resolve_config(VX_CONFIG, "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_TCU_BLOCKS=1", xlen=xlen)
 
 
 def test_only_umma_can_drop_the_warp_datapath():

@@ -33,7 +33,9 @@ tests:
 - {id: isa-1-s19, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 19}, env: {MAKEFLAGS: -k}, est_s: {32: 276, 64: 250}}
 - {id: isa-1-s21, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 21}, env: {MAKEFLAGS: -k}, est_s: {32: 273, 64: 249}}
 - {id: isa-1-s22, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 22}, env: {MAKEFLAGS: -k}, est_s: {32: 281, 64: 253}}
-- {id: isa-1-s23, tier: smoke, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 23}, env: {MAKEFLAGS: -k}, est_s: {32: 269, 64: 244}}
+- {id: isa-1-s23, tier: smoke, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 23}, env: {MAKEFLAGS: -k}, est_s: {32: 269, 64: 244},
+   touches: [sim/simx/, sim/common/, sw/kernel/, sw/common/, VX_config.toml, VX_types.toml, sw/gfx/,
+     sw/runtime/]}
 - {id: isa-1-s26, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 26}, env: {MAKEFLAGS: -k}, est_s: {32: 268, 64: 242}}
 - {id: isa-1-s28, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 28}, env: {MAKEFLAGS: -k}, est_s: {32: 272, 64: 241}}
 - {id: isa-1-s29, via: make-run, drivers: [simx], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: 29}, env: {MAKEFLAGS: -k}, est_s: {32: 270, 64: 239}}
@@ -52,7 +54,11 @@ tests:
 # unit RTL runs on rtlsim and the suite's breadth on simx (isa-1). -k as isa-1.
 # The XLEN-64 leg is nightly: the command processor and AFU it drives are the
 # same at both XLENs, and the XLEN-32 leg runs per pull request and push.
-- {id: isa-4-integ, tier: smoke, via: make-run, drivers: [xrt], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: integ}, env: {MAKEFLAGS: -k}, xlen: [32], est_s: 4100}
+- {id: isa-4-integ, tier: smoke, via: make-run, drivers: [xrt], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: integ}, env: {MAKEFLAGS: -k}, xlen: [32], est_s: 4100,
+   touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+     hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+     sim/xrtsim/, sim/common/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, VX_config.toml,
+     VX_types.toml, sw/gfx/, sw/runtime/, hw/rtl/tex/, hw/rtl/raster/, hw/rtl/geom/, hw/rtl/om/, hw/rtl/rtu/]}
 - {id: isa-4-integ-rv64, via: make-run, drivers: [xrt], dir: tests/vulkan, target: "run-{driver}", vars: {SHARD: integ}, env: {MAKEFLAGS: -k}, xlen: [64], est_s: 4300}
 # The whole suite on xrtsim, weekly (tier long, .github/workflows/long_tier.yml),
 # one case per SHARD_<k> list plus the rest (tests no list names): it took
@@ -490,16 +496,17 @@ tests:
 # The same storage, transfer, buffer and atomic sparse tests on a device with an
 # MMU: each sparse resource is the device's own reservation (VX_MEM_SPARSE),
 # its bound tiles mapped onto the allocations behind them, so unbound tiles
-# read 0 and drop writes in hardware.
+# read 0 and drop writes in hardware. shader-sparse-vm-image holds the MMU's
+# XLEN-64 paths (Sv39) the other four reach; they run at XLEN 32.
 - {id: shader-sparse-vm-image, tier: smoke, via: make-run, drivers: [simx], dir: tests/vulkan/sparse_image, target: "run-{driver}",
    configs+: "-DVX_CFG_VM_ENABLE", touches: [hw/rtl/vm, sim/simx/mem, sw/runtime/common/vm.cpp, tests/vulkan/sparse_image]}
-- {id: shader-sparse-vm-xfer, via: make-run, drivers: [simx], dir: tests/vulkan/sparse_xfer, target: "run-{driver}",
+- {id: shader-sparse-vm-xfer, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/sparse_xfer, target: "run-{driver}",
    configs+: "-DVX_CFG_VM_ENABLE", touches: [hw/rtl/vm, sim/simx/mem, sim/common/cmd_processor.cpp, tests/vulkan/sparse_xfer]}
-- {id: shader-sparse-vm-buffer, via: make-run, drivers: [simx], dir: tests/vulkan/sparse_buffer, target: "run-{driver}",
+- {id: shader-sparse-vm-buffer, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/sparse_buffer, target: "run-{driver}",
    configs+: "-DVX_CFG_VM_ENABLE", touches: [hw/rtl/vm, sim/simx/mem, tests/vulkan/sparse_buffer]}
-- {id: shader-sparse-vm-atomic, via: make-run, drivers: [simx], dir: tests/vulkan/sparse_atomic, target: "run-{driver}",
+- {id: shader-sparse-vm-atomic, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/sparse_atomic, target: "run-{driver}",
    configs+: "-DVX_CFG_VM_ENABLE", touches: [hw/rtl/vm, sim/simx/mem, tests/vulkan/sparse_atomic]}
-- {id: shader-sparse-vm-layers3d, via: make-run, drivers: [simx], dir: tests/vulkan/sparse_layers3d, target: "run-{driver}",
+- {id: shader-sparse-vm-layers3d, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/sparse_layers3d, target: "run-{driver}",
    configs+: "-DVX_CFG_VM_ENABLE", vars: {ALLOW_UNSUPPORTED: 0}, touches: [hw/rtl/vm, sim/simx/mem, tests/vulkan/sparse_layers3d]}
 # 4:2:2 packed textures through a sampler Y'CbCr conversion: each texel its own
 # luma, both the pair's chroma.
@@ -815,15 +822,17 @@ tests:
 # selectively dropped to SIMT software. Combos that need SW-TEX or SW-RASTER
 # routing depend on vortexpipe wiring those stages (the gfx_*_sw ABI already
 # exists). Kept on simx to bound the mesa build cost. A software rasterizer
-# merges in software (vortexpipe forces SW-OM with SW-RASTER), so the five
-# routings below and ff-all-sw are the six TEX/OM/RASTER states vortexpipe has.
+# merges in software (vortexpipe forces SW-OM with SW-RASTER), so vortexpipe
+# has six TEX/OM/RASTER states: the two below, ff-all-sw and these three:
+# ff-raster-tex-om: on simx in isa-1 (tests/vulkan/draw3d run-simx, the same command)
+# ff-raster-tex: on simx in isa-1 (tests/vulkan/swom_draw3d run-simx: draw3d's
+#   scene, arguments and reference with NO_OM := 1, the same build and run)
+# ff-raster-om (NO_TEX) is stage-notex's device and routing on a textured app;
+# its SimX and Mesa lines and branches are all held by kept runs.
 # ff-tex-only (NO_RASTER NO_OM) routes as ff-tex-om, and ff-om-only (NO_TEX
 # NO_RASTER) as ff-all-sw; the SimX memory paths their builds have (OM steering
-# on or off, with or without TEX) are held by ff-tex-om, ff-raster-tex,
-# ff-raster-om and ff-all-sw.
-# ff-raster-tex-om: on simx in isa-1 (tests/vulkan/draw3d run-simx, the same command)
-- {id: ff-raster-tex, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_OM: 1}}
-- {id: ff-raster-om, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1}}
+# on or off, with or without TEX) are held by ff-tex-om, swom_draw3d,
+# stage-notex and ff-all-sw.
 - {id: ff-tex-om, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_RASTER: 1}}
 - {id: ff-raster-only, xlen: [32], via: make-run, drivers: [simx], dir: tests/vulkan/draw3d, target: "run-{driver}", vars: {NO_TEX: 1, NO_OM: 1}}
 

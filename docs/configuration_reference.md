@@ -42,7 +42,7 @@ Conventions:
 | `VX_CFG_NUM_CLUSTERS` | `1` | Number of clusters in the device; each cluster holds NUM_CORES cores and its own L2 cache. |
 | `VX_CFG_NUM_CORES` | `1` | Cores per cluster; must be a multiple of SOCKET_SIZE. |
 | `VX_CFG_SOCKET_SIZE` | `1` | Cores per socket; the socket's cores share its L1 instruction and data caches, one of each per four cores. |
-| `VX_CFG_RESET_DELAY` | `8` | Cycles the platform wrappers hold the GPU in reset after a host reset; rtlsim also holds and settles reset for this many cycles. |
+| `VX_CFG_RESET_DELAY` | `8` | Cycles the platform wrappers hold the GPU in reset after a host reset; rtlsim also holds reset for this many cycles, then runs as many cycles again, plus its caches' post-reset tag sweep, before the host may start it. |
 | `VX_CFG_ICACHE_ENABLE` | `true` | Builds the L1 instruction caches; when false, NUM_ICACHES is 0 and fetches pass through uncached to the next level. |
 | `VX_CFG_DCACHE_ENABLE` | `true` | Builds the L1 data caches; when false, NUM_DCACHES is 0 and LSU requests pass through uncached to the next level. |
 | `VX_CFG_LMEM_ENABLE` | `true` | Builds the per-core local (shared) memory that the LSU routes local-address accesses to; DXA requires it. |
@@ -80,7 +80,7 @@ Conventions:
 | `VX_CFG_EXT_TFU_ENABLE` | `false` | Builds the TFU inside the SFU: approximate rcp, rsqrt, exp2, log2, sinpi, cospi and tanh instructions on custom-2; requires F. |
 | `VX_CFG_EXT_LDST_WIDE_ENABLE` | `false` | Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words to or from an aligned x-register group at x32 up, one lw/sw uop per word. Needs register windows (VX_CFG_NUM_RV_REGS of 64 or more). |
 | `VX_CFG_EXT_LDST_MATRIX_ENABLE` | `false` | Matrix loads and stores (vx_ldm, vx_stm): a warp's matrix fragment, one lw/sw uop per register, in the fragment register layout the TCU reads. Needs register windows (VX_CFG_NUM_RV_REGS of 64 or more); does not require the TCU. |
-| `VX_CFG_NUM_RV_REGS` | `64` | Registers per thread: 32, or 64, 128 or 256 reached through register windows. vx_rwin sets a window per operand field (rd, rs1, rs2, rs3), and register = window * 32 + field; vx_rpfx gives windows to the next instruction only. The compiler allocates the TCU fragments and the wide and matrix load/store register groups in the windows like any other value. At 32 there are no windows: the front end fetches 4-byte words, vx_rwin and vx_rpfx are illegal instructions, and the TCU and the wide and matrix loads and stores, whose register groups sit above x31, are not built. The default register file (VX_CFG_GPR_ROWS) holds this many rows for every warp. The default is 64, two windows; kernels that keep more state live, and the tensor profiles, set 128 or 256. Kernels are compiled for this count (-riscv-vortex-max-regs), and the loader refuses a kernel that names more registers than the device has. |
+| `VX_CFG_NUM_RV_REGS` | `64` | Registers per thread: 32, or 64, 128 or 256 reached through register windows. vx_rwin sets a window per operand field (rd, rs1, rs2, rs3), and register = window * 32 + field; vx_rpfx gives windows to the next instruction only. The compiler allocates the TCU fragments and the wide and matrix load/store register groups in the windows like any other value. At 32 there are no windows: the front end fetches 4-byte words, vx_rwin and vx_rpfx are illegal instructions, and the TCU and the wide and matrix loads and stores, whose register groups sit above x31, are not built. The default register file (VX_CFG_GPR_ROWS) holds this many rows for every warp. The default is 64, two windows. The NVIDIA and AMD part profiles and fullgpu64/fullgpu32 set 256 (gtx480 64, its part's count) in a smaller file (VX_CFG_GPR_ROWS), so the warps resident follow the kernel's register count. Kernels are compiled for this count (-riscv-vortex-max-regs), and the loader refuses a kernel that names more registers than the device has. |
 | `VX_CFG_VLEN` | `$VX_CFG_XLEN * 4` | Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet. |
 
 ## `[pipeline]`
@@ -331,7 +331,6 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_LMEM_MULTI_REQ_ENABLE` | `false` | Local (shared) memory multi-request: the engine takes the requests of two LSU blocks in one cycle and serves them together, each bank going to the lowest pending lane of either; an atomic goes alone. Builds nothing with one LSU block. |
 | `VX_CFG_LMEM_WR_ROW_ENABLE` | `false` | Let LSU blocks issue stores to disjoint banks in parallel. Builds no extra engines with one LSU block. |
 | `VX_CFG_LMEM_RD_ROW_ENABLE` | `false` | Allow concurrent load passes on per-block engines. Requires LMEM_WR_ROW_ENABLE. Has no effect with one LSU block. |
-| `VX_CFG_LMEM_TCU_RDPORT_ENABLE` | `false` | Give tensor reads a separate port to overlap writes to other rows. Builds no extra port without WGMMA. |
 | `VX_CFG_LMEM_LOG_SIZE` | `clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))` | Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power. |
 | `VX_CFG_LMEM_SIZE` | `pow(2, $VX_CFG_LMEM_LOG_SIZE)` | Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a capacity like 96 KB or 228 KB sets both (LMEM_LOG_SIZE = clog2(LMEM_SIZE)). |
 
@@ -374,7 +373,7 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | knob | default | description |
 |---|---|---|
 | `VX_CFG_DXA_MEM_PORTS` | `1` | Global read ports shared with the socket data cache, one per worker at most. |
-| `VX_CFG_DXA_PREFER_IDLE` | `0` | Prefer an idle worker over staging behind a running transfer. |
+| `VX_CFG_DXA_PREFER_IDLE` | `0` | Dispatch to the least-loaded worker: an idle one over staging behind a running transfer, equally loaded workers taking turns. |
 | `VX_CFG_DXA_LMEM_ROW` | `0` | Pack non-completing beats into disjoint cache-line parts of a wide LMEM bank row. |
 | `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_SOCKET_SIZE / 8))` | DXA: copy workers in each socket's DXA engine (one engine per socket), one per 8 cores of the socket. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |

@@ -455,7 +455,7 @@ __kernel void kernel_main(kernel_arg_t *__UNIFORM__ arg) {
         constexpr uint32_t a_kk = kABlock ? kk * kCtaM * kTK : kk * kTKA;
         auto a_ptr = stage + a_warp + a_kk;
         if constexpr (kRS) {
-          ctx::load_matrix_sync(fragA, a_ptr, a_ldm, a_lane_off);
+          ctx::load_matrix_sync<vt::row_major, int32_t(a_kk)>(fragA, stage + a_warp, a_ldm, a_lane_off);
         }
         [[maybe_unused]] const auto desc_a = vt::vx_make_smem_desc(a_ptr, a_ldm * sizeof(in_t), kSwizzleA);
         vt::unroll_for<N_TILES>([&](auto n_v) __attribute__((always_inline)) {

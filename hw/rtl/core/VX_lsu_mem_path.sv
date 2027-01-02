@@ -102,11 +102,15 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
 
 `ifdef PERF_ENABLE
     // The block's own client only: the TCU metadata loads are the TCU's, not
-    // the program's loads.
+    // the program's loads. Nor is a fence's token, which goes out as a read on
+    // every lane and answers on every lane: the tag's LSB marks it
+    // (VX_lsu_block), and both of its ends stay out of the load counts.
+    wire perf_req_token = client_if.req_data.tag[0];
+    wire perf_rsp_token = client_if.rsp_data.tag[0];
     for (genvar j = 0; j < `VX_CFG_NUM_LSU_LANES; ++j) begin : g_perf
-        assign perf_rd_req_fire[j] = client_if.req_valid && client_if.req_data.mask[j] && client_if.req_ready && ~client_if.req_data.rw;
+        assign perf_rd_req_fire[j] = client_if.req_valid && client_if.req_data.mask[j] && client_if.req_ready && ~client_if.req_data.rw && ~perf_req_token;
         assign perf_wr_req_fire[j] = client_if.req_valid && client_if.req_data.mask[j] && client_if.req_ready && client_if.req_data.rw;
-        assign perf_rsp_fire[j]    = client_if.rsp_valid && client_if.rsp_data.mask[j] && client_if.rsp_ready;
+        assign perf_rsp_fire[j]    = client_if.rsp_valid && client_if.rsp_data.mask[j] && client_if.rsp_ready && ~perf_rsp_token;
     end
 `endif
 

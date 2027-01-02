@@ -263,6 +263,18 @@ tests:
     drivers: [simx, rtlsim]
     shape: {threads: 8}
     args: "-n1"
+  # The Makefile's default arguments (-n32) at 1024 harts: fullgpu64 on one
+  # core, the L2 the point of coherence, so .aq/.rl atomics fence. Each
+  # contended counter costs a round of every contending hart per update; the
+  # suite holds a word to 2048 updates. Without that bound lrsc_counter_aqrl
+  # alone ran about 330 M cycles and the case timed out.
+  - id: defaults-1024harts
+    app: amo
+    drivers: [simx]
+    xlen: [64]
+    env: {PROFILE: fullgpu64}
+    configs: "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1"
+    timeout: 3600
   # Multi-core AMO across a shared cache hierarchy (atomics resolve at the LLC).
   # 4x L1 -> 1x L2 (multi-core base configuration).
   - id: mc-l2
@@ -296,13 +308,13 @@ tests:
     shape: {cores: 4, l2cache: true}
     args: "-m3 -r8"
   - id: fence-mp-mc-l3
+    tier: smoke
     touches: [hw/rtl/cache, hw/rtl/core/VX_lsu_block.sv, hw/rtl/VX_gpu_pkg.sv, sim/simx/mem, sim/simx/lsu_unit.cpp, tests/regression/fence_mp]
     app: fence_mp
     drivers: [simx, rtlsim]
     configs+: "-DVX_CFG_L2_WRITEBACK=0"
     shape: {cores: 4, l2cache: true, l3cache: true}
     args: "-m3 -r8"
-    tier: full
   # A fence publishes every older store of its warp, whichever thread made it:
   # the payload store waits on a lane backed up by misses while the fence,
   # from threads whose lanes are free, reaches the data cache first. That

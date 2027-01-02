@@ -66,6 +66,10 @@ constexpr uint32_t kBLdmBytes = kBK * sizeof(ctx::input_t);
 static_assert(2 * kPipeN + 2 <= VX_CFG_NUM_BARRIERS, "not enough barriers for PIPE_N");
 
 constexpr uint32_t kThreadsPerLane = VX_CFG_NUM_THREADS / ctx::xtileM;
+// tmem::lane_coords() maps the WGMMA tile's lanes (xtileM rows, tcN columns
+// a fragment row).
+static_assert(tm::block_lanes() == ctx::xtileM && tm::frag_cols() == wg_cfg::tcN,
+              "TMEM lanes follow the WGMMA tile");
 // A K step's metadata takes one fragment group of TMEM columns per lane.
 constexpr uint32_t kFragCols = tm::frag_cols();
 constexpr uint32_t kMetaCols = (wg_cfg::fedpK * 2 * (32 / vt::ITYPE::bits) + 31) / 32;
@@ -80,12 +84,13 @@ constexpr uint32_t kStoreCols = ctx::fragment_acc::NR * kThreadsPerLane;
 [[maybe_unused]] static inline void load_tmem_cols(uint32_t lane, uint32_t col0, uint32_t cols,
                                   const float* src, uint32_t stride, uint32_t row0) {
   const uint32_t t = vx_thread_id();
-  const uint32_t row = row0 + t % ctx::xtileM;
   for (uint32_t c = 0; c < cols; c += kStoreCols) {
     ctx::fragment_acc frag;
     #pragma unroll
     for (uint32_t r = 0; r < ctx::fragment_acc::NR; ++r) {
-      uint32_t col = c + r * kThreadsPerLane + t / ctx::xtileM;
+      const auto at = tm::lane_coords<tm::LANE_PER_THREAD>(r, t);
+      const uint32_t row = row0 + at.row;
+      const uint32_t col = c + at.col;
       frag.data[r] = (col < stride) ? src[row * stride + col] : 0.0f;
     }
     tm::store<tm::LANE_PER_THREAD>(tm::make_taddr(lane, col0 + c), frag);
@@ -103,8 +108,8 @@ constexpr uint32_t kStoreCols = ctx::fragment_acc::NR * kThreadsPerLane;
     ctx::fragment_acc frag;
     #pragma unroll
     for (uint32_t r = 0; r < ctx::fragment_acc::NR; ++r) {
-      frag.data[r] = src[(lane + (r % wg_cfg::m_steps) * wg_cfg::tcM + t / wg_cfg::tcN) * stride
-                         + c + (r / wg_cfg::m_steps) * wg_cfg::tcN + t % wg_cfg::tcN];
+      const auto at = tm::lane_coords<tm::FRAGMENT>(r, t);
+      frag.data[r] = src[(lane + at.row) * stride + c + at.col];
     }
     tm::store<tm::FRAGMENT>(tm::make_taddr(lane, col0 + c), frag);
   }
@@ -281,6 +286,7 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     for (uint32_t it = 0; it < kMixIters; ++it) {
       wctx::mma_sync(fC, fA, fB, fC);
     }
+    #pragma unroll
     for (uint32_t r = 0; r < wctx::fragment_acc::NR; ++r) {
       mix_ok &= (fC.data[r] == c0);
     }
@@ -298,12 +304,19 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     auto pChunkC = pC + (tile_row + lane) * N + tile_col + c * ctx::xtileN;
   #ifdef TMEM_LANE_PER_THREAD
     // Thread t holds one M row; a store writes NT rows.
-    constexpr uint32_t kThreadsPerLane = VX_CFG_NUM_THREADS / ctx::xtileM;
     const uint32_t t = vx_thread_id();
     tm::load<tm::LANE_PER_THREAD>(fragC, tm::make_taddr(lane, col));
-    auto pRowC = reinterpret_cast<float*>(pChunkC + (t % ctx::xtileM) * N + t / ctx::xtileM);
+    // Index from the thread's register 0, so each register's offset folds
+    // to a constant. The offsets are signed: a layout may put a register
+    // before register 0.
+    const auto at0 = tm::lane_coords<tm::LANE_PER_THREAD>(0, t);
+    auto pRowC = reinterpret_cast<float*>(pChunkC + at0.row * N + at0.col);
+    #pragma unroll
     for (uint32_t r = 0; r < ctx::fragment_acc::NR; ++r) {
-      pRowC[r * kThreadsPerLane] = fragC.data[r];
+      const auto at = tm::lane_coords<tm::LANE_PER_THREAD>(r, t);
+      const int32_t drow = int32_t(at.row) - int32_t(at0.row);
+      const int32_t dcol = int32_t(at.col) - int32_t(at0.col);
+      pRowC[drow * int32_t(N) + dcol] = fragC.data[r];
     }
   #else
     // The WGMMA accumulator layout: the WGMMA context stores it.

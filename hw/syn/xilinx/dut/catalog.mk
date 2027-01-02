@@ -13,7 +13,8 @@
 # modules Vivado builds as black boxes (hw/scripts/black_box_modules.py);
 # <dut>_BEACON_MEM, circt_elaborate.sh's -m for Beacon (default off);
 # <dut>_BEACON_BLACKBOX, modules Beacon leaves as black boxes
-# (circt_elaborate.sh -b).
+# (circt_elaborate.sh -b); <dut>_OOC, replicated modules Vivado synthesizes
+# once each and reads into every instance with OOC=1 (common.mk, OOC_UNITS).
 #
 # A DUT's _CFG goes under the build's CONFIGS (build.mk): it enables the DUT's
 # unit, and a build's own flags win over it.
@@ -72,6 +73,7 @@ noc_INC  = $(BASE_INC) -I$(RTL_DIR)/mem -I$(UNITTEST_DIR)/noc_switch
 
 core_PRJ  := VX_core_top
 core_IP   := 1
+core_OOC  := VX_compute_slice
 core_INC   = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache $(FPU_INC) -I$(UNITTEST_DIR)/core
 
 cp_PRJ := VX_cp_core_top
@@ -261,6 +263,7 @@ tex_PKG  = $(RTL_DIR)/tex/VX_tex_pkg.sv
 top_PRJ := Vortex_gpu
 top_IP  := 1
 top_AFU := 1
+top_OOC := VX_core
 top_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache \
            -I$(RTL_DIR)/cp -I$(RTL_DIR)/display -I$(AFU_DIR) -I$(AFU_COMMON_DIR) $(FPU_INC)
 # With the display engine on (as in the whole-GPU profiles), its pixel clock,
@@ -304,4 +307,5 @@ vm_PKG  = $(RTL_DIR)/vm/VX_tlb_pkg.sv
 
 vortex_PRJ := Vortex
 vortex_IP  := 1
+vortex_OOC := VX_core
 vortex_INC  = $(BASE_INC) -I$(RTL_DIR)/core -I$(RTL_DIR)/mem -I$(RTL_DIR)/vm -I$(RTL_DIR)/cache $(FPU_INC)

@@ -1007,6 +1007,9 @@ protected:
     // So is the lazy queue's: a root the pipe exit queues this tick holds
     // admission off from the next one.
     lazyq_occupancy_ = uint32_t(lazy_q_.size());
+    // A flush token's walk finds the bank quiescent from registered state:
+    // an MSHR entry or a pipeline stage freed this tick counts from the next.
+    token_quiet_ = (pending_fill_reqs_ == 0) && (this->core_req_in.size() == 0) && (pipe_req_.size() == 0) && mshr_.empty() && amo_rsp_q_.empty();
     // The write-back admission flag is registered too: it holds a core
     // request from the cycle after the requests that pass its limits leave
     // the pipe (g_mreq_resv's flag registers).
@@ -1441,9 +1444,11 @@ private:
             DT(3, this->name() << " mshr-coalesce@admission: " << coalesced);
             // A write joins its chain here rather than at its pipe exit, but
             // its first commit counts in the bound from the cycle that exit
-            // would be, as the RTL's (its stC); its replay releases it.
+            // would be, as the RTL's (its stC); its replay releases it. That
+            // exit is the pipe's latency as the kernel applies it (one cycle
+            // in the functional kernel), as for the replay that follows it.
             if (coalesced.write && config_.write_back) {
-              bnd_k_due_.push_back(SimPlatform::instance().cycles() + config_.latency);
+              bnd_k_due_.push_back(SimPlatform::instance().cycles() + sim_latency(config_.latency));
             }
             // Chain joiners count as misses, matching the pipe-exit chaining
             // they replace.
@@ -2564,11 +2569,7 @@ private:
       }
       return;
     }
-    if (pending_fill_reqs_ != 0
-     || this->core_req_in.size() != 0
-     || pipe_req_.size() != 0
-     || !mshr_.empty()
-     || !amo_rsp_q_.empty()) {
+    if (!token_quiet_) {
       return;
     }
     if (token_flush_skip_) {
@@ -2632,6 +2633,7 @@ private:
   MSHR mshr_;
   uint32_t pending_mshr_size_;
   uint32_t mshr_occupancy_;
+  bool token_quiet_ = false;     // quiescent at the start of the tick (processTokenFlush)
   uint32_t lazyq_occupancy_;     // lazy-queue entries at the start of the tick
   bool mreq_resv_full_ = false;  // mreqResvFull() at the start of the tick
   uint32_t pending_amo_probes_; // AmoProbe requests in the pipe, each holding a table reservation
@@ -3096,9 +3098,14 @@ public:
     }
     VX_ASSERT(merge_group_ <= 1 || (merge_group_ <= 64 && ispow2(merge_group_) && (num_inputs % merge_group_) == 0),
              "a read-merge group must be a power of two of at most 64 dividing the ports");
+    // Each tree level's buffer is the RTL's 2-entry stream buffer, whose ready
+    // is a register: a slot its output frees is offered upstream next cycle.
     tree_stage_.reserve(levels_.size());
     for (auto slices : levels_) {
       tree_stage_.emplace_back(this, num_banks * slices, 2);
+      for (auto &buf : tree_stage_.back()) {
+        buf.set_registered_ready(true);
+      }
     }
     rr_.resize(levels_.size() + 1);
     for (uint32_t s = 0; s <= levels_.size(); ++s) {
@@ -3897,7 +3904,8 @@ public:
       , tree_stage_(this, (slices_ > 1) ? num_outputs * slices_ : 0, 2)
       // Over more than two ports a response stage with a registered ready sits
       // between each bank and the merged response arbiters.
-      , stage_(this, (port_stages && num_outputs > 2) ? num_banks : 0, 2) {
+      , stage_(this, (port_stages && num_outputs > 2) ? num_banks : 0, 2)
+      , flush_(this, 2) {
     VX_ASSERT(num_outputs <= 64 && merge_group < 64, "the read-merge response network takes at most 64 ports");
     VX_ASSERT(arb_tree_levels(num_banks).size() <= 1, "the read-merge response network takes one tree level");
     // A bank's response queue and each tree slice are skid buffers: a slot
@@ -3911,6 +3919,18 @@ public:
     for (auto &stage : stage_) {
       stage.set_registered_ready(true);
     }
+    flush_.set_registered_ready(true);
+  }
+
+  // A flush token's answer, through its registered buffer, takes bank 0's
+  // lane when the bank has no response of its own (VX_cache flush_rsp_buf).
+  bool enqueue_flush(MemRsp rsp, uint32_t port) {
+    if (flush_.full()) {
+      return false;
+    }
+    rsp.tag = (rsp.tag << (lg2_outputs_ + merge_group_)) | port;
+    flush_.push(std::move(rsp), 1);
+    return true;
   }
 
 protected:
@@ -3942,8 +3962,9 @@ protected:
       }
     }
     std::vector<uint64_t> pending(nb, 0);
+    flush_lane_ = this->head(0).empty() && !flush_.empty();
     for (uint32_t b = 0; b < nb; ++b) {
-      auto &head = this->head(b);
+      auto &head = this->lane(b);
       if (head.empty()) {
         continue;
       }
@@ -3976,7 +3997,7 @@ protected:
           if (b < lo || b >= hi || !(pending.at(b) & (1ull << o))) {
             continue;
           }
-          auto rsp = this->head(b).peek();
+          auto rsp = this->lane(b).peek();
           uint32_t lane_tag = rsp.tag;
           rsp.tag >>= (lg2_outputs_ + merge_group_);
           if (merge_line_ && o != (lane_tag & ((1u << lg2_outputs_) - 1))) {
@@ -3997,7 +4018,7 @@ protected:
     }
     for (uint32_t b = 0; b < nb; ++b) {
       if (pending.at(b) != 0 && (pending.at(b) & ~sent_.at(b)) == 0) {
-        this->head(b).pop();
+        this->lane(b).pop();
         sent_.at(b) = 0;
       }
     }
@@ -4015,6 +4036,12 @@ protected:
     return stage_.empty() ? RspIn.at(b) : stage_.at(b);
   }
 
+  // a lane's response this cycle: bank 0's lane carries a flush answer
+  // while the bank has none
+  SimPortIn<MemRsp> &lane(uint32_t b) {
+    return (b == 0 && flush_lane_) ? flush_ : this->head(b);
+  }
+
 private:
   uint32_t lg2_outputs_;
   uint32_t merge_group_;
@@ -4027,6 +4054,8 @@ private:
   std::vector<uint32_t> join_rr_;    // [port]
   SimPortInArray<MemRsp> tree_stage_; // [port][slice]
   SimPortInArray<MemRsp> stage_;      // [bank] response stage
+  SimPortIn<MemRsp> flush_;           // a flush token's answer
+  bool flush_lane_ = false;           // bank 0's lane carries it this cycle
 
   friend class SimObject<CacheRspMcast>;
 };
@@ -4042,12 +4071,12 @@ public:
   SimPortIn<MemRsp> RspIn;
   SimPortOut<MemRsp> RspOut;
 
-  FlushTap(const SimContext& ctx, const char* name, uint32_t delay)
-    : SimObject<FlushTap>(ctx, name)
-    , RspIn(this, 2, &FlushTap::pass)
-    , RspOut(this)
-    , delay_(delay)
-  {}
+  FlushTap(const SimContext &ctx, const char *name, uint32_t delay, uint32_t answer_delay)
+      : SimObject<FlushTap>(ctx, name)
+      , RspIn(this, 2, &FlushTap::pass)
+      , RspOut(this)
+      , delay_(delay)
+      , answer_delay_(answer_delay) {}
 
   // the port's flush token has been sent
   void arm() {
@@ -4057,15 +4086,18 @@ public:
 
   // the token's answer has arrived; reading it disarms the tap
   bool take_answer() {
-    bool answered = answered_;
+    if (!answered_ || SimPlatform::instance().cycles() < answer_cycle_) {
+      return false;
+    }
     answered_ = false;
-    return answered;
+    return true;
   }
 
 protected:
   void on_reset() {
     armed_ = false;
     answered_ = false;
+    answer_cycle_ = 0;
   }
 
   bool pass(MemRsp& rsp) {
@@ -4073,6 +4105,7 @@ protected:
       DT(3, this->name() << " flush-fwd-rsp");
       armed_ = false;
       answered_ = true;
+      answer_cycle_ = SimPlatform::instance().cycles() + answer_delay_;
       return true;
     }
     return RspOut.try_send(rsp, delay_);
@@ -4080,6 +4113,10 @@ protected:
 
 private:
   uint32_t delay_;
+  uint32_t answer_delay_; // the memory response queue the answer leaves first
+  // the cycle the answer leaves that queue; flush_step reads it every cycle
+  // of the round's Forward state (busy() holds), so a stamp is exact
+  uint64_t answer_cycle_ = 0;
   bool armed_ = false;
   bool answered_ = false;
 
@@ -4259,7 +4296,7 @@ public:
     flush_taps_.resize(config_.mem_ports);
     for (uint32_t i = 0; i < config_.mem_ports; ++i) {
       snprintf(sname, 100, "%s-flush_tap%d", simobject->name().c_str(), i);
-      flush_taps_.at(i) = FlushTap::Create(sname, tap_delay);
+      flush_taps_.at(i) = FlushTap::Create(sname, tap_delay, config_.mrsq_size ? 1 : 0);
       nc_mem_arbs_.at(i)->RspOut.at(0).bind(&flush_taps_.at(i)->RspIn);
     }
 
@@ -4417,6 +4454,9 @@ public:
     // coherent, so it does not walk them again.
     init_cycles_ = SimPlatform::instance().launch_resetting() ? 0 : params_.sets_per_bank;
     port_arb_->set_init_cycles(init_cycles_);
+    // cycle numbers repeat across runs
+    token_cycle_ = ~uint64_t(0);
+    xbar_busy_cycle_ = 0;
     last_nc_ = false;
     if (omega_) {
       omega_->reset();
@@ -4537,9 +4577,20 @@ public:
   // path, one per cycle. The operations of the tokens a round serves combine
   // by OR.
   void flush_step() {
+    // With the request stage the hold is registered (VX_cache_init
+    // HOLD_REG): a round starts once a token has shown for a cycle.
+    const uint64_t now = SimPlatform::instance().cycles();
+    const bool token_now = port_arb_->any_token();
+    const bool token_held = !port_arb_->has_stage() || (token_cycle_ + 1 == now);
+    if (token_now) {
+      token_cycle_ = now;
+    }
+    if (!this->xbar_empty()) {
+      xbar_busy_cycle_ = now;
+    }
     switch (flush_state_) {
     case FlushState::Idle:
-      if (!port_arb_->any_token()) {
+      if (!token_now || !token_held) {
         break;
       }
       // A request stage holds what the ports admitted in the cycle a
@@ -4561,13 +4612,16 @@ public:
         break;
       }
       if (drain_xbar_) {
-        if (!port_arb_->xbar_drained()) {
+        // a request is still in the arbiters or at a bank's input
+        if (xbar_busy_cycle_ == now) {
           break;
         }
-        for (auto &bank : banks_) {
-          if (bank->core_req_in.size() != 0) {
-            return;
-          }
+        // The RTL counts a request tree's requests in and out through
+        // registers: the entry and bank-entry fires, their counts, and the
+        // in-flight count's empty flag. It finds the tree empty once it has
+        // been for that many cycles.
+        if (port_arb_->has_tree() && (now - xbar_busy_cycle_) <= XBAR_DRAIN_SEEN) {
+          break;
         }
       }
       this->flush_serve();
@@ -4668,8 +4722,9 @@ public:
       MemRsp rsp{token.tag, token.hart_id, token.uuid};
       // the answer reaches the response path through a registered buffer, a
       // cycle after the token is taken
-      if (omega_ ? omega_->enqueue_flush(rsp, i)
-                 : simobject_->core_rsp_out.at(i)->try_send(rsp, core_rsp_delay_ + 1)) {
+      if (omega_       ? omega_->enqueue_flush(rsp, i)
+          : rsp_mcast_ ? rsp_mcast_->enqueue_flush(rsp, i)
+                       : simobject_->core_rsp_out.at(i)->try_send(rsp, core_rsp_delay_ + 1)) {
         DT(3, simobject_->name() << " flush-rsp: " << rsp);
         if (std::find(next + 1, rsp_pending_.end(), true) == rsp_pending_.end()) {
           flush_state_ = FlushState::Idle;
@@ -4702,6 +4757,19 @@ public:
     // and goes down
     walk_skip_ = !walk;
     flush_state_ = FlushState::Begin;
+  }
+
+  // No request in the bank arbiters or at a bank's input.
+  bool xbar_empty() const {
+    if (!port_arb_->xbar_drained()) {
+      return false;
+    }
+    for (auto &bank : banks_) {
+      if (bank->core_req_in.size() != 0) {
+        return false;
+      }
+    }
+    return true;
   }
 
   uint32_t token_op(uint32_t i) const {
@@ -4844,6 +4912,17 @@ private:
   uint32_t core_rsp_delay_ = 0;
   enum class FlushState { Idle, Drain, Begin, Walk, Forward, Respond };
   FlushState flush_state_ = FlushState::Idle;
+  // The RTL's one-cycle registers here (HOLD_REG's registered hold and the
+  // crossbar's in-flight fire/count/empty registers) are kept as the cycle
+  // their input last showed, compared with now. The cache sleeps through
+  // cycles with no input while busy() is false, and a register stepped per
+  // tick would keep a stale value across them. From the cycle a token reaches
+  // a port head until its round ends busy() holds, so flush_step runs every
+  // cycle these stamps are read in and "stamp + n == now" is the register's
+  // value n cycles on.
+  uint64_t token_cycle_ = ~uint64_t(0);          // the last cycle a token showed
+  uint64_t xbar_busy_cycle_ = 0;                 // the last cycle the arbiters held a request
+  static constexpr uint64_t XBAR_DRAIN_SEEN = 3; // VX_cache_init's g_xbar_inflight registers
   std::vector<bool> rsp_pending_;
   uint64_t fwd_sent_ = 0;
   uint64_t fwd_done_ = 0;

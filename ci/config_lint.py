@@ -10,7 +10,7 @@ strings, [] when it passes:
                 in fullgpu32 at XLEN 32), or sits in EXCLUDED with its reason
   layers        a platform `shape` sets shape knobs only; a build's variant
                 sets one side of one exclusive choice and what that side needs
-  split         a synthesis build (vivado, yosys) turns a unit off, or narrows
+  split         a synthesis build (yosys) turns a unit off, or narrows
                 its lanes, only if another build on the platform measures it
   stale pins    the PINNED_PROFILES pin no value their toml derivation
                 would produce anyway
@@ -40,7 +40,7 @@ EVERY_FEATURE = {64: "fullgpu64", 32: "fullgpu32"}
 # Profiles whose pins are held to the toml's derivations. fullgpu64 and
 # fullgpu32 are not: they are the sim_gate image its suites are recorded at,
 # and a pin removed there is a re-record of every suite.
-PINNED_PROFILES = ("u55c",)
+PINNED_PROFILES = ("u55c_gate",)
 
 # A feature knob the every-feature profile leaves off, by category, each with
 # its reason; `xlen` limits an entry to one width; `measured_by` names the
@@ -65,9 +65,8 @@ EXCLUDED = {
         "measured_by": "the sim_variants umma cases and the tcu_umma build"},
     "VX_CFG_LMEM_MULTI_REQ_ENABLE": {
         "category": "exclusive",
-        "reason": "the multi-request engine excludes the row engines, the tensor "
-                  "read port and byte merging, the every-feature side the lmem "
-                  "build measures",
+        "reason": "the multi-request engine excludes the row engines and "
+                  "byte merging, the every-feature side the lmem build measures",
         "measured_by": "the lmem_multi build"},
     "VX_CFG_LMEM_WR_ROW_ENABLE": {
         "category": "image",
@@ -82,12 +81,6 @@ EXCLUDED = {
         "reason": "the row read engine needs the row write engine; it turns on with it",
         "measured_by": "the lmem build, the h200 profile builds and cases, the sim_variants "
                        "lmem-rows case and the core and dxa cases"},
-    "VX_CFG_LMEM_TCU_RDPORT_ENABLE": {
-        "category": "image",
-        "reason": "the tensor read port needs byte store merging like the row write "
-                  "engine; it turns on with it",
-        "measured_by": "the lmem build, the h200 profile builds and cases and the dxa and "
-                       "tensor_wg cases"},
     "VX_CFG_BAR_ARRIVE_TX_ENABLE": {
         "category": "image",
         "reason": "arrive.expect_tx barriers; no rule keeps them off, and they turn on in "
@@ -116,8 +109,7 @@ EXCLUDED = {
                        "and the h200 profile builds and cases"},
     "VX_CFG_LMEM_STORE_MERGE_UNIT": {
         "category": "image",
-        "reason": "byte store merging, which the row engines and the tensor read port "
-                  "need; it turns on with them",
+        "reason": "byte store merging, which the row engines need; it turns on with them",
         "measured_by": "the lmem build, the h200 profile builds and cases, the sim_variants "
                        "lmem-rows case and the core cases"},
     "VX_CFG_NOC_GROUP_SIZE": {
@@ -199,7 +191,7 @@ SPLIT_EXCEPTIONS = {
                            "own; Beacon's full core (build core) measures them",
 }
 # The platforms whose builds are split to fit.
-SYNTHESIS_PLATFORMS = ("vivado", "yosys")
+SYNTHESIS_PLATFORMS = ("yosys",)
 
 # The TEX build knobs every TEX build of one platform builds alike, the tex
 # build's; a knob the toml derives from the flow's target (a layer that set it

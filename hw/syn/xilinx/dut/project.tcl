@@ -100,10 +100,20 @@ proc run_setup {} {
     set ::krnl_name $top_module
     set ::build_dir $project_name
     uplevel #0 [list source "${tool_dir}/xilinx_elab_check.tcl"]
+    # The gate alone (make <dut>-ifcheck): a violation already exited non-zero.
+    if {[info exists ::env(ELAB_CHECK_ONLY)] && $::env(ELAB_CHECK_ONLY) eq "1"} {
+      exit 0
+    }
   }
 
+  # SYNTH_VCS: the list the DUT is synthesized from, when it differs from the
+  # whole design's that the elaboration check above reads: the replicated
+  # modules' black boxes (ooc_wrap.py), read in after synthesis (OOC_DIR).
+  set synth_vcs $vcs_file
+  if {[info exists ::env(SYNTH_VCS)]} { set synth_vcs $::env(SYNTH_VCS) }
+
   source "${tool_dir}/parse_vcs_list.tcl"
-  set vlist [parse_vcs_list "${vcs_file}"]
+  set vlist [parse_vcs_list "${synth_vcs}"]
 
   set vsources_list  [lindex $vlist 0]
   set vincludes_list [lindex $vlist 1]
@@ -227,7 +237,9 @@ proc run_setup {} {
 
   # register compilation hooks
   #set_property STEPS.SYNTH_DESIGN.TCL.PRE  ${script_dir}/pre_synth_hook.tcl  [get_runs synth_1]
-  #set_property STEPS.SYNTH_DESIGN.TCL.POST ${script_dir}/post_synth_hook.tcl [get_runs synth_1]
+  if {[info exists ::env(OOC_DIR)]} {
+    set_property STEPS.SYNTH_DESIGN.TCL.POST ${script_dir}/post_synth_hook.tcl [get_runs synth_1]
+  }
   set_property STEPS.OPT_DESIGN.TCL.PRE ${script_dir}/pre_opt_hook.tcl [get_runs impl_1]
   #set_property STEPS.OPT_DESIGN.TCL.POST ${script_dir}/post_opt_hook.tcl   [get_runs impl_1]
   #set_property STEPS.POWER_OPT_DESIGN.TCL.PRE  ${script_dir}/pre_power_opt_hook.tcl  [get_runs impl_1]
@@ -242,8 +254,6 @@ proc run_setup {} {
   #set_property STEPS.ROUTE_DESIGN.TCL.POST ${script_dir}/post_route_hook.tcl [get_runs impl_1]
   #set_property STEPS.WRITE_BITSTREAM.TCL.PRE ${script_dir}/pre_bitstream_hook.tcl  [get_runs impl_1]
   #set_property STEPS.WRITE_BITSTREAM.TCL.POST  ${script_dir}/post_bitstream_hook.tcl [get_runs impl_1]
-
-  update_compile_order -fileset sources_1
 }
 
 proc run_synthesis {} {

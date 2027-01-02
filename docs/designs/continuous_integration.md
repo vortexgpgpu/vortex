@@ -30,7 +30,7 @@ document is the architecture underneath.
   bug.
 - A **gate** measures what the design costs and how faithfully SimX models it:
   cycles and SimX against the RTL (`sim_gate`), logic depth and area
-  (`logic_gate`, `fpga_gate`, `asic_gate`). It compares each
+  (`logic_gate`, `asic_gate`), whole images on the card (`fpga_gate`). It compares each
   number with a reference, either a recorded baseline or the other model. A
   red gate means a number moved: fix it in the culprit, or accept it and
   re-record it with evidence (X-EV-1).
@@ -198,11 +198,11 @@ passes `ci` as the path.
 |---|---|
 | `lint` | validates the catalog |
 | `matrix` | the cells for a driver and tier selection, as JSON: each cell carries its tiers, and the small cells of one driver and XLEN are packed into shared jobs (below) |
-| `drivers` | the drivers a diff forces in (§4.1) |
+| `drivers` | the drivers a diff plans (`_PATH_ROWS`, §4.1) |
 | `select` | the categories whose `touches` a diff hits |
 | `engines` | the cases that stay on Verilator, and why (§4.1) |
 | `rtl-lint` | Verilator's lint (`make -C sim/<driver> lint`) of each distinct RTL build the cases run on fsim; `--runner hosted` (the default) lints every build but the `sim_gate` images' and those of the cases marked `lint_self_hosted: <reason>`, `--runner self-hosted` those (`SELF_HOSTED_LINT`, §4.1), with `--lint-self-hosted-only` only the latter; `--list` prints them, `--shard i/n` takes every n-th, `--report` writes each lint's seconds and memory; each lint prints a line (seconds, peak memory) as it ends, and a build rerun alone is named before it starts |
-| `lint-scope` | what of `rtl-lint` a diff needs: `full` (it escalates rtlsim, xrtsim or opaesim, changes the planner or is indeterminate), `changed` (test cases or test Makefiles alone) or `none` |
+| `lint-scope` | what of `rtl-lint` a diff needs: `full` (it changes an RTL input, a `_PATH_ROWS` row marked so, the harness, the toolchain or a file no row names, or is indeterminate), `changed` (test cases or test Makefiles alone) or `none` |
 | `lint-plan` | the `rtl-lint` jobs as JSON, one per shard of a full lint or one per XLEN for the builds new since a base: `--full`, from one diff (`--changed-from`) or from each XLEN's and shard's own base (`--cell-bases`, §4.1) |
 | `cell-keys` | every cell and `rtl-lint` key a push reads a base for (`ci/last_green.py --want`) |
 | `perf-varies` | the cases whose PERF totals vary from run to run on any engine (`perf_varies: <reason>`), and why |
@@ -254,7 +254,8 @@ the image enables is under test and the build is shared by every case
 | `sim_variants` | `ci/testcases/sim_variants.yaml` | the image plus one mutually exclusive choice it cannot hold (UMMA), a memory mechanism it leaves off (the LMEM row engines; DXA ports and row packing through SM groups to a slice-bound L2), one opt-in mode it leaves off (`VX_CFG_BAR_DRAIN_SCOPE`), or a register file it does not build (256 registers in 512 rows) |
 
 A suite runs when the diff touches what its cases name (`--gate-changed-from`
-on a push or pull request), and always on the weekly smoke leg. `testcase.py
+on a push or pull request), whole when a `_PATH_ROWS` row plans `sim_gate`
+(§4.1), and always on the weekly smoke leg. `testcase.py
 lint` holds the layout (`lint_sim_gate`): a `sim_gate` case lives in a suite;
 it names `PROFILE`; it adds only shape knobs (and, in `sim_variants`, the
 variant's own knobs); every PR suite resolves to the same image; and a
@@ -371,21 +372,22 @@ a baseline — a new case's first one, or a re-record — needs no second run.
 ![Synthesis gates](../assets/img/ci_synth_gate.svg)
 
 `sim_gate` catches a change that costs cycles. The synthesis gates catch one
-that costs **timing closure or area**: they synthesize a catalog of designs
-and assert the results against the target clock and area budget each build
-declares, recording every run's metrics in golden baselines. `logic_gate`
-catches one that makes a unit **deeper** or the design **larger**, in seconds
-and without synthesis.
+that costs **timing closure or area**. `asic_gate` synthesizes a catalog of
+designs and asserts the results against the target clock and area budget each
+build declares, recording every run's metrics in golden baselines;
+`fpga_gate` builds two whole GPUs as U55C images and runs them on the card.
+`logic_gate` catches one that makes a unit **deeper** or the design
+**larger**, in seconds and without synthesis.
 
 | | `fpga_gate` | `asic_gate` | `logic_gate` |
 |---|---|---|---|
-| flow | Vivado synthesis, place and route | Yosys (slang frontend) → ABC → OpenSTA, on ASAP7 | CIRCT → Beacon (`beacon-estimate-timing`) (`fpga` platform: logic levels as Vivado counts them on the part's family; `asic` platform, `--tool beacon_asic`: ASAP7 cell stages) and `foldsim-estimate-area` (its cells, memories and DSPs) |
-| design tree | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` | each platform's `flow` (`hw/syn/xilinx/dut`, `hw/syn/yosys/dut`), target `beacon`, for the builds that list the platform |
-| gated | `fmax_mhz` against the target clock, `lut` against `lut_budget`, `aux_wns_ns` ≥ 0 | `fmax_mhz` against the target clock, `cell_area_um2` against `area_budget_um2`, `aux_wns_ns` ≥ 0 | FPGA: `max_levels` against the baseline, the deepest end point of every RTL unit, and `lut`, `ff`, `lutram`, `bram`, `uram`, `dsp` against the baseline. ASIC: `ff` and `cells` against the baseline, predicted `fmax_mhz` against the target clock (wide band). Both: the harness's tied bits against the baseline, and on a pull request every register and resource against the merge base |
-| also recorded | `wns_ns`, `lutram`, `ff`, `bram`, `uram`, `dsp`, critical paths, high-fanout nets | `wns_ns`, `tns_ns`, `seq_area_um2`, `sram_area_um2`, `cell_count`, `power_mw`, and, where GNU time is installed, the peak memory of Yosys (`yosys_peak_mb`, the largest of Yosys and its ABC children; the two overlap, so their sum can be higher) and OpenSTA (`sta_peak_mb`), which decides whether a design fits a 16 GB hosted runner | end point bits at ≥ 12 and ≥ 8 levels, the deepest paths, the calibrated `p_fmax`; ASIC: stages, period, SRAM macros and their estimated area (`sram_area_um2`) |
-| comparable when | same device, optimization level, xlen | same PDK, VT, corner, xlen | same CIRCT, foldsim, device or PDK, xlen |
-| runner | self-hosted, licensed Vivado; the U55C card for the image | hosted, one job per design | hosted, one `ci.yml` cell for both platforms, planned with `sim_gate`; the opt-in `gpu` and `split` groups self-hosted |
-| default tolerance | Fmax 2 %, LUT 5 % | Fmax 2 %, cell area 5 % | the `platforms:` manifest's: depth none (Beacon is deterministic); area 5 %; ASIC predicted Fmax 32 % |
+| flow | the whole GPU through v++ (Vivado place and route) into an xclbin, then workloads on the U55C | Yosys (slang frontend) → ABC → OpenSTA, on ASAP7 | CIRCT → Beacon (`beacon-estimate-timing`) (`fpga` platform: logic levels as Vivado counts them on the part's family; `asic` platform, `--tool beacon_asic`: ASAP7 cell stages) and `foldsim-estimate-area` (its cells, memories and DSPs) |
+| design tree | `hw/syn/foldsim` (the folded image), `hw/syn/xilinx/xrt` (the flat one) | `hw/syn/yosys/dut` | each platform's `flow` (`hw/syn/xilinx/dut`, `hw/syn/yosys/dut`), target `beacon`, for the builds that list the platform |
+| gated | the kernel clock met, every workload passing, its card cycles against the baseline | `fmax_mhz` against the target clock, `cell_area_um2` against `area_budget_um2`, `aux_wns_ns` ≥ 0 | FPGA: `max_levels` against the baseline, the deepest end point of every RTL unit, and `lut`, `ff`, `lutram`, `bram`, `uram`, `dsp` against the baseline. ASIC: `ff` and `cells` against the baseline, predicted `fmax_mhz` against the target clock (wide band). Both: the harness's tied bits against the baseline, and on a pull request every register and resource against the merge base |
+| also recorded | the kernel clock slack, the config hash | `wns_ns`, `tns_ns`, `seq_area_um2`, `sram_area_um2`, `cell_count`, `power_mw`, and, where GNU time is installed, the peak memory of Yosys (`yosys_peak_mb`, the largest of Yosys and its ABC children; the two overlap, so their sum can be higher) and OpenSTA (`sta_peak_mb`), which decides whether a design fits a 16 GB hosted runner | end point bits at ≥ 12 and ≥ 8 levels, the deepest paths, the calibrated `p_fmax`; ASIC: stages, period, SRAM macros and their estimated area (`sram_area_um2`) |
+| comparable when | same profile (config hash) | same PDK, VT, corner, xlen | same CIRCT, foldsim, device or PDK, xlen |
+| runner | self-hosted, licensed Vivado and the U55C card | hosted, one job per design | hosted, one `ci.yml` cell for both platforms, planned with `sim_gate`; the opt-in `gpu` and `split` groups self-hosted |
+| default tolerance | card cycles 5 % | Fmax 2 %, cell area 5 % | the `platforms:` manifest's: depth none (Beacon is deterministic); area 5 %; ASIC predicted Fmax 32 % |
 
 The synthesis gates are not pytest cells. A cell is a build tree plus a driver;
 a synthesis build is neither, and it is hours long. They are standalone scripts
@@ -398,12 +400,11 @@ costs depth or area. Its `gate` (`fpga` platform) and `gate_asic` (`asic`
 platform) cases are driverless script cases at tier smoke with `trigger: rtl`:
 the planner schedules a triggered case with the cells of the driver its
 trigger names (`TRIGGERS` in `ci/testcase.py`; `rtl` follows rtlsim, and
-`profile`, §3.6, follows none), so the cell (`logic_gate`, `host`) runs
-exactly when sim_gate's rtlsim cells do:
-every pull request, and every push whose diff forces rtlsim in (the RTL or the
-config). A push that changes only the gate's own inputs (the DUT wrappers, the
-flows, the spec, the gate or its baselines) forces `rtl` alone
-(`_DRIVER_PATHS`). The cell installs Beacon and pyslang (`needs: beacon`).
+`profile`, §3.6, follows none), and its `touches` narrow it to the diffs that
+reach its inputs: the RTL, the configuration and profiles, the synthesis
+flows and DUT wrappers, the gate and its Beacon baselines. A change to the
+flows or baselines alone plans `rtl` without any simulator (`_PATH_ROWS`,
+§4.1). The cell installs Beacon and pyslang (`needs: beacon`).
 Only its `gpu` and `gpu_asic` cases stay opt-in, in tier `timing_gpu`. The
 cases set `stream`, so their output, the verdict table among it, is in the job
 log rather than in pytest's capture, which shows a passing case's output
@@ -421,11 +422,18 @@ wide-lane fsim build and whose fault is not XLEN-specific, as the case's
 The profile smoke tests separately run vecadd and sgemm.
 `.github/workflows/long_tier.yml` runs one job per case, with the case's
 profile set before configure and its own timeout, every case each Saturday
-(14:07 UTC) in one run. A weekly run has no wall budget, only its jobs' 3 h
-each: a workflow whose one automatic trigger is a weekly cron sets
-`VX_CI_WEEKLY=true`, and `ci/run_deadline.py` then stops no job for the run's
-age (`ci/test_workflow_budget.py` skips its chain of `needs`). The tier's hosted
-jobs take at most 14 of the 20 slots (`testcase.py` `LONG_HOSTED_SLOTS`). A
+from 12:00 UTC in one run, longest first. A weekly run has a 7 h wall budget
+(§4): a workflow whose one automatic trigger is a weekly cron sets
+`VX_CI_WEEKLY=true`, which `ci/run_deadline.py` counts the run's time against,
+and each case stops where the budget ends, read again where the case starts so
+the job's setup counts. The tier's hosted jobs take at most 14 of the 20 slots
+(`testcase.py` `LONG_HOSTED_SLOTS`), in a window no `ci.yml` leg, ASIC nightly
+or `sim_parts` run meets: from the 12:00 slot, its 60 min starting deadline
+and the 7 h, it ends by 20:00, before `nightly-rtlsim-64` (20:07), and starts
+after the ASIC nightly's latest end (12:00). `ci/schedules.py` dispatches the
+slot from orcas1's crontab, as it does the legs; the workflow's own schedule
+runs only within the deadline and when no dispatch ran. `ci/wall_budget.py`
+estimates the run at 356 of its 400 min and checks the window. A
 case whose build's lint was measured over a hosted runner's 16 GB
 (`lint_self_hosted`) runs on the self-hosted runner with the FPGA gate's
 labels, in a scheduled run only once the repository variable
@@ -439,22 +447,23 @@ tool-specific — catalog loading, the config hash, threshold resolution,
 A tool adapter supplies only what differs: metric names, how the flow is
 invoked, what its log looks like, which environment fields make two runs
 comparable, and any assertion beyond the per-metric check (`logic_gate`'s
-per-unit depths). `fpga_gate.py`, `asic_gate.py` and `logic_gate.py` are
-entry points that pin the tool. Every tool reads one spec, `logic_gate.yaml`:
-each measures the builds that list its platform (`vivado`, `yosys`, `fpga`,
-`asic`).
+per-unit depths). `asic_gate.py` and `logic_gate.py` are entry points that
+pin the tool. Every tool reads one spec, `logic_gate.yaml`: each measures the
+builds that list its platform (`yosys`, `fpga`, `asic`). `fpga_gate` is not
+one of them: [`ci/fpga_image_gate.py`](../../ci/fpga_image_gate.py) builds
+whole images, not catalog builds.
 
 #### Spec and baseline
 
 | file | written by | holds |
 |---|---|---|
 | `ci/testcases/logic_gate.yaml` | a person | the `platforms:` manifest; per build: the platforms it runs on, a design, a target clock, an area budget per synthesis platform (`lut_budget`, `area_budget_um2`), `configs`, optional `variants`, a group, optional `thresholds`, `known_issue`, `xlen`, `profile`, `interfaces` and `opt_in` |
-| `ci/testcases/{fpga,asic}_gate.yaml` | a person | only the cases that run the gates; `fpga_gate.yaml` also the U55C image (`image:`) |
-| `ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the resolved configuration, the config hash, the tool versions and environment |
-| `ci/baselines/fpga_image/<profile>.json` | `ci/fpga_image_gate.py --update-baseline` | the image's card cycles per workload, its kernel clock slack and config hash |
+| `ci/testcases/{fpga,asic}_gate.yaml` | a person | only the cases that run the gates; `fpga_gate.yaml` also the U55C images (`images:`) and their workloads (`workloads:`) |
+| `ci/baselines/synthesis/{yosys,beacon,beacon_asic}/<group>.json` | the gate | measured metrics, the resolved configuration, the config hash, the tool versions and environment; `--update-baseline` removes the entries of builds the catalog no longer has in that group |
+| `ci/baselines/fpga_image/<image>.json` | `ci/fpga_image_gate.py --update-baseline` | the image's card cycles per workload, its kernel clock slack and config hash |
 
 Groups are `core`, `tensor`, `graphics`, `display`, `dxa`, `tfu`, `cp` and
-`vm`, plus the opt-in `gpu` and the `split` builds. `fpga_gate` and
+`vm`, plus the opt-in `gpu` and the `split` builds. Beacon and
 `asic_gate` measure the same builds at the same resolved configuration, so a
 divergence between the tools on one module is a finding, not noise. The
 Beacon platforms build only component DUTs, each at the
@@ -514,14 +523,14 @@ choice; a split build turns off only what another build measures; and the
 holds each platform's attributes, which `ci/synth_gate.py` reads instead of
 constants of its own:
 
-| | `fpga` (`--tool beacon`) | `asic` (`--tool beacon_asic`) | `vivado` (`--tool xilinx`) | `yosys` (`--tool yosys`) |
-|---|---|---|---|---|
-| `flow` | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` |
-| device | `part`: `xcu55c-fsvh2892-2L-e` | `pdk`: `asap7` (Beacon's 7.5-track RVT TT model) | `part`: `xcu55c-fsvh2892-2L-e` | `pdk`: `asap7` |
-| `clock_mhz` | 300 | 1000 | 300 | 1000 |
-| depth | `depth`: watch 8, fix 12 levels | the stages that fit 90 % and 100 % of the period | - | - |
-| `gated`, `thresholds` | `max_levels` 0, `lut` `ff` `lutram` `bram` `uram` `dsp` 5 % | `ff`, `cells` 5 %; `fmax_band` 0.32 | `lut` 5 % over `lut_budget`, Fmax 2 % | `cell_area_um2` 5 % over `area_budget_um2`, Fmax 2 % |
-| `baselines` | `ci/baselines/synthesis/beacon` | `ci/baselines/synthesis/beacon_asic` | `ci/baselines/synthesis/xilinx` | `ci/baselines/synthesis/yosys` |
+| | `fpga` (`--tool beacon`) | `asic` (`--tool beacon_asic`) | `yosys` (`--tool yosys`) |
+|---|---|---|---|
+| `flow` | `hw/syn/xilinx/dut` | `hw/syn/yosys/dut` | `hw/syn/yosys/dut` |
+| device | `part`: `xcu55c-fsvh2892-2L-e` | `pdk`: `asap7` (Beacon's 7.5-track RVT TT model) | `pdk`: `asap7` |
+| `clock_mhz` | 300 | 1000 | 1000 |
+| depth | `depth`: watch 8, fix 12 levels | the stages that fit 90 % and 100 % of the period | - |
+| `gated`, `thresholds` | `max_levels` 0, `lut` `ff` `lutram` `bram` `uram` `dsp` 5 % | `ff`, `cells` 5 %; `fmax_band` 0.32 | `cell_area_um2` 5 % over `area_budget_um2`, Fmax 2 % |
+| `baselines` | `ci/baselines/synthesis/beacon` | `ci/baselines/synthesis/beacon_asic` | `ci/baselines/synthesis/yosys` |
 
 Every build lists its `platforms`, and runs on each with the same DUT and
 configuration through that platform's flow. Its clock is the platform's unless
@@ -605,10 +614,10 @@ so the flow reports the signed worst slack instead.
 Beacon ([beacon.md](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md)) counts logic levels, not
 slack: it does not see wires, so it gates depth, which it predicts (Spearman
 0.50–0.93 against Vivado per register on the V80 gates), and leaves Fmax to
-`fpga_gate`. It counts them for the family of
+place and route. It counts them for the family of
 the `fpga` platform's `part` (the U55C), which
 `gen_platform.py --emit=family` reads from `hw/syn/xilinx/platforms`; the
-part is part of the baseline fingerprint, as it is for `fpga_gate`.
+part is part of the baseline fingerprint.
 Beacon has a profile for every Xilinx family (Versal and the UltraScale+
 families) and for ASAP7, and fails on any other target; the learned
 calibration exists for the U55C only. A
@@ -622,7 +631,7 @@ calibration exists for the U55C only. A
 | a shallower unit, or one that drops below the watch threshold (8), reads `IMPROVED` | the gain must be recorded |
 | no output of a build's `interfaces` modules reached combinationally from outside the instance in more bits than its baseline | modules register their outgoing interfaces: a path that runs through a core, socket or cluster boundary is what fails routing across SLRs, and Beacon names it by port |
 | no resource of the design (`lut`, `ff`, `lutram`, `bram`, `uram`, `dsp`) more than 5 % above its baseline | area found in minutes, not in a nightly Vivado run; a memory that moves between distributed and block RAM moves two columns, and `beacon_area.txt` names each memory's placement |
-| the harness ties as many instance-input bits to constants as at its baseline (`tied`) | synthesis folds the logic behind a tied input and Beacon does not, so a harness edit makes `fpga_gate`/`asic_gate` measure a different design while Beacon's numbers stay put; the change needs a reviewed budget, then a re-record |
+| the harness ties as many instance-input bits to constants as at its baseline (`tied`) | synthesis folds the logic behind a tied input and Beacon does not, so a harness edit makes `asic_gate` measure a different design while Beacon's numbers stay put; the change needs a reviewed budget, then a re-record |
 | ASIC (`gate_asic`): flip-flops and cells within 5 % of the baseline | a memory that leaves its SRAM macro, or one Yosys must build from flip-flops, found before the nightly `asic_gate` |
 | ASIC: predicted Fmax no more than 32 % below `clock_mhz` | a backstop for a path far too deep to close; Beacon's period runs 0.59–1.05 × OpenSTA's, so a tighter band fails designs that close ([beacon.md §6.2](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md)) |
 | on a pull request: no register at or above the watch threshold (8 levels; ASIC: the stages that fit 90 % of the period, 28 at 1 GHz) 4 or more levels (stages) deeper than on the merge base, none newly at the fix threshold, no resource past 5 %, the same tied bits; a reference that failed fails (`REF-FAIL`) | a baseline the pull request re-records cannot hide the pull request's own deltas |
@@ -635,8 +644,8 @@ as the `p_fmax` and `risk` columns. They are recorded, not gated: held out,
 the ranking finds Vivado's near-critical registers far better than levels,
 but the Fmax is within about 7 %. A wide enable driven across an instance by
 a same-cycle lookup (the 250 MHz misses of `tensor` and `top`) ranks first
-there and in the hundreds by levels. `fpga_gate` writes every build's end
-point table (`ep.csv`), which retrains it.
+there and in the hundreds by levels. A Vivado run of the DUT flow writes
+every build's end point table (`ep.csv`), which retrains it.
 
 `interfaces` lists modules by name; their instances keep their ports through
 Beacon's mapping (`BEACON_INTERFACES` in the DUT flow), and `ports.csv`
@@ -691,7 +700,7 @@ flow's `beacon/report.txt` and `beacon/area.txt`) as the
 `logic-gate-<cell>` artifact.
 
 Depth has no tolerance: the same RTL and tools give the same levels. Area is
-as deterministic, but a feature adds some by design, so it has `fpga_gate`'s
+as deterministic, but a feature adds some by design, so it has a 5 %
 LUT tolerance; its LUTs are the area mapping's scaled to Vivado's average
 ([beacon.md §4.5](https://github.com/orcaslab/beacon/blob/main/docs/beacon.md)), so it gates their change, not a budget. A new CIRCT
 or foldsim can map the same RTL differently, so both versions are in the config
@@ -786,7 +795,7 @@ the largest profile's 2048 per core.
 | driver | SimX only. A profile's rtlsim model needs 17-29 GiB and 30-55 minutes to build, more than a hosted runner has |
 | shape | one SM whatever the part's core count, so a case fits a hosted runner: 1.7 GiB at most and about 3.5 minutes (measured on 4 cores: SimX build 1-2 minutes, both runs about 2) |
 | width | the XLEN the profile models (`fullgpu32` and `tinygpu` 32, the others 64), in that width's build tree |
-| when | `trigger: profile`, which follows no driver: the cells run when a diff forces it in through `_DRIVER_PATHS` (`profiles/`, `VX_config.toml`, `sim/simx/`, the category's file), when the diff is indeterminate (a new toolchain among them), in the weekly integration leg, and on a dispatch that names it |
+| when | `trigger: profile`, which follows no driver: the cells run when a diff plans it through `_PATH_ROWS` (`profiles/`, `VX_config.toml`, `VX_types.toml`, `sim/simx/`) or reaches the category's file, when the diff is indeterminate (a new toolchain among them), in the weekly integration leg, and on a dispatch that names it |
 | coverage | `ci/testcase.py lint` requires exactly one case per profile file, named after it, at its XLEN: a profile added without a case fails the plan |
 
 The cases are driverless `script` cases, so a cell rebuilds SimX once per
@@ -796,19 +805,33 @@ case, as the profile requires; `est_s` weighs the build and both runs.
 
 ## 4. Workflows
 
-**No workflow runs more than 3 h.** Each job states `timeout-minutes` ≤ 180, and along any chain of `needs` the
-timeouts add up to ≤ 180. A job over 30 min first runs `ci/run_deadline.py`, which stops it once the run has spent its
-budget (a job that waited for a runner) and bounds the job's own command by what is left. A case's `timeout` fits the
-job that runs its tier. `ci/test_workflow_budget.py` enforces all four. A workflow scheduled only weekly is exempt from
-the run's limit, not its jobs'. A gate or tier that cannot fit is split or loses coverage; it does not get a longer
-timeout.
+**Every run fails at its wall budget: 3 h, 7 h for the ASIC gate and a weekly run, 12 h for the FPGA gate.** A pull
+request, a push and a `ci.yml` nightly leg have 180 min. `asic_gate.yml` and every weekly run (a `ci.yml` weekly leg,
+`long_tier.yml`, the scheduled `apptainer-ci.yml`) have 420 min, `fpga_gate.yml` 720 min (§4.4). Each job states
+`timeout-minutes` within its workflow's budget, and within GitHub's 360 min on a hosted runner; along any chain of
+`needs` the timeouts add up to at most the budget. A budget counts from the run's first job start (the earliest
+`started_at` of the jobs that got a runner, else `run_started_at`): the time a run waits in its concurrency group or
+for its first runner does not count, its setup does. A job over 30 min first runs `ci/run_deadline.py`, which stops it
+once the run has spent its budget (a job that waited for a runner) and bounds the job's own command by what is left:
+the ASIC gate passes `--budget 420` and the FPGA gate `--budget 720`, a weekly run sets `VX_CI_WEEKLY=true`, and
+every other run takes the default 180. A case's `timeout` fits the job that runs its tier.
+`ci/test_workflow_budget.py` enforces all of it. A gate or tier that cannot fit is split or loses coverage; it does not
+get a longer timeout.
 
 **Every plan fits the budget too.** `ci/wall_budget.py` estimates each run `ci.yml` can make from the planner's own
 jobs and the recorded runtimes: plan, setup and build (20 min), then the jobs in matrix order on the 20 hosted slots,
 each paying 3 min around its cases; a cell's cases end 20 min before the budget (its deadline step's reserve and the
 pytest margin). It checks a push and a pull request at their largest (an indeterminate diff: every driver at the
-event's tiers) and each nightly leg, and that no escalation plans every tier; it fails on any plan over 160 min. A
-weekly leg is reported, not failed: a weekly run has no run budget, only its jobs' 3 h each.
+event's tiers) and each leg, and that no escalation plans every tier; it fails on a nightly plan over 160 min or a
+weekly leg over 400. The ASIC nightly holds 4 of the 20 slots from 04:00 for up to 7 h, so a run that can overlap it
+is checked on the 16 left: a push or a pull request at any hour, and every leg whose window meets it. A scheduled run's
+window is its slot, the 60 min it may start late (`schedules.LEG_DEADLINE_S`) and its budget, so `nightly-rtlsim-32`
+(until 04:07), `nightly-simx-32` (until 06:07) and the Sunday weekly legs plan on 16; their plans are cells only, at most
+16, so their walls do not move. Its shards take only the slots a leg's 16 cells leave. `long_tier.yml` is modelled the
+same way (its 14 hosted slots, its window, its 7 h), and its window meets no leg (§3.5).
+Each leg plans beside the slots the previous leg's tail still holds at its start, both started at their slots
+(`leg_walls`), and a tail may not reach the leg after next. `rtlsim-64` (154 min) still holds 15 slots at 22:07, all but
+2 freed within `simx-64`'s 20-min head, so `simx-64` keeps its 121.
 The planner lists the jobs longest first, as GitHub starts them in matrix order.
 
 ![ci.yml](../assets/img/ci_workflow.svg)
@@ -817,14 +840,13 @@ The planner lists the jobs longest first, as GitHub starts them in matrix order.
 
 | job | does |
 |---|---|
-| `plan` | applies the event policy and the escalations, runs `testcase.py matrix` and `lint`, emits the cells; on a push to master that touches a synthesis input, arms the ASIC gate (§4.5) |
+| `plan` | applies the event policy and the path table (below), runs `testcase.py matrix` and `lint`, emits the cells; on a push to master that touches a synthesis input, arms the ASIC gate (§4.5) |
 | `boundaries` | the source-layering guards (`ci/check_config_boundary.sh`, `check_sw_sim_boundary.sh`, `check_simx_mt_boundary.sh`, the pipeline-isolation lint `check_pipeline_isolation.sh`, which fails on an extension knob in a shared stage that has none and reports the files still pending, `check_geom_setup_gen.sh`, which regenerates the checked-in geometry setup engine and fails on a difference, and `check_foldsim_discovery.sh`, which fails on a Foldsim manifest, class list or lift list coming back: Foldsim discovers the classes in the RTL) on every event; static greps, so no build and no tier: a guard that ran only inside a test cell would run only when that cell's tier is planned |
 | `setup` | warms the toolchain and third-party caches once; a no-op on a cache hit |
 | `build` | one build tree per XLEN, uploaded as an artifact |
-| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run and a change that escalates an RTL-engine driver or changes the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, and no job for an XLEN whose test cases, before their Makefiles resolve CONFIGS, have no build the base lacked and no test Makefile changed (`lint_adds_builds`), none otherwise, a SimX-only change included (`testcase.py lint-scope`); a push plans each XLEN and each shard from its own last pass (`testcase.py lint-plan`, §4.1), so a red shard runs again alone |
+| `rtl-lint` | two shards per XLEN, `testcase.py rtl-lint --shard i/2` in the build tree: Verilator's lint of every build the cells run on fsim, which does not lint (a Verilator build stops on any `-Wall` warning), but the `sim_gate` images': images too large for hosted runners lint on the self-hosted job (`--runner hosted`; `testcase.py` `SELF_HOSTED_LINT` names the suites, whose lints take 25-81 GB against a hosted runner's 16 GB, and a case of another category whose lint peaks over 12 GB says so with `lint_self_hosted: <reason>`; `sim_parts.yml` lints them nightly, §3.3); four lints at a time, each under a quarter of the runner's memory, one over it again alone; all of it on a full run and a change to an RTL input or the planner, only the builds new since the base (`--changed-from`, one job per XLEN) for a change to the test cases or test Makefiles alone, and no job for an XLEN whose test cases, before their Makefiles resolve CONFIGS, have no build the base lacked and no test Makefile changed (`lint_adds_builds`), none otherwise, a SimX-only change included (`testcase.py lint-scope`); a push plans each XLEN and each shard from its own last pass (`testcase.py lint-plan`, §4.1), so a red shard runs again alone |
 | `tests` | one job per cell, shard or pack: `pytest ci -m "<expression>"` (`testcase.py expr`: the cell's categories, driver and tiers), JUnit out; a gate cell also publishes its verdicts and measurements (§3.3, §3.4) |
-| `stores` | after a default-branch run's cells, one job per shared build store (the fsim class store of each XLEN, the SimX ccache): merges what the cells packed, trims the store to its limit, saves it as one cache entry and deletes the entries it superseded; once per run it also deletes the toolchain entries of another release (once the current one is saved), the copies other branches hold of the default branch's entries, and the toolchain and Beacon reference entries of closed pull requests (`ci/cache_store.py prune`); advisory, and no job needs it |
-| `runtimes` | on a push or a scheduled leg (a dispatch) of the default branch, merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>` |
+| `caches` | the run's runtimes record and build-store merges in one job after its cells, so they wait for one hosted slot behind other runs' cells, not one per store. On a push or a scheduled leg (a dispatch) of the default branch it merges the case times this run's cells measured (`ci/record_runtimes.py --junit-dir`), with the sim builds held apart, and a failed case only raising its time, into the newest recorded table and saves it as the cache entry `runtimes-<committed table hash>-<run id>`. After a default-branch run's cells it merges each shared build store (the fsim class store of each XLEN, the SimX ccache) one at a time (`.github/actions/merge-store`): what the cells packed goes into the store, which is trimmed to its limit and saved as one cache entry, and the entries it superseded are deleted. Once per run it also deletes the toolchain entries of another release (once the current one is saved), the copies other branches hold of the default branch's entries, and the toolchain and Beacon reference entries of closed pull requests (`ci/cache_store.py prune`). Advisory: a failed write turns the job red, not the run, and no job needs it |
 | `complete` | the single required check; fails when any job it needs fails, `boundaries` included |
 | `change-impact` | advisory: classifies the diff R0..R3 with the base revision's `ci/change_impact.py` and policy ([code-review-policy.md](../review/code-review-policy.md)), writes the class to the job summary; read-only, never fails, and no job needs it |
 
@@ -880,9 +902,9 @@ cache entry, written once per default-branch run:
 |---|---|---|
 | restore | every cell | the newest `fsim-store-<os>-<tools>-x86-64-v3-<xlen>-*` and `ccache-<os>-*`, where `<tools>` is the digest of fsim's install, `tools/foldsim` (`cache_store.py tools-id`, in `setup`); without an fsim store on these tools, the newest `fsim-store-<os>-<toolchain>-x86-64-v3-<xlen>-*` |
 | pack | every default-branch cell | the files the cell wrote into each store after its restore (what it compiled, and the entries it used), as a tar in a 1-day artifact, which counts against no cache budget (`cache_store.py pack`) |
-| merge | `stores` | the tars into the restored store; a tar of other tools or another XLEN is skipped. A file is replaced by a newer one, but an fsim entry is taken whole from one build: its objects carry the unit index that build gave it, which its `meta.json` records. An entry the store lacks comes from the tar with its newest `meta.json`; one it holds keeps its files, and a newer `meta.json` (a hit) only refreshes its last use; a `meta.json` without its files is dropped (`cache_store.py merge`) |
-| trim | `stores` | fsim's store to 3 GB (xlen 32) or 4 GB (xlen 64), over one run's classes (2.5 GB, 3.7 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 3 GB, over one run's SimX objects (`ccache --cleanup`). A store left over its limit is not saved |
-| save | `stores` | the store under a new key; the entries it superseded, those of other tools or another branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`). An fsim leg deletes only its own XLEN's entries of other tools: the other leg may start later and restores its own as its base |
+| merge | `caches` | the tars into the restored store; a tar of other tools or another XLEN is skipped. A file is replaced by a newer one, but an fsim entry is taken whole from one build: its objects carry the unit index that build gave it, which its `meta.json` records. An entry the store lacks comes from the tar with its newest `meta.json`; one it holds keeps its files, and a newer `meta.json` (a hit) only refreshes its last use; a `meta.json` without its files is dropped (`cache_store.py merge`) |
+| trim | `caches` | fsim's store to 3 GB (xlen 32) or 4 GB (xlen 64), over one run's classes (2.5 GB, 3.7 GB), least recently used first by size alone (`fsim cache prune --max`); the ccache to 3 GB, over one run's SimX objects (`ccache --cleanup`). A store left over its limit is not saved |
+| save | `caches` | the store under a new key; the entries it superseded, those of other tools or another branch, and any legacy per-cell `fsim-classes-*` entry are deleted (`cache_store.py entries`). An fsim store deletes only its own XLEN's entries of other tools: the other XLEN's store restores its own as its base |
 
 - one store per XLEN, not per cell: per-cell entries of about 480 MB, one per
   cell per run, would overflow the repository's 10 GB cache budget within a
@@ -910,7 +932,10 @@ cache entry, written once per default-branch run:
   value would miss the model cache every time. `FSIM_THREADS=2`: a hosted runner's 4 vCPUs are 2 cores,
 one of which rtlsim's host thread holds. Every cell writes its driver builds
 to `build-times-<cell>.tsv` (uploaded with its JUnit report) and their count
-and time per engine to the job summary.
+and time per engine to the job summary. `ci/mem_sampler.sh` samples the
+runner's memory every 10 s (`free -m` and the 10 largest processes) into
+`mem-<cell>.log`, which the JUnit artifact carries only when the cell fails:
+the evidence for a cell the runner's OOM killer or the timeout ended.
 
 **Shards are balanced on recorded times.** `plan` splits a cell whose recorded
 time exceeds its budget into shards (`testcase.py shard_plan`), on the newest
@@ -922,8 +947,8 @@ the run's `runtimes` artifact, and a sharded cell downloads it before `pytest
 GitHub can evict it while the shards wait in the queue, which takes hours on a
 busy day, and a shard that read another table would split its cell
 differently from its siblings. A cell's
-pytest is interrupted at 170 minutes, before the job's 180-minute timeout, so it
-still writes its junit report and a shard that ran too long records what it
+pytest is interrupted at 130 minutes at most (less when the run's budget has
+less left), before the job's timeout, so it still writes its junit report and a shard that ran too long records what it
 finished. A failed case only raises its recorded time: a case that fails in
 seconds says nothing about how long it runs when it passes, and recording that
 time would plan its cell as if it did.
@@ -981,12 +1006,16 @@ cell as planned. `ci/wall_budget.py` checks both plans of each event and leg,
 and no job of either over the cell's 130-minute interrupt. A case recorded with its build in its time seeds
 the build with the difference. A report without `build_s`
 falls back to the order its shard ran the cases in: the first of each sim
-group paid the build. A shard holds at most 90 minutes of cases with each
-sim build at its recorded cost (the same cases run up to 1.8 times slower on one
-runner than on another), and at most 60 minutes of the cases' own time, the
+group paid the build. A shard holds at most 72 minutes of cases with each
+sim build at its recorded cost, the 130-minute interrupt over 1.8 (the same cases
+run up to 1.8 times slower on one runner than on another), and at most 60 minutes of the cases' own time, the
 job's length once the class store is warm: the longest job bounds a run's
 wall time. Small cells pack into jobs of at most 60 minutes. A case no run has recorded on its XLEN weighs
-its `est_s`, else its time on the other XLEN, else 120 seconds.
+its `est_s`, else its time on the other XLEN, else 120 seconds; if no run has
+timed it at either XLEN nor recorded its sim's build, the build weighs the upper
+quartile of its driver's recorded builds on that XLEN. A run whose setup planned
+cold builds records its cells' builds as cold (`store_warm` 0), as a store saved
+before an RTL change recompiles the changed classes.
 
 **The default branch goes first on the hosted runners.** The org's
 workflows share 20 hosted job slots, and GitHub starts queued jobs in the order
@@ -1013,23 +1042,24 @@ workflow.
 
 | event | drivers | tiers |
 |---|---|---|
-| `push` | `simx` | `smoke` |
-| `pull_request` | `simx`, `rtlsim` | `smoke` |
+| `push` | the diff's (path table, below) | `smoke` |
+| `pull_request` | the diff's (path table, below) | `smoke` |
 | nightly legs (dispatches) | `rtlsim` and `simx`, one leg per driver and XLEN | `full`, `nightly` |
 | weekly legs, Sundays (dispatches) | `xrtsim`, `opaesim`, `kriasim`, `host`, `profile`; `simx`, `rtlsim` (with `rtl`) | all, and all of `rtl-lint`; `smoke` |
 | `workflow_dispatch` | the inputs | the inputs |
 
-A push runs the cheap, high-signal driver and defers the Verilator runs to
-the pull-request gate. The scheduled runs are dispatches of `ci.yml`, one per
+A push and a pull request plan only what their diff reaches: a diff of docs
+runs no test cell. The scheduled runs are dispatches of `ci.yml`, one per
 leg of `ci/schedules.py`, from `.github/workflows/ci_schedule.yml`: every
 driver at every tier is 115 runner-hours, which no run fits in three hours on
 20 slots, so the nightly and weekly coverage runs as legs that each do, two
-hours apart, clear of `asic_gate` (04:00) and `sim_parts` (05:00). Together
+hours apart, clear of `sim_parts` (05:00): `rtlsim-64` at 20:07, `simx-64` at
+22:07, `rtlsim-32` at 00:07 and `simx-32` at 02:07, so a long rtlsim leg's tail
+meets a lighter simx leg. Together
 they plan every case the single weekly run did (`ci/test_wall_budget.py`). A
 dispatch's `xlen` input narrows it to one build tree; its concurrency group carries its inputs, so two legs on one commit
 never replace each other. A weekly leg (a cron on one day of the week) dispatches with `weekly=true`, which sets
-`VX_CI_WEEKLY`: its deadline steps stop no job for the run's age (`ci/run_deadline.py`), and each job keeps its own
-timeout. GitHub can deliver a cron hours late (the 02:07 leg arrived at 09:20 on 2026-12-30), and a late leg would
+`VX_CI_WEEKLY`: its run budget is 7 h rather than 3 (`ci/run_deadline.py`), and each job keeps its own timeout. GitHub can deliver a cron hours late (the 02:07 leg arrived at 09:20 on 2026-12-30), and a late leg would
 share the slots with the next leg and the default branch's runs. A leg delivered more than `LEG_DEADLINE_S` (60 min)
 after its cron is therefore not dispatched: the dispatch step warns and the next night's leg runs the same cases. The
 deadline is at most the shortest gap between two legs (`ci/wall_budget.py`). A late leg capped at the 4 slots a master
@@ -1046,22 +1076,44 @@ user's crontab every 15 minutes, from a clone of master it pulls first:
 It reads the slots in UTC, whatever the host's time zone. It dispatches each leg whose slot is within the deadline
 and has no run yet, and the ASIC gate's nightly (04:00) while that workflow is armed. A leg's run is named
 `CI leg <name>` (the dispatch input `leg`, ci.yml's `run-name`). A slot with a `workflow_dispatch` run of that name
-since its time is done, whichever path dispatched it. `ci_schedule.yml`'s crons stay as the fallback and dispatch the
+since its time is done, whichever path dispatched it, and so is one whose leg
+ran within 20 h before it (`LEG_REPEAT_S`): on the night a reorder moves a leg
+later, it does not run twice. `ci_schedule.yml`'s crons stay as the fallback and dispatch the
 same way, so a slot runs once. Two paths checking within seconds of each other could both dispatch; the second run
 then waits behind the first in their shared concurrency group.
 
-#### Escalations
+#### Selection by path
 
-The event policy is a floor. Two conditions raise it:
+A push and a pull request plan no driver of their own. Each changed file plans
+what the rows of `_PATH_ROWS` (`ci/testcase.py`) that name it give, at the
+smoke tier, and every case it reaches by its `touches` or own sources on that
+case's driver (`_reached`):
 
-| condition | effect | reason |
-|---|---|---|
-| a new toolchain: `VERSION`'s `TOOLCHAIN_REV` differs from the base's (a cell's last pass, a pull request's base) | every driver at the event's tiers, and all of `rtl-lint` (`_changed_files` reads the diff as indeterminate) | the new prebuilts rebuild every driver's sims and kernels; the scheduled legs run the other tiers within the day and the week, and every tier of every driver does not fit one run. A toolchain cache miss alone (GitHub evicted the entry) rebuilds the cache and plans as usual: the same pinned release tests the same |
-| the diff touches RTL, DPI models, a simulator's own sources, or a configuration TOML | the driver that elaborates it is added | SimX is a separate C++ model and cannot exercise the RTL; an RTL change with SimX-only coverage is untested |
-| the diff is indeterminate — no passing run to compare against | every driver (on a push: of that cell) | there is no base to compare against |
+| changed file | plans |
+|---|---|
+| `sim/simx/` | simx, the `sim_gate` suites, `profile` |
+| `hw/rtl/`, `hw/dpi/`, `sim/rtlsim/`, `hw/scripts/`, `third_party/cvfpu/` | rtlsim, the logic gate, the `sim_gate` suites; the AFU adds xrtsim, opaesim and kriasim, the display kriasim |
+| `VX_config.toml`, `VX_types.toml`, `profiles/` | simx, rtlsim, the logic gate, the `sim_gate` suites, `profile` |
+| `sim/common/`, `sim/foldsim/`; `sim/xrtsim/`, `sim/opaesim/`, `sim/kriasim/` | both engines and the suites; their shell's driver |
+| `sw/`, `tests/` | simx and rtlsim, path-scaled; a `sim_gate` suite when it reaches one of its cases |
+| a build file: `Makefile.in`, `configure`, `config.mk.in`, `VERSION`, any other `Makefile` or `*.mk` but a test app's, `ci/toolchain*`, the install scripts, `ci.yml`, `.github/actions/` | every smoke case of simx and rtlsim, the suites among them, with no path scaling |
+| the harness (`HARNESS_PATHS`) | every driver and every smoke case, and all of `rtl-lint` |
+| `hw/syn/`, `hw/unittest/`, `ci/synth_gate.py`, `ci/logic_gate.py`, the Beacon baselines | the logic gate alone |
+| a catalog file, `.github/workflows/`, the planner's and gates' scripts with unit tests (`wall_budget.py`, `schedules.py`, `run_deadline.py`, ...) | only the cases that name them |
+| docs and non-code: `docs/`, `*.md`, `LICENSE`, images, the FPGA and ASIC baselines | no test cell; `boundaries` and `complete` still run |
+| any other file | every driver and every case (fail-safe) |
 
-AFU paths additionally force the `xrtsim` and `opaesim` drivers. `profiles/`,
-`VX_config.toml` and `sim/simx/` also force the `profile` trigger (§3.6).
+The last row keeps the allowlist safe: a new path is over-tested until a row
+names it. `testcase.py lint` fails on a smoke case without `touches` (every
+diff that plans its driver runs it) and on one whose own sources no row names;
+it warns on a row of the cases that name it that no smoke case names. A plan with no
+cell still runs a red `rtl-lint` shard.
+A new toolchain (`VERSION`'s `TOOLCHAIN_REV` differs from the base's: a
+cell's last pass, a pull request's base) is an indeterminate diff: every
+driver at the event's tiers and all of `rtl-lint`, as the new prebuilts
+rebuild every driver's sims and kernels. A toolchain cache miss alone (GitHub
+evicted the entry) rebuilds the cache and plans as usual. A cell with no
+passing run to compare against plans as an indeterminate diff too.
 
 A push plans each cell from the newest commit where that cell passed
 (`ci/last_green.py`), not from the previous push, nor from the newest commit
@@ -1076,8 +1128,8 @@ and master reads green over RTL that never elaborated. Diffing every cell from
 the last whole-run pass keeps that property but lets one red cell drag every
 cell's diff back with it: each push then plans every driver, takes hours, and
 is red again. Per cell, a red cell re-runs alone: `matrix --cell-bases` plans
-a cell when its own diff forces its driver in (or touches its `sim_gate`
-suite), and `lint-plan --cell-bases` leaves out a shard whose own diff needs
+a cell when its own diff plans its driver or reaches its cases (or its
+`sim_gate` suite), and `lint-plan --cell-bases` leaves out a shard whose own diff needs
 no lint. A cell with no pass among the newest 100 runs, or any API failure,
 has an indeterminate diff and is planned as one. A cell counts only when it
 ran the smoke tier at least: a cell planned without it (a nightly leg's) names
@@ -1094,13 +1146,14 @@ request diffs from its base (`matrix --changed-from`), a push cell from its
 own last pass. A case that declares `touches` runs when the diff reaches one
 of them or its own sources (`own_paths`: its catalog file, the app or make
 directory that builds it, the scripts its `run` names); a case without
-`touches` always runs. An
-indeterminate diff, or one that reaches the harness every case runs through
-(`HARNESS_PATHS`: `testcase.py`, `conftest.py`, `test_runner.py` and the
-modules and scripts it runs cases through), runs every case. A narrowed cell's job names its cases (matrix `cases`,
+`touches` runs whenever its driver is planned. An
+indeterminate diff, one that reaches a build file or the harness every case
+runs through (`HARNESS_PATHS`: `testcase.py`, `conftest.py`, `test_runner.py`
+and the modules and scripts it runs cases through), or one no row names, runs
+every case of the drivers it plans. A narrowed cell's job names its cases (matrix `cases`,
 pytest `--cases`) and is sized and sharded on them. A `sim_gate` suite's
-cell runs whole, as the gate ledger selects it. A red cell runs whole too
-(`last_green.py --red`, `matrix --cell-red`): its failing case may declare
+cell runs whole, as the gate ledger selects it. A red cell runs whole too, whatever its
+diff (`last_green.py --red`, `matrix --cell-red`): its failing case may declare
 no `touches` the next diff reaches, and scaling it away would read green
 over a failure that never re-ran.
 
@@ -1144,48 +1197,118 @@ container.
 
 ### 4.4 `fpga_gate.yml`
 
-On the self-hosted runner with Vivado. It **hard-pins `origin/master`**:
-what is gated is master's head. It has two modes, one run at a time either way:
+On the self-hosted runner with Vivado and the U55C card. It gates master's
+head. One job, `images`, builds two whole GPUs as U55C images in parallel,
+then runs the `workloads:` of `fpga_gate.yaml` on the card, one image after
+the other:
 
-| mode | runs | cadence |
-|---|---|---|
-| `components` | `ci/fpga_gate.py`: Vivado out of context on the `vivado` builds of `logic_gate.yaml` | nightly |
-| `image` | `ci/fpga_image_gate.py`: the `u55c` profile as the native XRT image, built at 300 MHz with `FREQ_SCALING=0`, then the `image:` workloads on the U55C, their card cycles against `ci/baselines/fpga_image/u55c.json` | weekly |
+| image | profile | flow | kernel clock |
+|---|---|---|---|
+| `fold` | `fullgpu64` with the image's `configs` (4 cores, the narrow TCU formats off) | Foldsim, the GPU RAM-folded into `bin/foldsim.xclbin` | 250 MHz |
+| `flat` | `u55c_gate` (`fullgpu32` at 2 cores of 8 threads, issue width 1, small L1 caches, no L2, no ray tracing) | the native XRT image, `FREQ_SCALING=0` | 300 MHz |
 
-The image gate never restarts a build: an interrupted one is reported, and
-the dispatch input `resume_from` (`--resume-from <vpl step>`) continues it
-with `--from_step` after copying its `prj.runs` aside. It refuses to start
-while another xrt run holds the card, and every refusal exits 2, a build
-error, so the run is not recorded as a verdict. Its verdicts are
-`BUILD-FAIL`, `TIMING` (the kernel clock check), `RUN-FAIL`, `FAIL` (cycles
-out of the band, or a workload with none recorded), `STALE`, `IMPROVED`,
-`NO-BASELINE` and `PASS`. Profile mode, a Foldsim image of a reference part
-on the card, is a placeholder that errors.
+Both cover the core, the tensor core (warp MMA, 2:4 sparsity on `fold`,
+WGMMA), DXA and graphics: the workloads are `demo`, `vecadd`, `sgemm`,
+`sgemm_tcu`, `sgemm_tcu_sparse`, `sgemm_tcu_wg`, `dxa_copy`, `gfx_tex`,
+`gfx_raster` and `gfx_draw3d`, each with its card cycles against
+`ci/baselines/fpga_image/<image>.json`. A workload's `configs` builds a
+kernel variant (`-DSPARSE=1`) over its image's CONFIGS. Ray tracing runs on
+`fold` alone (`rt_raycast`, a workload's `images:`): `flat` leaves the RTU
+out to fit, so the folded image keeps it in coverage.
+
+Ahead of the images, `ci/interface_gate.sh` (the catalog's `interface` case)
+runs the module-interface check (V-IF-2) on the full-system top
+(`Vortex_gpu`): a Vivado `-rtl` elaboration of `fullgpu64` at one cluster,
+socket and core with `u55c_gate`'s core and cache sizes, with its L2 and
+without, about 11 minutes each (17 GB). The XRT image runs the same check
+beside its v++ build; this one fails in minutes, ahead of the images, and on
+configurations neither image builds. Its verdict joins the run's, and a run
+where it reached none records no SHA.
+
+A run fails at 12 h (`timeout-minutes: 720`); an image build can take longer
+(the October U55C builds took 19-20 h). The 12 h cap is provisional: it is set
+again from the wall time of the first green image. The build trees live outside
+the checkout, under `~/.cache/vortex/fpga_image/<image>`, so a checkout's clean
+does not delete their checkpoints. The image gate never restarts a build.
+The run's deadline interrupts it with SIGINT, which reaches make, v++ and
+Vivado together; the gate waits for them to stop rather than killing make,
+and reports a build error naming the step it resumes from. The next run
+continues it with `--from_step` from the step after the last one Vivado
+finished (its `<run>/.<step>.end.rst` marker, written once the step's
+checkpoint is on disk), after copying its `prj.runs` aside as the one restore
+point (the copy completes before the older one is removed); the dispatch
+input `resume` (`--resume <image>=<vpl step>`) names the step instead.
+
+A build records in its stamp the image's configuration (flags, flow, clock;
+the toolchain is the baseline's identity, not the tree's), the commit it
+started from, the hash of its RTL inputs (`hw/` but the ASIC flows and the
+unit testbenches, `VX_config.toml`, `VX_types.toml`), the toolchain and its
+source: a clone of the checkout pinned at that commit, `<tree>.src`, its
+submodules linked to the checkout's, so a build resumed nights later reads
+the RTL, scripts and runtime it began with. A finished image is reused while
+its RTL and toolchain match HEAD's. When they differ, the gate moves its
+tree aside (one previous tree kept) and builds the image again from HEAD's
+pinned source; the XRT flow's `sources.txt` does not depend on the RTL, so
+only a fresh tree sees the change. A finished image whose workloads never ran
+runs them first, at its own commit. An unfinished build is never restarted
+for an RTL or toolchain change that lands while it builds: the report, the
+summary ("image built from <sha>, resumed at <step>"), a baseline and the
+SHA the workflow records are that commit's (the older one, of two images;
+an image of HEAD's RTL stands for HEAD), so the changes since stay ungated
+and dispatch the next run. Each build is finished as its make returns; at
+the deadline, a make the signal killed resumes in the next run, and one that
+had returned keeps its result. It refuses to start
+while another run holds the card, and every refusal exits 2, a build error,
+so the run is not recorded as a verdict. Its verdicts are `BUILD-FAIL`,
+`TIMING` (the kernel clock check), `RUN-FAIL`, `FAIL` (cycles out of the
+band, or a workload with none recorded), `STALE`, `IMPROVED`, `NO-BASELINE`
+and `PASS`.
+
+Component synthesis on the U55C is gone: the component designs are measured
+by `asic_gate` (Yosys) and `logic_gate` (Beacon).
 
 GitHub cannot condition a schedule on the repository: a cron workflow that
 checks for changes leaves an empty run behind on every quiet night. So the
-workflow has **no schedule**. Cron on the runner's host runs
-[`ci/fpga_gate_dispatch.sh`](../../ci/fpga_gate_dispatch.sh) nightly and
-`ci/fpga_gate_dispatch.sh image` weekly; each dispatches its mode only when
-one of the mode's inputs changed since the mode's last gated commit (its own
-state file, `fpga_gate.<repo>.sha` or `fpga_gate.image.<repo>.sha`), and
-only when the runner is up and no gate run is queued or in progress.
+workflow has **no schedule**. `ci/schedule_dispatch.sh` (cron on the
+runner's host, every 15 min) runs
+[`ci/fpga_gate_dispatch.sh`](../../ci/fpga_gate_dispatch.sh), which goes on
+only within the gate's slot, 10:00 UTC Sunday to Friday (`schedules.FPGA_GATE`,
+read in UTC whatever the host's time zone), and
+dispatches when the runner is up, no gate run is queued or in progress, and
+either master received an RTL update since the last gated commit (the state
+file `fpga_gate.<repo>.sha`) or an image is still owed
+(`fpga_image_gate.py --pending`): an interrupted build, which the night's
+run resumes, or a built image whose workloads never ran. So an image that
+needs 20 h takes two nights, each run ending at its 12 h cap, and a night
+with no new RTL still resumes it.
+
+**The runner is shared**, one job at a time: `sim_parts.yml` nightly from
+05:00 UTC (dispatched on time, `schedules.SIM_PARTS`: GitHub delivered its cron
+at 11:30-14:00, into the gate's window), the long tier's `lint_self_hosted`
+cases on Saturdays from 12:00, and `logic_gate.yml`'s `gpu` and `split` groups
+on demand. A gate run starts within an hour of its slot and ends by 23:00, so
+it meets neither sim_parts (05:00-09:00 at the latest) nor the long tier (12:00
+to 20:00; so no gate run on Saturday); `ci/wall_budget.py` checks both
+windows. A `gpu` or `split` dispatch waits for the gate's run, up to 12 h, and
+its 3 h deadline step stops it once it has waited 2.5 h: dispatch it outside
+10:00-23:00 UTC, Sunday to Friday.
 
 | behavior | detail |
 |---|---|
-| when it runs | `components`: the dispatcher found a change under `hw/`, `profiles/`, the configuration TOMLs, `VERSION`, `ci/gen_config.py`, the gate's scripts, `logic_gate.yaml`, `fpga_gate.yaml` or baselines, or the workflow itself. `image`: the same RTL and configuration inputs, plus `sw/` and `tests/`. Or a manual dispatch |
-| when the SHA is recorded | once the gate reaches a verdict, pass or regression. A red master is not re-synthesized every night — the failed run is the record. A build error does not record, so the next night's dispatcher retries |
+| when it runs | an RTL update: the dispatcher found a change under `hw/` (but the ASIC flows `hw/syn/yosys`, `hw/syn/synopsys` and the testbenches `hw/unittest`), in the configuration TOMLs, in `profiles/u55c_gate.json` or the profiles the images build on (`fullgpu32`, `fullgpu64`), in `fpga_gate.yaml` (the fold image's configs), or in `ci/interface_gate.sh`. Or a manual dispatch |
+| when the SHA is recorded | once the gate reaches a verdict, pass or regression. A red master is not rebuilt every night — the failed run is the record. A build error or an interrupted build does not record: the next night's dispatcher retries it, or resumes it with no new RTL |
 | host setup | the crontab line in the script's header, and `gh` authenticated with a token that can dispatch workflows |
-| diagnosis | the workflow summary is [`synth_report.py`](../../ci/synth_report.py)'s rendering of the report: every build's metrics against its baseline, the reason behind each verdict that is not a pass, and the critical paths and high-fanout nets |
-| annotations | one per finding, naming the build and the metric |
-| artifacts | the summary and the report JSON as files a browser opens directly; every build's log and reports as one archive |
+| diagnosis | the workflow summary is the gate's table: every image's clock check and every workload's cycles against its baseline, with the reason behind each verdict that is not a pass |
+| artifacts | the report JSON; every image's build logs, timing reports and `xclbin.info` as one archive |
 
 ### 4.5 `asic_gate.yml`
 
 Nightly, on hosted runners. It needs no license and no dedicated machine;
-what it needs is time — from a minute to over an hour per design — so its
-builds, the `yosys` builds of `logic_gate.yaml`, **fan out over six shards,
-packed by measured time**.
+what it needs is time — from a minute to hours per design — so its
+builds, the `yosys` builds of `logic_gate.yaml`, **fan out over four shards,
+packed by measured time**. The run's budget is 7 h (`--budget 420`): `plan`
+(25 min), a shard of at most 355 min (a hosted job stops at 360) and `report`
+(10 min).
 
 | job | does |
 |---|---|
@@ -1196,11 +1319,15 @@ packed by measured time**.
 The packing is longest first onto the least-loaded shard, by each build's
 `build_time_s` in the last run's joined report (`ci/last_report.py`), else
 by the per-DUT estimate. A long design runs alone and the short ones share
-the rest. Six shards, the matrix's `max-parallel`, all start at once, so no
-shard waits for a slot an earlier one frees. A shard's peak memory is its
+the rest. Four shards, the matrix's `max-parallel`, all start at once, so no
+shard waits for a slot an earlier one frees. Four is what the 20 hosted slots
+leave beside a `ci.yml` leg's 16 cells (the run overlaps `nightly-simx-32`
+and, on Sunday, the weekly legs; §4), and it gives the longest build,
+`core_simt`, a shard of its own: the 2026-12-30 builds that finished took
+207 min together, `core_simt` timed out at the old 130-minute shard limit. A shard's peak memory is its
 largest build's. Each build gets its own gate invocation, report and
-`--timeout`: the job's time still left, less the estimates of the builds
-after it, so a hung build cannot starve them. A build its shard has no time
+`--timeout`: the shard's 345 minutes still left, less the estimates of the
+builds after it, so a hung build cannot starve them. A build its shard has no time
 left to start is reported as a build error, and a build that errored weighs
 a whole shard the next night.
 
@@ -1211,7 +1338,7 @@ qualifying pushes, and a disabled workflow's schedule never fires:
 |---|---|
 | arm | `ci.yml`'s `plan` job enables it on a push to master that touches `hw/`, `profiles/`, the configuration TOMLs, `VERSION`, `ci/gen_config.py`, the gate's scripts, `logic_gate.yaml`, `asic_gate.yaml` or baselines, or the workflow; an indeterminate diff arms it too. The diff runs from the newest earlier master push whose run reached the arming step: a push whose run a newer one replaced while waiting (§4.1) never armed, so its changes stay in the diff. It does not run from the last green commit: a red master would re-arm the same inputs on every push |
 | disarm | the nightly run disables it as its first step, so a push that lands while it synthesizes re-arms the next night. The nightly is the 04:00 dispatch with `nightly=true` from `ci/schedule_dispatch.sh` (§4.1; GitHub delivers the schedule hours late), or the schedule as the fallback; a hand dispatch, without the input, leaves it armed. GitHub decides the schedule run at 04:00, while the workflow is still armed, and creates it hours late: when the night's dispatch (named `ASIC Gate nightly`) exists, that run stops before it disarms or synthesizes (`schedules.py --asic-nightly-done`) |
-| retry | a build error, or a build that did not run (`NOT-RUN`: the run's 3 h budget expired while its shard queued), re-enables it; a pass or a regression is a verdict, and its run is the record. A build that did not run is reported apart, as a warning, never as a regression; a run in which no build ran fails its report job |
+| retry | a build error, or a build that did not run (`NOT-RUN`: the run's 7 h budget expired while its shard queued), re-enables it; a pass or a regression is a verdict, and its run is the record. A build that did not run is reported apart, as a warning, never as a regression; a run in which no build ran fails its report job |
 
 A quiet night creates no run. A manual run needs the workflow enabled first
 (`gh workflow enable asic_gate.yml`).
@@ -1265,8 +1392,8 @@ cancels a run only for a newer push. Two jobs free them.
 `release` needs no free slot: a concurrency cancel is GitHub's, made when the
 job is queued, so a full queue cannot delay it. Its group must stay equal to
 the one `ci.yml`'s `concurrency:` gives a `pull_request` event. A plain cancel
-still runs the jobs that ask for `always()` (`complete`, `runtimes`), and they
-wait for a slot; the sweep's force-cancel stops them too. A reopened pull
+still runs the job that asks for `always()` (`complete`), and it waits for a
+slot; the sweep's force-cancel stops it too. A reopened pull
 request is open again, so its runs stay. The sweep lists the runs before the
 open pull requests, so a run's pull request, if open, is always in the list;
 any API failure cancels nothing. It skips its own run, itself a `pull_request`

@@ -87,8 +87,8 @@ def test_matrix_cells_run_only_their_tiers(capsys):
 # --------------------------------------------------------------------------- #
 
 def _args(**kw):
-    base = dict(drivers="simx", tier="smoke", xlen=None, changed_from=None,
-                gate_changed_from=None, cell_bases=None, cell_red=None)
+    base = dict(drivers=None, tier="smoke", xlen=None, changed_from=None,
+                gate_changed_from=None, cell_bases=None, cell_red=None, drivers_from_diff=False)
     base.update(kw)
     return type("A", (), base)
 
@@ -117,18 +117,28 @@ DIFFS = {
     "afu": ["hw/rtl/afu/xrt/VX_afu_wrap.sv"],
     "docs": ["docs/simulation.md"],
     "suite": ["ci/testcases/sim_tensor.yaml"],
+    "sw": ["sw/runtime/common/utils.cpp"],
+    "app": ["tests/regression/demo/main.cpp"],
+    "build": ["Makefile.in"],
+    "config": ["VX_config.toml"],
+    "syn": ["hw/syn/xilinx/dut/Makefile"],
+    "planner": ["ci/wall_budget.py"],
 }
+
+
+def _pr(name):
+    """A pull request's args: the drivers from the diff `name`."""
+    return _args(changed_from=name, gate_changed_from=name, drivers_from_diff=True)
 
 
 @pytest.mark.parametrize("name", sorted(DIFFS))
 def test_one_base_for_every_cell_plans_as_one_diff(name, diffs, tmp_path):
-    """Every cell from the same base plans what the single-diff plan did:
-    the event's drivers, those the diff forces in, the suites it touches."""
+    """Every cell from the same base plans what a pull request's single diff
+    does: the drivers and cases the diff plans, the suites it touches."""
     diffs["b"] = DIFFS[name]
     cases = tc.load_all()
     bases = _bases_file(tmp_path, dict.fromkeys(tc.cell_keys(cases), "b"))
-    drivers = ",".join(sorted({"simx"} | tc.drivers_for_changes(DIFFS[name])))
-    single = tc._cell_plan(cases, _args(drivers=drivers, changed_from="b", gate_changed_from="b"))
+    single = tc._cell_plan(cases, _pr("b"))
     assert _keys(tc._cell_plan(cases, _args(cell_bases=bases))) == _keys(single)
 
 
@@ -139,9 +149,9 @@ def test_no_base_plans_the_cell_as_an_indeterminate_diff(diffs, tmp_path):
 
 
 def red_cell_check(planned):
-    """Only the red cell and the event's simx cells: the others passed on
-    the commit before HEAD, and nothing since reaches them."""
-    assert {k for k in planned if "/simx/" not in k} == {"vulkan/rtlsim/32"}
+    """Only the red cell: the others passed on the commit before HEAD, and
+    nothing since reaches them."""
+    assert planned == {"vulkan/rtlsim/32"}
 
 
 def test_a_red_cell_reruns_alone(diffs, tmp_path):
@@ -420,3 +430,214 @@ def test_conftest_keeps_only_the_named_cases():
     items = [Item("a"), Item("c"), Item("b")]
     conftest._select_cases(Config(), items)
     assert [i.callspec.id for i in items] == ["a", "b"] and [i.callspec.id for i in Config.dropped] == ["c"]
+
+
+# --------------------------------------------------------------------------- #
+# Simulator selection: a pull request and a push plan their drivers from the
+# diff alone (_PATH_ROWS).
+# --------------------------------------------------------------------------- #
+
+_ENGINES = {"simx", "rtlsim"}
+_RTL = {"rtlsim", "rtl", tc.SIM_GATE}
+_CONFIG = _ENGINES | {"rtl", tc.SIM_GATE, "profile"}
+ROWS = [
+    ("sim/simx/alu_unit.cpp", {"simx", tc.SIM_GATE, "profile"}, False),
+    ("hw/rtl/core/VX_decode.sv", _RTL, False),
+    ("hw/dpi/dpi_float.cpp", _RTL, False),
+    ("sim/rtlsim/processor.cpp", _RTL, False),
+    ("third_party/cvfpu/src/fpnew_top.sv", _RTL, False),
+    ("hw/rtl/afu/xrt/vortex_afu.v", _RTL | {"xrtsim", "opaesim", "kriasim"}, False),
+    ("VX_config.toml", _CONFIG, False),
+    ("VX_types.toml", _CONFIG, False),
+    ("profiles/a100.json", _CONFIG, False),
+    ("sw/runtime/common/utils.cpp", _ENGINES, False),
+    ("tests/regression/vecadd/main.cpp", _ENGINES, False),
+    ("tests/regression/vecadd/Makefile", _ENGINES, False),
+    ("Makefile.in", _ENGINES | {tc.SIM_GATE}, True),
+    (".github/workflows/ci.yml", _ENGINES | {tc.SIM_GATE}, True),
+    (".github/actions/setup-vortex/action.yml", _ENGINES | {tc.SIM_GATE}, True),
+    ("configure", _ENGINES | {tc.SIM_GATE}, True),
+    ("sw/runtime/Makefile", _ENGINES | {tc.SIM_GATE}, True),
+    ("tests/regression/common.mk", _ENGINES | {tc.SIM_GATE}, True),
+    ("ci/toolchain_install.sh.in", _ENGINES | {tc.SIM_GATE}, True),
+    ("ci/testcase.py", None, True),
+    ("ci/blackbox.sh", None, True),
+    ("hw/syn/xilinx/dut/Makefile", {"rtl"}, False),
+    ("hw/unittest/cache/Makefile", {"rtl"}, False),
+    ("ci/logic_gate.py", {"rtl"}, False),
+    ("ci/baselines/synthesis/beacon/fpga.json", {"rtl"}, False),
+    ("ci/baselines/synthesis/beacon_asic/asic.json", {"rtl"}, False),
+    ("ci/testcases/logic_gate.yaml", set(), False),
+    ("ci/wall_budget.py", set(), False),
+    (".github/workflows/fpga_gate.yml", set(), False),
+    ("docs/designs/continuous_integration.md", set(), False),
+    ("README.md", set(), False),
+    ("LICENSE", set(), False),
+    ("docs/figures/pipeline.svg", set(), False),
+    ("hw/new_tool/x.py", None, True),
+]
+
+
+@pytest.mark.parametrize("path,drivers,every", ROWS, ids=[r[0] for r in ROWS])
+def test_each_row_plans_its_drivers(path, drivers, every):
+    """What each row plans (None: every driver, a file no row names), and
+    whether it runs every case (a build file, the harness, an unnamed file)."""
+    assert tc.drivers_for_changes([path]) == drivers
+    assert tc._reaches_every_case([path]) == every
+
+
+def docs_check(plan):
+    """A diff of docs alone plans no test cell."""
+    assert plan == []
+
+
+def test_a_docs_only_diff_plans_no_cell(diffs, tmp_path):
+    diffs["d"] = ["docs/designs/continuous_integration.md", "README.md", "LICENSE"]
+    cases = tc.load_all()
+    docs_check(tc._cell_plan(cases, _pr("d")))
+    docs_check(tc._cell_plan(cases, _args(cell_bases=_bases_file(
+        tmp_path, dict.fromkeys(tc.cell_keys(cases), "d")))))
+
+
+def test_must_fail_the_floor_plans_cells_for_docs(diffs):
+    """Must-fail: a fixed simx,rtlsim selection plans a case without touches
+    on a docs-only diff. Every smoke case of the catalog declares touches, so
+    the control brings its own case without them."""
+    diffs["d"] = ["docs/designs/continuous_integration.md"]
+    bare = tc.Spec("regression", {"id": "ctl-no-touches", "app": "vecadd"}, "simx", {})
+    with pytest.raises(AssertionError):
+        docs_check(tc._cell_plan(tc.load_all() + [bare], _args(drivers="simx,rtlsim", changed_from="d",
+                                                               gate_changed_from="d")))
+
+
+def test_a_build_file_runs_every_smoke_case_of_both_engines(diffs):
+    """Every smoke case of simx and rtlsim, and the logic gate, which follows
+    rtlsim's cells (trigger rtl); no other driver."""
+    diffs["m"] = ["Makefile.in"]
+    cases = tc.load_all()
+    plan = tc._cell_plan(cases, _pr("m"))
+    want = {(c.id, x) for c in cases if c.tier == "smoke" and c.marker_driver in _ENGINES
+            for x in c.xlens}
+    assert want <= {(c.id, x) for c, x in plan}
+    assert all(c.marker_driver in _ENGINES or c.trigger == "rtl" for c, _ in plan)
+
+
+def test_software_runs_both_engines_on_the_cases_it_reaches(diffs):
+    diffs["s"] = DIFFS["sw"]
+    plan = tc._cell_plan(tc.load_all(), _pr("s"))
+    assert {c.marker_driver for c, _ in plan} >= _ENGINES
+    assert all(tc.path_selected(c, DIFFS["sw"]) for c, _ in plan)
+
+
+def reach_check(plan):
+    """A change to a test app plans every case that builds it, on its own
+    driver: xrtsim's demo case beside the engines' cases."""
+    assert "debug:demo-2:xrtsim" in {c.id for c, _ in plan}
+
+
+def test_a_case_the_diff_reaches_runs_on_its_own_driver(diffs):
+    diffs["a"] = DIFFS["app"]
+    reach_check(tc._cell_plan(tc.load_all(), _pr("a")))
+
+
+def test_must_fail_rows_alone_miss_a_reached_case(diffs, monkeypatch):
+    """Must-fail: on the rows' drivers alone, a test app's change skips the
+    cases of other drivers that build it."""
+    diffs["a"] = DIFFS["app"]
+    monkeypatch.setattr(tc, "_reached", lambda case, changed: False)
+    with pytest.raises(AssertionError):
+        reach_check(tc._cell_plan(tc.load_all(), _pr("a")))
+
+
+def _planned_ids(diffs, name):
+    diffs[name] = DIFFS[name]
+    return {c.id for c, _ in tc._cell_plan(tc.load_all(), _pr(name))}
+
+
+def test_the_logic_gate_runs_on_its_inputs(diffs):
+    gate = "logic_gate:gate:None"
+    for name in ("rtl", "config", "syn"):
+        assert gate in _planned_ids(diffs, name), name
+    for name in ("simx", "sw", "docs", "planner"):
+        assert gate not in _planned_ids(diffs, name), name
+
+
+def test_the_logic_gate_flow_alone_runs_no_simulator(diffs):
+    diffs["syn"] = DIFFS["syn"]
+    plan = tc._cell_plan(tc.load_all(), _pr("syn"))
+    assert plan and not {c.marker_driver for c, _ in plan} & _ENGINES
+
+
+def test_sim_gate_runs_on_the_models_and_the_rtl(diffs):
+    for name in ("rtl", "simx", "config", "build"):
+        suites = {c.category for c, _ in tc._cell_plan(tc.load_all(), _pr(name)) if tc._gate_suite(c)}
+        assert suites == set(tc.SIM_GATE_SUITES) | {tc.SIM_GATE_VARIANTS}, name
+
+
+class _Smoke:
+    tier, via, source = "smoke", "script", "ci/testcases/x.yaml"
+
+    def __init__(self, touches=(), run=""):
+        self.id, self.touches, self.run = "x:y:simx", list(touches), run
+
+
+def test_lint_flags_a_smoke_case_without_touches():
+    assert tc.lint_path_rows([_Smoke(["hw/rtl/"])]) == []
+    warnings = tc.lint_path_rows([_Smoke()])
+    assert len(warnings) == 1 and "without touches" in warnings[0]
+
+
+def test_lint_fails_on_a_smoke_case_without_touches(monkeypatch, capsys):
+    """Must-fail: the catalog passes lint, and the same catalog plus one smoke
+    case without touches fails it."""
+    assert tc.cmd_lint(None) == 0
+    catalog = tc.load_all()
+    bare =tc.Spec("regression", {"id": "ctl-no-touches", "app": "vecadd"}, "simx", {})
+    monkeypatch.setattr(tc, "load_all", lambda: catalog + [bare])
+    assert tc.cmd_lint(None) == 1
+    assert "LINT ERROR: {}: smoke case without touches".format(bare.id) in capsys.readouterr().err
+
+
+def test_lint_flags_an_own_path_no_row_names():
+    """Must-fail: ci/config_lint.py is in no row, so a case that runs it is
+    flagged (a change to it plans every smoke case)."""
+    assert not tc.path_rows("ci/config_lint.py")
+    warnings = tc.lint_path_rows([_Smoke(["hw/rtl/"], run="python3 ci/config_lint.py")])
+    assert len(warnings) == 1 and "ci/config_lint.py" in warnings[0]
+
+
+def test_lint_warns_on_a_row_of_cases_no_case_names():
+    """Must-fail: a row of no markers that no smoke case touches or runs
+    plans nothing; one a case touches does not warn."""
+    rows = [r for r in tc.lint_case_rows([_Smoke(["ci/schedules.py"])])]
+    assert any("ci/wall_budget.py" in w for w in rows)
+    assert not any("ci/schedules.py" in w for w in rows)
+
+
+@pytest.mark.parametrize("changed,scope", [
+    (["hw/rtl/core/VX_decode.sv"], "full"), (["ci/testcase.py"], "full"),
+    (["hw/new_tool/x.py"], "full"), (["ci/toolchain_install.sh.in"], "full"),
+    (["sw/runtime/common/utils.cpp"], "none"), (["docs/simulation.md"], "none"),
+    (["ci/testcases/vm.yaml"], "changed")])
+def test_lint_scope_follows_the_fail_safe(changed, scope):
+    assert tc.lint_scope(changed) == scope
+
+
+@pytest.mark.parametrize("changed,planned", [
+    (["docs/synthesis_analysis.md", "CHANGELOG.md"], False), (["hw/rtl/core/VX_decode.sv"], False),
+    (["ci/baselines/synthesis/beacon_asic/core.json"], True), (["ci/check_baseline_design.py"], True),
+    (["docs/ci.md", "ci/synth_gate.py"], True), (None, True)])
+def test_baseline_design_job_follows_the_diff(changed, planned):
+    """A docs-only diff plans no baseline-design runner; a baseline, the
+    check or an indeterminate diff plans it."""
+    assert tc.baseline_design_planned(changed) is planned
+
+
+@pytest.mark.parametrize("extra", [dict(changed_from=None), dict(drivers="simx"),
+                                   dict(cell_bases="bases.json")])
+def test_drivers_from_diff_refuses_what_it_would_ignore(extra):
+    args = _args(drivers_from_diff=True, changed_from="b")
+    for k, v in extra.items():
+        setattr(args, k, v)
+    with pytest.raises(SystemExit):
+        tc.cmd_matrix(args)

@@ -1,6 +1,10 @@
 `include "VX_define.vh"
 
 module VX_tcu_protocol import VX_gpu_pkg::*, VX_tcu_pkg::*; ();
+    // A packed micro-op runs two passes and is accepted on its second.
+    localparam PASSES = MTX_PACKED ? 2 : 1;
+    // the micro-ops of 33 back-to-back issue cycles
+    localparam DEPTH_UOPS = (33 + PASSES - 1) / PASSES;
     logic clk = 0;
     logic reset = 1;
     always #1 clk = ~clk;
@@ -65,7 +69,13 @@ module VX_tcu_protocol import VX_gpu_pkg::*, VX_tcu_pkg::*; ();
                 $fatal(1, "UMMA replaced a blocked warp input");
             end
         end else if ($test$plusargs("depth")) begin
-            repeat (33) begin
+            repeat (DEPTH_UOPS) begin
+                repeat (PASSES - 1) begin
+                    @(posedge clk);
+                    if (warp_in.ready) begin
+                        $fatal(1, "packed micro-op accepted before its last pass");
+                    end
+                end
                 @(posedge clk);
                 if (!warp_in.ready) begin
                     $fatal(1, "unexpected input stall");
@@ -74,10 +84,11 @@ module VX_tcu_protocol import VX_gpu_pkg::*, VX_tcu_pkg::*; ();
             @(negedge clk);
             warp_in.valid = 0;
             result.ready = 1;
-            repeat (33) begin
+            repeat (DEPTH_UOPS) begin
                 do @(posedge clk); while (!result.valid);
             end
         end else begin
+            do @(posedge clk); while (!warp_in.ready);
             @(negedge clk);
             warp_in.valid = 0;
             do @(posedge clk); while (!result.valid);

@@ -321,7 +321,7 @@ BEACON_REF = "beacon-ref-"
 PULL_REF = re.compile(r"refs/pull/(\d+)/merge$")
 
 
-def stale(entries, ref, toolchain, open_pulls):
+def stale(entries, ref, toolchain, open_pulls, pinned=""):
     """The toolchain and Beacon reference entries no run can use any more,
     each with its reason, from GitHub's list (id, key, ref):
       - a toolchain on `ref` (the default branch) of another release than
@@ -332,7 +332,9 @@ def stale(entries, ref, toolchain, open_pulls):
         branch restores `ref`'s;
       - an entry of a pull request that is no longer open (`open_pulls`).
     Another branch's own entries otherwise stay: a pull request bringing a new
-    toolchain restores its own until it merges."""
+    toolchain restores its own until it merges. The toolchain `ref`'s head pins
+    (`pinned`, a key prefix) stays whatever `toolchain` says: a run of an
+    older commit still names the release the head replaced."""
     on_ref = {e["key"] for e in entries if e["ref"] == ref}
     released = any(k.startswith(toolchain) for k in on_ref)
     doomed = []
@@ -342,6 +344,8 @@ def stale(entries, ref, toolchain, open_pulls):
             continue
         pull = PULL_REF.match(e["ref"])
         if e["ref"] == ref:
+            if pinned and k.startswith(pinned):
+                continue
             if released and k.startswith(TOOLCHAIN) and not k.startswith(toolchain):
                 doomed.append((e, "another toolchain"))
         elif k in on_ref:
@@ -383,7 +387,33 @@ def entries(a):
     return delete(a, select(got, a.ref, a.family, a.current, a.keep, a.drop, a.tag)) if got is not None else 0
 
 
+def head_pin(repo, ref):
+    """(sha, toolchain key prefix) of `ref`'s head, the prefix from the VERSION
+    it checks in (TOOLCHAIN_REV), or None when GitHub cannot tell."""
+    try:
+        branch = ref[len("refs/heads/"):] if ref.startswith("refs/heads/") else ref
+        sha = gh("api", "repos/%s/commits/%s" % (repo, branch), "--jq", ".sha").strip()
+        version = gh("api", "-H", "Accept: application/vnd.github.raw",
+                     "repos/%s/contents/VERSION?ref=%s" % (repo, sha))
+    except subprocess.CalledProcessError as exc:
+        print("::warning::could not read the head of %s: %s" % (ref, exc.stderr.strip()))
+        return None
+    rev = re.search(r"^TOOLCHAIN_REV=(\S+)", version, re.M)
+    if not sha or not rev:
+        print("::warning::no TOOLCHAIN_REV in the VERSION of %s at %s" % (ref, sha))
+        return None
+    return sha, "%s%s-" % (TOOLCHAIN, rev.group(1))
+
+
 def prune(a):
+    # Only the run of the ref's head prunes: a run of an older commit names the
+    # toolchain the head replaced, and would delete the head's as "another".
+    pin = head_pin(a.repo, a.ref)
+    if pin is None:
+        return 0
+    if pin[0] != a.head:
+        print("prune skipped: %s is at %s, not this run's %s" % (a.ref, pin[0][:12], a.head[:12]))
+        return 0
     got = listed(a)
     if got is None:
         return 0
@@ -392,7 +422,7 @@ def prune(a):
     except subprocess.CalledProcessError as exc:
         print("::warning::could not list the open pull requests: %s" % exc.stderr.strip())
         return 0
-    return delete(a, stale(got, a.ref, a.toolchain, {int(n) for n in out.split()}))
+    return delete(a, stale(got, a.ref, a.toolchain, {int(n) for n in out.split()}, pin[1]))
 
 
 # What fsim compiles a sim's classes from: the RTL, the configuration that
@@ -480,6 +510,7 @@ def main(argv=None):
     p = sub.add_parser("prune")
     p.add_argument("--ref", required=True, help="the default branch, e.g. refs/heads/master")
     p.add_argument("--toolchain", required=True, help="the current toolchain's key prefix, e.g. Linux-toolchain-v3.0.15-<sha>-")
+    p.add_argument("--head", required=True, help="the commit the run tests (GITHUB_SHA)")
     p.add_argument("--repo", default=os.environ.get("GITHUB_REPOSITORY", "vortexgpgpu/vortex"))
     p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("tools-id")

@@ -62,8 +62,8 @@ tests:
 # ---------------------------------------------------------------------------
 # Compiled window code on both drivers. These cases check results. SimX/rtlsim
 # instruction and cycle agreement is the sim_gate's: the suites' image runs
-# window code at 64 registers with C, the sim_variants r256 cases at 256, and
-# the sim_variants rvc-off cases the fused front end without C at 256.
+# window code at 256 registers with C, and the sim_variants rvc-off cases the
+# fused front end without C.
 # ---------------------------------------------------------------------------
 - id: rwin-softmax
   drivers: [simx, rtlsim]

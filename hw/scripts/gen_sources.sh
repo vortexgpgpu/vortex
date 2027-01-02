@@ -232,8 +232,8 @@ if [ "$fold" != 0 ]; then
 fi
 
 # Optional filelist generation
-# Order-sensitive consumers (Questa, VCS) need every package compiled before
-# its importers. Detect packages by content, not filename: vendored IP ships
+# Order-sensitive consumers (Vivado's manual compile order, Questa, VCS, xsim)
+# need every package compiled before its importers. Detect packages by content, not filename: vendored IP ships
 # packages whose names lack the _pkg suffix (e.g. cvfpu's defs_div_sqrt_mvp.sv).
 is_package_file() {
     grep -qE '^[[:space:]]*package[[:space:]]+[A-Za-z_]' "$1" 2>/dev/null
@@ -243,10 +243,18 @@ list_sources() {
     find "$(realpath "$1")" -maxdepth 1 -type f \( -name "*.v" -o -name "*.sv" \) -print
 }
 
+# The packages of every directory given, each after the packages it imports
+# (package_order.py): directory order alone misplaces an importer.
 list_packages() {
-    list_sources "$1" | while IFS= read -r f; do
-        if is_package_file "$f"; then echo "$f"; fi
+    local dir f pkgs=()
+    for dir in "$@"; do
+        while IFS= read -r f; do
+            if is_package_file "$f"; then pkgs+=( "$f" ); fi
+        done < <(list_sources "$dir")
     done
+    if [ ${#pkgs[@]} -gt 0 ]; then
+        python3 "$SCRIPT_DIR"/package_order.py "${pkgs[@]}"
+    fi
 }
 
 list_non_packages() {
@@ -256,6 +264,18 @@ list_non_packages() {
 }
 
 if [ "$output_file" != "" ]; then
+    # Ordered before the list is written, so a cycle leaves no partial list.
+    copy_mode=0
+    if [ -n "$copy_folder" ] && [ "$preprocessor" != 0 ]; then copy_mode=1; fi
+    extern_packages=""
+    if [ "$copy_mode" = 0 ] && [ ${#externs[@]} -gt 0 ]; then
+        extern_packages=$(list_packages "${externs[@]}")
+    fi
+    if [ "$copy_folder" != "" ]; then
+        packages=$(list_packages "$copy_folder")
+    else
+        packages=$(list_packages "${includes[@]}")
+    fi
     {
         # If we didn't generate a header, push +define+ into the filelist
         if [ -z "$define_header" ]; then
@@ -269,16 +289,14 @@ if [ "$output_file" != "" ]; then
         # and get emitted below alongside the rest of the copy-folder
         # sources — so the packaged output stays self-contained. Otherwise
         # list them in place via +incdir+ search paths.
-        if ! { [ -n "$copy_folder" ] && [ "$preprocessor" != 0 ]; }; then
+        if [ "$copy_mode" = 0 ]; then
             # extern search paths
             for dir in ${externs[@]}; do
                 echo "+incdir+$(realpath "$dir")"
             done
 
             # extern packages first, then the remaining .v/.sv files
-            for dir in ${externs[@]}; do
-                list_packages "$dir"
-            done
+            if [ -n "$extern_packages" ]; then echo "$extern_packages"; fi
             for dir in ${externs[@]}; do
                 list_non_packages "$dir"
             done
@@ -287,7 +305,7 @@ if [ "$output_file" != "" ]; then
         if [ "$copy_folder" != "" ]; then
             # All files have been copied; just point to the copy folder
             echo "+incdir+$(realpath "$copy_folder")"
-            list_packages "$copy_folder"
+            if [ -n "$packages" ]; then echo "$packages"; fi
             list_non_packages "$copy_folder" | { grep -e '_if\.sv$' || true; }
             list_non_packages "$copy_folder" | { grep -v -e '_if\.sv$' || true; }
         else
@@ -297,9 +315,7 @@ if [ "$output_file" != "" ]; then
             done
 
             # packages, then *_if.sv (interfaces), then remaining .v/.sv from include dirs
-            for dir in ${includes[@]}; do
-                list_packages "$dir"
-            done
+            if [ -n "$packages" ]; then echo "$packages"; fi
             for dir in ${includes[@]}; do
                 list_non_packages "$dir" | { grep -e '_if\.sv$' || true; }
             done

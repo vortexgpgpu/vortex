@@ -89,10 +89,9 @@ There is no software→global path; DXA is GMEM-read / LMEM-write only.
   outstanding adds the GMEM reads in flight, so outstanding / active is the
   average a running worker keeps. 0xB0D–0xB12 count, per core, LSU passes,
   DXA row writes, TCU row reads and the cycles each waited for a bank port.
-  By default, the banks are single-ported and row reads and writes alternate
+  The banks are single-ported and row reads and writes alternate
   when both are pending. With [Per-block row engines](lsu_pipeline_design.md#per-block-row-engines),
-  several LSU passes can count in one cycle. The optional TCU read port also
-  lets a read and a write to different rows count in the same cycle.
+  several LSU passes can count in one cycle.
   The runtime sums these counters over the cores in
   `VX_DCR_MPM_CLASS_DXA = 16`
   ([`VX_types.toml:1250-1286`](../../VX_types.toml#L1250)).
@@ -144,12 +143,92 @@ parts (RV64 with 32 banks: four), a write therefore packs fewer beats than
 one that filled every free part. Each part carries its own destination row
 address. A beat completing a transfer goes alone, so a bank write releases
 at most one barrier. Each worker puts its beats in a two-entry registered
-buffer first, so the choice starts at registers and no ready runs from the
-arbiter back into a worker; a beat reaches the LMEM one cycle later than
-without packing. The idle-first dispatch gives the first concurrent copies
+buffer first ([VX_dxa_row_buf](../../hw/rtl/dxa/VX_dxa_row_buf.sv)), so the
+choice starts at its registers, one two-way read select away, and the
+arbiter's ready reaches back into a worker only to pop its buffer's head; a
+beat reaches the LMEM one cycle later than without packing. The write is
+selected as a tree, each group's parts over its own four inputs and then the
+granted group's, so sixteen workers (h200s) cost a group select, not a
+sixteen-way one. The idle-first dispatch gives the first concurrent copies
 to the lowest workers, which share a group. The DXA write counter counts
 worker beats before packing. The LMEM counter counts the resulting
 bank-row writes.
+
+**Row assembly.** The worker buffer also assembles rows, as a TMA unit
+fills shared memory with whole rows. A beat to the same row and core as the
+newest entry merges into it, its bytes replacing the entry's, unless that
+entry is a lone head that may leave in the same cycle. Each entry keeps its
+newest beat's row-end flag:
+- A worker's row-major lines are contiguous in the local memory, so a beat
+  that reaches its bank row's end is the last of that row from the worker,
+  and one short of it has more of the row coming.
+- Only tile rows narrower than a bank row wait for each other: the next tile
+  rows of the transfer fill the rest of the bank row. A tile row as wide as
+  a bank row or wider fills it alone, from lines that return in any order,
+  so its beats end their rows. The transfer's setup takes this from the
+  descriptor (tile row = dimension-0 tile × element size) into the
+  context's metadata.
+- A scatter (K-major or tiled) writes an element per beat, and a multicast
+  replays each beat to rows apart. Their beats end their rows.
+
+A lone head goes at once when its row ends, when a newer entry queues behind
+it (the worker has moved on to other rows), when it fills the row (seen a
+cycle later), or when it completes a transfer. Otherwise it waits up to
+`DXA_ROW_HOLD` (64) cycles for the rest of its row. A held head can still
+leave early, as the partner of a lead beat from another worker in its group
+that writes other parts of a row of the same core: the arbiter sees each
+buffer's head, going or held. A beat that merges into a head as it leaves
+stays in the head's slot as a new entry, so the arbiter's ready does not
+reach the merge. The entries stay in place, so a merge is the input under
+byte enables. Two entries are the buffer's only depth: a beat merges only
+while an entry is free, so the entry it merges into is a lone head, which
+goes at once when it holds a completion; with a third entry a merging last
+beat could write over an earlier transfer's completion.
+
+A narrow tile row then costs a fraction of a bank cycle instead of a whole
+one (SimX cycles, one SM; "row end" releases a head by its row-end flag and
+the hold, "partner" also lets a held head go as a partner, "narrow only"
+holds only heads of tile rows narrower than a bank row, the design):
+
+| Case | Without assembly | Row end | Partner | Narrow only |
+|---|---:|---:|---:|---:|
+| h200s `sgemm_tcu_umma` 128x128x256, K-tile 16 fp16 (32-byte tile rows) | 28,370 | 25,658 | 24,314 | 24,314 |
+| h200s `sgemm_tcu_umma` 256x256x256 | 99,666 | 88,784 | 88,057 | 88,057 |
+| h200s `sgemm_tcu_umma` 128x128x1024 | 83,210 | 77,109 | 74,514 | 74,514 |
+| h200s `sgemm_tcu_umma` 128x128x256, `KB=4` | 34,992 | 35,733 | 35,026 | 34,992 |
+| h200s `sgemm_tcu_umma` 256x256x256, `KB=2` | 89,788 | 85,622 | 87,432 | 87,432 |
+| h200s `sgemm2_dxa -n64 -t8 -m2` | 82,293 | 73,675 | 75,227 | 88,338 |
+| fullgpu64 `sgemm_tcu_wg` 128x128x64, two DXA workers (`dxa-ports-noc`) | 19,769 | 19,451 | 19,615 | 19,765 |
+
+The UMMA128 bank-row writes go from 14,602 to 11,785 (row end) and 10,955
+(partner, narrow only). Without the row-end flag, a 64-cycle hold kept
+every lone head waiting. That made the WGMMA case 8.7% slower than without
+assembly. The WGMMA A tiles are 64 fp16, as wide as the 128-byte bank row:
+holding their halves buys nothing, and in the RTL it costs 2.9% over no
+assembly (19,895 against 19,343 fsim cycles). Holding only narrow rows
+gives that case back its unassembled behaviour and keeps every UMMA gain.
+
+`sgemm2_dxa` mixes 128-byte rows (32 fp32) with 32-byte ones (8 fp32) and
+its total swings with the kernel's phase: the DXA is busy for about 72,000
+cycles in every variant above, and "narrow only" has the DXA busy for fewer
+cycles than without assembly (71,630 against 72,544) with fewer bank-row
+writes (3,659 against 5,199), yet the kernel ends 6,000 cycles later.
+Beacon (the `logic_gate` dxa entry with `DXA_LMEM_ROW=1`, 4 workers)
+measures +2,521 LUTs and no more flip-flops for assembly, with the worker
+buffer at 10 logic levels and the row arbiter at 9; the narrow-row compare
+adds 28 LUTs and 12 flip-flops and no logic level. At the shape `h200s`
+ships (16 workers, two ports, `VX_CFG_DXA_PREFER_IDLE`; the `logic_gate`
+entry `dxa_h200s`) it measures +11,713 LUTs (+4.9%), the buffer and the
+arbiter at 10 levels, and the same slowest register as without assembly
+(the worker setup's, 9 levels). There the buffer's merge compares the
+newest entry's address with the beat's base and multicast offset without
+adding them, and its count moves by a select.
+
+The cycles above are one SM's, where the SM's shared-memory writes bound
+the kernel. At the profile's 22 SMs the UMMA cases move by 0.1% and 0.5%
+and `sgemm2_dxa` by -4.0% to +0.5%, although the bank-row writes fall by
+47%: the gain is where one SM writes its shared memory at the port's
+limit.
 
 On one h200s SM (RV64, 16 workers, 128-byte rows, two read ports,
 `VX_CFG_DXA_PREFER_IDLE=0`) the copy bandwidth benchmark `dxa_copy -d2`
@@ -235,9 +314,14 @@ inputs.
 3. **Socket engine.** A shared queue feeds a single descriptor read.
    By default the dispatcher sends the result to a ready setup slot, even
    when that worker is draining an earlier copy. With `VX_CFG_DXA_PREFER_IDLE=1`
-   it first tries workers with no active transfer. It uses the previous
-   cycle's availability, excluding slots just offered a request. A stalled
-   offer stays with the selected worker until it accepts the request.
+   it sends it to the least-loaded worker: one with no active transfer, else
+   one whose transfer is running. Workers equally loaded take turns, a
+   round-robin from the last worker picked, so a stream of copies spreads
+   over the workers instead of always starting on worker 0. The pick is made
+   a cycle ahead from registered levels (the previous cycle's free slots and
+   idle workers), excluding slots offered a request since, so the chosen
+   worker is always ready when offered and the pick adds no logic to the
+   queue's pop path.
 4. **Setup.** `VX_dxa_setup` latches metadata, decodes rank/elem/LAYOUT,
    computes the initial GMEM base, row length, rolling-cursor deltas, OOB
    limits, and (LAYOUT=1, rank ≤ 2) `dest_kmajor` + `per_lane_stride_bytes`.

@@ -96,6 +96,28 @@ NUM_RV_REGS := $(patsubst -DVX_CFG_NUM_RV_REGS=%,%,$(filter -DVX_CFG_NUM_RV_REGS
 # A kernel may be compiled for fewer (KERNEL_MAX_REGS, 32 up): it names no
 # more, so more of its warps stay resident. Its sources see the count as
 # VX_KERNEL_MAX_REGS (vx_intrinsics.h picks its register-pinned forms by it).
+#
+# A kernel that needs N warps resident at once (a CTA, a launch cluster, every
+# hart) is built for at most the registers at which they fit the register
+# file, as __launch_bounds__ caps nvcc's register count:
+#   KERNEL_MAX_REGS ?= $(call kernel_regs_for_warps,N[,MIN])
+# Warp w takes set w / NC of collector w mod NC (NC = ISSUE_WIDTH x
+# NUM_OPCS), so N warps need ceil(N / NC) sets of each collector's GPR_ROWS.
+# The count is 256, 128, 64 or 32 (the counts -riscv-vortex-max-regs takes),
+# at most NUM_RV_REGS, which a full file leaves it at; where not even 32 fit,
+# 32, and the launch refuses the CTA. MIN is the fewest the kernel compiles at
+# (64 for a tensor-core kernel at XLEN 64): a file that holds the warps only
+# below it stops the build here. KERNEL_MAX_REGS on the command line or in
+# the environment wins.
+vx_cfg_value = $(patsubst -D$(1)=%,%,$(filter -D$(1)=%,$(XCONFIGS)))
+kernel_regs_for_warps = $(call _kernel_regs_min,$(shell \
+  nc=$$(( $(call vx_cfg_value,VX_CFG_ISSUE_WIDTH) * $(call vx_cfg_value,VX_CFG_NUM_OPCS) )); \
+  sets=$$(( ($(1) + nc - 1) / nc )); r=$$(( $(call vx_cfg_value,VX_CFG_GPR_ROWS) / sets / 32 * 32 )); \
+  for m in 256 128 64 32; do [ $$m -le $$r ] && [ $$m -le $(NUM_RV_REGS) ] && break; done; echo $$m),$(1),$(2))
+_kernel_regs_min = $(if $(3),$(if $(shell [ $(1) -ge $(3) ] && echo ok),$(1),$(error \
+  $(PROJECT): its $(2) resident warps fit the register file ($(call vx_cfg_value,VX_CFG_GPR_ROWS) rows \
+  per collector) only below $(3) registers per thread, the fewest this kernel compiles at; build it \
+  for a larger file, or with fewer warps per CTA)),$(1))
 KERNEL_MAX_REGS ?= $(NUM_RV_REGS)
 LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(KERNEL_MAX_REGS) -DVX_KERNEL_MAX_REGS=$(KERNEL_MAX_REGS)
 

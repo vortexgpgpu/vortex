@@ -18,6 +18,8 @@ defaults:
   tier: nightly
 tests:
 - id: runtime-1
+  touches: [sw/runtime/, tests/runtime/, tests/regression/basic/, tests/regression/indirect/,
+    tests/regression/common.mk, sim/simx/, sim/common/, sw/kernel/, sw/common/, VX_config.toml, VX_types.toml]
   tier: smoke
   via: script
   run: "make -C sw/runtime simx && make -C tests/regression/basic kernel.vxbin && make -C tests/regression/indirect kernel.vxbin && make -C tests/runtime run-simx && make -C tests/runtime run-legacy-perf-simx"
@@ -25,12 +27,18 @@ tests:
 # including a host write between two launches, which must not meet a stale
 # cache line. Both backends that implement the import.
 - id: import-host
+  touches: [sw/runtime/, tests/runtime/, tests/regression/basic/, tests/regression/common.mk, sim/simx/,
+    sim/common/, sw/kernel/, sw/common/, VX_config.toml, VX_types.toml]
   tier: smoke
   via: script
   drivers:
   - simx
   run: "make -C sw/runtime simx && make -C tests/regression/basic kernel.vxbin && make -C tests/runtime run-import-simx IMPORT_TESTS=test_import_host"
 - id: import-host
+  touches: [sw/runtime/, tests/runtime/, tests/regression/basic/, tests/regression/common.mk, hw/rtl/VX_,
+    hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/,
+    hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    VX_config.toml, VX_types.toml]
   tier: smoke
   via: script
   drivers:

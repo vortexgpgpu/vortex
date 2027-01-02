@@ -6,6 +6,8 @@
     "VX_CFG_NUM_WARPS": 64,
     "VX_CFG_NUM_THREADS": 32,
     "VX_CFG_ISSUE_WIDTH": 4,
+    "VX_CFG_NUM_RV_REGS": 256,
+    "VX_CFG_GPR_ROWS": 256,
     "VX_CFG_NUM_ALU_LANES": 16,
     "VX_CFG_NUM_FPU_LANES": 16,
     "VX_CFG_NUM_LSU_LANES": 8,
@@ -66,6 +68,7 @@
   },
   "sources": {
     "NUM_CORES, NUM_WARPS, NUM_THREADS, ISSUE_WIDTH": "80 SMs, 64 resident warps/SM, 4 processing blocks with one scheduler each (NVIDIA Tesla V100 GPU Architecture whitepaper, Table 1)",
+    "NUM_RV_REGS, GPR_ROWS": "65,536 32-bit registers per SM (256 KB), at most 255 per thread, 64 resident warps (NVIDIA Tesla V100 GPU Architecture whitepaper, Table 1: 256 KB register file per SM; CUDA C++ Programming Guide, technical specifications per compute capability, compute capability 7.0). The register file holds the part's bytes: a Vortex register is XLEN (64) bits, twice the part's, so 256 KB / (32 threads x 8 B) = 1024 warp registers, split over the 4 processing blocks (one operand collector each, ISSUE_WIDTH=4, NUM_OPCS=1) = 256 rows per collector. NUM_RV_REGS=256 gives kernels the part's per-thread count (x0-x255: the 255 of PTX plus the zero register RZ); Vortex reaches the registers above x31 through register windows. Registers per thread are a per-kernel count, and the warps resident are what the file holds: min(64, (256 / regs) x 4). A kernel's register count against the part's (CUDA Occupancy Calculator (Nsight Compute): register allocation unit 256 registers per warp, warp allocation granularity 4): 32 registers 64 on the part, 32 here, 64 registers 32 on the part, 16 here, 128 registers 16 on the part, 8 here, 255 registers 8 on the part, 4 here. A kernel naming N 64-bit registers holds the bytes of 2N of the part's, so it is resident as a 2N-register kernel there; tensor kernels, whose fragments pack two 32-bit values per register (#1098), get back the part's occupancy",
     "DCACHE_SIZE": "128 KB combined L1/shared per SM (whitepaper)",
     "L2_SIZE, L2_NUM_WAYS, L2_NUM_BANKS": "6 MB L2 (whitepaper): 24 ways over power-of-two sets, 32 banks for the 32 memory channels",
     "PLATFORM_MEMORY_TYPE, PLATFORM_MEMORY_NUM_BANKS, PLATFORM_MEMORY_DATA_RATE": "4 HBM2 stacks x 8 128-bit channels = 32 channels at 1752 MT/s: 32 x 16 B x 1752 MT/s = 897 GB/s (whitepaper)",

@@ -288,13 +288,17 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
 
   vx_barrier(done_bar, 1 + kGroupWarps);
   const float inv_sum = vx_rcpf(row_sum);
-  const uint32_t row = cta_row + tile * kTileM + lane + t;
+  // A thread ID is below NUM_THREADS (= xtileM), so tmem::lane_coords()
+  // gives one row per thread and one column per register.
+  __builtin_assume(t < VX_CFG_NUM_THREADS);
+  const uint32_t row0 = cta_row + tile * kTileM + lane;
   for (uint32_t c = 0; c < N / kNR; ++c) {
     frag8_t o;
     tm::load<tm::LANE_PER_THREAD>(o, tm::make_taddr(lane, o_col(tile) + c * kNR));
     #pragma unroll
     for (uint32_t r = 0; r < kNR; ++r) {
-      pO[row * N + c * kNR + r] = o.data[r] * inv_sum;
+      const auto at = tm::lane_coords<tm::LANE_PER_THREAD>(r, t);
+      pO[(row0 + at.row) * N + c * kNR + at.col] = o.data[r] * inv_sum;
     }
   }
   vx_barrier(all_bar, kWarps);

@@ -513,6 +513,22 @@ module VX_decode import
     // start at 0 mod 4 and A at 2 mod 4 (so the operands of each uop sit in
     // different banks), and each group stays inside its window.
     localparam TCU_NRB_GROUP = (MTX_NRB == 4) ? 4 : 8;
+`ifdef VX_CFG_XLEN_64
+    // At XLEN 64 a dense MMA's groups hold two words a register, so they take
+    // half the registers: C/D and A are 4, B is 2 or 4.
+    wire tcu_pk = ~tcu_sparse;
+    wire wmma_regs_ok = ~(| rd[1:0]) && (tcu_pk || ~(& rd[4:2])) && ~tcu_rd_x0
+                     && (rs1[1:0] == 2'b10) && (tcu_pk ? ~(& rs1[4:2]) : ~(& rs1[4:3]))
+                     && ~(| rs2[1:0]) && (tcu_pk || (TCU_NRB_GROUP == 4) || ~(& rs2[4:2])) && ~tcu_rs2_x0;
+    // vx_wgmma: rs1 is 0, rs2 = {0, a_from_smem, cd_nregs, 0} with cd_nregs
+    // up to 2, and the C/D group is aligned to its 8, 16 or 32 registers (4,
+    // 8 or 16 dense at XLEN 64).
+    wire [1:0] wg_rd_al = tcu_pk ? rd[3:2] : rd[4:3];
+    wire wgmma_regs_ok = ~(| rs1) && ~rs2[4] && ~rs2[0] && ~(& rs2[2:1])
+                      && ~(| rd[1:0]) && ~(~tcu_pk && rd[2])
+                      && ~((rs2[2] || rs2[1]) && wg_rd_al[0]) && ~(rs2[2] && wg_rd_al[1])
+                      && ~tcu_rd_x0;
+`else
     wire wmma_regs_ok = ~(| rd[1:0]) && ~(& rd[4:2]) && ~tcu_rd_x0
                      && (rs1[1:0] == 2'b10) && ~(& rs1[4:3])
                      && ~(| rs2[1:0]) && ((TCU_NRB_GROUP == 4) || ~(& rs2[4:2])) && ~tcu_rs2_x0;
@@ -521,6 +537,7 @@ module VX_decode import
     wire wgmma_regs_ok = ~(| rs1) && ~rs2[4] && ~rs2[0] && ~(& rs2[2:1])
                       && ~(| rd[2:0]) && ~((rs2[2] || rs2[1]) && rd[3]) && ~(rs2[2] && rd[4])
                       && ~tcu_rd_x0;
+`endif
 `ifdef TCU_WARP_WGMMA_ENABLE
     wire tcu_mma_regs_ok = funct3[0] ? wgmma_regs_ok : wmma_regs_ok;
 `else
@@ -844,8 +861,11 @@ module VX_decode import
                 case (funct3)
                 `ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
                     // vx_ldm/vx_stm: a matrix fragment, expanded into one lw/sw
-                    // per register. imm[2:0] is the fragment shape; a bytesel
-                    // offset of 2 (4 registers) or 3 (8) marks the access as a fragment.
+                    // per register (at XLEN 64 one ld/sd per K-paired packed
+                    // register, else one lw/sw per packed word). imm[2:0] is the
+                    // fragment shape; a bytesel offset with bit 1 set marks the
+                    // access as a fragment and carries its uop count
+                    // (mtx_ldm_cnt_sel).
                     3'h0: begin
                         if (mtx_ldm_valid(u_12[2:0])) begin
                             ex_type = EX_LSU;
@@ -854,7 +874,7 @@ module VX_decode import
                             op_args.lsu.is_float = 1;
                             op_args.lsu.pack     = 2'b11;
                             op_args.lsu.offset   = u_12;
-                            bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(u_12[2:0])})});
+                            bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), mtx_ldm_cnt_sel(mtx_ldm_amh(u_12[3:0]), u_12[2:0])});
                             `USED_IREG (rs1);
                             `USED_IREG (rd);
                         end else begin
@@ -869,7 +889,7 @@ module VX_decode import
                             op_args.lsu.is_float = 1;
                             op_args.lsu.pack     = 2'b11;
                             op_args.lsu.offset   = s_imm;
-                            bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(rd[2:0])})});
+                            bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), mtx_ldm_cnt_sel(mtx_ldm_amh(s_imm[3:0]), rd[2:0])});
                             `USED_IREG (rs1);
                             `USED_REG (REG_TYPE_I, rs2, ~is_rs2_zero); // a group at x0 stores zeros
                         end else begin

@@ -276,13 +276,14 @@ def test_a_leg_without_its_tag_deletes_the_other_xlens_base():
 
 
 def _workflow_entries_argv(env):
-    """The stores job's `cache_store.py entries` command line, as bash
+    """The store merge's `cache_store.py entries` command line, as bash
     expands it under `env`."""
     import shlex
     import yaml
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "workflows", "ci.yml")
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".github", "actions",
+                        "merge-store", "action.yml")
     with open(path) as fh:
-        steps = yaml.safe_load(fh)["jobs"]["stores"]["steps"]
+        steps = yaml.safe_load(fh)["runs"]["steps"]
     run = next(s["run"] for s in steps if "cache_store.py entries" in s.get("run", ""))
     line = run.replace("\\\n", " ").split("cache_store.py", 1)[1]
     for k, v in env.items():
@@ -388,6 +389,64 @@ def test_prune_keeps_every_toolchain_until_the_current_one_is_saved():
     assert 1 not in {e["id"] for e, _ in cs.stale(unsaved, MASTER, TOOLCHAIN_NOW, open_pulls={12})}
     blank = {e["id"] for e, _ in cs.stale(RELEASED, MASTER, "Linux-toolchain--", open_pulls={11, 12})}
     assert not blank & {1, 2, 3}
+
+
+# Master just after its toolchain pin moved to v3.0.17, while the push run of an
+# older commit, still on v3.0.16, reaches its prune.
+BUMPED = [
+    cached(1, "Linux-toolchain-v3.0.16-b777-lite"),
+    cached(2, "Linux-toolchain-v3.0.17-bc29-lite"),
+    cached(3, "Linux-toolchain-v3.0.17-bc29-lite", ref="refs/heads/ci/toolchain-v3.0.17"),
+]
+OLD_RUN = "Linux-toolchain-v3.0.16-b777-"
+
+
+def test_prune_keeps_the_toolchain_the_head_pins():
+    # must-fail: without the head's pin the older run deletes the head's toolchain
+    assert 2 in {e["id"] for e, _ in cs.stale(BUMPED, MASTER, OLD_RUN, open_pulls=set())}
+    got = {e["id"]: why for e, why in cs.stale(BUMPED, MASTER, OLD_RUN, open_pulls=set(),
+                                              pinned="Linux-toolchain-v3.0.17-")}
+    assert got == {3: "held by " + MASTER}
+
+
+def _prune_github(monkeypatch, head):
+    """cs.gh for prune: master at `head` pinning v3.0.17, the BUMPED entries,
+    no open pull request; the deleted entry ids are returned in a list."""
+    deleted = []
+    def gh(*args):
+        if args[:3] == ("api", "-X", "DELETE"):
+            deleted.append(int(args[3].rsplit("/", 1)[1]))
+            return ""
+        path = [a for a in args if a.startswith("repos/")][0]
+        if path == "repos/o/r/commits/master":
+            return head + "\n"
+        if path == "repos/o/r/contents/VERSION?ref=" + head:
+            return "VORTEX_VERSION=3.0\nTOOLCHAIN_REV=v3.0.17\n"
+        if path.startswith("repos/o/r/actions/caches"):
+            return "\n".join(json.dumps(e) for e in BUMPED)
+        if path.startswith("repos/o/r/pulls"):
+            return ""
+        raise cs.subprocess.CalledProcessError(1, args, stderr="not found")
+    monkeypatch.setattr(cs, "gh", gh)
+    return deleted
+
+
+def _prune(run_sha, toolchain=OLD_RUN):
+    return cs.main(["prune", "--repo", "o/r", "--ref", MASTER, "--head", run_sha,
+                    "--toolchain", toolchain])
+
+
+def test_a_push_run_of_an_older_commit_prunes_nothing(monkeypatch, capsys):
+    deleted = _prune_github(monkeypatch, head="new")
+    assert _prune("old") == 0
+    assert deleted == []
+    assert "prune skipped" in capsys.readouterr().out
+
+
+def test_the_head_run_prunes_the_release_its_pin_replaced(monkeypatch):
+    deleted = _prune_github(monkeypatch, head="new")
+    assert _prune("new", toolchain="Linux-toolchain-v3.0.17-bc29-") == 0
+    assert sorted(deleted) == [1, 3]
 
 
 def _github(monkeypatch, runs, compare):

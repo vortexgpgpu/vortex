@@ -66,13 +66,49 @@ include $(VORTEX_HOME)/hw/syn/xilinx/common.mk
 # scaled bitstream reports its real clock.
 FREQ_SCALING ?= 1
 
+# Synthesized platform IP, shared by every build for the card: a build
+# synthesizes only the IP no earlier build left here. Empty: no cache.
+IP_CACHE_DIR ?= $(HOME)/.cache/vortex/xrt_ip_cache/$(XSA)
+
 # Kernel compiler global settings
-VPP_FLAGS += --link --target $(TARGET) --platform $(PLATFORM) --save-temps --no_ip_cache
+VPP_FLAGS += --link --target $(TARGET) --platform $(PLATFORM) --save-temps
+VPP_FLAGS += $(if $(IP_CACHE_DIR),--remote_ip_cache $(IP_CACHE_DIR),--no_ip_cache)
 VPP_FLAGS += --vivado.synth.jobs $(JOBS) --vivado.impl.jobs $(JOBS)
 VPP_FLAGS += --kernel_frequency $(KERNEL_FREQ)
 
-# register compilation hooks
+# register compilation hooks (the kernel's synthesis run is named after its
+# instance, vortex_afu_1)
+KERNEL_SYNTH_RUN := ulp_vortex_afu_1_0_synth_1
+VPP_FLAGS += --xp "vivado_prop:run.$(KERNEL_SYNTH_RUN).STEPS.SYNTH_DESIGN.TCL.PRE=${SRC_DIR}/pre_synth_hook.tcl"
 VPP_FLAGS += --xp "vivado_prop:run.impl_1.STEPS.OPT_DESIGN.TCL.PRE=${SRC_DIR}/pre_opt_hook.tcl"
+
+# Replicated modules, each synthesized once out of context and read into every
+# instance (outermost first; a later module is an inner module of an earlier
+# one). ooc_wrap.py gives each a plain-port wrapper, which the kernel's
+# synthesis keeps as a black box; the modules synthesize in the background,
+# beside the kernel's packaging and synthesis, and the kernel's synthesis run
+# reads them in when it ends (post_synth_hook.tcl), so its checkpoint is whole.
+# A module's netlist is kept in OOC_CACHE_DIR under the hash of its
+# sources, so a build whose change misses the module reuses it. A module with
+# fewer than OOC_MIN_INSTANCES instances stays whole. Opt-in: OOC=1 takes
+# VX_core, or OOC_UNITS names the modules; the default builds the kernel whole,
+# with the flat flow's commands, and hw_emu always does, as it simulates the RTL.
+OOC ?= 0
+OOC_UNITS ?= $(if $(filter 1,$(OOC)),VX_core)
+ifneq ($(TARGET), hw)
+override OOC_UNITS :=
+endif
+override OOC_UNITS := $(strip $(OOC_UNITS))
+OOC_MIN_INSTANCES ?= 2
+OOC_CACHE_DIR ?= $(HOME)/.cache/vortex/ooc/$(PLATFORM_PART)
+ifneq ($(OOC_UNITS),)
+export OOC_DIR := $(abspath $(BUILD_DIR))/ooc
+VPP_FLAGS += --xp "vivado_prop:run.$(KERNEL_SYNTH_RUN).STEPS.SYNTH_DESIGN.TCL.POST=${SRC_DIR}/post_synth_hook.tcl"
+endif
+
+# The mode the XO was built in: a change rebuilds it.
+OOC_STAMP := $(BUILD_DIR)/ooc_mode.stamp
+$(shell mkdir -p $(BUILD_DIR) && echo '$(OOC_UNITS) $(OOC_MIN_INSTANCES)' | cmp -s - $(OOC_STAMP) || echo '$(OOC_UNITS) $(OOC_MIN_INSTANCES)' > $(OOC_STAMP))
 
 # Implementation strategy. Unset by default: vpl picks the platform's own.
 # Name a Vivado impl strategy (e.g. Performance_ExplorePostRoutePhysOpt) to
@@ -93,7 +129,12 @@ PLATFORM_GEN_ARGS := --flow=xrt --xsa=$(XSA) --family='$(DEV_ARCH)'
 include $(VORTEX_HOME)/hw/syn/xilinx/platform.mk
 endif
 
-VPP_FLAGS += --report_level 2
+# v++ reports: 1 writes the routed timing and utilization the gate reads; 2
+# adds a report set at every implementation step, which the run writes before
+# that step's checkpoint, so a crash in one (Vivado 2024.2 faults writing the
+# placed timing summary) loses the step.
+VPP_REPORT_LEVEL ?= 1
+VPP_FLAGS += --report_level $(VPP_REPORT_LEVEL)
 VPP_FLAGS += --config $(SRC_DIR)/vitis.ini
 
 # Generates profile summary report. Not PROFILE: that is the hardware profile
@@ -149,13 +190,32 @@ endif
 
 all: check-devices check-axil-blocks emconfig $(XCLBIN_CONTAINER) report
 
+# The out-of-context modules synthesize in the background, beside the
+# kernel's packaging and synthesis; the kernel's synthesis run waits for them
+# before it reads them in (xilinx_ooc_link.tcl).
 gen-xo: $(XO_CONTAINER)
-$(XO_CONTAINER): $(BUILD_DIR)/sources.txt
+$(XO_CONTAINER): $(BUILD_DIR)/sources.txt $(OOC_STAMP)
+ifneq ($(OOC_UNITS),)
+	cd $(BUILD_DIR) && rm -rf ooc && python3 $(SCRIPT_DIR)/ooc_wrap.py --top vortex_afu --rtl $(RTL_DIR) \
+	  --min-instances $(OOC_MIN_INSTANCES) sources.txt ooc $(OOC_UNITS) && \
+	  $(SCRIPT_DIR)/xilinx_ooc_build.sh --background ooc $(PLATFORM_PART) "$(OOC_CACHE_DIR)"
+	mkdir -p $(BUILD_DIR); cd $(BUILD_DIR);	TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -source $(SRC_DIR)/gen_xo.tcl -tclargs ../$(XO_CONTAINER) vortex_afu ooc/sources_bb.txt ../$(BUILD_DIR)
+else
 	mkdir -p $(BUILD_DIR); cd $(BUILD_DIR);	TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -source $(SRC_DIR)/gen_xo.tcl -tclargs ../$(XO_CONTAINER) vortex_afu sources.txt ../$(BUILD_DIR)
+endif
 
+# The module interface check (interface_check.tcl, a few minutes) runs beside
+# v++ and fails the link: run_gated.sh stops v++ when the check fails, and a
+# link that ends first waits for the check. Its log is interface_check.log.
 gen-bin: $(XCLBIN_CONTAINER)
 $(XCLBIN_CONTAINER): $(XO_CONTAINER) $(SCOPE_JSON)
-	mkdir -p $(BIN_DIR); cd $(BUILD_DIR); TOOL_DIR=$(SCRIPT_DIR) KERNEL_FREQ=$(KERNEL_FREQ) $(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS)) $(if $(VORTEX_SLR),VORTEX_SLR=$(VORTEX_SLR)) $(VPP) $(VPP_FLAGS) -o ../$(XCLBIN_CONTAINER) ../$(XO_CONTAINER)
+	mkdir -p $(BIN_DIR); cd $(BUILD_DIR); rm -f interface_check.rc; \
+	{ TOOL_DIR=$(SCRIPT_DIR) $(VIVADO) -mode batch -nojournal -log interface_check.log -source $(SRC_DIR)/interface_check.tcl \
+	    -tclargs vortex_afu sources.txt ../$(BUILD_DIR) > /dev/null 2>&1; rc=$$?; \
+	  [ $$rc = 0 ] || grep "MODULE-IFCHECK" interface_check.log >&2; \
+	  echo $$rc > interface_check.rc.tmp; mv interface_check.rc.tmp interface_check.rc; } & \
+	TOOL_DIR=$(SCRIPT_DIR) KERNEL_FREQ=$(KERNEL_FREQ) $(if $(IMPL_MAX_THREADS),IMPL_MAX_THREADS=$(IMPL_MAX_THREADS)) $(if $(VORTEX_SLR),VORTEX_SLR=$(VORTEX_SLR)) \
+	  $(SCRIPT_DIR)/run_gated.sh interface_check.rc $(VPP) $(VPP_FLAGS) -o ../$(XCLBIN_CONTAINER) ../$(XO_CONTAINER)
 
 emconfig: $(BIN_DIR)/emconfig.json
 $(BIN_DIR)/emconfig.json:
@@ -165,8 +225,10 @@ report: $(XCLBIN_CONTAINER)
 ifeq ($(TARGET), hw)
 	cp $(BUILD_DIR)/_x/logs/link/vivado.log $(BUILD_DIR)/bin
 	cp $(BUILD_DIR)/_x/logs/link/syn/ulp_vortex_afu_1_0_synth_1_runme.log $(BUILD_DIR)/bin
-	cp $(BUILD_DIR)/_x/reports/link/syn/ulp_vortex_afu_1_0_synth_1_ulp_vortex_afu_1_0_utilization_synth.rpt $(BUILD_DIR)/bin
-	cp $(BUILD_DIR)/_x/reports/link/imp/impl_1_hw_bb_locked_utilization_placed.rpt $(BUILD_DIR)/bin
+	@# the synthesis and placed utilization reports exist at VPP_REPORT_LEVEL 2 only
+	for f in $(BUILD_DIR)/_x/reports/link/syn/ulp_vortex_afu_1_0_synth_1_ulp_vortex_afu_1_0_utilization_synth.rpt \
+	         $(BUILD_DIR)/_x/reports/link/imp/impl_1_hw_bb_locked_utilization_placed.rpt; do \
+		if [ -f $$f ]; then cp $$f $(BUILD_DIR)/bin; fi; done
 	cp $(BUILD_DIR)/_x/reports/link/imp/impl_1_hw_bb_locked_timing_summary_routed.rpt $(BUILD_DIR)/bin
 	cp $(BUILD_DIR)/_x/link/vivado/vpl/prj/prj.runs/impl_1/hier_utilization.rpt $(BUILD_DIR)/bin
 	python3 $(SCRIPT_DIR)/xilinx_check_kernel_clock.py --freq $(KERNEL_FREQ) \

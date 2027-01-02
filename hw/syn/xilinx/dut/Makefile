@@ -29,6 +29,13 @@ $(DUTS):
 	cp build.mk $(PREFIX)_$*/Makefile
 	$(MAKE) -C $(PREFIX)_$* DUT=$* clean beacon
 
+# The module-interface registration gate alone, in the foreground, on a
+# full-system top: make top-ifcheck
+%-ifcheck:
+	mkdir -p $(PREFIX)_$*
+	cp build.mk $(PREFIX)_$*/Makefile
+	$(MAKE) -C $(PREFIX)_$* DUT=$* clean ifcheck
+
 # Re-run power analysis on an existing build without rebuilding the design.
 # Usage: make <target>-power SAIF_FILE=<saif-path> [SAIF_INST=<top-module-instance-path>]
 %-power:

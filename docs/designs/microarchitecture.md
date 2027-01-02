@@ -89,6 +89,8 @@ Vortex has a 6-stage pipeline:
     - Each collector holds `VX_CFG_GPR_ROWS` warp-register rows; the warps
       resident are those whose register sets fit at the kernel's register
       count ([register_file.md](register_file.md))
+    - Zero the register file after reset, before the first instruction
+      ([register_file.md](register_file.md))
   - Dispatch credits
 
     ![The scoreboard takes a dispatch credit at issue; an ALU op past its 4-entry queue waits in the slice's collector output register, holding the slice's later ops; the unit returns the credit when it takes an op from its queue](../assets/img/dispatch_credits.svg)

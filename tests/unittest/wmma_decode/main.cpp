@@ -27,6 +27,7 @@
 #include <cstdio>
 
 #include "decode.h"
+#include "fragment_layout.h"
 #include "instr.h"
 #include "tensor_cfg.h"
 
@@ -122,8 +123,19 @@ int main() {
   expect(*dec, "C at 2 mod 4", pfx111, {2, 10, 24}, -1);
   expect(*dec, "A at 0 mod 4", pfx111, {0, 8, 24}, -1);
   expect(*dec, "B at 2 mod 4", pfx111, {0, 10, 26}, -1);
-  expect(*dec, "C crosses its window", pfx111, {28, 10, 16}, -1);
-  expect(*dec, "A crosses its window", pfx111, {0, 26, 16}, -1);
+  // At XLEN 64 a dense group is half as long (fragment_layout.h): C/D and A
+  // are 4 registers, so C/D at field 28 and A at field 26 fit their windows.
+  if (frag::kPacked) {
+    expect(*dec, "C at field 28, packed", pfx111, {28, 10, 16}, 60, 42, 48);
+    expect(*dec, "A at field 26, packed", pfx111, {0, 26, 16}, 32, 58, 48);
+  } else {
+    expect(*dec, "C crosses its window", pfx111, {28, 10, 16}, -1);
+    expect(*dec, "A crosses its window", pfx111, {0, 26, 16}, -1);
+  }
+  expect(*dec, "A at field 30 crosses its window", pfx111, {0, 30, 16}, -1);
+  Wmma sp_c{28, 10, 16};
+  sp_c.sparse = 1;
+  expect(*dec, "sparse C crosses its window", pfx111, sp_c, -1);
   // The MMA range (funct7 64..127) is illegal outside funct3 0 and 1.
   for (uint32_t f3 = 2; f3 < 8; ++f3) {
     Wmma w{0, 10, 24};

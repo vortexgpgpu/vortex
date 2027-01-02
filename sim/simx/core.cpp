@@ -547,6 +547,7 @@ public:
     std::fill(pending_instrs_.begin(), pending_instrs_.end(), 0);
     std::fill(pending_alm_empty_sent_.begin(), pending_alm_empty_sent_.end(), true);
     pending_total_ = 0;
+    busy_tail_ = 0;
     set_regs_r_ = CtaDispatcher::set_regs(0);
     pending_ifetches_ = 0;
     ifetches_sent_ = 0;
@@ -589,8 +590,16 @@ public:
     // The cycle counter advances only while the core has work -- a CTA
     // launching, a warp active, or an instruction in flight -- so cycles it
     // spends idle before its first CTA, after its last warp, or while the host
-    // moves data are not charged to it.
+    // moves data are not charged to it. The RTL's busy (VX_scheduler) sees the
+    // last commit through four registers -- the commit arbiter's output, the
+    // commit slice's committed pulse, the warp's pending counter and busy's
+    // own -- so it falls, and the count stops, four cycles after the core
+    // drains.
     if (scheduler_->running() || pending_total_ != 0) {
+      busy_tail_ = BUSY_TAIL_CYCLES;
+      ++perf_stats_.cycles;
+    } else if (busy_tail_ != 0) {
+      --busy_tail_;
       ++perf_stats_.cycles;
     }
 
@@ -1752,7 +1761,7 @@ public:
 
   bool running() const {
     // committed stores wait in the LSU request queue until sent to memory
-    return scheduler_->running() || pending_total_ != 0 || !this->lsu_drained();
+    return scheduler_->running() || pending_total_ != 0 || !this->lsu_drained() || busy_tail_ != 0;
   }
 
 
@@ -1997,6 +2006,9 @@ private:
   std::vector<uint32_t> pending_instrs_ = std::vector<uint32_t>(VX_CFG_NUM_WARPS, 0);
   std::vector<bool> pending_alm_empty_sent_ = std::vector<bool>(VX_CFG_NUM_WARPS, true);
   uint32_t pending_total_ = 0;
+  // cycles the RTL's busy still holds after the core drains (see tick())
+  static constexpr uint32_t BUSY_TAIL_CYCLES = 4;
+  uint32_t busy_tail_ = 0;
   // The CTA dispatcher's register set as of the last schedule.
   uint32_t set_regs_r_ = 0;
 

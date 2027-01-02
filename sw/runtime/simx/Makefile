@@ -54,7 +54,7 @@ $(CONFIG_FILE): force
 	 fi
 
 clean-driver:
-	DESTDIR=$(DESTDIR) $(MAKE) -C $(ROOT_DIR)/sim/simx clean-lib
+	DESTDIR=$(DESTDIR) $(MAKE) -C $(ROOT_DIR)/sim/simx clean-lib clean-obj
 
 clean-runtime:
 	rm -f $(DESTDIR)/$(PROJECT)

@@ -1,9 +1,9 @@
 {
   "sim_parts:a100-sgemm_tcu:rtlsim": {
     "64": {
-      "config_hash": "908e0266f3fbeca4",
-      "cycles": 47761,
-      "instrs": 155136
+      "config_hash": "8e4645ba51038a85",
+      "cycles": 32720,
+      "instrs": 105472
     },
     "app": "sgemm_tcu",
     "args": "-m 256 -n 256 -k 256",
@@ -12,18 +12,29 @@
   },
   "sim_parts:h100-sgemm_tcu_wg-dxa:rtlsim": {
     "64": {
-      "config_hash": "5e5943207cf269e3",
-      "cycles": 49552,
-      "instrs": 42608
+      "config_hash": "2f15c292ac6f61a5",
+      "cycles": 48491,
+      "instrs": 31340
     },
     "app": "sgemm_tcu_wg",
     "args": "-m 256 -n 256 -k 128",
     "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1 -DITYPE=fp16 -DOTYPE=fp32 -DUSE_DXA=1 -DB_BLOCKMAJOR=1",
     "driver": "rtlsim"
   },
+  "sim_parts:rtx5080-draw3d-evilskull:rtlsim": {
+    "64": {
+      "config_hash": "665df77b9afd5a75",
+      "cycles": 235295,
+      "instrs": 162130
+    },
+    "app": "gfx_draw3d",
+    "args": "-w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  },
   "sim_parts:rtx5080-rt_raycast:rtlsim": {
     "64": {
-      "config_hash": "654613a1ac66dd85",
+      "config_hash": "f7c8016479af9dae",
       "cycles": 10539,
       "instrs": 6192
     },
@@ -34,9 +45,9 @@
   },
   "sim_parts:v100-async_gbarrier:rtlsim": {
     "64": {
-      "config_hash": "9fef1f91a700705d",
-      "cycles": 309909,
-      "instrs": 1587384
+      "config_hash": "db77dfc4d1d4a138",
+      "cycles": 320740,
+      "instrs": 1587558
     },
     "app": "async_gbarrier",
     "args": "",
@@ -45,9 +56,9 @@
   },
   "sim_parts:v100-sgemm_tcu:rtlsim": {
     "64": {
-      "config_hash": "3749b2b2b8a21d1c",
-      "cycles": 51241,
-      "instrs": 156160
+      "config_hash": "892f79044997f31f",
+      "cycles": 41548,
+      "instrs": 105472
     },
     "app": "sgemm_tcu",
     "args": "-m 256 -n 256 -k 256",

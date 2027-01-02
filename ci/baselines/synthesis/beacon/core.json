@@ -1,14 +1,14 @@
 {
   "cache": {
     "clock_mhz": 300,
-    "config_hash": "0028574a5e87e0b9",
+    "config_hash": "bb11cbcbff889727",
     "configs": "",
     "dut": "cache",
     "profile": "fullgpu64",
-    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE",
     "result": {
       "bram": 72.0,
-      "build_time_s": 110,
+      "build_time_s": 30,
       "deep_endpoints": 0,
       "deepest_paths": [
         "11  cache/g_cache.cache/g_banks_0.bank/g_amo.amo/g_commit.cmp_old[0] -> cache/g_cache.cache/g_banks_0.bank/g_amo.amo/g_commit.wbq_data.d[32]",
@@ -62,213 +62,20 @@
     }
   },
   "core": {
-    "accepted": {
-      "against": "bfc65fd3632f600dfd74c9f22ba0437b01df93c3",
-      "regressions": [
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        }
-      ]
-    },
     "clock_mhz": 300,
-    "config_hash": "1d1516926fedfd5a",
+    "config_hash": "c4ed3f4d50272cb2",
     "configs": "",
+    "design": {
+      "digest": "854321f99ebe2734",
+      "rev": "931bb4a1d1e8b2eda876b2e48b3788fcd3ed866e"
+    },
     "dut": "core",
     "profile": "fullgpu64",
-    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE",
     "result": {
       "bram": 580.0,
-      "build_time_s": 435,
-      "deep_endpoints": 164985,
+      "build_time_s": 475,
+      "deep_endpoints": 176313,
       "deepest_paths": [
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[0]",
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[1]",
@@ -282,14 +89,14 @@
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[9]"
       ],
       "dsp": 73094,
-      "endpoints": 2621956,
+      "endpoints": 2665789,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 4730803,
+      "ff": 4746193,
       "fix_levels": 12,
       "interfaces": {
         "core.dcache_bus_if_0_rsp_ready": 1,
@@ -327,11 +134,11 @@
         "core.icache_bus_if_0_rsp_ready": 1,
         "core.kmu_bus_if_ready": 1
       },
-      "lut": 10514886,
-      "lutram": 123728,
+      "lut": 10571943,
+      "lutram": 126250,
       "max_levels": 30,
       "pred_fmax_mhz": 231.9,
-      "risk_endpoints": 1879,
+      "risk_endpoints": 1902,
       "tied_bits": 15,
       "tied_ports": [
         {
@@ -408,16 +215,16 @@
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue": 14,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 12,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 12,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/swz_buf/g_eb2_stream_buffer": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/csr_unit": 11,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/csr_unit/rsp_buf/g_eb2_stream_buffer": 23,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/rtu_unit": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/rtu_unit/rtu_bus_reg/req_buf/g_eb2_stream_buffer": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s1_reg": 9,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s4b_reg": 10,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s5_reg": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s4b_reg": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s6_reg": 10,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s7_reg": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s7_reg": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit": 11,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/g_sh_buf_sh_req_buf/g_eb2_stream_buffer": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/wctl_reg": 10,
@@ -446,6 +253,7 @@
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/operands/g_collectors_*_opc_unit/g_gpr_rams_*_gpr_bank/gpr_ram": 11,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard": 10,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard/g_fu_goingfull_*_fu_pending": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard/g_scoreboard_*_inuse_table": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/decode": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch": 10,
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch/decompressor": 19,
@@ -460,7 +268,7 @@
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/warp_sched/sched_buf/g_eb2_stream_buffer": 8,
         "core/mem_unit/dxa_completion_detect/compl_fifo": 9,
         "core/mem_unit/dxa_completion_detect/compl_fifo/pending_size": 9,
-        "core/mem_unit/lmem_unit/engine_a": 9,
+        "core/mem_unit/lmem_unit/engine_a": 11,
         "core/mem_unit/lmem_unit/g_data_store_*_bank/lmem_store": 12,
         "core/scheduler": 26,
         "core/scheduler/cta_dispatcher": 13,
@@ -473,218 +281,25 @@
         "core/tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 11
       },
       "uram": 0,
-      "watch_endpoints": 309234,
+      "watch_endpoints": 319515,
       "watch_levels": 8
     }
   },
   "core_noc": {
-    "accepted": {
-      "against": "bfc65fd3632f600dfd74c9f22ba0437b01df93c3",
-      "regressions": [
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        }
-      ]
-    },
     "clock_mhz": 300,
-    "config_hash": "ee080b4df7eadb84",
+    "config_hash": "40762f7d98c3c95a",
     "configs": "-DVX_CFG_EXT_C_DISABLE",
+    "design": {
+      "digest": "854321f99ebe2734",
+      "rev": "931bb4a1d1e8b2eda876b2e48b3788fcd3ed866e"
+    },
     "dut": "core",
     "profile": "fullgpu64",
-    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_C_DISABLE",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_EXT_C_DISABLE",
     "result": {
       "bram": 580.0,
-      "build_time_s": 450,
-      "deep_endpoints": 160837,
+      "build_time_s": 465,
+      "deep_endpoints": 172165,
       "deepest_paths": [
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[0]",
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[1]",
@@ -698,14 +313,14 @@
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[9]"
       ],
       "dsp": 73094,
-      "endpoints": 2617821,
+      "endpoints": 2661654,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 4726048,
+      "ff": 4741438,
       "fix_levels": 12,
       "interfaces": {
         "core.dcache_bus_if_0_rsp_ready": 1,
@@ -743,11 +358,11 @@
         "core.icache_bus_if_0_rsp_ready": 1,
         "core.kmu_bus_if_ready": 1
       },
-      "lut": 10504885,
-      "lutram": 123363,
+      "lut": 10561928,
+      "lutram": 125885,
       "max_levels": 30,
       "pred_fmax_mhz": 231.9,
-      "risk_endpoints": 1838,
+      "risk_endpoints": 1869,
       "tied_bits": 15,
       "tied_ports": [
         {
@@ -824,16 +439,16 @@
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue": 14,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 12,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 12,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/swz_buf/g_eb2_stream_buffer": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/csr_unit": 11,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/csr_unit/rsp_buf/g_eb2_stream_buffer": 23,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/rtu_unit": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/rtu_unit/rtu_bus_reg/req_buf/g_eb2_stream_buffer": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s1_reg": 9,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s4b_reg": 10,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s5_reg": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s4b_reg": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s6_reg": 10,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s7_reg": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s7_reg": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit": 11,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/g_sh_buf_sh_req_buf/g_eb2_stream_buffer": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/wctl_reg": 10,
@@ -862,12 +477,13 @@
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/operands/g_collectors_*_opc_unit/g_gpr_rams_*_gpr_bank/gpr_ram": 11,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard": 10,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard/g_fu_goingfull_*_fu_pending": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard/g_scoreboard_*_inuse_table": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/icache_l0": 12,
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/warp_sched/g_sfu_ports_*_split_join/g_enable_ipdom_stack/ipdom_store": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/warp_sched/g_warps_*_warp_ctx": 11,
         "core/mem_unit/dxa_completion_detect/compl_fifo": 9,
         "core/mem_unit/dxa_completion_detect/compl_fifo/pending_size": 9,
-        "core/mem_unit/lmem_unit/engine_a": 9,
+        "core/mem_unit/lmem_unit/engine_a": 11,
         "core/mem_unit/lmem_unit/g_data_store_*_bank/lmem_store": 12,
         "core/scheduler": 26,
         "core/scheduler/cta_dispatcher": 13,
@@ -880,218 +496,25 @@
         "core/tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 11
       },
       "uram": 0,
-      "watch_endpoints": 298347,
+      "watch_endpoints": 307956,
       "watch_levels": 8
     }
   },
-  "core_r256": {
-    "accepted": {
-      "against": "bfc65fd3632f600dfd74c9f22ba0437b01df93c3",
-      "regressions": [
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_1.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_2.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_0.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_1.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_2.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_3.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_4.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_5.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_6.warp_ctx/mepc_r.d"
-        },
-        {
-          "after": 11,
-          "before": 3,
-          "kind": "deeper",
-          "name": "core/g_compute_slices.g_slices_3.compute_slice/frontend_slice/warp_sched/g_warps_7.warp_ctx/mepc_r.d"
-        }
-      ]
-    },
+  "core_r64": {
     "clock_mhz": 300,
-    "config_hash": "9744e84987ec1e0f",
-    "configs": "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512",
+    "config_hash": "ba5df6c444711b11",
+    "configs": "-DVX_CFG_NUM_RV_REGS=64",
+    "design": {
+      "digest": "854321f99ebe2734",
+      "rev": "931bb4a1d1e8b2eda876b2e48b3788fcd3ed866e"
+    },
     "dut": "core",
     "profile": "fullgpu64",
-    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_NUM_RV_REGS=64",
     "result": {
       "bram": 580.0,
-      "build_time_s": 300,
-      "deep_endpoints": 165009,
+      "build_time_s": 650,
+      "deep_endpoints": 176289,
       "deepest_paths": [
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[0]",
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[1]",
@@ -1105,14 +528,14 @@
         "30  core/g_compute_slices.g_slices_0.compute_slice/backend_slice/execute_slice/tcu_dispatch_buf/out_buf/g_eb2.stream_buffer/g_buffer.data_out_r[6174] -> core/tcu_shared/wgmma/tbuf/bbuf/slot_desc_b_row_base_r.d[9]"
       ],
       "dsp": 73094,
-      "endpoints": 2628167,
+      "endpoints": 2659578,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 4736721,
+      "ff": 4740275,
       "fix_levels": 12,
       "interfaces": {
         "core.dcache_bus_if_0_rsp_ready": 1,
@@ -1150,11 +573,11 @@
         "core.icache_bus_if_0_rsp_ready": 1,
         "core.kmu_bus_if_ready": 1
       },
-      "lut": 10526218,
-      "lutram": 123915,
+      "lut": 10560645,
+      "lutram": 126063,
       "max_levels": 30,
       "pred_fmax_mhz": 231.9,
-      "risk_endpoints": 1891,
+      "risk_endpoints": 1890,
       "tied_bits": 15,
       "tied_ports": [
         {
@@ -1231,15 +654,17 @@
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue": 14,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 12,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 12,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/swz_buf/g_eb2_stream_buffer": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/csr_unit": 11,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/csr_unit/rsp_buf/g_eb2_stream_buffer": 23,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/rtu_unit": 9,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/rtu_unit/rtu_bus_reg/req_buf/g_eb2_stream_buffer": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s1_reg": 9,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s4b_reg": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s4b_reg": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s5_reg": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s6_reg": 10,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s7_reg": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/tfu_unit/g_pes_*_pe/interp/s7_reg": 10,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit": 11,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/g_sh_buf_sh_req_buf/g_eb2_stream_buffer": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/wctl_reg": 10,
@@ -1268,7 +693,6 @@
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/operands/g_collectors_*_opc_unit/g_gpr_rams_*_gpr_bank/gpr_ram": 11,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard": 10,
         "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard/g_fu_goingfull_*_fu_pending": 8,
-        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard/g_scoreboard_*_inuse_table": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/decode": 8,
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch": 10,
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch/decompressor": 19,
@@ -1283,7 +707,7 @@
         "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/warp_sched/sched_buf/g_eb2_stream_buffer": 8,
         "core/mem_unit/dxa_completion_detect/compl_fifo": 9,
         "core/mem_unit/dxa_completion_detect/compl_fifo/pending_size": 9,
-        "core/mem_unit/lmem_unit/engine_a": 9,
+        "core/mem_unit/lmem_unit/engine_a": 11,
         "core/mem_unit/lmem_unit/g_data_store_*_bank/lmem_store": 12,
         "core/scheduler": 26,
         "core/scheduler/cta_dispatcher": 13,
@@ -1296,20 +720,20 @@
         "core/tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 11
       },
       "uram": 0,
-      "watch_endpoints": 307513,
+      "watch_endpoints": 321300,
       "watch_levels": 8
     }
   },
   "fpu": {
     "clock_mhz": 300,
-    "config_hash": "1c52647af44bbe70",
+    "config_hash": "2eed92c1dd30671b",
     "configs": "-DVX_CFG_FPU_TYPE_STD",
     "dut": "fpu_unit",
     "profile": "fullgpu64",
-    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_FPU_TYPE_STD",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_FPU_TYPE_STD",
     "result": {
       "bram": 0.0,
-      "build_time_s": 180,
+      "build_time_s": 175,
       "deep_endpoints": 61184,
       "deepest_paths": [
         "20  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_0.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d[127]",
@@ -1324,7 +748,7 @@
         "20  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/pipe_aln/g_pipe.g_no_reset.pipe[134] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_std/g_fma.g_units_1.g_fma_d.fma64/g_rtl.core/g_acc_split.pipe_acc1/g_pipe.g_no_reset.pipe.d[130]"
       ],
       "dsp": 1024,
-      "endpoints": 1663444,
+      "endpoints": 1663460,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
@@ -1334,10 +758,10 @@
       "ff": 1658396,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 2347652,
-      "lutram": 294,
+      "lut": 2347830,
+      "lutram": 299,
       "max_levels": 20,
-      "pred_fmax_mhz": 268.6,
+      "pred_fmax_mhz": 272.4,
       "risk_endpoints": 4224,
       "tied_bits": 0,
       "tied_ports": [],
@@ -1373,14 +797,14 @@
   },
   "kmu": {
     "clock_mhz": 300,
-    "config_hash": "6144bd222a62510d",
+    "config_hash": "bad486a7489fd66b",
     "configs": "",
     "dut": "kmu",
     "profile": "fullgpu64",
-    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE",
     "result": {
       "bram": 0.0,
-      "build_time_s": 20,
+      "build_time_s": 5,
       "deep_endpoints": 0,
       "deepest_paths": [
         "10  dcr_req_data[0] -> kmu/cluster_size_r.d[0]",
@@ -1395,17 +819,17 @@
         "10  dcr_req_data[0] -> kmu/cluster_xy_r.d[4]"
       ],
       "dsp": 6,
-      "endpoints": 1370,
+      "endpoints": 1374,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 905,
+      "ff": 907,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 1142,
+      "lut": 1143,
       "lutram": 0,
       "max_levels": 10,
       "pred_fmax_mhz": 351.4,
@@ -1422,14 +846,14 @@
   },
   "llc": {
     "clock_mhz": 300,
-    "config_hash": "dab433d4d1129756",
+    "config_hash": "e25fa287a43cb09f",
     "configs": "",
     "dut": "llc",
     "profile": "fullgpu64",
-    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE",
     "result": {
       "bram": 3920.0,
-      "build_time_s": 1210,
+      "build_time_s": 410,
       "deep_endpoints": 35328,
       "deepest_paths": [
         "17  l2cache/g_bypass.cache_bypass/g_req_pending.req_pending/in_fire_r[3] -> l2cache/g_cache.cache/g_banks_0.bank/mem_req_queue/pending_size/g_size_gt1.alm_empty_r.d[0]",
@@ -1582,43 +1006,43 @@
   },
   "lmem": {
     "clock_mhz": 300,
-    "config_hash": "1ff88b6719fcd64b",
-    "configs": "-DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1",
+    "config_hash": "7feea86b24e5f303",
+    "configs": "-DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1",
     "dut": "lmem",
     "profile": "fullgpu64",
-    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_TCU_RDPORT_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1",
     "result": {
       "bram": 32.0,
-      "build_time_s": 180,
+      "build_time_s": 85,
       "deep_endpoints": 512,
       "deepest_paths": [
-        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/g_two_ports.lmem_dual_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[32]",
-        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/g_two_ports.lmem_dual_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[33]",
-        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/g_two_ports.lmem_dual_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[34]",
-        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/g_two_ports.lmem_dual_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[35]",
-        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/g_two_ports.lmem_dual_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[36]",
-        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/g_two_ports.lmem_dual_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[37]",
-        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/g_two_ports.lmem_dual_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[38]",
-        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/g_two_ports.lmem_dual_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[39]",
-        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/g_two_ports.lmem_dual_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[40]",
-        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/g_two_ports.lmem_dual_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[41]"
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[32]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[33]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[34]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[35]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[36]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[37]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[38]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[39]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[40]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[41]"
       ],
       "dsp": 0,
-      "endpoints": 149938,
+      "endpoints": 150073,
       "env": {
         "beacon": "beacon bf6d2b5ac",
         "circt": "CIRCT 2e9d2577b",
         "device": "xcu55c-fsvh2892-2L-e",
         "xlen": 64
       },
-      "ff": 135919,
+      "ff": 136058,
       "fix_levels": 12,
       "interfaces": {},
-      "lut": 175808,
+      "lut": 176873,
       "lutram": 4980,
       "max_levels": 12,
-      "pred_fmax_mhz": 272.5,
-      "risk_endpoints": 57,
+      "pred_fmax_mhz": 277.6,
+      "risk_endpoints": 24,
       "tied_bits": 92,
       "tied_ports": [
         {
@@ -1632,13 +1056,13 @@
         "lmem_unit/engine_a": 11,
         "lmem_unit/engine_a/g_meta_single_rsp_meta_pipe": 8,
         "lmem_unit/engine_a/s0_buf/g_eb2_stream_buffer": 8,
-        "lmem_unit/g_data_store_*_bank/g_two_ports_lmem_dual_store": 12,
+        "lmem_unit/g_data_store_*_bank/lmem_store": 12,
         "lmem_unit/g_extra_engine_*_engine": 11,
         "lmem_unit/g_extra_engine_*_engine/g_meta_single_rsp_meta_pipe": 8,
         "lmem_unit/g_extra_engine_*_engine/s0_buf/g_eb2_stream_buffer": 8
       },
       "uram": 0,
-      "watch_endpoints": 52430,
+      "watch_endpoints": 52470,
       "watch_levels": 8
     }
   }

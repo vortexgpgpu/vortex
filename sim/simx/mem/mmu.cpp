@@ -46,10 +46,10 @@ Mmu::Mmu(const SimContext &ctx,
     , reserved_port_(num_ports)
     , tlb_(tlb_size)
     , mshr_(VX_CFG_L1_TLB_MSHR_SIZE)
-    , replay_(num_ports)
     , stage_(num_ports)
     , stage_ready_(num_ports)
     , fault_rsp_(num_ports)
+    , kill_room_(num_ports)
     , pf_slot_(num_ports)
     , client_idle_sent_(num_clients, true) {
   VX_ASSERT(num_clients <= 64 && (num_clients == 0 || num_ports % num_clients == 0),
@@ -67,9 +67,6 @@ Mmu::~Mmu() {}
 void Mmu::on_reset() {
   for (auto& e : mshr_) {
     e = MshrEntry();
-  }
-  for (auto& q : replay_) {
-    q = {};
   }
   for (auto &q : stage_) {
     q.clear();
@@ -112,11 +109,6 @@ bool Mmu::empty() const {
       return false;
     }
   }
-  for (auto& q : replay_) {
-    if (!q.empty()) {
-      return false;
-    }
-  }
   for (auto &q : stage_) {
     if (!q.empty()) {
       return false;
@@ -138,7 +130,7 @@ bool Mmu::empty() const {
 bool Mmu::client_idle(uint32_t client) const {
   uint32_t first = client * ports_per_client_;
   for (uint32_t p = first; p < first + ports_per_client_; ++p) {
-    if (!replay_.at(p).empty() || !fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
+    if (!fault_rsp_.at(p).empty() || pf_slot_.at(p)) {
       return false;
     }
     // A request in the input stage, or in the output register (a hit, a
@@ -243,31 +235,35 @@ bool Mmu::port_parked(uint32_t port) const {
   return false;
 }
 
-void Mmu::replay_or_kill(uint32_t port, const MemReq& req, uint64_t ppn,
-                         uint32_t flags, uint32_t level) {
+Mmu::DrainOutcome Mmu::drain_parked(uint32_t port, const MemReq &req, const MshrEntry &e) {
   // Requests of differing intent chain onto one entry, so the walk's own
   // check covers only the request that allocated it. Each parked request is
-  // re-checked against the flags the walk brought back.
-  if (!tlb_perm_ok(flags, access_of(req), memop_is_amo(req.op))) {
+  // re-checked against the flags the walk brought back. A faulted walk, a
+  // failed check or an unbound sparse page (a load or an atomic reads 0,
+  // nothing is written, nothing is reported) tears the access down.
+  bool perm_ok = e.fault || tlb_perm_ok(e.flags, access_of(req), memop_is_amo(req.op));
+  if (e.fault || !perm_ok || tlb_null(e.flags)) {
+    // The kill waits for the lane's kill-response buffer when it owes a
+    // response.
+    if (needs_kill_rsp(req) && !kill_room_.at(port)) {
+      return DrainOutcome::Held;
+    }
     kill_request(port, req);
-    report_fault(port, req);
-    DT(3, this->name() << " perm-fault: vpn=0x" << std::hex
-                       << (req.addr >> VX_VM_PAGE_LOG2_SIZE) << std::dec);
-    return;
+    if (!perm_ok) {
+      report_fault(port, req);
+      DT(3, this->name() << " perm-fault: vpn=0x" << std::hex
+                         << (req.addr >> VX_VM_PAGE_LOG2_SIZE) << std::dec);
+    }
+    return DrainOutcome::Killed;
   }
-  if (tlb_null(flags)) {
-    // Unbound sparse page: a load or an atomic reads 0, nothing is written,
-    // and nothing is reported.
-    kill_request(port, req);
-    return;
-  }
+  // The replay waits for the lane's output stage, which it takes ahead of
+  // the lane's new input.
   uint64_t page_mask = (uint64_t(1) << VX_VM_PAGE_LOG2_SIZE) - 1;
-  uint64_t low_mask = (uint64_t(1) << (level * TLB_VPN_LEVEL_BITS)) - 1;
+  uint64_t low_mask = (uint64_t(1) << (e.level * TLB_VPN_LEVEL_BITS)) - 1;
   uint64_t vpn = req.addr >> VX_VM_PAGE_LOG2_SIZE;
   MemReq translated = req;
-  translated.addr = ((((ppn & ~low_mask) | (vpn & low_mask))) << VX_VM_PAGE_LOG2_SIZE)
-                  | (req.addr & page_mask);
-  replay_.at(port).push(translated);
+  translated.addr = (((e.ppn & ~low_mask) | (vpn & low_mask)) << VX_VM_PAGE_LOG2_SIZE) | (req.addr & page_mask);
+  return ReqOut.at(port).try_send(translated) ? DrainOutcome::Replayed : DrainOutcome::Held;
 }
 
 void Mmu::report_fault(uint32_t port, const MemReq &req) {
@@ -283,6 +279,11 @@ void Mmu::report_fault(uint32_t port, const MemReq &req) {
 void Mmu::on_tick() {
   // Last cycle's TLB install lands before this cycle's lookups.
   tlb_.commit();
+
+  // Each kill-response buffer's ready, as this cycle starts.
+  for (uint32_t p = 0; p < num_ports_; ++p) {
+    kill_room_.at(p) = (fault_rsp_.at(p).size() < KILL_BUF_SIZE);
+  }
 
   // 1) Forward downstream responses upstream unchanged. Kill responses go
   // first: they belong to accesses that will never reach the cache, and the
@@ -326,20 +327,25 @@ void Mmu::on_tick() {
   // a translation replays, a fault or an unbound page kills. The selection
   // and the payload reads are registered, so an entry drains from the cycle
   // after its fill, and a selected entry with an empty queue is a dead cycle.
+  // The drain waits until the request's lane takes it, holding the entry
+  // and the pointer meanwhile; the selection is recomputed every cycle, so a
+  // fill on an entry nearer the pointer takes it next, as in the RTL.
   int drained = -1;
   uint32_t drained_port = num_ports_;
+  uint32_t replayed_port = num_ports_;
   int drain_sel = drain_sel_;
   if (drain_sel >= 0 && !mshr_[drain_sel].parked.empty()) {
     auto &e = mshr_[drain_sel];
     auto [port, req] = e.parked.front();
-    e.parked.pop_front();
-    if (e.fault) {
-      kill_request(port, req);
-    } else {
-      replay_or_kill(port, req, e.ppn, e.flags, e.level);
+    auto outcome = this->drain_parked(port, req, e);
+    if (outcome != DrainOutcome::Held) {
+      e.parked.pop_front();
+      drained = drain_sel;
+      drained_port = port;
+      if (outcome == DrainOutcome::Replayed) {
+        replayed_port = port;
+      }
     }
-    drained = drain_sel;
-    drained_port = port;
   }
 
   // 2c) Consume a fill: install the translation and mark its entry filled.
@@ -434,10 +440,8 @@ void Mmu::on_tick() {
   uint32_t selected = num_ports_;
   bool reserved_miss = false;
   for (uint32_t p = 0; p < num_ports_; ++p) {
-    bool replaying = !replay_.at(p).empty();
-    if (replaying && ReqOut.at(p).try_send(replay_.at(p).front())) {
-      replay_.at(p).pop();
-    }
+    // A replay drained into the port's output register this cycle (2b).
+    bool replaying = (p == replayed_port);
 
     auto &stage = stage_.at(p);
     if (stage.empty() || stage.front().cycle + INPUT_STAGE_LATENCY > now) {

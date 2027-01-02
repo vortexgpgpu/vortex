@@ -36,7 +36,7 @@ name: ASIC Gate
 
 on:
   schedule:
-    - cron: '0 4 * * *'         # nightly 04:00 UTC (an hour behind fpga_gate)
+    - cron: '0 4 * * *'         # nightly 04:00 UTC
   workflow_dispatch:
     inputs:
       builds:
@@ -148,7 +148,7 @@ jobs:
           [ -f last_report.json ] && ARGS+=(--times last_report.json)
           # As many shards as the synth matrix's max-parallel, so every shard
           # starts at once and none waits for a slot an earlier one frees.
-          SHARDS=$(python3 ci/asic_gate.py --matrix --shards 6 "${ARGS[@]}")
+          SHARDS=$(python3 ci/asic_gate.py --matrix --shards 4 "${ARGS[@]}")
           echo "shards=$SHARDS" >> "$GITHUB_OUTPUT"
           echo "$SHARDS" | python3 -c "import json,sys; [print('%s ~%d min: %s' % (s['id'], s['minutes'], s['builds'])) for s in json.load(sys.stdin)]"
           [ "$SHARDS" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
@@ -167,18 +167,26 @@ jobs:
   #
   # A hosted runner has 16 GB; a build whose Yosys peak exceeds it dies at exit
   # 143 with no report (asic_gate.yaml). A shard's peak is its largest build's.
+  #
+  # The run's wall budget is 7 h from its first job start (ci/run_deadline.py
+  # --budget 420): the plan, a shard of at most 355 min (a hosted job's limit
+  # is 6 h) and the report.
+  # Four shards: the 20 hosted slots less the 16 cells of the ci.yml leg the
+  # run overlaps (nightly-simx-32 until 05:07, the weekly legs on Sunday;
+  # ci/wall_budget.py checks the legs on what is left), and a whole shard for
+  # the longest build (core_simt).
   # ---------------------------------------------------------------------------
   synth:
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-22.04
-    timeout-minutes: 140
+    timeout-minutes: 355
     strategy:
       # Never cancel siblings: each DUT is an independent measurement, and one
       # regression must not hide the other numbers this run would have
       # produced.
       fail-fast: false
-      max-parallel: 6
+      max-parallel: 4
       matrix:
         shard: ${{ fromJson(needs.plan.outputs.shards) }}
     steps:
@@ -189,16 +197,16 @@ jobs:
           ref: ${{ needs.plan.outputs.sha }}
           submodules: recursive
 
-      # No workflow runs more than 3 h: a job that starts late stops here, and
-      # `left` bounds what follows (ci/run_deadline.py). A shard that queued
-      # past the budget reports its builds as not run, apart from regressions.
-      - name: Check the run's 3 h budget
+      # The run's 7 h budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py). A shard that queued past the
+      # budget reports its builds as not run, apart from regressions.
+      - name: Check the run's 7 h budget
         id: deadline
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           rc=0
-          left=$(python3 ci/run_deadline.py --reserve 10 --need 20 --expired-exit 3) || rc=$?
+          left=$(python3 ci/run_deadline.py --budget 420 --reserve 10 --need 20 --expired-exit 3) || rc=$?
           case $rc in
             0) echo "left=$left" >> "$GITHUB_OUTPUT" ;;
             3) echo "expired=true" >> "$GITHUB_OUTPUT" ;;
@@ -210,7 +218,7 @@ jobs:
           BUILDS: ${{ matrix.shard.builds }}
         run: |
           for b in $BUILDS; do
-            printf '{"builds": [{"id": "%s", "verdict": "NOT-RUN", "not_started": true, "error": "not run: the run spent its 3 h budget before this job started"}]}\n' "$b" > "asic_gate_$b.json"
+            printf '{"builds": [{"id": "%s", "verdict": "NOT-RUN", "not_started": true, "error": "not run: the run spent its 7 h budget before this job started"}]}\n' "$b" > "asic_gate_$b.json"
           done
       # Restores the prebuilt toolchain cache, which carries yosys (with its
       # slang SystemVerilog frontend) and OpenSTA.
@@ -243,18 +251,20 @@ jobs:
         env:
           BUILDS: ${{ matrix.shard.builds }}
           TIMES: ${{ matrix.shard.times }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -uo pipefail
           CMD=$(python3 -c "import yaml; print(yaml.safe_load(open('ci/testcases/asic_gate.yaml'))['tests'][0]['run'])")
           rc=0
           # Each build's --timeout is what remains of the job's timeout-minutes
-          # and of the run's 3 h budget (the deadline step), less the packed
+          # and of the run's 7 h budget (read again here, from the run's start,
+          # so the setup since the deadline step counts), less the packed
           # estimates of the builds after it, so a hung build is reported BY
           # the gate (with the phase it died in, and a report to upload)
           # instead of vanishing into a GitHub job kill, and cannot take the
           # time of the builds behind it.
-          LEFT=${{ steps.deadline.outputs.left }}
-          LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
+          LEFT=$(python3 ci/run_deadline.py --budget 420 --reserve 10 --need 0 --expired-exit 3) || LEFT=0
+          LIMIT=$(( LEFT < 350 ? LEFT - 5 : 345 ))
           START=$(date +%s)
           read -ra B <<< "$BUILDS"
           read -ra T <<< "$TIMES"
@@ -295,7 +305,7 @@ jobs:
       - name: Verdict
         run: |
           if [ "${{ steps.deadline.outputs.expired }}" = "true" ]; then
-            echo "::warning::asic_gate ${{ matrix.shard.id }} not run: the run's 3 h budget expired while it queued (${{ matrix.shard.builds }})"
+            echo "::warning::asic_gate ${{ matrix.shard.id }} not run: the run's 7 h budget expired while it queued (${{ matrix.shard.builds }})"
             exit 0
           fi
           case "${{ steps.run.outputs.rc }}" in
@@ -381,6 +391,6 @@ jobs:
           except (OSError, ValueError, KeyError):
               builds = []
           if builds and all(b.get("verdict") == "NOT-RUN" for b in builds):
-              print("::error::no build ran: every shard started after the run's 3 h budget")
+              print("::error::no build ran: every shard started after the run's 7 h budget")
               sys.exit(1)
           PY
