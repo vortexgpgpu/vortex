@@ -450,6 +450,16 @@ def test_the_cli_refuses_a_raw_off_boolean():
     assert r.returncode != 0 and "use -DVX_CFG_EXT_F_DISABLE" in r.stderr
 
 
+# fullgpu64 turns FEDP2K on and the knob has no _DISABLE form: dropping the flag
+# would build FEDP2K, so the refusal must not advise it.
+def test_the_cli_refuses_an_off_boolean_the_profile_turns_on_without_advising_the_default():
+    r = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), "--config=" + VX_CONFIG,
+                        "--profile=fullgpu64", "--xlen=64",
+                        "--cflags=-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_XLEN=64 -DVX_CFG_XLEN_64"],
+                       capture_output=True, text=True)
+    assert r.returncode != 0 and "no flag turns it off" in r.stderr and "drop the flag" not in r.stderr
+
+
 def test_merge_configs_cli_drops_an_off_boolean():
     out = subprocess.run([sys.executable, os.path.join(REPO, "ci", "gen_config.py"), "--config=" + VX_CONFIG,
                           "--merge-configs", "--cflags=-DVX_CFG_TCU_FEDP2K=0 -DVX_CFG_NUM_CORES=2"],
