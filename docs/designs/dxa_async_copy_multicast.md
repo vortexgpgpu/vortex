@@ -153,10 +153,10 @@ sixteen-way one. For every beat that could lead, the arbiter forms the
 partner it would take and the beat that writes each part beside the
 round-robins, from the inputs alone; the lead grant then only selects the
 part writers (a binary select in the group), so the partner search drives
-no wide select. The idle-first dispatch gives the first concurrent copies
-to the lowest workers, which share a group. The DXA write counter counts
-worker beats before packing. The LMEM counter counts the resulting
-bank-row writes.
+no wide select. The least-loaded dispatch takes turns over the workers,
+so concurrent copies go to neighbours, which mostly share a group. The DXA
+write counter counts worker beats before packing. The LMEM counter counts
+the resulting bank-row writes.
 
 **Row assembly.** The worker buffer also assembles rows, as a TMA unit
 fills shared memory with whole rows. A beat to the same row and core as the
