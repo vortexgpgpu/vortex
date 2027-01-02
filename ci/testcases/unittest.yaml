@@ -43,6 +43,7 @@ tests:
   # cycle (two workers), and the turn skips a busy worker (four workers).
   - id: dxa-dispatch-balance
     via: script
+    tier: nightly
     touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa]
     run: >-
       make -C tests/unittest/dxa_ooo run
@@ -56,6 +57,7 @@ tests:
   # The same checks on the RTL dispatcher, four workers.
   - id: hw-dxa-dispatch
     via: script
+    tier: nightly
     run: "make -C hw/unittest/dxa_dispatch run"
     touches: [hw/rtl/dxa/VX_dxa_dispatch.sv, hw/rtl/libs/VX_priority_encoder.sv, hw/unittest/dxa_dispatch]
   # One DXA worker's row assembly, with bank rows of two 64-byte lines (RV64,
