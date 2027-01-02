@@ -161,7 +161,7 @@ class SplitMatchesFlat(unittest.TestCase):
                   "--disable-instance-caching=false {d}/t.sv; hierarchy -top top; proc; opt; "
                   "techmap; opt; dfflibmap -liberty {l}; abc -g NAND,NOR; opt_clean; "
                   "techmap -map {d}/map.v; opt_clean -purge; rename -enumerate; "
-                  "write_verilog -noattr -noexpr {d}/hier.v; write_rtlil {d}/hier.il; "
+                  "write_verilog -noattr -noexpr {d}/hier.v; write_rtlil -readable {d}/hier.il; "
                   "flatten; hierarchy -top top; "
                   "write_verilog -noattr -noexpr {d}/flat.v").format(l=lib, d=d)
         p = subprocess.run([YOSYS, "-q", "-p", script], capture_output=True, text=True)

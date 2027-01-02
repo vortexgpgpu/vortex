@@ -19,6 +19,9 @@ import re
 import sys
 
 CLOCKS = ("clk", "clock", "clk_i", "clock_i", "clk_in", "clock_in")
+# read_verilog stops a loop whose variable passes its unroll limit (4000 by
+# default): a wider port is buffered in chunks.
+UNROLL_MAX = 4000
 MODULE = re.compile(r"^module (\S+) \((.*?)^\);", re.S | re.M)
 PORT = re.compile(r"^(input|output|inout)(?: (\[(-?\d+):(-?\d+)\]))? (\S+?),?$", re.M)
 
@@ -41,9 +44,13 @@ def rule(mod, ports):
         lines.append("  wire %s_b%d;" % (rng + " " if rng else "", j))
         if rng:
             lo, hi = sorted((int(msb), int(lsb)))
-            lines.append("  for (i = %d; i <= %d; i = i + 1) begin : g%d" % (lo, hi, j))
-            lines.append("    \\$_BUF_ b (.A(%s[i]), .Y(_b%d[i]));" % (esc(name), j))
-            lines.append("  end")
+            for k, base in enumerate(range(lo, hi + 1, UNROLL_MAX)):
+                n = min(UNROLL_MAX, hi + 1 - base)
+                lines.append("  for (i = 0; i < %d; i = i + 1) begin : g%d%s"
+                             % (n, j, "_%d" % k if k else ""))
+                lines.append("    \\$_BUF_ b (.A(%s[%d + i]), .Y(_b%d[%d + i]));"
+                             % (esc(name), base, j, base))
+                lines.append("  end")
         else:
             lines.append("  \\$_BUF_ b%d (.A(%s), .Y(_b%d));" % (j, esc(name), j))
         conns.append(".%s(_b%d)" % (esc(name), j))

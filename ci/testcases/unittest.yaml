@@ -558,7 +558,7 @@ tests:
     tier: nightly
     xlen: [32]
     run: TOOLDIR="$(sed -n 's/^TOOLDIR ?= //p' config.mk)" python3 -m pytest -q -p no:cacheprovider "$(sed -n 's/^VORTEX_HOME ?= //p' config.mk)/ci/test_yosys_hier.py"
-    touches: [hw/syn/yosys/keep_plan.py, hw/syn/yosys/boundary_bufs.py, hw/syn/yosys/rtlil_dedup.py, hw/syn/yosys/run_synth.sh, ci/test_yosys_hier.py]
+    touches: [hw/syn/yosys/keep_plan.py, hw/syn/yosys/boundary_bufs.py, hw/syn/yosys/rtlil_dedup.py, hw/syn/yosys/rtlil_names.py, hw/syn/yosys/run_synth.sh, ci/test_yosys_hier.py]
   # The gate-level SAIF scripts: saif_filter.py (instance slice, re-root, the
   # Vivado read_saif rewrite of a netlist SAIF), saif_netlist.py (netlist
   # preparation, refusal of encrypted IP and of DSP48E2 pins the Verilator

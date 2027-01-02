@@ -51,6 +51,8 @@ import shutil
 import subprocess
 import sys
 
+from rtlil_names import require_readable
+
 MODULE = re.compile(r"^module\s+(\\\S+|[A-Za-z_][\w$]*)\s*\(")
 INST = re.compile(r"^\s+(\\\S+|[A-Za-z_][\w$]*)\s+(\\\S+|[A-Za-z_][\w$]*)\s*\(\s*$")
 # The clock port names project.sdc looks for.
@@ -272,6 +274,7 @@ def split_rtlil(path, names, out_dir):
     the plain names of `names`, streamed, so that the netlist is never held
     whole; return the text of the black boxes (library cells, SRAM macros)
     every unit needs."""
+    require_readable(path)
     boxes, attrs = set(), []
     with open(path) as fh:                 # the black boxes, wherever they are
         for ln in fh:
@@ -366,7 +369,7 @@ def ilm_script(libs, files, unit, out, regs, rtlil=None):
         "write_verilog -noattr -noexpr %s" % out,
     ]
     if rtlil:
-        lines += ["select %s" % unit, "write_rtlil -selected %s.il" % out]
+        lines += ["select %s" % unit, "write_rtlil -readable -selected %s.il" % out]
     return "\n".join(lines) + "\n"
 
 

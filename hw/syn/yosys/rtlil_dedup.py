@@ -23,6 +23,8 @@ import hashlib
 import re
 import sys
 
+from rtlil_names import require_readable
+
 DROP_ATTR = re.compile(r'^\s*attribute \\(src|hdlname|module_not_derived|cells_not_processed)\b')
 
 
@@ -77,6 +79,7 @@ def plain_names(mods):
 def main():
     src, dst = sys.argv[1], sys.argv[2]
     report = sys.argv[sys.argv.index("--report") + 1] if "--report" in sys.argv else None
+    require_readable(src)
     with open(src) as fh:
         mods, header = split_modules(fh.readlines())
     names = {n for n, _ in mods}

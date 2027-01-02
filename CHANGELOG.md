@@ -323,7 +323,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A two-pass LMEM request's second pass follows the first at once** (`VX_lmem_engine`, SimX in lockstep); later passes keep
   the two-cycle replay. *Why:* `fullgpu64` RTL, one core: `wmma-fp16` 13,432 -> 12,622 cycles, `wmma-sparse` -15%; the
   multi-request engine's deepest path goes from 9 to 10 levels.
-- **[Toolchain v3.0.17](docs/building_toolchain.md#toolchain-v3017) (`TOOLCHAIN_REV`).** LLVM `25ebd4d80ee7`: window registers
+- **[Toolchain v3.0.20](docs/building_toolchain.md#toolchain-v3020) (`TOOLCHAIN_REV`).** v3.0.17's LLVM with Foldsim `00f7ce0`,
+  Beacon `34a5c2b` (interface check, input area flow) and Yosys 0.72. *Why:* the folded 2-socket U55C image composes in 1.4 GB
+  (killed at 55 GB before); Yosys's unique-module flow runs multithreaded; a cold x64 `fsim` build of sgemv 5,409 s -> 879 s.
+- **[Toolchain v3.0.17](docs/building_toolchain.md) (`TOOLCHAIN_REV`).** LLVM `25ebd4d80ee7`: window registers
   cost as x16-x31 per use, packed XLEN 64 tensor fragments (#1098), compile-time fixes; pocl, Mesa, chipStar, libc rebuilt.
   *Why:* kernels built for 256 registers named every window (fullgpu64 `amo` 256 -> 64 registers, 8 -> 32 resident warps).
 - **fullgpu64 and fullgpu32 run kernels at 256 registers per thread** in the 512 rows they had, so occupancy is per kernel
