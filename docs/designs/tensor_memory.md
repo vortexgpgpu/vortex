@@ -98,11 +98,8 @@ dense operand stored in the [swizzled layout](tensor_core_wgmma_engine.md#24-sha
 whose rows the tile buffers gather `P` at a time. A `tc.mma` is one K step, so
 below a bank row its slice may start anywhere under the stride. Each TCU block
 reads its own `xtileM` rows of A, so there each block's first row must start a
-group of `P` rows. Where `P` is larger than `xtileM`, no stride below a bank row
-does that for more than one block, and A needs whole bank rows: with 8 threads,
-16 banks, XLEN 64 and no FEDP2K, `P` is 16 and a block has 8 rows. SimX models
-such a shape; the RTL builds none, with or without the swizzle, because its A
-blocks must fill whole rows of banks. Sparse operands stay linear.
+group of `P` rows. `P` never exceeds `xtileM`, because a block of A fills
+whole rows of banks (section 6). Sparse operands stay linear.
 
 | Bits | Meaning |
 |---|---|
