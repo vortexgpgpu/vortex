@@ -37,6 +37,10 @@ public:
   SimPortIn<BarArrive> arrive_in;
   // warps a local barrier releases, to the core's warp scheduler
   SimPortOut<uint32_t> unlock_out;
+  // The RTL's bar_active: a barrier request, a posted arrival or a
+  // transaction completion reached the unit this cycle. The stall watchdog
+  // reads it, on a latency-0 port, in the same cycle.
+  SimPortOut<bool> active_out;
   // Global barriers, through the core's links to the cluster: this core's
   // completed arrivals out, the cluster's releases in.
   SimEventLink<GbarArrive> gbar_arrive_out;
@@ -54,6 +58,9 @@ private:
   // that drains at most one entry per cycle onto the gbar bus. Schedule each
   // send on its own cycle so back-to-back completions serialize here too.
   uint64_t gbar_send_next_;
+  // a completion through the posted-update arbiter's output register
+  SimEventLink<uint32_t> release_reg_;
+  bool released_ = false; // a transaction completion this cycle
 
   // lag: cycles until the triggering request applies in the barrier store
   void gbar_send(uint32_t bar_id, uint32_t count, uint32_t lag);
@@ -63,6 +70,7 @@ private:
   void on_gbar_resume(const GbarResume& msg);
   void event_release(uint32_t bar_id);
   void on_release(const uint32_t &raw_bar_id);
+  void on_release_reg(const uint32_t &raw_bar_id);
   void posted_arrive(const BarArrive &req);
   void arrive(uint32_t bar_id, uint32_t count, uint32_t wid, bool is_sync_bar);
   void wait(uint32_t bar_id, uint32_t phase, uint32_t wid);

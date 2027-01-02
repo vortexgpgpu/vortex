@@ -603,7 +603,7 @@ public:
     if (staged_cfg_) {
       // m_axi_host reaches a memory bank, so the CP addresses these bytes by
       // their device address and we hold the host-side shadow. getPhysAddr()
-      // is absolute, which is what the CP needs: VX_afu_wrap.sv deliberately
+      // is absolute, which is what the CP needs: Vortex_gpu.sv deliberately
       // does NOT apply PLATFORM_MEMORY_OFFSET to the host port ("that offset
       // is device-memory specific"), so no rebasing belongs here.
       // VRT's device allocator refuses anything below its smallest buddy

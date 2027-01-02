@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 400" role="img" aria-label="A transaction barrier's phase. Each local barrier entry holds an arrival count, the transactions pending, the waiting warps and a phase bit. Without VX_CFG_BAR_ARRIVE_TX_ENABLE a producer spends two barrier instructions: expect_tx adds N transactions, then arrive counts one arrival. With the knob, arrive.expect_tx does both in one instruction, adding its transactions before its arrival, so the arrival never completes the phase itself. Each DXA copy's completion, signalled when its last local-memory write drains, removes one transaction. The phase flips and the waiting warps are released only when every arrival has come and no transaction is pending: either the last arrival finds none pending, or the completion that takes the count to zero finds every arrival in.">
+  <title>A transaction barrier's phase. Each local barrier entry holds an arrival count, the transactions pending, the waiting warps and a phase bit. Without VX_CFG_BAR_ARRIVE_TX_ENABLE a producer spends two barrier instructions: expect_tx adds N transactions, then arrive counts one arrival. With the knob, arrive.expect_tx does both in one instruction, adding its transactions before its arrival, so the arrival never completes the phase itself. Each DXA copy's completion, signalled when its last local-memory write drains, removes one transaction. The phase flips and the waiting warps are released only when every arrival has come and no transaction is pending: either the last arrival finds none pending, or the completion that takes the count to zero finds every arrival in.</title>
+  <defs><marker id="bartx_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b2733"/></marker><marker id="bartx_g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f7a4d"/></marker></defs>
+  <style>
+    text { font-family: Helvetica, Arial, sans-serif; fill: #1b2733; font-size: 11.5px; }
+    .dh { font-size: 13px; font-weight: bold; }
+    .dm { fill: #5a6772; font-size: 11px; }
+    .ds { font-size: 10.5px; }
+    .dc { font-family: Menlo, Consolas, monospace; font-size: 11px; }
+    .db { fill: #fbfcfd; stroke: #5a7184; stroke-width: 1.2; }
+    .dgood { fill: #e3f3ea; stroke: #1f7a4d; stroke-width: 1.2; }
+    .didle { fill: #f3f5f8; stroke: #c9d1d9; stroke-width: 1.2; }
+    .ln { stroke: #1b2733; stroke-width: 1.3; fill: none; }
+    .lg { stroke: #1f7a4d; stroke-width: 1.5; fill: none; }
+    .dash { stroke-dasharray: 4 3; }
+    text.g-t { fill: #1f7a4d; }
+  </style>
+  <rect width="760" height="400" fill="#ffffff"/>
+  <text x="380" y="20" class="dh" text-anchor="middle">One phase of a local transaction barrier</text>
+
+  <!-- knob off: two instructions -->
+  <text x="16" y="50" class="dm">Knob off: two barrier instructions</text>
+  <circle cx="30" cy="70" r="9" class="dgood"/><text x="30" y="74" text-anchor="middle" class="ds">A</text>
+  <rect x="44" y="58" width="196" height="40" class="db"/>
+  <text x="52" y="74" class="dc">expect_tx(N)</text>
+  <text x="52" y="90" class="ds">rs2[31]=1: transactions += N</text>
+  <circle cx="30" cy="122" r="9" class="dgood"/><text x="30" y="126" text-anchor="middle" class="ds">B</text>
+  <rect x="44" y="110" width="196" height="40" class="db"/>
+  <text x="52" y="126" class="dc">arrive</text>
+  <text x="52" y="142" class="ds">rs2[31]=0: arrivals += 1</text>
+  <line x1="142" y1="98" x2="142" y2="108" class="ln" marker-end="url(#bartx_a)"/>
+  <text x="16" y="168" class="dm">each drains the warp's memory operations first</text>
+
+  <!-- knob on: one instruction -->
+  <text x="16" y="206" class="dm">VX_CFG_BAR_ARRIVE_TX_ENABLE: one instruction</text>
+  <circle cx="30" cy="226" r="9" class="dgood"/><text x="30" y="230" text-anchor="middle" class="ds">C</text>
+  <rect x="44" y="214" width="196" height="56" class="dgood"/>
+  <text x="52" y="230" class="dc">arrive.expect_tx(N)</text>
+  <text x="52" y="246" class="ds">rs2[31]=1, rs2[30]=1: transactions</text>
+  <text x="52" y="261" class="ds">+= N, then arrivals += 1</text>
+  <text x="16" y="288" class="dm">its own N are pending, so its arrival</text>
+  <text x="16" y="302" class="dm">never completes the phase; the last copy does</text>
+
+  <!-- arrows into the barrier entry -->
+  <path d="M240,78 L282,78 L282,148 L298,148" class="ln" marker-end="url(#bartx_a)"/>
+  <path d="M240,130 L268,130 L268,168 L298,168" class="ln" marker-end="url(#bartx_a)"/>
+  <path d="M240,250 L340,250 L340,234" class="ln" marker-end="url(#bartx_a)"/>
+  <text x="346" y="248" class="ds">both rows</text>
+
+  <!-- barrier entry -->
+  <text x="300" y="120" class="dm">barrier entry (VX_bar_unit)</text>
+  <rect x="300" y="128" width="190" height="104" class="db"/>
+  <text x="310" y="150" class="ds">transactions pending: events</text>
+  <text x="310" y="170" class="ds">arrivals so far: count</text>
+  <text x="310" y="190" class="ds">waiting warps: mask</text>
+  <text x="310" y="210" class="ds">phase: one bit</text>
+  <line x1="300" y1="158" x2="490" y2="158" stroke="#c9d1d9" stroke-width="1"/>
+  <line x1="300" y1="178" x2="490" y2="178" stroke="#c9d1d9" stroke-width="1"/>
+  <line x1="300" y1="198" x2="490" y2="198" stroke="#c9d1d9" stroke-width="1"/>
+
+  <!-- DXA completions -->
+  <circle cx="552" cy="70" r="9" class="dgood"/><text x="552" y="74" text-anchor="middle" class="ds">D</text>
+  <rect x="566" y="58" width="178" height="56" class="db"/>
+  <text x="574" y="74" class="ds">DXA completion: a copy's last</text>
+  <text x="574" y="89" class="ds">LMEM write drains (one per</text>
+  <text x="574" y="104" class="ds">receiver for a multicast)</text>
+  <path d="M655,114 L655,148 L492,148" class="ln" marker-end="url(#bartx_a)"/>
+  <text x="504" y="140" class="ds">transactions −= 1</text>
+
+  <!-- phase flip -->
+  <circle cx="314" cy="266" r="9" class="dgood"/><text x="314" y="270" text-anchor="middle" class="ds">E</text>
+  <path d="M395,232 L395,280" class="lg" marker-end="url(#bartx_g)"/>
+  <rect x="300" y="282" width="444" height="76" class="dgood"/>
+  <text x="310" y="300" class="ds" font-weight="bold">The phase flips only when no arrival is left to come and no transaction is pending:</text>
+  <text x="310" y="317" class="ds">· the last arrive (B) finds no transaction pending, or</text>
+  <text x="310" y="333" class="ds">· the completion (D) that takes transactions to 0 finds every arrival in</text>
+  <text x="310" y="350" class="ds g-t">then the waiting warps are released and the counts start the next phase at 0</text>
+  <text x="16" y="384" class="dm">The count is in transactions, not bytes: a copy completes once, as a whole. Local barriers only.</text>
+</svg>

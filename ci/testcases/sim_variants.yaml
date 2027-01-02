@@ -1,0 +1,118 @@
+# sim_gate, variants: the image of the pull-request suites (see sim_simt.yaml)
+# with one exclusive hardware choice taken the other way, one image per
+# variant. A choice that excludes the image's own (UMMA has no WGMMA
+# swizzling) cannot be a variant of the one image, but its cycles and its
+# SimX model still need the gate; nor can a memory mechanism the image leaves
+# off (the H200 profiles' LMEM row engines, DXA ports and row packing, SM
+# groups and slice binding), an opt-in mode it leaves off, whose gain only a
+# case with it on holds, or a register file the image does not build. A case
+# adds only its choice and what the choice requires (testcase.py
+# _VARIANT_KNOBS) and runs on a pull request whose diff touches what it
+# measures, and on every full run.
+category: sim_variants
+defaults:
+  check: sim_gate
+  via: blackbox
+  tier: smoke
+  xlen: [64]
+  env: {PROFILE: fullgpu64}
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
+  touches: [hw/rtl/tcu/, hw/rtl/dxa/, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu/, sim/simx/fragment_layout.h,
+            sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h, VX_config.toml,
+            profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
+            ci/testcases/sim_variants.yaml, tests/regression/sgemm_tcu_umma/,
+            hw/rtl/core/VX_core.sv, hw/rtl/core/VX_warp_shared_unit.sv, sim/simx/barrier_unit,
+            hw/rtl/mem/VX_lmem, sim/simx/mem/local_mem]
+tests:
+# UMMA: the tensor memory and its asynchronous MMA, fed by DXA.
+- id: umma-fp16
+  app: sgemm_tcu_umma
+  args: -m64 -n64 -k256
+  configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
+# UMMA on the DSP FEDP: its long pipeline fills the write-back queue (16
+# entries), which then holds steps back; the image's TFR never fills it. The
+# zero gate is TFR's only, and the DSP FEDP has no scale-factor input, so the
+# image's MX formats are off.
+- id: umma-dsp
+  app: sgemm_tcu_umma
+  args: -m64 -n64 -k256
+  configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DVX_CFG_TCU_FEDP_TYPE_DSP -DVX_CFG_TCU_ZERO_GATE_DISABLE -DVX_CFG_TCU_MX_DISABLE -DUMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
+- id: umma-sparse
+  app: sgemm_tcu_umma
+  args: -m64 -n64 -k256
+  configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DUMMA_SPARSE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
+
+# The LMEM row engines: LSU stores and loads take whole bank rows. With store
+# merging on, as in the image, they need VX_CFG_LMEM_STORE_MERGE_UNIT=1.
+# -DLMEM_ROW_ORDER adds the app's row-order phase. The block is the whole
+# core (1024 threads), so the kernel is built for the 64 registers at which 32
+# warps fit 512 rows (launch bounds, as __launch_bounds__(1024) caps nvcc's).
+- id: lmem-rows
+  app: lmem_access
+  args: -n16 -s
+  env: {KERNEL_MAX_REGS: 64}
+  configs+: -DVX_CFG_LMEM_WR_ROW_ENABLE -DVX_CFG_LMEM_RD_ROW_ENABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=1 -DLMEM_ROW_ORDER
+  touches: [hw/rtl/mem/VX_lmem_unit.sv, hw/rtl/mem/VX_lmem_engine.sv, hw/rtl/mem/VX_lmem_bank.sv,
+            hw/rtl/mem/VX_lmem_switch.sv, hw/rtl/core/, sim/simx/mem/local_mem.cpp, sim/simx/mem/local_mem.h,
+            sim/simx/mem/local_mem_switch.cpp, sim/simx/mem/local_mem_switch.h,
+            VX_config.toml, profiles/fullgpu64.json, ci/testcase.py, ci/testcases/sim_variants.yaml,
+            tests/regression/lmem_access/]
+# DXA on two memory ports with row packing, through an SM group's switch on two
+# uplinks to an L2 bound one slice per memory channel: h200g2's copy path at one
+# SM, on sim_tensor's wgmma-dxa input. The two DXA ports ride two socket memory
+# ports (two D-cache banks), SM groups exclude the cluster's graphics caches
+# (raster, OM and the geometry front end), and binding needs a slice per memory
+# channel (32).
+# Both models' DXA row writes are compared too, so a model that stops packing
+# fails here; sgemm_tcu_wg checks its result in the same run.
+- id: dxa-ports-noc
+  app: sgemm_tcu_wg
+  args: -m 128 -n 128 -k 64
+  flags: --perf=16
+  parity_counters: {prefix: dxa-lmem, tolerance: [wr_rows]}
+  configs+: -DVX_CFG_DXA_MEM_PORTS=2 -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DCACHE_NUM_BANKS=2
+    -DVX_CFG_NOC_GROUP_SIZE=1 -DVX_CFG_NOC_UPLINK_PORTS=2 -DVX_CFG_L2_SLICE_BIND=1 -DVX_CFG_L2_NUM_BANKS=32
+    -DVX_CFG_EXT_RASTER_DISABLE -DVX_CFG_RASTER_EARLYZ_DISABLE -DVX_CFG_EXT_OM_DISABLE -DVX_CFG_EXT_OM_SRGB_DISABLE
+    -DVX_CFG_EXT_GEOM_DISABLE -DWGMMA_NRC=16 -DUSE_DXA=1 -DB_BLOCKMAJOR=1
+  touches: [hw/rtl/dxa/, hw/rtl/tcu/, hw/rtl/mem/, hw/rtl/cache/, hw/rtl/VX_cluster.sv, hw/rtl/VX_socket.sv, hw/rtl/Vortex.sv,
+            hw/rtl/VX_gpu_pkg.sv, sim/simx/dxa/, sim/simx/tcu/, sim/simx/mem/, sim/simx/cluster.cpp, sim/simx/socket.cpp,
+            sim/common/, sw/kernel/include/vx_tensor, VX_config.toml, profiles/fullgpu64.json, ci/testcase.py,
+            ci/testcases/sim_variants.yaml, tests/regression/sgemm_tcu_wg/]
+
+# Scoped barrier drain: a blocking barrier proceeds with other workgroups'
+# reads still in flight, while those workgroups keep loading beside it.
+- id: bar-vis-scoped
+  app: bar_vis
+  args: -m3 -w4
+  configs+: -DVX_CFG_BAR_DRAIN_SCOPE=1
+  touches: [hw/rtl/core/, hw/rtl/cache/VX_cache.sv, hw/rtl/cache/VX_cache_cluster.sv, hw/rtl/cache/VX_cache_wrap.sv,
+            hw/rtl/interfaces/VX_warp_ctl_if.sv, hw/rtl/libs/VX_mem_scheduler.sv, sim/simx/, VX_config.toml,
+            profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py,
+            ci/testcases/sim_variants.yaml, tests/regression/bar_vis/]
+# Register windows without C, the default build: the fetch word is 8 bytes, so
+# a window write fuses with the instruction after it in its word or is taken
+# alone at the word's upper half, and the trap PC of a fused pair is the
+# instruction's. The image builds C, where every window write is taken alone.
+# Both run on the image's 256-register, 512-row file: rwin's
+# hand-written probes (fused and alone window writes, traps under windows,
+# the scoreboard table full at 21 writes in flight) and rp_softmax's compiled
+# window code.
+- id: rvc-off-rwin
+  app: rwin
+  configs+: -DVX_CFG_EXT_C_DISABLE
+  touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv,
+            hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/core/VX_scoreboard.sv, hw/rtl/core/VX_scoreboard_table.sv,
+            hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, hw/rtl/VX_gpu_pkg.sv,
+            sim/simx/decode.cpp, sim/simx/instr.h, sim/simx/core.cpp, sim/simx/scheduler,
+            sim/simx/scoreboard, VX_config.toml, profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py,
+            ci/sim_baseline.py, ci/testcases/sim_variants.yaml, tests/regression/rwin/, tests/regression/rp_softmax/]
+- id: rvc-off-softmax
+  app: rp_softmax
+  args: -r32 -n256
+  configs+: -DVX_CFG_EXT_C_DISABLE
+  touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv,
+            hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/core/VX_scoreboard.sv, hw/rtl/core/VX_scoreboard_table.sv,
+            hw/rtl/core/VX_core.sv, hw/rtl/VX_define.vh, hw/rtl/VX_gpu_pkg.sv,
+            sim/simx/decode.cpp, sim/simx/instr.h, sim/simx/core.cpp, sim/simx/scheduler,
+            sim/simx/scoreboard, VX_config.toml, profiles/fullgpu64.json, ci/testcase.py, ci/test_runner.py,
+            ci/sim_baseline.py, ci/testcases/sim_variants.yaml, tests/regression/rwin/, tests/regression/rp_softmax/]

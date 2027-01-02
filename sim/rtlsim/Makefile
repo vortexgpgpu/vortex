@@ -46,7 +46,7 @@ DBG_FLAGS += -DVX_DBG_DEBUG_LEVEL=$(DEBUG) $(DBG_TRACE_FLAGS)
 RTL_PKGS = $(RTL_DIR)/VX_gpu_pkg.sv $(RTL_DIR)/fpu/VX_fpu_pkg.sv
 
 FPU_INCLUDE = -I$(RTL_DIR)/fpu
-ifneq (,$(filter -DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_TCU_TYPE_FPNEW, $(XCONFIGS)))
+ifneq (,$(filter -DVX_CFG_FPU_TYPE_FPNEW -DVX_CFG_TCU_FEDP_TYPE_FPNEW, $(XCONFIGS)))
 	# fpu_div_sqrt_mvp/hdl/*.sv must be passed explicitly (not auto-
 	# discovered via -I/-y) so the file-scope `import defs_div_sqrt_mvp::*;`
 	# in control_mvp.sv resolves. Verilator parses auto-discovered files
@@ -76,29 +76,16 @@ endif
 ifneq (,$(filter -DVX_CFG_EXT_TCU_ENABLE, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/tcu/VX_tcu_pkg.sv
 	RTL_INCLUDE += -I$(RTL_DIR)/tcu
-	ifneq (,$(filter -DVX_CFG_TCU_TYPE_DPI, $(XCONFIGS)))
+	ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_DPI, $(XCONFIGS)))
 		RTL_INCLUDE += -I$(RTL_DIR)/tcu/dpi
-	else ifneq (,$(filter -DVX_CFG_TCU_TYPE_DSP, $(XCONFIGS)))
+	else ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_DSP, $(XCONFIGS)))
 		RTL_INCLUDE += -I$(RTL_DIR)/tcu/dsp
-	else ifneq (,$(filter -DVX_CFG_TCU_TYPE_BHF, $(XCONFIGS)))
-		RTL_INCLUDE += -I$(RTL_DIR)/tcu/bhf
-		RTL_PRE_SRCS += $(THIRD_PARTY_DIR)/hardfloat/source/fNToRecFN.v
-		RTL_PRE_SRCS += $(THIRD_PARTY_DIR)/hardfloat/source/addRecFN.v
-		RTL_PRE_SRCS += $(THIRD_PARTY_DIR)/hardfloat/source/bsg_hardfloat_pkg.sv
-		RTL_PRE_SRCS += $(THIRD_PARTY_DIR)/hardfloat/source/HardFloat_primitives.v
-		RTL_PRE_SRCS += $(THIRD_PARTY_DIR)/hardfloat/source/HardFloat_rawFN.v
-		RTL_PRE_SRCS += $(THIRD_PARTY_DIR)/hardfloat/source/isSigNaNRecFN.v
-		RTL_PRE_SRCS += $(THIRD_PARTY_DIR)/hardfloat/source/mulRecFN.v
-		RTL_PRE_SRCS += $(THIRD_PARTY_DIR)/hardfloat/source/recFNToFN.v
-		RTL_PRE_SRCS += $(THIRD_PARTY_DIR)/hardfloat/source/recFNToRecFN.v
-		RTL_INCLUDE += -I$(THIRD_PARTY_DIR)/hardfloat/source/RISCV
-		RTL_INCLUDE += -I$(THIRD_PARTY_DIR)/hardfloat/source
-	else ifneq (,$(filter -DVX_CFG_TCU_TYPE_FPNEW, $(XCONFIGS)))
+	else ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_FPNEW, $(XCONFIGS)))
 		RTL_INCLUDE += -I$(RTL_DIR)/tcu/fpnew
 		RTL_INCLUDE += -I$(THIRD_PARTY_DIR)/cvfpu/src/common_cells/include
 		RTL_INCLUDE += -I$(THIRD_PARTY_DIR)/cvfpu/src/common_cells/src
 		RTL_INCLUDE += -I$(THIRD_PARTY_DIR)/cvfpu/src
-	else ifneq (,$(filter -DVX_CFG_TCU_TYPE_TFR, $(XCONFIGS)))
+	else ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_TFR, $(XCONFIGS)))
 		RTL_INCLUDE += -I$(RTL_DIR)/tcu/tfr
 	endif
 endif
@@ -118,7 +105,7 @@ endif
 # Add RASTER extension sources
 ifneq (,$(filter -DVX_CFG_EXT_RASTER_ENABLE, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/raster/VX_raster_pkg.sv
-	RTL_INCLUDE += -I$(RTL_DIR)/raster -I$(ROOT_DIR)/hw/raster
+	RTL_INCLUDE += -I$(RTL_DIR)/raster -I$(RTL_DIR)/geom -I$(ROOT_DIR)/hw/geom
 endif
 
 # Add OM extension sources
@@ -170,11 +157,11 @@ VL_FLAGS += verilator.vlt
 VL_FLAGS += -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN)
 # Scalar config values come from the included VX_config.vh; passing the full
 # resolved XCONFIGS here would fight the header and break parameter constancy.
-# Raw $(CONFIGS) carries only the enum *value* (e.g. VX_CFG_TCU_TYPE=DPI), which
+# Raw $(CONFIGS) carries only the enum *value* (e.g. VX_CFG_TCU_FEDP_TYPE=DPI), which
 # leaves the RTL `ifdef selectors (which key off the *companion*
-# VX_CFG_TCU_TYPE_DPI) unmatched. Add just the enum companions gen_config
+# VX_CFG_TCU_FEDP_TYPE_DPI) unmatched. Add just the enum companions gen_config
 # resolves, so a CONFIGS enum override actually selects its RTL implementation.
-VL_FLAGS += $(CONFIGS) $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
+VL_FLAGS += $(CONFIGS) $(filter -DVX_CFG_TCU_FEDP_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
 VL_FLAGS += $(RTL_INCLUDE)
 VL_FLAGS += $(RTL_PKGS)
 VL_FLAGS += $(RTL_PRE_SRCS)
@@ -189,8 +176,13 @@ RTL_DIRS := $(patsubst -I%,%,$(filter -I%,$(RTL_INCLUDE)))
 RTL_SRCS := $(shell find $(RTL_DIRS) -type d -name syn -prune -o -type f \( -name '*.v' -o -name '*.vh' -o -name '*.sv' -o -name '*.vi' \) -print)
 
 # Enable Verilator multithreaded simulation
-THREADS ?= $(shell python3 -c 'import multiprocessing as mp; print(mp.cpu_count())')
-VL_FLAGS += -j $(THREADS)
+# The build's jobs: the CPUs this process may run on (nproc follows the
+# affinity mask, as a taskset or a cgroup cpuset gives it; the machine's CPU
+# count oversubscribes them). Kept out of VL_FLAGS, which the config stamp
+# records: how many jobs build the model does not change the model, so a build
+# with other CPUs (a run pinned to fewer than the build had) does not rebuild it.
+THREADS ?= $(shell nproc)
+VL_JOBS := -j $(THREADS)
 #VL_FLAGS += --threads $(THREADS)
 
 # Debugging
@@ -237,17 +229,43 @@ endif
 
 PROJECT := rtlsim
 
-.PHONY: all force clean clean-lib clean-exe
+.PHONY: all lint force clean clean-lib clean-exe
 
 all: $(DESTDIR)/$(PROJECT)
 
-# verilator --build runs its own make (parallelized by -j in VL_FLAGS) that
+lint:
+	$(VL_LINT)
+
+# SIM_TOOL=fsim: the same top and harness on Foldsim's engine (sim/engine.mk);
+# processor.cpp includes the model's header in place of Verilator's.
+ifneq ($(SIM_TOOL),verilator)
+SIM_TOOLS := fsim
+MODEL_SRCS := $(SRCS) $(SRC_DIR)/main.cpp
+MODEL_HEADER_SRCS := $(SRC_DIR)/processor.cpp
+MODEL_TARGETS := $(DESTDIR)/$(PROJECT) $(DESTDIR)/lib$(PROJECT).so
+include $(VORTEX_HOME)/sim/engine.mk
+
+ifdef MODEL_INNER
+MODEL_LIB_OBJS := $(foreach s,$(SRCS),$(call model_obj,$(s)))
+
+$(DESTDIR)/$(PROJECT): $(MODEL_OBJS) $(MODEL_LIB)
+	$(CXX) $(MODEL_CXXFLAGS) $(MODEL_OBJS) $(MODEL_LIB) $(LDFLAGS) -pthread -o $@
+
+$(DESTDIR)/lib$(PROJECT).so: $(MODEL_LIB_OBJS) $(MODEL_LIB)
+	$(CXX) $(MODEL_CXXFLAGS) $(MODEL_LIB_OBJS) $(MODEL_LIB) -shared $(LDFLAGS) -pthread -o $@
+endif
+
+else
+
+# verilator --build runs its own make (parallelized by VL_JOBS) that
 # cannot reach this make's jobserver, so it gets a clean MAKEFLAGS.
 $(DESTDIR)/$(PROJECT): $(SRCS) $(SRC_DIR)/main.cpp $(CONFIG_FILE) $(RTL_SRCS) $(if $(SAIF),$(SAIF_PORTS_SV))
-	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_FLAGS) $(SRCS) $(SRC_DIR)/main.cpp -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
+	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_JOBS) $(VL_FLAGS) $(SRCS) $(SRC_DIR)/main.cpp -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
 
 $(DESTDIR)/lib$(PROJECT).so: $(SRCS) $(CONFIG_FILE) $(RTL_SRCS) $(if $(SAIF),$(SAIF_PORTS_SV))
-	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_FLAGS) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '-shared $(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
+	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build $(VL_JOBS) $(VL_FLAGS) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '-shared $(LDFLAGS)' --MMD --Mdir $@.obj_dir -o $@
+
+endif
 
 # The port recorders, generated from each module's preprocessed header.
 saif_port_src = $(firstword $(foreach d,$(RTL_DIRS),$(wildcard $(d)/$(1).sv)))
@@ -261,7 +279,7 @@ $(SAIF_PORTS_SV): $(CONFIG_FILE) $(SCRIPT_DIR)/saif_ports.py $(RTL_SRCS)
 # updates the timestamp when flags changed.
 $(CONFIG_FILE): force
 	@mkdir -p $(@D)
-	@printf '%s\n' "$(VL_FLAGS)" "$(CXXFLAGS)" > $@.tmp
+	@printf '%s\n' "SIM_TOOL=$(SIM_TOOL)" "$(VL_FLAGS)" "$(CXXFLAGS)" $(MODEL_STAMP) > $@.tmp
 	@if ! cmp -s $@.tmp $@; then \
 	  mv $@.tmp $@; \
 	  rm -rf $(DESTDIR)/$(PROJECT).obj_dir $(DESTDIR)/lib$(PROJECT).so.obj_dir; \
@@ -270,11 +288,11 @@ $(CONFIG_FILE): force
 	fi
 
 clean-lib:
-	rm -rf $(DESTDIR)/lib$(PROJECT).so.obj_dir
+	rm -rf $(DESTDIR)/lib$(PROJECT).so.obj_dir $(DESTDIR)/$(PROJECT)_fsim $(DESTDIR)/$(PROJECT)_fsim_obj
 	rm -f $(DESTDIR)/lib$(PROJECT).so
 
 clean-exe:
-	rm -rf $(DESTDIR)/$(PROJECT).obj_dir
+	rm -rf $(DESTDIR)/$(PROJECT).obj_dir $(DESTDIR)/$(PROJECT)_fsim $(DESTDIR)/$(PROJECT)_fsim_obj
 	rm -f $(DESTDIR)/$(PROJECT)
 
 clean: clean-lib clean-exe

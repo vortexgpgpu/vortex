@@ -19,7 +19,12 @@ Conventions:
   when the configuration is generated; override any knob with `-D<NAME>=<value>`
   through `CONFIGS`.
 - Every `VX_CFG_X_ENABLE` boolean also generates the 0/1 integer `VX_CFG_X_ENABLED`;
-  a default-true knob is turned off with `-DVX_CFG_X_DISABLE`.
+  a default-true knob is turned off with `-DVX_CFG_X_DISABLE`. The RTL tests a boolean
+  with `` `ifdef ``, so a raw `-DX=0` reads as on: the flows that merge `CONFIGS`
+  (`--merge-configs`) rewrite it to `X_DISABLE`, or drop it for a knob that is off by
+  default, and refuse it for a knob that is on (by default or in the profile) and has no
+  `_DISABLE` form; the flows that take `CONFIGS` raw (`sim/rtlsim`, a direct SimX build)
+  need the `X_DISABLE` form ([build_configuration_system.md](designs/build_configuration_system.md) §4.1).
 - An enum knob also generates one companion per value (`VX_CFG_FPU_TYPE_DSP`).
 - A knob named after a feature (`VX_CFG_X_*` for `VX_CFG_X_ENABLE`, and `VX_CFG_Y_*` for
   `VX_CFG_EXT_Y_ENABLE`) has no effect while the feature is off; one whose name does not
@@ -37,7 +42,7 @@ Conventions:
 | `VX_CFG_NUM_CLUSTERS` | `1` | Number of clusters in the device; each cluster holds NUM_CORES cores and its own L2 cache. |
 | `VX_CFG_NUM_CORES` | `1` | Cores per cluster; must be a multiple of SOCKET_SIZE. |
 | `VX_CFG_SOCKET_SIZE` | `1` | Cores per socket; the socket's cores share its L1 instruction and data caches, one of each per four cores. |
-| `VX_CFG_RESET_DELAY` | `8` | Cycles the platform wrappers hold the GPU in reset after a host reset; rtlsim also holds and settles reset for this many cycles. |
+| `VX_CFG_RESET_DELAY` | `8` | Cycles the platform wrappers hold the GPU in reset after a host reset; rtlsim also holds reset for this many cycles, then runs as many cycles again, plus its caches' post-reset tag sweep, before the host may start it. |
 | `VX_CFG_ICACHE_ENABLE` | `true` | Builds the L1 instruction caches; when false, NUM_ICACHES is 0 and fetches pass through uncached to the next level. |
 | `VX_CFG_DCACHE_ENABLE` | `true` | Builds the L1 data caches; when false, NUM_DCACHES is 0 and LSU requests pass through uncached to the next level. |
 | `VX_CFG_LMEM_ENABLE` | `true` | Builds the per-core local (shared) memory that the LSU routes local-address accesses to; DXA requires it. |
@@ -51,29 +56,31 @@ Conventions:
 | knob | default | description |
 |---|---|---|
 | `VX_CFG_VM_ENABLE` | `false` | Builds virtual memory: the per-socket MMUs and L1 TLBs, the cluster L2 TLB and page-table walkers for Sv32/Sv39 translation. |
-| `VX_CFG_EXT_D_ENABLE` | `$VX_CFG_XLEN_64` | Enables the RISC-V D extension (double-precision floating point) by setting FLEN to 64; on by default at XLEN 64. |
+| `VX_CFG_EXT_D_ENABLE` | `$VX_CFG_XLEN_64` | Enables double precision (Zdinx: doubles in x registers) by setting FLEN to 64; XLEN 64 only, on by default there. |
 | `VX_CFG_EXT_M_ENABLE` | `true` | Enables the RISC-V M extension: integer multiply and divide instructions. |
-| `VX_CFG_EXT_F_ENABLE` | `true` | Enables the RISC-V F extension: single-precision floating-point instructions, the FP register file and the FPU. |
+| `VX_CFG_EXT_F_ENABLE` | `true` | The FPU, as Zfinx: FP instructions read and write the x registers; there are no f registers, FP loads/stores or FP<->integer moves (misa.F stays clear). |
 | `VX_CFG_EXT_C_ENABLE` | `false` | Enables the RISC-V C extension: 16-bit compressed instructions, expanded by a decompressor in the fetch stage. |
 | `VX_CFG_EXT_A_ENABLE` | `false` | Enables the RISC-V A extension: LR/SC and AMO read-modify-write atomics, executed at the last-level cache or local-memory bank. |
 | `VX_CFG_EXT_ZACAS_ENABLE` | `false` | Zacas: native compare-and-swap (amocas). Requires the A extension -- it adds an atomic, it does not replace the set. Off by default because it widens the memory request with a comparand operand. |
 | `VX_CFG_EXT_AMO64_ENABLE` | `false` | 64-bit atomics on a 32-bit hart. The .D encodings of the read-modify-write atomics, and of Zacas amocas.d, operate on even-aligned register pairs (rd/rd+1, rs2/rs2+1), the pairing Zacas defines for amocas.d on RV32. LR.D and SC.D stay illegal. Requires the A extension and XLEN=32 (a 64-bit hart has the .D forms natively). Without it, a .D atomic on a 32-bit hart traps as illegal. |
 | `VX_CFG_EXT_ZICOND_ENABLE` | `true` | Enables the Zicond extension: the czero.eqz and czero.nez integer conditional-zero instructions in the ALU. |
-| `VX_CFG_EXT_ZFHMIN_ENABLE` | `false` | Zfhmin: half-precision load/store, move and fp16<->fp32/fp64 conversion (no half arithmetic). Requires F. |
-| `VX_CFG_EXT_TCU_ENABLE` | `false` | Builds the tensor core unit, which executes warp matrix multiply-accumulate (WMMA) instructions on an FEDP array. |
+| `VX_CFG_EXT_ZFHMIN_ENABLE` | `false` | Zfhmin as Zhinxmin: fp16<->fp32 conversions on x registers, half results sign-extended (no half arithmetic, loads, stores or moves). Requires F. |
+| `VX_CFG_EXT_TCU_ENABLE` | `false` | Builds the tensor core unit, which executes warp matrix multiply-accumulate (WMMA) instructions on an FEDP array. Needs register windows (VX_CFG_NUM_RV_REGS of 64 or more). |
 | `VX_CFG_EXT_DMA_ENABLE` | `false` | Reserved for a DMA extension: no RTL, SimX or software source reads it yet. |
 | `VX_CFG_EXT_DXA_ENABLE` | `false` | Builds the DXA engine: asynchronous tiled global-to-shared memory copies with multicast, issued through the SFU; requires LMEM_ENABLE. |
 | `VX_CFG_EXT_TEX_ENABLE` | `false` | Builds the texture sampler units (vx_tex instructions) with their texture caches, attached to the cores through the SFU. The unit always has descriptor-mode TEX (misa bit 32+22): a vx_tex may name a texture by the address of its in-memory descriptor (VX_CSR_TEX_DESC) instead of a DCR stage, so compute, ray-tracing and bindless shaders reach the unit; descriptors come through the tcache into the unit's texture-state store, which also holds the DCR stages. |
 | `VX_CFG_EXT_TEX_FMT_ENABLE` | `$VX_CFG_EXT_TEX_ENABLE` | TEX format extension (ff_tex): the TEX unit decodes the block-compressed formats BC1-7, the half-float and packed-float formats (R16F, RG16F, RGBA16F, R11G11B10F, RGB9E5), sRGB and snorm 8-bit, and the 8-bit and 16-bit packed colour formats in the canonical (llvmpipe) layout, so they sample in place instead of through the software sampler or an A8R8G8B8 pack. On with TEX (-DVX_CFG_EXT_TEX_FMT_DISABLE builds the unit without it). A descriptor's FORMAT and LAYOUT use this extension's encodings: without it a descriptor samples the fixed-function formats from a packed mip chain. |
 | `VX_CFG_TEX_FMT_BPTC_ENABLE` | `true` | With TEX_FMT, the BC6H and BC7 (BPTC) decoders, the format extension's largest blocks; off, those formats sample in software (misa bit 20 clear). |
+| `VX_CFG_TEX_DESC_CMP_ENABLE` | `true` | Descriptor-mode depth compare: a vx_tex_cmp may name the warp's descriptor (funct2 bit 1), whose texstate filter word then carries the compare function in three free bits ({15, 31:30}) for the slot's existing compare field; off, a vx_tex_cmp always samples its DCR stage. No added state. With TEX, the device reports it as misa ext bit 29 (VX_ISA_EXT_TEX_DESC_CMP). |
 | `VX_CFG_EXT_RASTER_ENABLE` | `false` | Builds the cluster-level rasterizer units that generate fragments and launch them on the cores, with their raster caches. |
-| `VX_CFG_EXT_GEOM_ENABLE` | `false` | Fixed-function geometry front end in the RASTER unit: the engine reads a draw's pipe_arg_t (VX_DCR_GEOM_ARG), assembles, clips, culls and sets up its primitives itself and walks them in API order, in place of the SIMT setup and binning launches. A build option independent of RASTER being on (RASTER without it keeps the SIMT setup path), but it requires RASTER (a [[require]] rule: GEOM without RASTER stops at the generated config header). The driver uses it only when the device reports VX_ISA_EXT_GEOM (misa 32+21) and RASTER. Off by default. |
+| `VX_CFG_EXT_GEOM_ENABLE` | `false` | Fixed-function geometry front end, one per cluster beside its raster engines: it reads a draw's pipe_arg_t (VX_DCR_GEOM_ARG), assembles, clips, culls and sets up its primitives and hands them to every engine, which walks its own bins in API order, in place of the SIMT setup and binning launches. A build option independent of RASTER being on (RASTER without it keeps the SIMT setup path), but it requires RASTER (a [[require]] rule: GEOM without RASTER stops at the generated config header). The driver uses it only when the device reports VX_ISA_EXT_GEOM (misa 32+21) and RASTER. Off by default. |
 | `VX_CFG_EXT_OM_ENABLE` | `false` | Builds the cluster-level output merger units: depth, stencil and blend for exported fragments, with their framebuffer caches. |
 | `VX_CFG_EXT_OM_SRGB_ENABLE` | `$VX_CFG_EXT_OM_ENABLE` | OM_SRGB (misa ext bit 18): the output merger converts an SRGB8A8 attachment itself (decode before the blend, encode after). On with the OM by default; -DVX_CFG_EXT_OM_SRGB_DISABLE builds a merger without it. |
 | `VX_CFG_EXT_RTU_ENABLE` | `false` | Builds the ray-tracing units: asynchronous BVH traversal and ray-geometry tests (vx_rt instructions) with their BVH caches. |
 | `VX_CFG_EXT_TFU_ENABLE` | `false` | Builds the TFU inside the SFU: approximate rcp, rsqrt, exp2, log2, sinpi, cospi and tanh instructions on custom-2; requires F. |
-| `VX_CFG_EXT_LDST_WIDE_ENABLE` | `false` | Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words to or from an aligned FP register group, one flw/fsw uop per word. Requires F with FLEN 32 (no D). |
-| `VX_CFG_EXT_LDST_MATRIX_ENABLE` | `false` | Matrix loads and stores (vx_ldm, vx_stm): a warp's matrix fragment, one flw/fsw uop per register, in the fragment register layout the TCU reads. Requires F; does not require the TCU. |
+| `VX_CFG_EXT_LDST_WIDE_ENABLE` | `false` | Wide loads and stores (vx_flw.d/.q, vx_fsw.d/.q): 2 or 4 consecutive words to or from an aligned x-register group at x32 up, one lw/sw uop per word. Needs register windows (VX_CFG_NUM_RV_REGS of 64 or more). |
+| `VX_CFG_EXT_LDST_MATRIX_ENABLE` | `false` | Matrix loads and stores (vx_ldm, vx_stm): a warp's matrix fragment, one lw/sw uop per register, in the fragment register layout the TCU reads. Needs register windows (VX_CFG_NUM_RV_REGS of 64 or more); does not require the TCU. |
+| `VX_CFG_NUM_RV_REGS` | `64` | Registers per thread: 32, or 64, 128 or 256 reached through register windows. vx_rwin sets a window per operand field (rd, rs1, rs2, rs3), and register = window * 32 + field; vx_rpfx gives windows to the next instruction only. The compiler allocates the TCU fragments and the wide and matrix load/store register groups in the windows like any other value. At 32 there are no windows: the front end fetches 4-byte words, vx_rwin and vx_rpfx are illegal instructions, and the TCU and the wide and matrix loads and stores, whose register groups sit above x31, are not built. The default register file (VX_CFG_GPR_ROWS) holds this many rows for every warp. The default is 64, two windows. The NVIDIA and AMD part profiles and fullgpu64/fullgpu32 set 256 (gtx480 64, its part's count) in a smaller file (VX_CFG_GPR_ROWS), so the warps resident follow the kernel's register count. Kernels are compiled for this count (-riscv-vortex-max-regs), and the loader refuses a kernel that names more registers than the device has. |
 | `VX_CFG_VLEN` | `$VX_CFG_XLEN * 4` | Vector register length in bits (4 x XLEN), reserved for the vector unit: no RTL, SimX or software source reads it yet. |
 
 ## `[pipeline]`
@@ -84,7 +91,8 @@ Conventions:
 | `VX_CFG_NUM_THREADS` | `4` | Threads per warp; a power of two. |
 | `VX_CFG_NUM_BARRIERS` | `8` | Barrier IDs per CTA in each core's barrier unit; the device-wide global barriers share the IDs of CTA slot 0's local barriers. |
 | `VX_CFG_MAX_BAR_EVENTS` | `32` | Largest pending transaction-event count a barrier tracks (expect_tx and async-copy completions); sets the event counter width. |
-| `VX_CFG_BAR_ARRIVE_TX_ENABLE` | `false` | A local barrier's expect_tx with rs2[30] set also arrives on it, after adding its transactions: arrive.expect_tx in one instruction (operand fields: docs/designs/dxa_async_copy_multicast.md §2). Part of DXA, which completes transactions. |
+| `VX_CFG_BAR_DRAIN_SCOPE` | `0` | A blocking barrier can leave unrelated read responses in flight after request drain. |
+| `VX_CFG_BAR_ARRIVE_TX_ENABLE` | `false` | A local barrier's expect_tx with rs2[30] set also arrives on it, after adding its transactions: arrive.expect_tx in one instruction (operand fields: docs/designs/barrier_unit.md §2). Part of DXA, which completes transactions. |
 | `VX_CFG_IBUF_SIZE` | `4` | Instruction buffer entries per warp between decode and issue. |
 | `VX_CFG_DISPATCH_QUEUE_SIZE` | `4` | Dispatch queue depth per execution unit; the scoreboard issues to a unit only while it holds one of its dispatch credits: one per entry, except the ALU and FPU (VX_CFG_DISPATCH_ALU_CREDITS, VX_CFG_DISPATCH_FPU_CREDITS). |
 | `VX_CFG_ISSUE_WIDTH` | `pow(2, clog2(up($VX_CFG_NUM_WARPS / 16)))` | A power of two: a warp's issue slice is the low bits of its id. |
@@ -92,8 +100,9 @@ Conventions:
 | `VX_CFG_DISPATCH_ALU_CREDITS` | `max($VX_CFG_DISPATCH_QUEUE_SIZE, min(8, ($VX_CFG_NUM_WARPS // $VX_CFG_ISSUE_WIDTH) & -8))` | Dispatch credits of the ALU per issue slice, at least DISPATCH_QUEUE_SIZE: ops in flight from issue until the unit takes them, through the operand read as well as the queue. More credits than queue entries keep the unit fed through the operand read; an op that then finds its queue full waits at the operand collector's output. With 8 or more warps per issue slice the default is 8; with fewer it is the queue depth. Units without their own knob keep one per entry. |
 | `VX_CFG_DISPATCH_FPU_CREDITS` | `max($VX_CFG_DISPATCH_QUEUE_SIZE, min(8, ($VX_CFG_NUM_WARPS // $VX_CFG_ISSUE_WIDTH) & -8))` | Dispatch credits of the FPU per issue slice (with the F extension), as VX_CFG_DISPATCH_ALU_CREDITS for the ALU. |
 | `VX_CFG_SIMD_WIDTH` | `$VX_CFG_NUM_THREADS` | Lanes of an issue slice's datapath; a warp issues in NUM_THREADS / SIMD_WIDTH SIMD slices. |
-| `VX_CFG_NUM_OPCS` | `1` | Operand collectors per issue slice (ISSUE_WIDTH x NUM_OPCS in the core). The scoreboard issues only while the target unit holds a dispatch credit, so a collector waits on a busy unit only for the ALU and FPU credits beyond their queue depth; more collectors only hide register bank conflicts. |
+| `VX_CFG_NUM_OPCS` | `1` | Operand collectors per issue slice (ISSUE_WIDTH x NUM_OPCS in the core). The scoreboard issues only while the target unit holds a dispatch credit, so a collector waits on a busy unit only for the ALU and FPU credits beyond their queue depth; more collectors only hide register bank conflicts. Each owns the register banks of its warps, so with one per slice a warp can take up to its slice's share of the register file. |
 | `VX_CFG_NUM_GPR_BANKS` | `4` | Register-file banks per operand collector; operands in the same bank are read in different cycles. |
+| `VX_CFG_GPR_ROWS` | `$VX_CFG_NUM_RV_REGS * (($VX_CFG_NUM_WARPS // $VX_CFG_ISSUE_WIDTH + $VX_CFG_NUM_OPCS - 1) // $VX_CFG_NUM_OPCS)` | Registers per operand collector: by default a full set of x registers for each of its warps. A smaller file holds fewer warps of a kernel that uses every register and more of one that uses few (VX_DCR_KMU_NUM_REGS); it must hold at least one full set. |
 | `VX_CFG_NUM_VGPR_BANKS` | `2` | Vector register-file banks, reserved for the vector unit: no RTL, SimX or software source reads it yet. |
 
 ## `[memory]`
@@ -116,14 +125,17 @@ Conventions:
 |---|---|---|
 | `VX_CFG_PLATFORM_MEMORY_NUM_BANKS` | `2` | External memory banks (AXI memory ports) of the platform; the simulators model one DRAM channel per bank. |
 | `VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH` | `48 if $VX_CFG_XLEN_64 else 32` | Byte-address width in bits of the platform memory across all banks: 48 at XLEN 64, else 32. |
-| `VX_CFG_PLATFORM_MEMORY_DATA_SIZE` | `64` | Data width in bytes of each platform memory bank's port. |
+| `VX_CFG_PLATFORM_MEMORY_DATA_SIZE` | `64` | Data width in bytes of each platform memory bank's port; holds at least one last-level sector (VX_CFG_L3_SECTOR_SIZE) and one memory block (VX_CFG_MEM_BLOCK_SIZE). |
 | `VX_CFG_PLATFORM_MEMORY_INTERLEAVE` | `1` | 1 selects the memory bank from the low block-address bits (block interleaving); 0 from the top bits, one contiguous range per bank. |
 | `VX_CFG_PLATFORM_MEMORY_PEAK_BW` | `460000` | 460 GB/s |
 | `VX_CFG_PLATFORM_CLOCK_RATE` | `400` | Core clock in MHz, reported to software as the device clock rate and used by the DRAM model and the miss-tracking depth sizing. |
-| `VX_CFG_PLATFORM_MEMORY_TYPE` | `"HBM2"` | DRAM the simulators model behind each memory bank (one channel per bank), as a data sheet gives it: the JEDEC standard, its data rate (MT/s per pin), the fixed read latency added for the PHY, controller and interconnect (core cycles), and the requests a channel holds in flight (0 = unbounded). Simulation-only: the RTL never reads them. The default clocks the DRAM with the core: 14 cycles for an idle open-row read, 26 for a row conflict, one 64 B block per cycle at peak; profiles set their own. Values: `"HBM2", "HBM3", "GDDR6"`. |
+| `VX_CFG_PLATFORM_MEMORY_TYPE` | `"HBM2"` | DRAM the simulators model behind each memory bank (one channel per bank), as a data sheet gives it: the JEDEC standard, its data rate (MT/s per pin), the fixed read latency added for the PHY, controller and interconnect (core cycles), and the requests a channel holds in flight (0 = unbounded). Simulation-only: the RTL never reads them. The default clocks the DRAM with the core: 14 cycles for an idle open-row read, 26 for a row conflict, one 64 B block per cycle at peak; profiles set their own. Values: `"HBM2", "HBM3", "HBM3E", "GDDR6"`. |
 | `VX_CFG_PLATFORM_MEMORY_DATA_RATE` | `2 * $VX_CFG_PLATFORM_CLOCK_RATE` | Simulated DRAM data rate in MT/s per pin; simulation only, default twice the core clock. |
 | `VX_CFG_PLATFORM_MEMORY_LATENCY` | `0` | Fixed read latency in core cycles the simulated DRAM adds for PHY, controller and interconnect; also sizes the miss-tracking depths. |
 | `VX_CFG_PLATFORM_MEMORY_QUEUE_SIZE` | `0` | Requests each simulated DRAM channel holds in flight; 0 means unbounded. Simulation only. |
+| `VX_CFG_PLATFORM_MEMORY_BANK_GROUPS` | `4` | Bank groups per simulated HBM pseudo-channel, a power of two at fixed channel capacity. Ramulator and the bank model use a fixed four groups for GDDR6. |
+| `VX_CFG_PLATFORM_MEMORY_SCHED_WINDOW` | `32` | Bursts per read queue and per write queue in each simulated DRAM channel scheduler, for both Ramulator and the bank model. The bank model requires room for all bursts of one request in each queue. |
+| `VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE` | `$VX_CFG_PLATFORM_MEMORY_DATA_SIZE` | Bytes per channel interleave unit for Ramulator and the bank model. At most one block selects plain striping and 128-byte bank visits. Larger units set the visit size and require a power of two fitting one row. With L2_SLICE_BIND, L2_SLICE_GRANULE selects the channel and this knob still sets the visit size. |
 
 ## `[alu]`
 
@@ -213,6 +225,8 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_L2_TLB_SIZE` | `512` | Shared cluster TLB and page-table walker complex. |
 | `VX_CFG_L2_TLB_NUM_WAYS` | `4` | Associativity of the cluster L2 TLB's set array of L2_TLB_SIZE entries. |
 | `VX_CFG_L2_TLB_MEGA_SIZE` | `8` | Entries in the cluster L2 TLB's fully associative superpage array, probed beside the set array. |
+| `VX_CFG_L2_TLB_MEGA_IN_SET` | `0` | 1: 2 MB translations also install in the cluster L2 TLB's set array (indexed by the 2 MB page number, probed through a second read port), so its reach covers 2 MB pages beyond the superpage array. |
+| `VX_CFG_L2_TLB_NUM_PORTS` | `1` | Lookup ports of the cluster L2 TLB. Port p takes one lookup per cycle from the sockets s with s % L2_TLB_NUM_PORTS == p (the cluster unit MMU counts as the socket after the last), reads its own copy of the set array and answers them; all ports share the superpage array and the miss station (one allocation per cycle). |
 | `VX_CFG_L2_TLB_MSHR_SIZE` | `8` | Miss-station entries of the cluster L2 TLB: distinct page misses walked at once, each shared by all requesters of that page. |
 | `VX_CFG_L2_TLB_LATENCY` | `4` | Lookup pipeline depth of the cluster L2 TLB, in cycles. |
 | `VX_CFG_PTW_NUM_WALKERS` | `2` | Independent page-table walkers per cluster. |
@@ -239,13 +253,13 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_ICACHE_MEM_PORTS` | `1` | Instruction cache: memory-side ports in the SimX model; the RTL icache always has one. |
 | `VX_CFG_ICACHE_L0_ENABLE` | `true` | Fetch L0: each fetch slice keeps icache lines, filled in 8-byte beats, and answers a fetch that hits there the cycle after fetch sends it. A warp fetches again only after its instruction is decoded, so with few warps per slice the icache's round trip bounds issue. The slices' L0s share one icache port. |
 | `VX_CFG_ICACHE_L0_LINES` | `32` | Fetch L0 lines per fetch slice, in two-way sets: a power of two, at least 4. |
-| `VX_CFG_ICACHE_L0_FETCH_GROUP` | `1` | Instructions a fetch L0 hit returns, the aligned group around the fetched one: 1, or 2 (one 8-byte row of the L0) with the L0 and without the C extension. Decode takes the warp's next instruction of the group the cycle after the first, before it releases the warp, unless the first one stalls the warp or fills its instruction buffer. 2 helps up to 4 warps per fetch slice and is mixed from 8 up. |
 | `VX_CFG_ICACHE_NUM_BANKS` | `1 if $VX_CFG_ICACHE_L0_ENABLE else pow(2, clog2($VX_CFG_FETCH_WIDTH))` | banks behind the fetch-slice request ports; with the fetch L0 the slices share one port, which a bank serves |
 | `VX_CFG_ICACHE_READ_MERGE` | `1` | Merge same-line fetches from the core's slices in the same cycle into one bank access; the response goes to every merged slice, each with its word. It acts only with the fetch L0 off and more than one fetch slice: with the L0 the slices share one icache port. |
 | `VX_CFG_ICACHE_LATENCY` | `2 + int($VX_CFG_ICACHE_NUM_BANKS > 8) + max(0, clog2($VX_CFG_ICACHE_SIZE) - clog2(16384))` | Instruction cache: bank pipeline depth in cycles, at least 2; 2 at 16 KB, plus one per doubling of size above that, plus one with more than eight banks, whose data-array enables and address spread too far to follow the tag compare in one cycle, so a third stage defers the array (as the D-cache's). |
 | `VX_CFG_DCACHE_SIZE` | `16384` | Data cache: total capacity in bytes. |
 | `VX_CFG_DCACHE_NUM_WAYS` | `4` | Data cache: set associativity, in ways. |
 | `VX_CFG_DCACHE_WORD_SIZE` | `min($VX_CFG_L1_SECTOR_SIZE, (($VX_CFG_XLEN / 8) * pow(2, (clog2($VX_CFG_NUM_LSU_LANES) + 1) / 2)))` | Coalescer/bank granule (banks = footprint/word, NUM_BANKS = NUM_REQS). Word is reduced ~sqrt(lanes) below the block so banks scale for MLP while the word/bus stays moderate: NT 1/2/4/8/16/32/64 -> word 4/8/8/16/16/32/32, banks 1/1/2/2/4/4/8. |
+| `VX_CFG_DCACHE_CHANNELS` | `up(($VX_CFG_NUM_LSU_LANES * ($VX_CFG_XLEN // 8)) // $VX_CFG_DCACHE_WORD_SIZE)` | Coalescer output channels per LSU block, each one word wide. The coalescer splits the block's lanes into this many equal groups, and a group's lanes that share a word go out together on its channel. The default is the lanes' bytes in words. More channels let a block whose lanes touch several words issue them in one round when each group touches one, at the cost of more dcache ports; same-word reads on a block's channels share one bank access (DCACHE_READ_MERGE). Must divide NUM_LSU_LANES, and equal it when the word is no wider than a lane's (no coalescer). |
 | `VX_CFG_DCACHE_WRITEBACK` | `int($dcache_is_llc and $single_core)` | Data cache: 1 = write-back, 0 = write-through; derived on only when the dcache is the last-level cache of a single-core build. |
 | `VX_CFG_DCACHE_DIRTYBYTES` | `$VX_CFG_DCACHE_LAZY_FETCH` | LAZY_FETCH: a store miss allocates its line without a fill and a later read fetches and merges under the dirty bytes (write-validate, as GPU L2s do). It is on wherever the cache is a write-back LLC, the only place it is legal. It needs the per-byte dirty masks, so it turns DIRTYBYTES on; DIRTYBYTES alone keeps fetch-on-write. The same pair exists for L2 and L3. |
 | `VX_CFG_DCACHE_LAZY_FETCH` | `int($VX_CFG_DCACHE_WRITEBACK and $dcache_is_llc)` | Data cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC. |
@@ -273,14 +287,19 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_L2_WRITEBACK` | `int($l2_is_llc and $single_cluster)` | L2 cache: 1 = write-back, 0 = write-through; derived on only when the L2 is the last-level cache of a single-cluster build. |
 | `VX_CFG_L2_DIRTYBYTES` | `$VX_CFG_L2_LAZY_FETCH` | L2 cache: keep per-byte dirty masks so evictions write back only the modified bytes; requires write-back and is on with LAZY_FETCH. |
 | `VX_CFG_L2_LAZY_FETCH` | `int($VX_CFG_L2_WRITEBACK and $l2_is_llc)` | L2 cache: a store miss allocates its line without a fill and a later read merges memory data under the dirty bytes; needs a write-back LLC. |
+| `VX_CFG_CACHE_LAZY_FAIR` | `0` | Lazy-fetch caches: alternate data-less fills (write-miss allocations, looped-back refetches) with memory fills when both are ready. At 0 a memory fill always wins, so a data-less fill waits as long as responses keep arriving back to back. |
 | `VX_CFG_L2_REPL_POLICY` | `$__cache_repl_fifo` | L2 cache: replacement policy; 0 = random, 1 = FIFO, 2 = pseudo-LRU. |
 | `VX_CFG_L2_MSHR_SIZE` | `clamp(pow(2, clog2(($mem_bytes_in_flight + $l2_inflight_bytes - 1) // $l2_inflight_bytes)), 16, 256) if $VX_CFG_L2_ENABLE else 16` | L2 cache: MSHR entries per bank, the missed requests a bank can keep outstanding; derived from the memory bytes in flight, 16 to 256. |
 | `VX_CFG_L2_LATENCY` | `4 + max(0, clog2($VX_CFG_L2_SIZE) - clog2(1048576))` | L2 cache: bank pipeline depth in cycles; 4 at 1 MB, plus one per doubling of size above that. |
-| `VX_CFG_L2_LINK_LATENCY` | `0` | The link between the sockets and the L2, in cycles each way: a request reaches the L2, and its response the socket, this many cycles later, at full throughput, so an L2 hit's round trip grows by twice it. It stands for a large GPU's SM-to-L2 network, which L2_LATENCY (the bank pipeline) is not. |
-| `VX_CFG_L2_MRSQ_SIZE` | `4` | L2 cache: memory response queue depth, in entries, between each memory port and the bank fill path; 0 = no queue. |
+| `VX_CFG_L2_LINK_LATENCY` | `0` | Cycles in each direction between a socket or group switch and the L2. A hit encounters this delay twice, in addition to bank and switch latency. |
+| `VX_CFG_NOC_GROUP_SIZE` | `0` | Sockets per switch, dividing the socket count. Zero keeps private links. Each switch adds a cycle each way plus one per registered arbitration level. |
+| `VX_CFG_NOC_UPLINK_PORTS` | `pow(2, clog2(max(1, $VX_CFG_NOC_GROUP_SIZE * $VX_CFG_L1_MEM_PORTS)))` | Lanes per switch, a power of two. The switch folds the L2 word address (64-byte words by default) to choose one lane per request. |
+| `VX_CFG_L2_MRSQ_SIZE` | `4` | L2 memory response queue entries per port before the bank fill path. Zero bypasses the queue. |
 | `VX_CFG_L2_MREQ_SIZE` | `0` | L2 cache: extra memory request queue slots per bank above the derived minimum depth; 0 = minimum only. |
 | `VX_CFG_L2_CRSQ_SIZE` | `0` | L2 cache: extra core response queue slots per bank above the two-entry minimum; the depth rounds up to a power of two. |
-| `VX_CFG_L2_NUM_BANKS` | `pow(2, clog2(min($VX_CFG_L2_NUM_REQS, 16)))` | L2 cache: number of banks, a power of two up to 16, derived from the upstream request ports. |
+| `VX_CFG_L2_SLICE_BIND` | `0` | Bind each L2 bank to one DRAM channel. Requires a single cluster with L2 as the LLC. |
+| `VX_CFG_L2_SLICE_GRANULE` | `256` | Slice selection granule in bytes, a power of two at least as large as an L2 line. |
+| `VX_CFG_L2_NUM_BANKS` | `$l2_unbound_banks + bool($VX_CFG_L2_SLICE_BIND) * ($VX_CFG_PLATFORM_MEMORY_NUM_BANKS - $l2_unbound_banks)` | Bound L2 uses one bank per channel. Otherwise use the ungrouped request count. |
 | `VX_CFG_L2_BANK_HASH` | `1` | On at every bank count: unlike the dcache, a 2-bank L2 measured neutral (sgemm-mc-nt4 -0.6%, fp16-mc-nt4 +0.1%), and it gains from 4 banks up. |
 | `VX_CFG_L2_MEM_PORTS` | `min($VX_CFG_L2_NUM_BANKS, $VX_CFG_PLATFORM_MEMORY_NUM_BANKS) if $VX_CFG_L2_ENABLE else min($VX_CFG_L2_NUM_REQS, $VX_CFG_PLATFORM_MEMORY_NUM_BANKS)` | L2 cache: memory-side ports to the next level, at most the L2 banks and the platform memory banks. |
 
@@ -307,7 +326,11 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | knob | default | description |
 |---|---|---|
 | `VX_CFG_LMEM_NUM_BANKS` | `$VX_CFG_NUM_LSU_LANES` | Local (shared) memory: number of banks per core; defaults to the LSU lane count. |
-| `VX_CFG_LMEM_STORE_MERGE_ENABLE` | `false` | Local (shared) memory store merging: lanes of one plain store that write different 4-byte units of one 8-byte bank word share its bank access; lanes writing one unit still land in lane order, and atomics never merge. Builds nothing at XLEN 32, whose bank words are 4 bytes. |
+| `VX_CFG_LMEM_STORE_MERGE_ENABLE` | `false` | Merge plain stores to disjoint units of a bank word. Overlapping stores keep lane order and atomics never merge. |
+| `VX_CFG_LMEM_STORE_MERGE_UNIT` | `4` | Store merge unit in bytes. The default (4) builds no merger on RV32. Set to 1 with store merging enabled to combine disjoint bytes. |
+| `VX_CFG_LMEM_MULTI_REQ_ENABLE` | `false` | Local (shared) memory multi-request: the engine takes the requests of two LSU blocks in one cycle and serves them together, each bank going to the lowest pending lane of either; an atomic goes alone. Builds nothing with one LSU block. |
+| `VX_CFG_LMEM_WR_ROW_ENABLE` | `false` | Let LSU blocks issue stores to disjoint banks in parallel. Builds no extra engines with one LSU block. |
+| `VX_CFG_LMEM_RD_ROW_ENABLE` | `false` | Allow concurrent load passes on per-block engines. Requires LMEM_WR_ROW_ENABLE. Has no effect with one LSU block. |
 | `VX_CFG_LMEM_LOG_SIZE` | `clog2(max($lmem_min_bytes, $VX_CFG_LMEM_NUM_BANKS * $lmem_bytes_per_bank))` | Local (shared) memory: log2 of the per-core capacity in bytes; LMEM_SIZE is 2 to this power. |
 | `VX_CFG_LMEM_SIZE` | `pow(2, $VX_CFG_LMEM_LOG_SIZE)` | Capacity in bytes; LMEM_LOG_SIZE is its power-of-two address window, so a capacity like 96 KB or 228 KB sets both (LMEM_LOG_SIZE = clog2(LMEM_SIZE)). |
 
@@ -315,10 +338,11 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 
 | knob | default | description |
 |---|---|---|
-| `VX_CFG_TCU_TYPE` | `"TFR"` | string enum: 'DPI'\|'DSP'\|'BHF'\|'TFR'\|'FPNEW'; TFR is the universal default. On FPGA its FEDP multipliers map onto DSP48 via VX_CFG_TCU_USE_DSP below. Values: `"DPI", "DSP", "BHF", "TFR", "FPNEW"`. |
+| `VX_CFG_TCU_FEDP_TYPE` | `"TFR"` | string enum: 'DPI'\|'DSP'\|'TFR'\|'FPNEW'; TFR is the universal default. On FPGA its FEDP multipliers map onto DSP48 via VX_CFG_TCU_USE_DSP below. Values: `"DPI", "DSP", "TFR", "FPNEW"`. |
 | `VX_CFG_NUM_TCU_BLOCKS` | `$VX_CFG_ISSUE_WIDTH` | Tensor core: TCU blocks per core, one per issue slot; defaults to the issue width. |
 | `VX_CFG_TCU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map FEDP multipliers onto DSP48: on for FPGA synth, off for ASIC/sim. |
-| `VX_CFG_TCU_LATENCY` | `$tcu_latency_dsp if $VX_CFG_TCU_TYPE_DSP else ($tcu_latency_bhf if $VX_CFG_TCU_TYPE_BHF else ($tcu_latency_fpnew if $VX_CFG_TCU_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_TYPE_DPI else $tcu_latency_tfr)))` | Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_TYPE; each backend checks it at elaboration. |
+| `VX_CFG_TCU_FEDP2K` | `false` | Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op. |
+| `VX_CFG_TCU_LATENCY` | `$tcu_latency_dsp if $VX_CFG_TCU_FEDP_TYPE_DSP else ($tcu_latency_fpnew if $VX_CFG_TCU_FEDP_TYPE_FPNEW else ($tcu_latency_dpi if $VX_CFG_TCU_FEDP_TYPE_DPI else $tcu_latency_tfr))` | Tensor core: dot-product (FEDP) pipeline latency in cycles, derived from TCU_FEDP_TYPE; each backend checks it at elaboration. |
 | `VX_CFG_TCU_PE_RATIO` | `1` | Tensor throughput divider: the FEDP array holds TC_M x TC_N / ratio dot products and a micro-op occupies it for `ratio` cycles. A power of two that divides TC_M x TC_N (= NUM_THREADS); VX_tcu_core and SimX reject any other. |
 | `VX_CFG_TCU_TF32_ENABLE` | `false` | Tensor core: TF32 input format. |
 | `VX_CFG_TCU_FP16_ENABLE` | `true` | Tensor core: FP16 and BF16 input formats. |
@@ -333,8 +357,12 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_TCU_LNSF4_ANTILOG_BITS` | `5` | Tensor core: fraction bits of the LNSF4 antilog table (2^(k/8) stored as [1.AL] fixed point), the width of its scale multiply; 2..8. At 5 the worst-case antilog error is about 1%; more bits add area for little accuracy. |
 | `VX_CFG_TCU_SPARSE_ENABLE` | `false` | Tensor core: 2:4 structured sparsity, with metadata selecting which B elements meet each compressed A element. |
 | `VX_CFG_TCU_ZERO_GATE_ENABLE` | `false` | Tensor core: zero gate that drops dot-product terms whose A or B element is zero, to save dynamic energy (TFR backend only). |
-| `VX_CFG_TCU_WGMMA_ENABLE` | `false` | Tensor core: warpgroup MMA (WGMMA) instructions, with the tile buffers that read operands from shared memory and the lock that gives the shared one to one CTA at a time. WGMMA issues asynchronously: its micro-ops hold only the slice's tensor core, WG_COMMIT arrives on a local barrier once the warp's earlier WGMMAs have read their operands, and WG_WAIT waits on that barrier without draining the warp. |
-| `VX_CFG_TCU_FEDP2K` | `false` | Tensor core: a dense WGMMA dot product spans 2 x TC_K elements, covering a K step in one micro-op. |
+| `VX_CFG_TCU_TYPE` | `"WMMA"` | Instruction architecture. WGMMA adds warpgroup instructions to WMMA. UMMA uses the same shared operand buffers with a single-thread issuer. Values: `"WMMA", "WGMMA", "UMMA"`. |
+| `VX_CFG_TCU_WMMA_ENABLE` | `true` | Keep warp MMA and its metadata instructions alongside UMMA. |
+| `VX_CFG_TCU_TMEM_COLS` | `128` | Tensor memory capacity in 32-bit columns per lane. |
+| `VX_CFG_TCU_UMMA_B_AHEAD` | `0` | Dense K-major B blocks to request ahead of the current UMMA step, 0 to 3; each costs a B buffer. |
+| `VX_CFG_TCU_UMMA_A_BANKROW` | `0` | Combine consecutive rows of A in the same local memory bank row. It pays with 128-byte bank rows. |
+| `VX_CFG_TCU_SWIZZLE_ENABLE` | `false` | Tensor core: shared-memory swizzle. A WGMMA descriptor can mark its dense row-major operand as swizzled (K-slices XOR-permuted across the LMEM banks by bank row), and the tile buffers read a bank row's worth of its matrix rows in one LMEM access through a row address per bank. Requires TCU_TYPE=WGMMA. |
 | `VX_CFG_TCU_ROUND_MODE` | `"RNE"` | Tensor core: TFR dot-product rounding, 'RNE'\|'RTZ'. RNE rounds the final FP32 result to nearest-even, with a sticky bit over every bit that alignment or truncation of the window drops. RTZ is the truncating datapath that NVIDIA tensor cores use: aligned products drop their shifted-out bits and the sum is truncated (no sticky bit, no round-up; overflow saturates to the largest finite). Values: `"RNE", "RTZ"`. |
 | `VX_CFG_TCU_ALIGN_BITS_TF32` | `24` | Tensor core: fraction bits the TFR aligned window keeps below the largest term's exponent (2 integer bits above them), per input format class. Each term, the C addend included, is truncated there. 24 is the multipliers' own width, so 24 adds no hardware; a wider value widens the align and accumulate stages (up to 48, the reference model's 64-bit limit), a narrower one (at least 1) masks off low bits. The accumulator width follows: align bits + 2 + clog2(terms + 1), plus a sign bit. |
 | `VX_CFG_TCU_ALIGN_BITS_FP16` | `24` | FP16 and BF16 inputs. |
@@ -344,10 +372,11 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 
 | knob | default | description |
 |---|---|---|
-| `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_NUM_CORES / 8))` | Cluster-level DXA engine count, decoupled from cores/socket size. |
-| `VX_CFG_DXA_MEM_PORTS` | `min($VX_CFG_NUM_DXA_CORES, up($VX_CFG_NUM_CORES / $VX_CFG_SOCKET_SIZE) * $VX_CFG_L1_MEM_PORTS)` | DXA: memory ports of the cluster's DXA engines, at most one per engine; reserved, no RTL, SimX or software source reads it yet. |
+| `VX_CFG_DXA_MEM_PORTS` | `1` | Global read ports shared with the socket data cache, one per worker at most. |
+| `VX_CFG_DXA_PREFER_IDLE` | `0` | Dispatch to the least-loaded worker: an idle one over staging behind a running transfer, equally loaded workers taking turns. |
+| `VX_CFG_DXA_LMEM_ROW` | `0` | Pack non-completing beats into disjoint cache-line parts of a wide LMEM bank row. |
+| `VX_CFG_NUM_DXA_CORES` | `max(1, up($VX_CFG_SOCKET_SIZE / 8))` | DXA: copy workers in each socket's DXA engine (one engine per socket), one per 8 cores of the socket. |
 | `VX_CFG_DXA_QUEUE_SIZE` | `16` | DXA: depth of each engine's request queue, in copy requests waiting for the engine. |
-| `VX_CFG_DXA_MAX_INFLIGHT` | `8` | DXA: global-memory reads each engine keeps outstanding; a power of two, at least 2. |
 | `VX_CFG_DXA_CONTEXTS` | `2` | DXA: transfers each engine runs at once, at least 1; above 1, a row-major unicast copy issues its reads while earlier ones still drain. |
 
 ## `[rtu]`
@@ -360,6 +389,11 @@ The mem-side queue depth is not a knob: it sets the dcache-facing tag-id width a
 | `VX_CFG_RTU_USE_DSP` | `1 if ($SYNTHESIS and not $ASIC) else 0` | Map the geometry-PE F32 FMAs onto the hardened vendor FP IP: on for FPGA synth, off for ASIC/sim (mirrors VX_CFG_FPU_USE_DSP). |
 | `VX_CFG_RTU_NUM_SLOTS` | `$VX_CFG_SOCKET_SIZE / $VX_CFG_NUM_RTU_CORES` | Slot pool: traversals in flight. The fill engine claims a slot for a staged trace (staging holds one per warp of every core the RTU serves), and the slot frees when the trace's terminal record is written. Every core the RTU serves (CORES_PER_RTU = SOCKET_SIZE / NUM_RTU_CORES) shares the pool; the expression below is one slot per such core. |
 | `VX_CFG_RTU_TRACE_DEPTH` | `4` | Open traces a warp may hold at once, each in a staging entry of the warp's own. |
+| `VX_CFG_RTU_NUM_CTX` | `$VX_CFG_RTU_NUM_SLOTS * $VX_CFG_NUM_THREADS` | In-flight ray contexts. Without the pool a slot owns its contexts (one per thread of the warp it is tracing), so this is derived, slots x threads, not a free knob: extra idle contexts would buy residency but no traversal parallelism. Raising slots past 1 MEASURES WORSE without the pool (rt_raycast, rtlsim: 1 slot 197,404 cy; 2 slots +3.7%; 4 slots +28.5%) — more contexts spread a saturated front end across more claimants and lengthen every ray's serial chain. With VX_CFG_RTU_CTX_POOL_ENABLE set this is the pool's size, a whole number of warps. |
+| `VX_CFG_RTU_CTX_POOL_ENABLE` | `false` | Ray contexts as a pool: a lane takes a free context when its ray lands and gives it back when its walk is over (a yielded lane keeps it across its CONTINUE), and a launch waits until the pool holds its lanes; slots then only bound open traces. With the pool a core keeps one slot spare for all its warps' nested traces (a warp holding none launches while more than one is free, one holding one into any free slot), and a BVH scene walks in fused passes: the pass that takes a fetched line runs the step that uses it, a pass that leaves for a fetch issues it, a node's children go to a box PE through a feed lane, and the pass the collection wakes pushes the siblings as one stack row (STACK_DEPTH then counts rows): 2 passes per internal node. |
+| `VX_CFG_RTU_COLL_SIZE` | `16` | Box-collector entries: internal nodes whose child boxes are being tested and sorted at once, one per walking context at most. Each is a register row (about 230 LUT and 265 FF on Beacon). |
+| `VX_CFG_RTU_FE_WIDTH` | `1` | Walker front-end lanes (1 or 2; 2 needs RTU_CTX_POOL_ENABLE and a BVH scene): each lane is a SELECT/ALIGN/EXEC pipeline of its own over the contexts whose index is its own modulo the lane count, with its own bank of every context-indexed RAM, its own reciprocal unit and commit queue, and its own box PE, feed lane and collector half. The memory port and the triangle and transform PEs are shared. |
+| `VX_CFG_RTU_PASS_DIET_ENABLE` | `false` | The fused walk's pass diet (needs RTU_CTX_POOL_ENABLE and a BVH scene): the pass that ends a leaf, or finds no child to descend into, also pops the stack and issues the popped node's fetch, instead of a pass of its own; the per-ray reciprocal's three axes leave in one pass. |
 | `VX_CFG_RTU_MERGE_DEPTH` | `0` | RTU MSHR file: distinct node fetches the traversal front end may keep in flight, and the table that merges duplicate ones. Near the BVH root every context wants the same node, so one entry can serve many. 0 disables merging (per-context tags — one request per context per fetch). |
 | `VX_CFG_NUM_RTU_BLOCKS` | `2` | parallel memory request ports per RtuCore |
 

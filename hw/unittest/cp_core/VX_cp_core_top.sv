@@ -119,11 +119,13 @@ module VX_cp_core_top
   input  wire                       gpu_busy,
 
   // ---- IRQ ----
-  output wire                       irq,
-
+  output wire                       irq
+`ifndef SYNTHESIS
+  ,
   // ---- Debug taps into the inner regfile state for the TB ----
   output wire                       dbg_q0_enabled,
   output wire [63:0]                dbg_q0_tail
+`endif
 );
 
   VX_cp_axil_s_if #(.ADDR_W(AXIL_AW)) axil_s_if ();
@@ -223,6 +225,9 @@ module VX_cp_core_top
   assign gpu_start         = gpu_if_inst.start;
   assign gpu_if_inst.busy  = gpu_busy;
 
+  wire [63:0] cp_cycle;
+  `UNUSED_VAR (cp_cycle)
+
   VX_cp_core #(
     .NUM_QUEUES (NUM_QUEUES),
     .ADDR_W     (ADDR_W),
@@ -242,12 +247,12 @@ module VX_cp_core_top
     .cycle     (cp_cycle)
   );
 
-  wire [63:0] cp_cycle;
-  `UNUSED_VAR (cp_cycle)
-
   // Debug taps — read q_state from the inner regfile hierarchically.
-  // Cross-module references resolve at elaboration time.
+  // Cross-module references resolve at elaboration time. Simulation only:
+  // CIRCT cannot lower a reference into an unpacked array of the DUT.
+`ifndef SYNTHESIS
   assign dbg_q0_enabled = u_dut.q_state[0].enabled;
   assign dbg_q0_tail    = u_dut.q_state[0].tail;
+`endif
 
 endmodule : VX_cp_core_top

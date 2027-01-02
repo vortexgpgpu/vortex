@@ -33,7 +33,7 @@ Key features:
   - Supports "expr:" values in TOML, with $NAME references.
   - supports local/private variables as lowercase definitions to use with expressions.
   - Supports [[part_of]] KNOB = "FEATURE_ENABLE": a knob with no effect while the feature
-    is off, whose name does not say so; ci/perf_baseline.py reads it (resolve_config).
+    is off, whose name does not say so; ci/sim_baseline.py reads it (resolve_config).
   - Auto-generates an integer `X_ENABLED` (1/0) mirror for every boolean
     `X_ENABLE` knob (do not hand-author `_ENABLED`); the resolver also derives it
     so expressions may reference `$..._ENABLED`. Derived/internal macros that are
@@ -285,11 +285,43 @@ class Layout:
   ordered_keys: List[str]
   key_to_section: Dict[str, Optional[str]]
 
+# The MPM counter classes share one CSR range by design (VX_DCR_MPM_CLASS picks
+# the class), so their names alias each other, but nothing else.
+_MPM_CLASS_SECTIONS = frozenset((
+  "csr_mpm_core", "csr_mpm_icache", "csr_mpm_dcache", "csr_mpm_l2cache", "csr_mpm_l3cache",
+  "csr_mpm_mem", "csr_mpm_dxa", "csr_mpm_tcu", "csr_mpm_tex", "csr_mpm_raster", "csr_mpm_om",
+  "csr_mpm_rtu"))
+
+
+def _check_csr_address(csrs: Dict[int, str], mpm: Dict[int, Dict[str, str]], sec: str, key: str,
+                       v: Any) -> None:
+  # The [csr_*] sections are one address space: the RTL decodes each address
+  # with its own compare, so two names on one address would OR their reads.
+  # The MPM classes share one address window, the class selecting which
+  # counters it reads, so only distinct classes may alias each other.
+  # mstatus's field positions (VX_CSR_MSTATUS_<field>) are not addresses.
+  if isinstance(v, bool) or not isinstance(v, int) or key.startswith("VX_CSR_MSTATUS_"):
+    return
+  classes = mpm.get(v, {})
+  if sec in _MPM_CLASS_SECTIONS:
+    other = csrs.get(v) or classes.get(sec)
+  else:
+    other = csrs.get(v) or next(iter(classes.values()), None)
+  if other:
+    raise ValueError(f"[{sec}] {key} = {v:#x} is the address of {other}")
+  if sec in _MPM_CLASS_SECTIONS:
+    mpm.setdefault(v, {})[sec] = f"[{sec}] {key}"
+  else:
+    csrs[v] = f"[{sec}] {key}"
+
+
 def _flatten_with_layout(toml_data: Dict[str, Any]) -> Tuple[Dict[str, Any], Layout]:
   flat: Dict[str, Any] = {}
   sections: List[Tuple[Optional[str], List[str]]] = []
   ordered: List[str] = []
   k2s: Dict[str, Optional[str]] = {}
+  csrs: Dict[int, str] = {}
+  mpm: Dict[int, Dict[str, str]] = {}
 
   root_keys: List[str] = []
   for top_k, top_v in toml_data.items():
@@ -300,6 +332,8 @@ def _flatten_with_layout(toml_data: Dict[str, Any]) -> Tuple[Dict[str, Any], Lay
       for k, v in top_v.items():
         if k in flat:
           raise ValueError(f"TOML key {k!r} is defined in [{k2s.get(k)}] and [{top_k}]")
+        if top_k.startswith("csr_"):
+          _check_csr_address(csrs, mpm, top_k, k, v)
         flat[k] = v
         sec_keys.append(k)
         ordered.append(k)
@@ -483,7 +517,7 @@ def _check_rules_resolved(r: "Resolver", checks: List[Check]) -> None:
 # [[part_of]] KEY = "FEATURE_ENABLE": KEY is a parameter of FEATURE and has no
 # effect while FEATURE is off, though its name does not say so. A knob named
 # after a feature (FEATURE_*) is part of it without an entry. The perf
-# fingerprint (ci/perf_baseline.py) leaves a disabled feature's parameters out.
+# fingerprint (ci/sim_baseline.py) leaves a disabled feature's parameters out.
 
 def _load_part_of(toml_data: Dict[str, Any]) -> Dict[str, str]:
   arr = toml_data.get("part_of", None)
@@ -732,7 +766,10 @@ def _canonical_define(tok: str, enums: Dict[str, EnumSpec]) -> Optional[str]:
   defs = _parse_defines([tok])
   if not defs:
     return None
-  d = defs[0]
+  return _define_knob(defs[0], enums)
+
+
+def _define_knob(d: Define, enums: Dict[str, EnumSpec]) -> str:
   if d.name.endswith("_DISABLE"):
     return d.name[:-len("_DISABLE")] + "_ENABLE"
   if d.name in enums:
@@ -744,7 +781,51 @@ def _canonical_define(tok: str, enums: Dict[str, EnumSpec]) -> Optional[str]:
   return d.name
 
 
-def merge_configs(prof: Optional[Profile], cflags: str, enums: Dict[str, EnumSpec]) -> str:
+def bool_knobs(c: "_Config", prof: Optional[Profile] = None) -> Dict[str, bool]:
+  """Every boolean knob and whether it is on before any flag: the X_ENABLE knobs
+  (literal or derived) and the knobs whose default is a literal boolean, with
+  the profile's settings over the TOML defaults. A knob the profile turns on is
+  on by default for the flags merged under it: a flow that merges the profile
+  again would restore it after a dropped flag."""
+  out: Dict[str, bool] = {}
+  for k, raw in c.toml_defs.items():
+    if not _has_public_scope(k):
+      continue
+    if isinstance(raw, bool):
+      out[k] = raw
+    elif k.endswith("_ENABLE"):
+      out[k] = _truthy(_scalar(raw)) if not _is_expr_string(raw) else False
+  if prof is not None:
+    for k, v in prof.values.items():
+      if k in out:
+        out[k] = _truthy(v)
+  return out
+
+
+def _bool_define(tok: str, bools: Dict[str, bool]) -> Optional[str]:
+  """A boolean knob turned off, in the one form the HDL reads right: X_DISABLE
+  for an X_ENABLE knob, nothing for a knob off by default. A raw -DX=0 would
+  define X, and `ifdef X` would read it as on. Any other flag comes back
+  unchanged."""
+  defs = _parse_defines([tok])
+  if not defs:
+    return tok
+  d = defs[0]
+  if d.name.endswith("_DISABLE") and (d.name[:-len("_DISABLE")] + "_ENABLE") in bools:
+    off = d.value is None or _truthy(_scalar(d.value))
+    return f"-D{d.name}" if off else ""
+  if d.name not in bools or d.value is None or _truthy(_scalar(d.value)):
+    return tok
+  if d.name.endswith("_ENABLE"):
+    return f"-D{d.name[:-len('_ENABLE')]}_DISABLE"
+  if bools[d.name]:
+    raise ValueError(f"-D{d.name}={d.value}: {d.name} is on by default or in the profile and has no "
+                     f"_DISABLE form, so a flag cannot turn it off for `ifdef {d.name}`")
+  return ""
+
+
+def merge_configs(prof: Optional[Profile], cflags: str, enums: Dict[str, EnumSpec],
+                  bools: Optional[Dict[str, bool]] = None) -> str:
   explicit = shlex.split(cflags) if cflags else []
   knobs = [_canonical_define(t, enums) for t in explicit]
   given = set(knobs)
@@ -754,11 +835,17 @@ def merge_configs(prof: Optional[Profile], cflags: str, enums: Dict[str, EnumSpe
   # line: a Makefile appends its own flags after an already merged profile.
   last = {k: i for i, k in enumerate(knobs) if k is not None}
   kept = [t for i, (t, k) in enumerate(zip(explicit, knobs)) if k is None or last[k] == i]
-  if len(kept) == len(explicit):
+  # A boolean turned off takes the form the HDL reads right (_bool_define).
+  if bools:
+    norm = [_bool_define(t, bools) for t in kept]
+    if norm != kept:
+      kept = [t for t in norm if t]
+      explicit = None
+  if explicit is not None and len(kept) == len(explicit):
     # Nothing replaced: the caller's flags pass through verbatim, quoting included.
     caller = [cflags.strip()] if cflags.strip() else []
   else:
-    caller = [shlex.join(kept)]
+    caller = [shlex.join(kept)] if kept else []
   return " ".join(merged + caller)
 
 
@@ -1876,7 +1963,54 @@ def _load_checked_profile(c: _Config, config_path: str, name: str,
   return prof
 
 
+def unknown_knobs(c: _Config, defs: List[Define]) -> List[str]:
+  """The VX_CFG_* knobs these -D flags set that the config does not define.
+
+  Only a config that defines VX_CFG_* knobs owns the namespace (VX_types.toml
+  reads them as externs). A flag is read as _apply_overrides reads it: X_DISABLE
+  sets X_ENABLE, <ENUM>_<value> sets <ENUM>. Read-only symbols have their own error.
+  """
+  knobs = {k for k in c.toml_defs if _has_public_scope(k)} | set(c.enums)
+  if not any(k.startswith("VX_CFG_") for k in knobs):
+    return []
+  ro = c.params_set | set(c.builtins.keys()) | c.externs_set
+  unknown: List[str] = []
+  for d in defs:
+    knob = _define_knob(d, c.enums)
+    if re.fullmatch(r"VX_CFG_XLEN(_\d+)?", knob):
+      continue  # the build passes XLEN, declared or not
+    if knob.startswith("VX_CFG_") and knob not in knobs and knob not in ro and knob not in unknown:
+      unknown.append(knob)
+  return unknown
+
+
+def unprefixed_knobs(c: _Config, defs: List[Define]) -> List[str]:
+  """The -D names that are a VX_CFG_* knob without its prefix, such as
+  DCACHE_DISABLE for VX_CFG_DCACHE_DISABLE. Nothing reads them, so the build
+  would keep the knob's default."""
+  knobs = {k for k in c.toml_defs if _has_public_scope(k)} | set(c.enums)
+  if not any(k.startswith("VX_CFG_") for k in knobs):
+    return []
+  bare: List[str] = []
+  for d in defs:
+    if d.name.startswith("VX_CFG_") or d.name in bare:
+      continue
+    if _define_knob(Define(f"VX_CFG_{d.name}", d.value), c.enums) in knobs:
+      bare.append(d.name)
+  return bare
+
+
 def _checked_overrides(c: _Config, defs: List[Define]) -> Dict[str, Any]:
+  # Nothing reads a -D for a renamed or removed knob: the build would get the
+  # default without a word.
+  unknown = unknown_knobs(c, defs)
+  if unknown:
+    raise ValueError(f"-D for knob(s) the config does not define: {', '.join(unknown)} "
+                     "(renamed or removed?)")
+  bare = unprefixed_knobs(c, defs)
+  if bare:
+    raise ValueError(f"-D flag(s) that name a knob without its VX_CFG_ prefix: {', '.join(bare)} "
+                     f"(use {', '.join('-DVX_CFG_' + n for n in bare)})")
   overrides, _explicit = _apply_overrides(defs, c.enums)
   # - A name declared under [[param]] / [[builtin]] / [[extern]] is a read-only symbol used only for expression evaluation.
   ro = c.params_set | set(c.builtins.keys()) | c.externs_set
@@ -1933,7 +2067,7 @@ def resolve_config(config_path: str, cflags: str = "", xlen: Optional[int] = Non
   c = _load_config(config_path)
   prof = _load_checked_profile(c, config_path, profile, None)
   if prof is not None:
-    cflags = merge_configs(prof, cflags, c.enums)
+    cflags = merge_configs(prof, cflags, c.enums, bool_knobs(c, prof))
   if xlen is not None:
     cflags = f"{cflags} -DVX_CFG_XLEN={xlen} -DVX_CFG_XLEN_{xlen}"
   r, cfg, _deferred = _resolve_all(c, _checked_overrides(c, _parse_defines_from_cflags(cflags)))
@@ -1983,7 +2117,7 @@ def main(argv: List[str]) -> int:
                      f"use a build{prof.xlen} tree (configure --xlen={prof.xlen})")
 
   if args.merge_configs:
-    out = merge_configs(prof, args.cflags, enums)
+    out = merge_configs(prof, args.cflags, enums, bool_knobs(c, prof))
     sys.stdout.write(out.strip() + "\n")
     return 0
 

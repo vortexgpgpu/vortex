@@ -361,22 +361,29 @@ module VX_alu_int import VX_gpu_pkg::*; #(
     // misaligned: the window interleaves the threads' stacks word by word, so
     // the pair's two words are a row of NUM_THREADS words apart and no one
     // access holds both.
-    wire [NUM_LANES-1:0] chk_lane_acc;
+    wire [NUM_LANES-1:0] chk_lane_pair;
 `ifdef LSU_PAIR_STACK_FAULT
-    if (`VX_CFG_NUM_THREADS > 1) begin : g_chk_lane_acc
+    if (`VX_CFG_NUM_THREADS > 1) begin : g_chk_lane_pair
         localparam WIN_BITS = `VX_CFG_XLEN - `VX_MEM_STACK_LOG2_SIZE;
         for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lanes
             wire [WIN_BITS-1:0] win = alu_in1[i][`VX_CFG_XLEN-1:`VX_MEM_STACK_LOG2_SIZE];
-            assign chk_lane_acc[i] = execute_if.data.header.tmask[i] && chk_is_d
-                                  && (win >= WIN_BITS'(STACK_WINDOW_BOTTOM >> `VX_MEM_STACK_LOG2_SIZE))
-                                  && (win <  WIN_BITS'(STACK_WINDOW_TOP >> `VX_MEM_STACK_LOG2_SIZE));
+            assign chk_lane_pair[i] = execute_if.data.header.tmask[i] && chk_is_d
+                                   && (win >= WIN_BITS'(STACK_WINDOW_BOTTOM >> `VX_MEM_STACK_LOG2_SIZE))
+                                   && (win <  WIN_BITS'(STACK_WINDOW_TOP >> `VX_MEM_STACK_LOG2_SIZE));
         end
-    end else begin : g_no_chk_lane_acc
-        assign chk_lane_acc = '0;
+    end else begin : g_no_chk_lane_pair
+        assign chk_lane_pair = '0;
     end
 `else
-    assign chk_lane_acc = '0;
+    assign chk_lane_pair = '0;
 `endif
+    // An atomic other than LR (AMOCHK) with an active lane in the I/O window
+    // faults likewise: the window takes no atomic.
+    wire [NUM_LANES-1:0] chk_lane_io;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_chk_lane_io
+        assign chk_lane_io[i] = execute_if.data.header.tmask[i] && ~br_op[1] && in_io_window(alu_in1[i]);
+    end
+    wire [NUM_LANES-1:0] chk_lane_acc = chk_lane_pair | chk_lane_io;
     reg chk_mis_r, chk_acc_r;
     wire chk_mis = chk_mis_r || (| chk_lane_mis);
     wire chk_acc = chk_acc_r || (| chk_lane_acc);

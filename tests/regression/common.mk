@@ -11,22 +11,15 @@ VORTEX_KN_PATH ?= $(ROOT_DIR)/sw/kernel
 
 KERNEL_LIB ?= vortex
 
-# WGMMA A-operand source: RS = A from registers, SS = A from shared memory
-# (B is always shared memory). Applies only to WGMMA-enabled apps, and only
-# when the caller has not already selected a mode, so -DWGMMA_SS or an
-# explicit -DWGMMA_RS both win. Defined once here rather than per app: the
-# WGMMA tests previously carried three different hand-rolled variants of
-# this default and two had lost it entirely.
-ifneq ($(findstring -DVX_CFG_TCU_WGMMA_ENABLE,$(CONFIGS)),)
-CONFIGS := $(if $(findstring -DWGMMA_RS,$(CONFIGS))$(findstring -DWGMMA_SS,$(CONFIGS)),$(CONFIGS),$(CONFIGS) -DWGMMA_RS)
-endif
-
 # config.mk folded the profile in before this app appended its own flags; fold
 # again so an app flag replaces the profile's or the caller's setting of the
 # same knob (an app's X_DISABLE over a caller's X_ENABLE).
 CONFIGS := $(shell python3 $(ROOT_DIR)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --profile=$(PROFILE) --xlen=$(XLEN) --merge-configs --cflags='$(CONFIGS)')
 
 XCONFIGS := $(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN))
+
+# Apps whose CONFIGS differ from the caller's build into their own directories.
+include $(VORTEX_HOME)/tests/config_dir.mk
 
 ifneq (,$(filter -DVX_CFG_EXT_C_ENABLE, $(XCONFIGS)))
 	C_EXT := c
@@ -50,10 +43,11 @@ else
 	ZACAS_EXT :=
 endif
 
+# FP is Zfinx (Zdinx on RV64), so Zfhmin is Zhinxmin: half conversions on x registers
 ifneq (,$(filter -DVX_CFG_EXT_ZFHMIN_ENABLE, $(XCONFIGS)))
-	ZFHMIN_EXT := _zfhmin
+	ZHINXMIN_EXT := _zhinxmin
 else
-	ZFHMIN_EXT :=
+	ZHINXMIN_EXT :=
 endif
 
 # The TFU as a compiler extension: with fast math, f32 exp/log/sin/cos/tanh
@@ -66,19 +60,74 @@ else
 	TFU_FEATURES :=
 endif
 
+# The wide loads and stores as a compiler extension: vx_flw.d/.q and
+# vx_fsw.d/.q on register groups of 2 and 4 x registers (Zfinx).
+ifneq (,$(filter -DVX_CFG_EXT_LDST_WIDE_ENABLE, $(XCONFIGS)))
+	LDST_WIDE_FEATURES := -Xclang -target-feature -Xclang +xvortexldstwide
+else
+	LDST_WIDE_FEATURES :=
+endif
+
+# The tensor core as a compiler extension: vx_wmma, vx_wgmma and vx_tcu_ld,
+# whose register fields name the fragment and accumulator groups the compiler
+# allocates, and their builtins. A kernel built for a device without the TCU
+# cannot select them, and its image does not claim the extension.
+ifneq (,$(filter -DVX_CFG_EXT_TCU_ENABLE, $(XCONFIGS)))
+	TCU_FEATURES := -Xclang -target-feature -Xclang +xvortextcu
+else
+	TCU_FEATURES :=
+endif
+
 ifeq ($(XLEN),64)
-	VX_CFLAGS += -march=rv64imafd$(C_EXT)$(ZACAS_EXT)$(ZFHMIN_EXT) -mabi=lp64d
+	VX_CFLAGS += -march=rv64ima$(C_EXT)_zdinx$(ZACAS_EXT)$(ZHINXMIN_EXT) -mabi=lp64
 	STARTUP_ADDR ?= 0x180000000
 else
-	VX_CFLAGS += -march=rv32imaf$(C_EXT)$(ZACAS_EXT)$(ZFHMIN_EXT) -mabi=ilp32f
+	VX_CFLAGS += -march=rv32ima$(C_EXT)_zfinx$(ZACAS_EXT)$(ZHINXMIN_EXT) -mabi=ilp32
 	STARTUP_ADDR ?= 0x80000000
 endif
+
+# Kernels are compiled for the device's registers per thread
+# (VX_CFG_NUM_RV_REGS): the compiler allocates up to that many through the
+# register windows and records the count in the image, which the loader checks
+# against the device. The flag is in the config stamp, so a new count rebuilds
+# the kernel. The libraries a kernel links (libc, libcrt, the kernel library)
+# stay in x0-x31 and window 0 and serve every count.
+NUM_RV_REGS := $(patsubst -DVX_CFG_NUM_RV_REGS=%,%,$(filter -DVX_CFG_NUM_RV_REGS=%,$(XCONFIGS)))
+# A kernel may be compiled for fewer (KERNEL_MAX_REGS, 32 up): it names no
+# more, so more of its warps stay resident. Its sources see the count as
+# VX_KERNEL_MAX_REGS (vx_intrinsics.h picks its register-pinned forms by it).
+#
+# A kernel that needs N warps resident at once (a CTA, a launch cluster, every
+# hart) is built for at most the registers at which they fit the register
+# file, as __launch_bounds__ caps nvcc's register count:
+#   KERNEL_MAX_REGS ?= $(call kernel_regs_for_warps,N[,MIN])
+# Warp w takes set w / NC of collector w mod NC (NC = ISSUE_WIDTH x
+# NUM_OPCS), so N warps need ceil(N / NC) sets of each collector's GPR_ROWS.
+# The count is 256, 128, 64 or 32 (the counts -riscv-vortex-max-regs takes),
+# at most NUM_RV_REGS, which a full file leaves it at; where not even 32 fit,
+# 32, and the launch refuses the CTA. MIN is the fewest the kernel compiles at
+# (64 for a tensor-core kernel at XLEN 64): a file that holds the warps only
+# below it stops the build here. KERNEL_MAX_REGS on the command line or in
+# the environment wins.
+vx_cfg_value = $(patsubst -D$(1)=%,%,$(filter -D$(1)=%,$(XCONFIGS)))
+kernel_regs_for_warps = $(call _kernel_regs_min,$(shell \
+  nc=$$(( $(call vx_cfg_value,VX_CFG_ISSUE_WIDTH) * $(call vx_cfg_value,VX_CFG_NUM_OPCS) )); \
+  sets=$$(( ($(1) + nc - 1) / nc )); r=$$(( $(call vx_cfg_value,VX_CFG_GPR_ROWS) / sets / 32 * 32 )); \
+  for m in 256 128 64 32; do [ $$m -le $$r ] && [ $$m -le $(NUM_RV_REGS) ] && break; done; echo $$m),$(1),$(2))
+_kernel_regs_min = $(if $(3),$(if $(shell [ $(1) -ge $(3) ] && echo ok),$(1),$(error \
+  $(PROJECT): its $(2) resident warps fit the register file ($(call vx_cfg_value,VX_CFG_GPR_ROWS) rows \
+  per collector) only below $(3) registers per thread, the fewest this kernel compiles at; build it \
+  for a larger file, or with fewer warps per CTA)),$(1))
+KERNEL_MAX_REGS ?= $(NUM_RV_REGS)
+LLVM_CFLAGS += -mllvm -riscv-vortex-max-regs=$(KERNEL_MAX_REGS) -DVX_KERNEL_MAX_REGS=$(KERNEL_MAX_REGS)
 
 LLVM_CFLAGS += --target=riscv$(XLEN)-unknown-elf
 LLVM_CFLAGS += --sysroot=$(RISCV_SYSROOT)
 LLVM_CFLAGS += --gcc-toolchain=$(RISCV_TOOLCHAIN_PATH)
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +xvortex
+LLVM_CFLAGS += $(TCU_FEATURES)
 LLVM_CFLAGS += $(TFU_FEATURES)
+LLVM_CFLAGS += $(LDST_WIDE_FEATURES)
 # No errno from libm on the device: fmaf, sqrtf and the like compile inline
 LLVM_CFLAGS += -fno-math-errno
 LLVM_CFLAGS += -Xclang -target-feature -Xclang +zicond
@@ -194,7 +243,7 @@ all: $(APP) kernel.vxbin kernel.dump
 # Makefiles + blackbox.sh-driven runtime builds (mv -f).
 $(CONFIG_STAMP): FORCE
 	@TMP=$@.tmp.$$$$ ; \
-	 printf '%s\n' '$(VX_CFLAGS)' '$(CXXFLAGS)' '$(LDFLAGS)' > $$TMP ; \
+	 printf '%s\n' '$(LLVM_CFLAGS)' '$(VX_CFLAGS)' '$(CXXFLAGS)' '$(LDFLAGS)' > $$TMP ; \
 	 if ! cmp -s $$TMP $@ 2>/dev/null; then \
 	   mv -f $$TMP $@ ; \
 	 else \
@@ -210,16 +259,18 @@ kernel.vxbin: kernel.elf
 
 # FORCE: the kernel library's own make rebuilds it when CONFIGS changed (its
 # config stamp); a bare rule would link the first build's library forever.
+# Only the library linked here: its sibling and the disassemblies are not
+# rebuilt on every CONFIGS change.
 $(VORTEX_KN_PATH)/lib$(KERNEL_LIB).a: FORCE
-	$(MAKE) -C $(VORTEX_KN_PATH)
+	$(VX_KN_LOCK) $(MAKE) -C $(VORTEX_KN_PATH) $(VX_KN_ARGS) $(notdir $@)
 
-RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE)) $(if $(SAIF),SAIF=$(SAIF))
+RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(SIM_TOOL),SIM_TOOL=$(SIM_TOOL)) $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE)) $(if $(SAIF),SAIF=$(SAIF))
 
 # FORCE, not a bare rule: a rule with no prerequisites runs only when its target
 # is missing, so once this library exists make never re-enters the sub-make that
 # owns it and every test goes on linking whichever build happened to land first.
 $(VORTEX_RT_LIB)/libvortex.so: FORCE
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/stub DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/stub DESTDIR=$(VORTEX_RT_LIB)
 
 # Headers the device kernel and the host binary are built from. Neither target
 # lists any by default, so editing a shared header under sw/common or sw/gfx
@@ -250,7 +301,7 @@ $(APP): $(SRCS) $(HDRS) $(RT_LIB_DIR)/libvortex.so $(CONFIG_STAMP)
 # Cross-compiled stub for non-native HOST_ARCH.
 ifneq ($(HOST_ARCH),x86_64)
 $(RT_LIB_DIR)/libvortex.so:
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/stub HOST_ARCH=$(HOST_ARCH) DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/stub HOST_ARCH=$(HOST_ARCH) DESTDIR=$(VORTEX_RT_LIB)
 endif
 
 # A host program that links softfloat (a test's reference arithmetic) links the
@@ -267,14 +318,14 @@ endif
 # The runtime for one driver, built with the CONFIGS this app resolved, so a
 # caller that builds ahead of the run builds the model the run will use.
 runtime-%:
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/$* DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/$* DESTDIR=$(VORTEX_RT_LIB)
 
 run-simx: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/simx DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/simx DESTDIR=$(VORTEX_RT_LIB)
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=simx ./$(PROJECT) $(OPTS)
 
 run-rtlsim: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/rtlsim DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/rtlsim DESTDIR=$(VORTEX_RT_LIB)
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=rtlsim ./$(PROJECT) $(OPTS)
 
 # FireSim takes the same targets as the card's native driver: xrtsim, hw_emu
@@ -290,7 +341,7 @@ include $(VORTEX_HOME)/sw/runtime/firesim/card.mk
 endif
 
 run-firesim: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/firesim DESTDIR=$(VORTEX_RT_LIB) FIRESIM_CARD=$(FIRESIM_CARD) TARGET=$(TARGET)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/firesim DESTDIR=$(VORTEX_RT_LIB) FIRESIM_CARD=$(FIRESIM_CARD) TARGET=$(TARGET)
 ifneq ($(filter $(TARGET),xrtsim avedsim),)
 	LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=firesim ./$(PROJECT) $(OPTS)
 else ifeq ($(FIRESIM_PLATFORM), aved)
@@ -306,7 +357,6 @@ endif
 
 # foldsim: TARGET=hw runs FPGA_BIN_DIR's image (hw/syn/foldsim) on its card: foldsim.vbin
 # on the V80, foldsim.xclbin on an XRT card (sw/runtime/foldsim/card.mk);
-# TARGET=cpu runs it compiled by Foldsim-CPU (sim/foldsim_cpu), in-process;
 # TARGET=avedsim, the default, simulates the same kernel in-process. The card
 # of TARGET=hw (FOLDSIM_CARD, FOLDSIM_RUN_ENV) is decided as the runtime decides it.
 ifneq ($(filter run-foldsim,$(MAKECMDGOALS)),)
@@ -314,7 +364,7 @@ include $(VORTEX_HOME)/sw/runtime/foldsim/card.mk
 endif
 
 run-foldsim: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw cpu,$(TARGET)),$(TARGET),avedsim)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/foldsim DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,avedsim)
 ifeq ($(TARGET), hw)
 ifeq ($(FOLDSIM_CARD_FLOW), aved)
 	$(VORTEX_HOME)/ci/v80_preflight.sh
@@ -325,11 +375,11 @@ else
 endif
 
 run-opae: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/opae DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/opae DESTDIR=$(VORTEX_RT_LIB)
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json OPAE_DRV_PATHS=$(OPAE_DRV_PATHS) LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=opae ./$(PROJECT) $(OPTS)
 
 run-xrt: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/xrt DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/xrt DESTDIR=$(VORTEX_RT_LIB)
 ifeq ($(TARGET), hw)
 	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json XRT_INI_PATH=$(VORTEX_RT_SRC)/xrt/xrt.ini EMCONFIG_PATH=$(FPGA_BIN_DIR) XRT_DEVICE_INDEX=$(XRT_DEVICE_INDEX) XCLBIN_PATH=$(FPGA_BIN_DIR)/vortex_afu.xclbin LD_LIBRARY_PATH=$(XILINX_XRT)/lib:$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=xrt ./$(PROJECT) $(OPTS)
 else ifeq ($(TARGET), hw_emu)
@@ -339,7 +389,7 @@ else
 endif
 
 run-aved: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/aved DESTDIR=$(VORTEX_RT_LIB)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/aved DESTDIR=$(VORTEX_RT_LIB)
 ifeq ($(filter hw sim, $(TARGET)),)
 	SCOPE_JSON_PATH=$(VORTEX_RT_LIB)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=aved ./$(PROJECT) $(OPTS)
 else
@@ -350,7 +400,7 @@ endif
 # (/dev/vortex-kria0, or VORTEX_KRIA_DEV); any other TARGET, kriasim, simulates
 # the Kria AFU in-process.
 run-kria: $(PROJECT) kernel.vxbin
-	$(RUNTIME_ARGS) $(MAKE) -C $(VORTEX_RT_SRC)/kria DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,kriasim)
+	$(RUNTIME_ARGS) $(VX_RT_LOCK) $(MAKE) -C $(VORTEX_RT_SRC)/kria DESTDIR=$(VORTEX_RT_LIB) TARGET=$(if $(filter hw,$(TARGET)),hw,kriasim)
 ifeq ($(TARGET), hw)
 	SCOPE_JSON_PATH=$(FPGA_BIN_DIR)/scope.json LD_LIBRARY_PATH=$(VORTEX_RT_LIB):$(LD_LIBRARY_PATH) VORTEX_DRIVER=kria ./$(PROJECT) $(OPTS)
 else

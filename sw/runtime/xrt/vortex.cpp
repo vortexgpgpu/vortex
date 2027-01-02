@@ -70,7 +70,7 @@ using namespace vortex;
 #define CTL_AP_RESTART (1 << 7)
 
 // ----- Command Processor regfile -----
-// The AXI-Lite demux in VX_afu_wrap routes host addresses 0x1000..0x1FFF
+// The AXI-Lite demux in Vortex_gpu routes host addresses 0x1000..0x1FFF
 // to the CP regfile (mapped to CP's native 0x000-based 12-bit address
 // space). Callers pass the CP-internal offset; cp_reg_* add this base.
 #define CP_BASE              0x1000     // host-side base of CP regfile

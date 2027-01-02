@@ -45,14 +45,10 @@ RTL_INCLUDE += -I$(SRC_DIR)
 # compilation flags
 CFLAGS += -DNDEBUG
 CFLAGS += -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN)
-# raw CONFIGS carries only an enum *value* (e.g. VX_CFG_TCU_TYPE=TFR); append the
+# raw CONFIGS carries only an enum *value* (e.g. VX_CFG_TCU_FEDP_TYPE=TFR); append the
 # resolved type selectors so an enum override selects its RTL implementation.
-CFLAGS += $(CONFIGS) $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
+CFLAGS += $(CONFIGS) $(filter -DVX_CFG_TCU_FEDP_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
 CFLAGS += $(RTL_INCLUDE)
-
-# update memory layout for 2MB RAM
-CFLAGS += -DSTARTUP_ADDR=32\'h80000
-CFLAGS += -DVX_CFG_STACK_BASE_ADDR=32\'hFF000
 
 all: build
 

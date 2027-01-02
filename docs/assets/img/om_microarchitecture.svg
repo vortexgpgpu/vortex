@@ -150,7 +150,7 @@
 
   <rect x="1040" y="240" width="284" height="80" rx="6" class="unit"/>
   <text x="1052" y="264" class="tb">RASTER early-Z</text>
-  <text x="1052" y="286" class="ts">reads committed depth through</text>
+  <text x="1052" y="286" class="ts">reads and writes depth through</text>
   <text x="1052" y="304" class="ts">the same cache: coherent</text>
 
   <rect x="1040" y="352" width="284" height="150" rx="6" class="mem"/>

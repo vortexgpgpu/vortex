@@ -28,6 +28,8 @@ module VX_cache_req_port import VX_gpu_pkg::*; #(
     parameter ADDR_WIDTH      = 30, // Word address width
     parameter TAG_WIDTH       = 1,  // Request tag width
     parameter MERGE_GROUP     = 1,  // Read-merge group size (1: no read merging)
+    parameter bit SLICE_BIND  = 0,
+    parameter SLICE_GRANULE   = 1,
     parameter BANK_HASH       = 0,  // Hashed bank select (cache_bank_hash)
     parameter SET_HASH        = 0,  // Hashed set index (cache_set_hash)
     parameter LINE_SEL_BITS   = 0,  // Set select bits of the bank's line address
@@ -137,17 +139,25 @@ module VX_cache_req_port import VX_gpu_pkg::*; #(
     assign in_ready  = rsp_take || ((follower ? follower_ready : stage_in_ready) && input_enable);
 
     // the bank select and the request for the banks
-    wire [LINE_ADDR_WIDTH-1:0] line_addr = in_addr[(BANK_SEL_BITS + WORD_SEL_BITS) +: LINE_ADDR_WIDTH];
+    wire [LINE_ADDR_WIDTH-1:0] line_addr;
     wire [BANK_SEL_WIDTH-1:0] bank_id;
-    if (NUM_BANKS > 1) begin : g_multibanks
-        wire [BANK_SEL_BITS-1:0] raw_bid = in_addr[WORD_SEL_BITS +: BANK_SEL_BITS];
-        if (BANK_HASH != 0) begin : g_hash
-            assign bank_id = raw_bid ^ BANK_SEL_BITS'(cache_bank_hash(32'(line_addr), BANK_SEL_BITS));
-        end else begin : g_raw
-            assign bank_id = raw_bid;
+    if (SLICE_BIND) begin : g_bound
+        wire [63:0] byte_addr = 64'(in_addr) << `CLOG2(WORD_SIZE);
+        wire [63:0] local_addr = l2_slice_local_addr(byte_addr, `CLOG2(SLICE_GRANULE), BANK_SEL_BITS);
+        assign line_addr = LINE_ADDR_WIDTH'(local_addr >> (`CLOG2(WORD_SIZE) + WORD_SEL_BITS));
+        assign bank_id = BANK_SEL_WIDTH'(l2_slice_channel(byte_addr, `CLOG2(SLICE_GRANULE), BANK_SEL_BITS));
+    end else begin : g_interleaved
+        assign line_addr = in_addr[(BANK_SEL_BITS + WORD_SEL_BITS) +: LINE_ADDR_WIDTH];
+        if (NUM_BANKS > 1) begin : g_multibanks
+            wire [BANK_SEL_BITS-1:0] raw_bid = in_addr[WORD_SEL_BITS +: BANK_SEL_BITS];
+            if (BANK_HASH != 0) begin : g_hash
+                assign bank_id = raw_bid ^ BANK_SEL_BITS'(cache_bank_hash(32'(line_addr), BANK_SEL_BITS));
+            end else begin : g_raw
+                assign bank_id = raw_bid;
+            end
+        end else begin : g_singlebank
+            assign bank_id = '0;
         end
-    end else begin : g_singlebank
-        assign bank_id = '0;
     end
 
     wire [WORD_SEL_WIDTH-1:0] wsel;

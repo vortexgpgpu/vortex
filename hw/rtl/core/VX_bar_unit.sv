@@ -44,8 +44,10 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
 
     //                    warp mask + warp count + event count
     localparam EVENT_WIDTH = `CLOG2(`VX_CFG_MAX_BAR_EVENTS + 1);
-    // the count holds warps for a local barrier, cores for a global one
-    localparam COUNT_W = `MAX(NW_WIDTH, CORE_ID_WIDTH);
+    // the count holds the arrivals of a local barrier, whose participants
+    // include engine arrivals (tc.commit) beside the warps, or the cores of a
+    // global one: the full arrival-count field
+    localparam COUNT_W = BAR_SIZE_W;
     localparam BAR_STATEW = 1 + `VX_CFG_NUM_WARPS + COUNT_W + EVENT_WIDTH;
     localparam GBAR_REQW = NB_WIDTH + CORE_ID_WIDTH;
     localparam USE_GBAR = ((`VX_CFG_NUM_CORES * `VX_CFG_NUM_CLUSTERS) > 1);
@@ -132,7 +134,7 @@ module VX_bar_unit import VX_gpu_pkg::*; #(
             `endif
             end else if (req_data.is_arrive) begin
                 // barrier arrival
-                if (count_r == COUNT_W'(NW_WIDTH'(req_data.size_m1))) begin
+                if (count_r == req_data.size_m1) begin
                     count_n = '0;
                     if (events_r == 0) begin
                         arrived_n = 0;

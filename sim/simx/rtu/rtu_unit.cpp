@@ -34,7 +34,7 @@ inline uint32_t float_to_bits(float f) {
   std::memcpy(&bits, &f, sizeof(float));
   return bits;
 }
-// Low 32 bits of a (NaN-boxed) FP source operand = the raw f32 bits.
+// Low 32 bits of an FP source operand = the raw f32 bits (Zfinx).
 inline uint32_t fp_src_bits(const instr_trace_t *trace, uint32_t src, uint32_t t) {
   return static_cast<uint32_t>(trace->src_data[src].at(t).u64 & 0xffffffffu);
 }
@@ -72,24 +72,47 @@ uint32_t RtuUnit::first_lane_src(const instr_trace_t *trace, uint32_t src) {
 
 // The warp takes its first free staging entry. Entries are the warp's alone,
 // so its traces never wait on another warp's.
-bool RtuUnit::reserve_trace(uint32_t wid) {
-  auto &ws = warps_.at(wid);
-  if (ws.resv >= 0) {
-    return true;
-  }
+int32_t RtuUnit::free_handle(uint32_t wid) const {
   for (uint32_t j = 0; j < kRtuTraceDepth; ++j) {
     if (handles_.at(j * VX_CFG_NUM_WARPS + wid).flushing) {
-      return false;
+      return -1;
     }
   }
   for (uint32_t j = 0; j < kRtuTraceDepth; ++j) {
     uint32_t hnd = j * VX_CFG_NUM_WARPS + wid;
     if (!handles_.at(hnd).open && !handles_.at(hnd).freeing) {
-      ws.resv = int32_t(hnd);
-      return true;
+      return int32_t(hnd);
     }
   }
-  return false;
+  return -1;
+}
+
+bool RtuUnit::reserve_trace(uint32_t wid) {
+  auto &ws = warps_.at(wid);
+  if (ws.resv < 0) {
+    ws.resv = free_handle(wid);
+  }
+  return ws.resv >= 0;
+}
+
+bool RtuUnit::op_ready(const instr_trace_t *trace, uint32_t block_id) const {
+  const auto &bs = blocks_.at(block_id);
+  switch (std::get<GfxwType>(trace->op_type)) {
+  case GfxwType::TRACE: {
+    auto args = std::get<IntrGfxwArgs>(trace->instr_ptr->get_args());
+    return args.uop != 0 || warps_.at(trace->wid).resv >= 0 || free_handle(trace->wid) >= 0;
+  }
+  case GfxwType::WAIT: {
+    uint32_t hnd = first_lane_src(trace, 0) & kHandleMask;
+    return !(bs.cont_held && bs.cont_buf.slot_idx == hnd);
+  }
+  case GfxwType::CB_RET: {
+    uint32_t hnd = (first_lane_src(trace, 0) >> VX_RT_CB_HANDLE_SHIFT) & kHandleMask;
+    return hnd >= kRtuHandles || !handles_.at(hnd).cand_open || !handles_.at(hnd).spilled || !bs.cont_held;
+  }
+  default:
+    return true;
+  }
 }
 
 void RtuUnit::release(uint32_t handle) {
@@ -134,25 +157,45 @@ void RtuUnit::tick(const WarpMask &starts) {
         continue;
       }
       h.flushing = true;
-      flush_q_.push_back(hnd);
-      if (cont_held_ && cont_buf_.slot_idx == hnd) {
-        cont_held_ = false;
-        rst_pend_ = false;
+      auto &bs = block_of(w);
+      bs.flush_q.push_back(hnd);
+      if (bs.cont_held && bs.cont_buf.slot_idx == hnd) {
+        bs.cont_held = false;
+        bs.rst_pend = false;
       }
     }
   }
-  // acknowledge a SPILLED notice: every CONTINUE sent before it is ahead
-  if (ack_pend_ && !req_busy()) {
-    req_send(ack_req_);
-    ack_pend_ = false;
+}
+
+bool RtuUnit::replay_ready(const BlockState &bs) const {
+  return bs.cont_held && !bs.rst_pend && !handles_.at(bs.cont_buf.slot_idx).spilled;
+}
+
+bool RtuUnit::side_pending(uint32_t block_id) const {
+  const auto &bs = blocks_.at(block_id);
+  return bs.ack_pend || bs.rst_pend || !bs.flush_q.empty() || replay_ready(bs);
+}
+
+bool RtuUnit::send_side(uint32_t block_id) {
+  if (req_busy()) {
+    return false;
   }
-  if (rst_pend_ && !req_busy()) {
-    req_send(rst_req_);
-    rst_pend_ = false;
+  auto &bs = blocks_.at(block_id);
+  // the acknowledgement of a SPILLED notice goes behind every CONTINUE its
+  // block sent before it
+  if (bs.ack_pend) {
+    req_send(bs.ack_req);
+    bs.ack_pend = false;
+    return true;
   }
-  if (!flush_q_.empty() && !req_busy()) {
-    uint32_t hnd = flush_q_.front();
-    flush_q_.erase(flush_q_.begin());
+  if (bs.rst_pend) {
+    req_send(bs.rst_req);
+    bs.rst_pend = false;
+    return true;
+  }
+  if (!bs.flush_q.empty()) {
+    uint32_t hnd = bs.flush_q.front();
+    bs.flush_q.erase(bs.flush_q.begin());
     RtuReq req;
     req.kind = RtuReqKind::WAIT;
     req.wait_kind = RtuWaitKind::FLUSH;
@@ -160,12 +203,15 @@ void RtuUnit::tick(const WarpMask &starts) {
     req.slot_idx = hnd;
     req.gen = handles_.at(hnd).gen;
     req_send(req);
+    return true;
   }
-  // replay the held CONTINUE once its trace is back
-  if (cont_held_ && !rst_pend_ && !handles_.at(cont_buf_.slot_idx).spilled && !req_busy()) {
-    req_send(cont_buf_);
-    cont_held_ = false;
+  // a held CONTINUE replays once its trace is back
+  if (replay_ready(bs)) {
+    req_send(bs.cont_buf);
+    bs.cont_held = false;
+    return true;
   }
+  return false;
 }
 
 bool RtuUnit::wait_would_complete(const instr_trace_t *trace) const {
@@ -201,7 +247,8 @@ bool RtuUnit::process_wait(instr_trace_t *trace, uint32_t block_id, instr_trace_
   uint32_t hnd = first_lane_src(trace, 0) & kHandleMask;
   RTU_CHECK(hnd < kRtuHandles);
   const auto &h = handles_.at(hnd);
-  if (cont_held_ && cont_buf_.slot_idx == hnd) {
+  const auto &bs = block_at(block_id, wid);
+  if (bs.cont_held && bs.cont_buf.slot_idx == hnd) {
     return false; // its CONTINUE has to reach the RTU first
   }
   bool present = ws.resp_ready && ws.resp_hnd == hnd;
@@ -264,16 +311,17 @@ RtuUnit::PendingWriteback RtuUnit::on_record(const RtuRsp &rsp) {
   if (rsp.kind == RtuRspKind::SPILLED || rsp.kind == RtuRspKind::RESTORED) {
     handles_.at(hnd).spilled = (rsp.kind == RtuRspKind::SPILLED);
     if (rsp.kind == RtuRspKind::SPILLED) {
-      RTU_CHECK(!ack_pend_ && "the RTU evicts one trace at a time");
-      ack_pend_ = true;
-      ack_req_ = RtuReq();
-      ack_req_.kind = RtuReqKind::RESTORE;
-      ack_req_.ack = true;
-      ack_req_.uuid = rsp.uuid;
-      ack_req_.tag = uint32_t(rsp.uuid);
-      ack_req_.warp_id = wid;
-      ack_req_.slot_idx = hnd;
-      ack_req_.gen = handles_.at(hnd).gen;
+      auto &bs = block_of(wid);
+      RTU_CHECK(!bs.ack_pend && "the RTU evicts one trace at a time");
+      bs.ack_pend = true;
+      bs.ack_req = RtuReq();
+      bs.ack_req.kind = RtuReqKind::RESTORE;
+      bs.ack_req.ack = true;
+      bs.ack_req.uuid = rsp.uuid;
+      bs.ack_req.tag = uint32_t(rsp.uuid);
+      bs.ack_req.warp_id = wid;
+      bs.ack_req.slot_idx = hnd;
+      bs.ack_req.gen = handles_.at(hnd).gen;
     }
     return {nullptr, 0};
   }
@@ -339,12 +387,13 @@ instr_trace_t* RtuUnit::process_cb_ret(instr_trace_t* trace, uint32_t block_id) 
     return nullptr;
   }
   auto &h = handles_.at(hnd);
-  // A CONTINUE to a spilled trace waits in the unit's one CONTINUE buffer
-  // while a RESTORE brings the trace back; a second one waits here. Its
-  // RESTORE goes out behind the acknowledgement of the SPILLED notice (tick
-  // sends the acknowledgement first), or the RTU would take it for a trace
-  // whose eviction was called off.
-  if (h.spilled && cont_held_) {
+  auto &bs = block_at(block_id, wid);
+  // A CONTINUE to a spilled trace waits in its block's one CONTINUE buffer
+  // while a RESTORE brings the trace back; a second one of that block waits
+  // here. Its RESTORE goes out behind the acknowledgement of the SPILLED
+  // notice (send_side sends the acknowledgement first), or the RTU would take it
+  // for a trace whose eviction was called off.
+  if (h.spilled && bs.cont_held) {
     return nullptr;
   }
   RtuReq req;
@@ -377,10 +426,10 @@ instr_trace_t* RtuUnit::process_cb_ret(instr_trace_t* trace, uint32_t block_id) 
     restore.warp_id = wid;
     restore.slot_idx = hnd;
     restore.gen = h.gen;
-    rst_req_ = restore;
-    rst_pend_ = true;
-    cont_held_ = true;
-    cont_buf_ = req;
+    bs.rst_req = restore;
+    bs.rst_pend = true;
+    bs.cont_held = true;
+    bs.cont_buf = req;
   } else {
     req_send(req);
   }
@@ -515,13 +564,14 @@ Instr::Ptr RtuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
   uint32_t rs1_idx = macro_instr.get_src_reg(0).idx;   // config / handle
 
   if (rtu_type == GfxwType::GETWF || rtu_type == GfxwType::GETW) {
-    // Windowed read: uop i writes window slot (start+i) into reg (rd_base + i).
-    // No source operands — the data comes from the RTU regfile. GETWF -> FP
-    // (NaN-boxed), GETW -> GP (raw).
-    uop->set_dest_reg(rd_idx + uop_index,
-                      rtu_type == GfxwType::GETWF ? RegType::Float : RegType::Integer);
+    // Windowed read: uop i writes window slot (start+i) into reg (rd_base + i),
+    // the register number wrapping as the hardware's does; the uop that lands
+    // on x0 writes nothing. No source operands — the data comes from the RTU
+    // regfile. GETWF -> a single (sign-extended), GETW -> raw.
+    uop->set_dest_reg((rd_idx + uop_index) % MAX_NUM_REGS,
+                      rtu_type == GfxwType::GETWF ? FpRegType : RegType::Integer);
   } else if (rtu_type == GfxwType::TRACE) {
-    // f0..f7 ray window streamed three regs per uop.
+    // the a0..a7 ray window (RTU_RAY_REG up) streamed three regs per uop.
     switch (uop_index) {
     case 0: // GP config: read rs1 lanes (and the per-lane config), write handle.
       uop->set_dest_reg(rd_idx, RegType::Integer);
@@ -531,19 +581,19 @@ Instr::Ptr RtuUopGen::get(const Instr& macro_instr, uint32_t uop_index) {
         uop->set_src_reg(2, macro_instr.get_src_reg(2).idx, RegType::Integer);
       }
       break;
-    case 1: // origin.xyz <- f0,f1,f2
-      uop->set_src_reg(0, 0, RegType::Float);
-      uop->set_src_reg(1, 1, RegType::Float);
-      uop->set_src_reg(2, 2, RegType::Float);
+    case 1: // origin.xyz <- a0,a1,a2
+      uop->set_src_reg(0, RTU_RAY_REG + 0, FpRegType);
+      uop->set_src_reg(1, RTU_RAY_REG + 1, FpRegType);
+      uop->set_src_reg(2, RTU_RAY_REG + 2, FpRegType);
       break;
-    case 2: // dir.xyz <- f3,f4,f5
-      uop->set_src_reg(0, 3, RegType::Float);
-      uop->set_src_reg(1, 4, RegType::Float);
-      uop->set_src_reg(2, 5, RegType::Float);
+    case 2: // dir.xyz <- a3,a4,a5
+      uop->set_src_reg(0, RTU_RAY_REG + 3, FpRegType);
+      uop->set_src_reg(1, RTU_RAY_REG + 4, FpRegType);
+      uop->set_src_reg(2, RTU_RAY_REG + 5, FpRegType);
       break;
-    case 3: // tmin,tmax <- f6,f7 (then arm)
-      uop->set_src_reg(0, 6, RegType::Float);
-      uop->set_src_reg(1, 7, RegType::Float);
+    case 3: // tmin,tmax <- a6,a7 (then arm)
+      uop->set_src_reg(0, RTU_RAY_REG + 6, FpRegType);
+      uop->set_src_reg(1, RTU_RAY_REG + 7, FpRegType);
       break;
     default:
       std::abort();
@@ -634,7 +684,7 @@ instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_i
     }
     return trace;
   }
-  case 1:  // origin.xyz <- f0,f1,f2
+  case 1: // origin.xyz <- a0,a1,a2
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       if (!trace->tmask.test(t)) continue;
       auto& ray = trace_ray_.at(wid)[t];
@@ -643,7 +693,7 @@ instr_trace_t* RtuUnit::process_trace_uop(instr_trace_t* trace, uint32_t block_i
       ray.origin[2] = fp_src_bits(trace, 2, t);
     }
     return trace;
-  case 2:  // dir.xyz <- f3,f4,f5
+  case 2: // dir.xyz <- a3,a4,a5
     for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
       if (!trace->tmask.test(t)) continue;
       auto& ray = trace_ray_.at(wid)[t];

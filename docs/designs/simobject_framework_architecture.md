@@ -45,7 +45,7 @@ In short:
 | `SimPortOut<T>` / `SimPortIn<T>` | `bind(&in, latency)` once; `full()` before `send()`; a packet sent at *c* with latency *d* is visible at *c + d*; capacity counts packets in flight and visible |
 | `SimEventLink<Msg>` | a strobe with delay ≥ 1; cannot be refused |
 | `SimPlatform` | `Create`, `reset()`, `reset_launch()`, `tick()`, `run_until()`, `idle()`, `set_num_workers()`, `set_quantum()` |
-| domains | `SimPlatform::DomainScope` in topology containers; across domains only through `RegSlice` or an event link |
+| domains | `SimPlatform::DomainScope` in topology containers; across domains only through `RegSlice`, a boundary output (`SimPortOut::set_boundary`) or an event link |
 
 ## 3. How does it work
 
@@ -81,7 +81,7 @@ then append order. Three things travel here:
 - a packet sent across domains, re-issued into the target's port with one
   cycle less latency, so it lands on the same cycle;
 - an event-link handler;
-- a `RegSlice` credit return.
+- a credit return of a `RegSlice` or a boundary output.
 
 ### 3.3 ③ Ready set and scan
 
@@ -120,8 +120,8 @@ next cycle.
 `empty()` compares the ring head's ready cycle with the domain's clock. It is
 one load and one compare, with no virtual call. `pop()` removes the head and
 lowers the in-flight count. It also wakes every producer waiting on the port,
-and runs the port's `pop_callback`, which is how `RegSlice` returns a credit
-through ② to the sending domain. A handler port takes at most one packet per
+and runs the port's `pop_callback`, which is how a `RegSlice` or a boundary
+output returns a credit through ② to the sending domain. A handler port takes at most one packet per
 cycle and stays awake while another packet is visible.
 
 ![Port timing forms](../assets/img/simobject_port_timing.svg)
@@ -199,7 +199,7 @@ each task keeps the creation-order semantics, so cycles are unchanged.
 34.1% on softmax and 29.3% on sgemmx.
 
 **Cost.** Each unit must state its `busy()` correctly. A `busy()` that turns
-false too early changes cycle counts, which `model_parity` and `perf_gate`
+false too early changes cycle counts, which `sim_gate`
 catch.
 
 ### 4.2 Packets written at send time
@@ -331,9 +331,10 @@ link together.
 - A handler port takes one packet per cycle.
 - A timed port has a fixed capacity. A functional port grows to at most 2²⁰
   entries, then asserts.
-- A send across domains needs latency ≥ 1 and a `RegSlice` output
-  (`mark_boundary()`). An unregistered crossing is reported at the first
-  reset, and execution stays on one thread.
+- A send across domains needs latency ≥ 1 and a `RegSlice` output or a
+  boundary output (`mark_boundary()`; `set_boundary()` for the latter, whose
+  reader port then has no other pop callback). An unregistered crossing is
+  reported at the first reset, and execution stays on one thread.
 - `run_until` with voters aborts on a cross-domain call between domains no
   port joins.
 - Event links need a delay ≥ 1. A delay above 1 is re-sent one cycle at a
@@ -352,7 +353,7 @@ link together.
 | [`library.cpp`](../../sim/common/tests/simobject/library.cpp) | the library units against golden logs |
 | `simx_mt-1`, `simx_functional-1..3` ([`debug.yaml`](../../ci/testcases/debug.yaml)) | sgemm with `SIMX_MT=4`, functional, functional MT, functional with `SIMX_QUANTUM=100` |
 | [`ci/check_simx_mt_boundary.sh`](../../ci/check_simx_mt_boundary.sh) | no threading vocabulary in `sim/simx/` (C-SIM-4) |
-| `model_parity`, `perf_gate` | that a model's `busy()` and wake-ups keep cycles exact |
+| `sim_gate` | that a model's `busy()` and wake-ups keep cycles exact |
 
 | Knob | Default | Meaning |
 |---|---|---|

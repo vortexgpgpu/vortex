@@ -42,9 +42,14 @@ import VX_tcu_pkg::*;
 
     VX_mem_bus_if.master    icache_bus_if [ICACHE_NUM_REQS],
 
-    // None of this core's requests is held on its way to the dcache, in its
-    // dMMU lanes or on the link.
-    input wire              dcache_path_drained,
+    // Per LSU block (with VM, for the whole core in every bit): none of the
+    // block's requests is held on its way to the dcache, in this core's dMMU
+    // lanes or on the link, and none of its stores in a shared dcache's input
+    // arbiters.
+    input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] dcache_path_drained,
+    // Per LSU block: none of the block's stores is in a dcache port's request
+    // stage short of its bank.
+    input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] dcache_staged_drained,
 
 `ifdef VX_CFG_EXT_DXA_ENABLE
     VX_dxa_req_bus_if.master dxa_req_bus_if,
@@ -79,17 +84,25 @@ import VX_tcu_pkg::*;
     output wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_busy,
     output wire             busy
 );
+    // the warp-group lane ops and the tensor core's block shape assume it
+    `STATIC_ASSERT (`IS_POW2(`VX_CFG_NUM_THREADS), ("VX_CFG_NUM_THREADS must be a power of two"))
+
     VX_warp_shared_if   warp_shared_if[`VX_CFG_NUM_SFU_BLOCKS]();
 
 `ifdef VX_CFG_EXT_DXA_ENABLE
     VX_txbar_bus_if     dxa_txbar_bus_if();
 `endif
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifdef TCU_WARP_WGMMA_ENABLE
     VX_txbar_bus_if     tcu_block_txbar_bus_if[`VX_CFG_NUM_TCU_BLOCKS]();
+`endif
 
     // The barrier unit's posted updates: with DXA its completions, first, then
-    // the WG_COMMIT arrivals. The DXA completion queue does not wait, so it
+    // the WG_COMMIT or tc.commit arrivals. The DXA completion queue does not wait, so it
     // has fixed priority; a TCU block holds its commits while its arrivals wait.
+    // With UMMA the output is registered: a tc.commit arrival is computed from
+    // the engine's step counters, and the barrier store's read address is
+    // selected from it. A WG_COMMIT arrives registered from VX_tcu_shared.
     localparam TXBAR_TCU_IDX = `VX_CFG_EXT_DXA_ENABLED;
     VX_txbar_bus_if     txbar_bus_in_if[TXBAR_TCU_IDX + 1]();
     VX_txbar_bus_if     txbar_bus_if();
@@ -102,7 +115,8 @@ import VX_tcu_pkg::*;
 
     VX_txbar_arb #(
         .NUM_REQS (TXBAR_TCU_IDX + 1),
-        .ARBITER  ("P")
+        .ARBITER  ("P"),
+        .OUT_BUF  (`VX_CFG_TCU_UMMA_ENABLED ? 3 : 0)
     ) txbar_arb (
         .clk        (clk),
         .reset      (reset),
@@ -113,13 +127,19 @@ import VX_tcu_pkg::*;
 
     // the LSU blocks' memory paths
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_path_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lmem_store_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_sent;
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty;
+    assign lsu_store_empty = lsu_path_empty & lmem_store_empty;
 `ifdef VX_CFG_LMEM_ENABLE
     VX_lsu_mem_if #(
         .NUM_LANES (`VX_CFG_NUM_LSU_LANES),
         .DATA_SIZE (LSU_WORD_SIZE),
         .TAG_WIDTH (LSU_TAG_WIDTH)
     ) lsu_lmem_if[`VX_CFG_NUM_LSU_BLOCKS]();
+`else
+    assign lmem_store_empty = '1;
 `endif
     VX_mem_bus_if #(
         .DATA_SIZE (DCACHE_WORD_SIZE),
@@ -180,42 +200,135 @@ import VX_tcu_pkg::*;
     VX_dcr_flush_if dcr_flush_icache_if();
     fence_op_t dcr_flush_op;
 
-    // the in-core global-store path is empty
-    wire mem_unit_empty = (& lsu_store_empty);
+    // the in-core global-store path is empty. The flush does not wait for
+    // local writes, except with row engines and several LSU blocks, as before.
+    wire mem_unit_empty;
+    if (`VX_CFG_LMEM_ENABLED && `VX_CFG_LMEM_WR_ROW_ENABLED && (`VX_CFG_NUM_LSU_BLOCKS > 1)) begin : g_row_drain
+        assign mem_unit_empty = (& lsu_store_empty);
+    end else begin : g_path_drain
+        assign mem_unit_empty = (& lsu_path_empty);
+    end
     wire mem_unit_busy;
 
-`ifdef VX_CFG_VM_ENABLE
     // A barrier fences this core's data requests on their way to the dcache:
     // none waits at the dMMU input, none is in this core's dMMU lanes or on the
     // link. Fetches order no data and other cores' requests belong to their own
     // barriers. Release: the path drains; the dMMU and the link drain without
     // this core, and the barrier's warp issues nothing while it waits; a lane
-    // counts only its own requests in the shared miss station. Other warps of
-    // this core, and other cores' walks through the shared walker and miss
-    // station, can delay the release but never hold it.
+    // counts only its own requests in the shared miss station.
     // Stress: vm:* with 2 cores per socket (barrier kernels beside traffic).
-    // The path status is registered, set only for a cycle in which the path
-    // was idle and accepted none of this core's requests, so it never reports
-    // a request-holding path as drained. The two bits go to the slices
+    // Even without translation or a link, the per-lane arbiters in front of a
+    // shared dcache, or of its bypass when there is none, can hold a store
+    // past another lane's post-barrier load. Those arbiters drain without
+    // this core: the cache takes each lane's head whatever the barrier does,
+    // and the round-robin reaches this core's store. A dcache with more than
+    // four ports takes a store into a port's request stage, where a later
+    // request on another port can still reach the bank first; the store
+    // leaves the stage whatever the barrier does.
+    // With VM the barrier waits for the whole core: none of its requests at
+    // its dcache ports, and its path drained, registered, set only for a
+    // cycle in which the path was idle and accepted none of this core's
+    // requests. Other warps of this core can delay the release for as long as
+    // they keep sending.
+    // Otherwise it waits for its warp's LSU blocks only, as it does for the
+    // LSU's own drain, which is as before. At the ports, in a shared dcache's
+    // input arbiters and in the port stages it waits for their stores only.
+    // A link reports a block idle only when it holds none of the block's
+    // requests and responses, loads included; those loads await their
+    // responses, for which the LSU's own drain already waits unless the
+    // warp-scope option is on. Its waiting bit is a store of the block valid
+    // at a port that takes it straight from the LSU, whose requests behind it
+    // are still in the LSU (its drain covers them), or a store in the flush
+    // injector's buffer in front of a port, counted from the LSU's handshake
+    // to the port's. The LSU's store drain covers the handshake's own cycle,
+    // so the count's registered input is not early. The status is registered,
+    // set only for a cycle in which the block's link was idle, its arbiters
+    // and stages held none of its stores and none of them was valid at its
+    // ports, so it covers the store that left a port in that cycle and that
+    // the counts see a cycle later. A store not taken stays a valid store.
+    // Requests of other blocks never delay it. The two bits go to the slices
     // uncombined, as the LSU blocks' do.
-    wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
-    wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
-    for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting
-        assign dcache_req_waiting[i] = dcache_bus_if[i].req_valid;
-        assign dcache_req_fire[i]    = dcache_bus_if[i].req_valid && dcache_bus_if[i].req_ready;
+    localparam BAR_VM     = (`VX_CFG_VM_ENABLED != 0);
+    localparam BAR_PATH   = (`VX_CFG_L1_LINK_LATENCY != 0) || (`VX_CFG_SOCKET_SIZE > `UP(`VX_CFG_NUM_DCACHES));
+    localparam BAR_STAGED = (`VX_CFG_NUM_DCACHES > 0) && (DCACHE_NUM_REQS > 4);
+    wire core_req_idle;
+    wire core_path_fenced;
+    if (BAR_VM) begin : g_bar_core
+        wire [DCACHE_NUM_REQS-1:0] dcache_req_waiting;
+        wire [DCACHE_NUM_REQS-1:0] dcache_req_fire;
+        for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_waiting
+            assign dcache_req_waiting[i] = dcache_bus_if[i].req_valid;
+            assign dcache_req_fire[i]    = dcache_bus_if[i].req_valid && dcache_bus_if[i].req_ready;
+        end
+        reg dcache_path_fenced;
+        always @(posedge clk) begin
+            if (reset) begin
+                dcache_path_fenced <= 1'b1;
+            end else begin
+                dcache_path_fenced <= dcache_path_drained[0] && ~(| dcache_req_fire);
+            end
+        end
+        assign core_req_idle    = ~(| dcache_req_waiting);
+        assign core_path_fenced = dcache_path_fenced;
+    end else begin : g_bar_nocore
+        assign core_req_idle    = 1'b1;
+        assign core_path_fenced = 1'b1;
     end
-    reg dcache_path_fenced;
-    always @(posedge clk) begin
-        if (reset) begin
-            dcache_path_fenced <= 1'b1;
-        end else begin
-            dcache_path_fenced <= dcache_path_drained && ~(| dcache_req_fire);
+
+    wire [MMU_EMPTY_W-1:0] mmu_empty;
+    if ((!BAR_VM && BAR_PATH) || BAR_STAGED) begin : g_bar_block
+        localparam BLOCK_PORTS = DCACHE_NUM_REQS / `VX_CFG_NUM_LSU_BLOCKS;
+        `STATIC_ASSERT(BLOCK_PORTS * `VX_CFG_NUM_LSU_BLOCKS == DCACHE_NUM_REQS, ("invalid parameter: DCACHE_NUM_REQS=%0d", DCACHE_NUM_REQS))
+        // the lanes with a flush injector's buffer in front of the port
+        localparam FLUSH_LANES = (`VX_CFG_SOCKET_SIZE == `VX_CFG_NUM_DCACHES) ? 1 : DCACHE_NUM_REQS;
+        wire [DCACHE_NUM_REQS-1:0] dcache_store_valid;
+        wire [DCACHE_NUM_REQS-1:0] dcache_store_queued;
+        for (genvar i = 0; i < DCACHE_NUM_REQS; ++i) begin : g_dcache_req_valid
+            assign dcache_store_valid[i] = dcache_bus_if[i].req_valid && dcache_bus_if[i].req_data.rw;
+            // the fence reads a store's valid for its fire: a request not
+            // taken stays valid, and stays a store
+            `ASSERT_STALL_HOLD(dcache_bus_if[i].req_valid, dcache_bus_if[i].req_ready, dcache_bus_if[i].req_data.rw)
+            if (BAR_VM) begin : g_core
+                // the whole core's waiting bit covers every request at the ports
+                assign dcache_store_queued[i] = 1'b0;
+            end else if (i < FLUSH_LANES) begin : g_buffered
+                wire buf_store_empty;
+                VX_mem_req_pending #(
+                    .NUM_INPUTS  (1),
+                    .NUM_OUTPUTS (1)
+                ) buf_store_pending (
+                    .clk      (clk),
+                    .reset    (reset),
+                    .in_fire  (lsu_dcache_bus_if[i].req_valid && lsu_dcache_bus_if[i].req_ready && lsu_dcache_bus_if[i].req_data.rw),
+                    .out_fire (dcache_store_valid[i] && dcache_bus_if[i].req_ready),
+                    .empty    (buf_store_empty)
+                );
+                assign dcache_store_queued[i] = ~buf_store_empty;
+            end else begin : g_direct
+                assign dcache_store_queued[i] = dcache_store_valid[i];
+            end
+        end
+        for (genvar b = 0; b < `VX_CFG_NUM_LSU_BLOCKS; ++b) begin : g_block
+            wire dcache_req_waiting   = (| dcache_store_queued[b * BLOCK_PORTS +: BLOCK_PORTS]);
+            wire dcache_store_waiting = (| dcache_store_valid[b * BLOCK_PORTS +: BLOCK_PORTS]);
+            wire block_drained = (BAR_VM || !BAR_PATH || dcache_path_drained[b])
+                              && (!BAR_STAGED || dcache_staged_drained[b]);
+            reg dcache_block_fenced;
+            always @(posedge clk) begin
+                if (reset) begin
+                    dcache_block_fenced <= 1'b1;
+                end else begin
+                    dcache_block_fenced <= block_drained && ~dcache_store_waiting;
+                end
+            end
+            assign mmu_empty[2 * b +: 2] = {core_req_idle && ~dcache_req_waiting, core_path_fenced && dcache_block_fenced};
+        end
+    end else begin : g_bar_unblocked
+        `UNUSED_VAR (dcache_staged_drained)
+        for (genvar b = 0; b < `VX_CFG_NUM_LSU_BLOCKS; ++b) begin : g_block
+            assign mmu_empty[2 * b +: 2] = {core_req_idle, core_path_fenced};
         end
     end
-    wire [MMU_EMPTY_W-1:0] mmu_empty = {~(| dcache_req_waiting), dcache_path_fenced};
-`else
-    wire [MMU_EMPTY_W-1:0] mmu_empty = '1;
-`endif
 
 
     // Stores are ack-less and lag warp exit, so the dcache flush waits until every
@@ -231,14 +344,14 @@ import VX_tcu_pkg::*;
         always @(posedge clk) begin
             if (reset || ~dcr_flush_if.req) begin
                 dcache_flush_go_r <= 1'b0;
-            end else if (store_drained && dcache_path_drained) begin
+            end else if (store_drained && (& dcache_path_drained) && (& dcache_staged_drained)) begin
                 dcache_flush_go_r <= 1'b1;
             end
         end
         assign dcr_flush_dcache_if.req = dcr_flush_if.req
-                                      && ((store_drained && dcache_path_drained) || dcache_flush_go_r);
+                                      && ((store_drained && (& dcache_path_drained) && (& dcache_staged_drained)) || dcache_flush_go_r);
     end else begin : g_flush_direct
-        `UNUSED_VAR (dcache_path_drained)
+        `UNUSED_VAR ({dcache_path_drained, dcache_staged_drained})
         assign dcr_flush_dcache_if.req = dcr_flush_if.req && store_drained;
     end
     // Only the dcache flush walks the shared levels (the icache does not
@@ -253,6 +366,11 @@ import VX_tcu_pkg::*;
     assign dcr_flush_if.done = dcr_flush_dcache_if.done & dcr_flush_icache_if.done;
 `endif
 
+`ifdef VX_CFG_VM_ENABLE
+    wire [`VX_CFG_XLEN-1:0] dcr_satp;
+`endif
+    wire [`VX_CFG_XLEN-1:0] dcr_tls;
+
     VX_dcr_data #(
         .INSTANCE_ID (`SFORMATF(("%s-dcr_data", INSTANCE_ID)))
     ) dcr_data (
@@ -262,7 +380,11 @@ import VX_tcu_pkg::*;
         .dcr_bus_if (dcr_bus_if),
         .dcr_csr_if (dcr_csr_if),
         .dcr_flush_if(dcr_flush_if),
-        .flush_op   (dcr_flush_op)
+        .flush_op   (dcr_flush_op),
+    `ifdef VX_CFG_VM_ENABLE
+        .satp       (dcr_satp),
+    `endif
+        .tls        (dcr_tls)
     );
 
     wire sched_busy;
@@ -378,17 +500,13 @@ import VX_tcu_pkg::*;
 
     wire [`VX_CFG_NUM_WARPS-1:0] committed_warps;
     wire [`VX_CFG_NUM_WARPS-1:0] sched_active_warps;
-`ifdef VX_CFG_VM_ENABLE
-    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] sched_satp;
-    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] satp_wr_valid;
-    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][INST_SFU_BITS-1:0] satp_wr_op;
-    wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] satp_wr_src;
-`endif
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] sched_mtvec;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0] mtvec_wr_valid;
     wire [`VX_CFG_NUM_SFU_BLOCKS-1:0][`VX_CFG_XLEN-1:0] mtvec_wr_data;
 
     cta_bcast_t cta_bcast;
+    gpr_layout_t gpr_layout;
+    wire [NW_WIDTH:0] sched_resident_warps;
 
     VX_scheduler #(
         .INSTANCE_ID (`SFORMATF(("%s-scheduler", INSTANCE_ID)))
@@ -412,17 +530,13 @@ import VX_tcu_pkg::*;
     `endif
         .committed_warps(committed_warps),
         .cta_bcast      (cta_bcast),
+        .gpr_layout     (gpr_layout),
+        .resident_warps (sched_resident_warps),
         .kmu_bus_if     (kmu_bus_if),
         .gbar_bus_if    (gbar_bus_if),
         .cycles         (sched_cycles),
         .instret        (sched_instret),
         .active_warps   (sched_active_warps),
-    `ifdef VX_CFG_VM_ENABLE
-        .satp           (sched_satp),
-        .satp_wr_valid  (satp_wr_valid),
-        .satp_wr_op     (satp_wr_op),
-        .satp_wr_src    (satp_wr_src),
-    `endif
         .mtvec          (sched_mtvec),
         .mtvec_wr_valid (mtvec_wr_valid),
         .mtvec_wr_data  (mtvec_wr_data),
@@ -470,7 +584,6 @@ import VX_tcu_pkg::*;
         assign slice_sched_if[p].cta_PC           = sched_slice_if[p].cta_PC;
         assign slice_sched_if[p].cta_tmask        = sched_slice_if[p].cta_tmask;
         assign slice_sched_if[p].cta_param        = sched_slice_if[p].cta_param;
-        assign slice_sched_if[p].cta_init         = sched_slice_if[p].cta_init;
         assign slice_sched_if[p].warp_write       = sched_slice_if[p].warp_write;
         assign slice_sched_if[p].warp_waddr       = sched_slice_if[p].warp_waddr;
         assign slice_sched_if[p].warp_wdata       = sched_slice_if[p].warp_wdata;
@@ -557,6 +670,9 @@ import VX_tcu_pkg::*;
     wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads;
 `endif
 `endif
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    VX_tcu_job_if       tcu_job_if [`VX_CFG_NUM_TCU_BLOCKS]();
+`endif
 
     VX_sfu_shared #(
         .INSTANCE_ID (`SFORMATF(("%s-sfu-shared", INSTANCE_ID)))
@@ -596,8 +712,15 @@ import VX_tcu_pkg::*;
         .abuf_lmem_reads  (tcu_abuf_lmem_reads),
     `endif
         .tcu_lmem_if      (tcu_lmem_if),
+    `endif
+    `ifdef TCU_WARP_WGMMA_ENABLE
         .block_txbar_bus_if (tcu_block_txbar_bus_if),
         .txbar_bus_if     (txbar_bus_in_if[TXBAR_TCU_IDX]),
+    `endif
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        .job_if           (tcu_job_if),
+        .tcu_bar_if       (txbar_bus_in_if[TXBAR_TCU_IDX]),
+        .cta_bcast        (cta_bcast),
     `endif
         .clk              (clk),
         .reset            (reset)
@@ -649,6 +772,7 @@ import VX_tcu_pkg::*;
             `endif
                 .clk                  (clk),
                 .reset                (reset),
+                .gpr_layout (gpr_layout),
                 .core_id              (core_id),
                 .slice_id             (ISSUE_ISW_W'(i)),
             `ifdef PERF_ENABLE
@@ -668,16 +792,16 @@ import VX_tcu_pkg::*;
                 .cycles               (sched_cycles),
                 .instret              (sched_instret),
                 .active_warps         (sched_active_warps),
+                .resident_warps       (sched_resident_warps),
                 .all_lsu_sched_empty  (lsu_sched_empty),
+                .all_lsu_sched_sent   (lsu_sched_sent),
                 .all_lsu_store_empty  (lsu_store_empty),
                 .mmu_empty            (mmu_empty),
                 .cta_bcast            (cta_bcast),
             `ifdef VX_CFG_VM_ENABLE
-                .satp                 (sched_satp[i]),
-                .satp_wr_valid        (satp_wr_valid[i]),
-                .satp_wr_op           (satp_wr_op[i]),
-                .satp_wr_src          (satp_wr_src[i]),
+                .satp                 (dcr_satp),
             `endif
+                .tls                  (dcr_tls),
                 .mtvec                (sched_mtvec[i]),
                 .mtvec_wr_valid       (mtvec_wr_valid[i]),
                 .mtvec_wr_data        (mtvec_wr_data[i]),
@@ -688,9 +812,11 @@ import VX_tcu_pkg::*;
                 .lsu_coalescer_misses (lsu_coalescer_misses[i]),
             `endif
                 .lsu_sched_empty      (lsu_sched_empty[i]),
-                .lsu_store_empty      (lsu_store_empty[i]),
+                .lsu_sched_sent       (lsu_sched_sent[i]),
+                .lsu_store_empty      (lsu_path_empty[i]),
                 .lsu_busy             (lsu_busy[i]),
             `ifdef VX_CFG_LMEM_ENABLE
+                .lmem_store_empty     (lmem_store_empty[i]),
                 .lmem_if              (lsu_lmem_if[i]),
             `endif
                 .dcache_bus_if        (lsu_dcache_bus_if[i * DCACHE_CHANNELS +: DCACHE_CHANNELS]),
@@ -709,11 +835,16 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                 .tcu_cta_conflict     (tcu_cta_conflict[i]),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
+            `ifdef TCU_WARP_WGMMA_ENABLE
                 .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
+            `endif
             `ifdef PERF_ENABLE
                 .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
                 .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
             `endif
+            `endif
+            `ifdef VX_CFG_TCU_UMMA_ENABLE
+                .tcu_job_if           (tcu_job_if[i]),
             `endif
                 .warp_shared_if       (warp_shared_if[i])
             );
@@ -774,15 +905,15 @@ import VX_tcu_pkg::*;
             .cycles               (sched_cycles),
             .instret              (sched_instret),
             .active_warps         (sched_active_warps),
+            .resident_warps       (sched_resident_warps),
             .lsu_sched_empty      (lsu_sched_empty),
+            .lsu_sched_sent       (lsu_sched_sent),
             .lsu_store_empty      (lsu_store_empty),
             .mmu_empty            (mmu_empty),
         `ifdef VX_CFG_VM_ENABLE
-            .satp                 (sched_satp),
-            .satp_wr_valid        (satp_wr_valid),
-            .satp_wr_op           (satp_wr_op),
-            .satp_wr_src          (satp_wr_src),
+            .satp                 (dcr_satp),
         `endif
+            .tls                  (dcr_tls),
             .mtvec                (sched_mtvec),
             .mtvec_wr_valid       (mtvec_wr_valid),
             .mtvec_wr_data        (mtvec_wr_data),
@@ -901,6 +1032,7 @@ import VX_tcu_pkg::*;
                 `endif
                     .clk                  (clk),
                     .reset                (reset),
+                    .gpr_layout (gpr_layout),
                     .core_id              (core_id),
                     .slice_id             (ISSUE_ISW_W'(i)),
                 `ifdef PERF_ENABLE
@@ -923,9 +1055,11 @@ import VX_tcu_pkg::*;
                     .lsu_coalescer_misses (lsu_coalescer_misses[i]),
                 `endif
                     .lsu_sched_empty      (lsu_sched_empty[i]),
-                    .lsu_store_empty      (lsu_store_empty[i]),
+                    .lsu_sched_sent       (lsu_sched_sent[i]),
+                    .lsu_store_empty      (lsu_path_empty[i]),
                     .lsu_busy             (lsu_busy[i]),
                 `ifdef VX_CFG_LMEM_ENABLE
+                    .lmem_store_empty     (lmem_store_empty[i]),
                     .lmem_if              (lsu_lmem_if[i]),
                 `endif
                     .dcache_bus_if        (lsu_dcache_bus_if[i * DCACHE_CHANNELS +: DCACHE_CHANNELS]),
@@ -944,11 +1078,16 @@ import VX_tcu_pkg::*;
                     .tcu_bbuf_ready       (tcu_bbuf_ready[i]),
                     .tcu_cta_conflict     (tcu_cta_conflict[i]),
                     .tcu_abuf_lmem_if     (tcu_abuf_lmem_if[i]),
+                `ifdef TCU_WARP_WGMMA_ENABLE
                     .tcu_txbar_bus_if     (tcu_block_txbar_bus_if[i]),
+                `endif
                 `ifdef PERF_ENABLE
                     .tcu_abuf_stalls      (tcu_abuf_stalls[i]),
                     .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads[i]),
                 `endif
+                `endif
+                `ifdef VX_CFG_TCU_UMMA_ENABLE
+                    .tcu_job_if           (tcu_job_if[i]),
                 `endif
                     .warp_shared_if       (warp_shared_if[i]),
                     .cta_bcast            (cta_bcast)
@@ -976,6 +1115,7 @@ import VX_tcu_pkg::*;
 
                 .clk            (clk),
                 .reset          (reset),
+                .gpr_layout (gpr_layout),
 
             `ifdef PERF_ENABLE
                 .issue_perf     (pipeline_perf.issue),
@@ -1008,9 +1148,11 @@ import VX_tcu_pkg::*;
                 .lsu_coalescer_misses (lsu_coalescer_misses),
             `endif
                 .lsu_sched_empty      (lsu_sched_empty),
-                .lsu_store_empty      (lsu_store_empty),
+                .lsu_sched_sent       (lsu_sched_sent),
+                .lsu_store_empty      (lsu_path_empty),
                 .lsu_busy             (lsu_busy),
             `ifdef VX_CFG_LMEM_ENABLE
+                .lmem_store_empty     (lmem_store_empty),
                 .lmem_if              (lsu_lmem_if),
             `endif
                 .dcache_bus_if        (lsu_dcache_bus_if),
@@ -1026,11 +1168,16 @@ import VX_tcu_pkg::*;
                 .tcu_bbuf_ready       (tcu_bbuf_ready),
                 .tcu_cta_conflict     (tcu_cta_conflict),
                 .tcu_abuf_lmem_if     (tcu_abuf_lmem_if),
+            `ifdef TCU_WARP_WGMMA_ENABLE
                 .tcu_txbar_bus_if     (tcu_block_txbar_bus_if),
+            `endif
             `ifdef PERF_ENABLE
                 .tcu_abuf_stalls      (tcu_abuf_stalls),
                 .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads),
             `endif
+            `endif
+            `ifdef VX_CFG_TCU_UMMA_ENABLE
+                .tcu_job_if           (tcu_job_if),
             `endif
             `ifdef VX_CFG_EXT_DXA_ENABLE
                 .dxa_req_bus_if       (block_dxa_req_bus_if),
@@ -1087,6 +1234,7 @@ import VX_tcu_pkg::*;
     `endif
     `ifdef VX_CFG_LMEM_ENABLE
         .lmem_if         (lsu_lmem_if),
+        .lmem_store_empty(lmem_store_empty),
     `endif
         .lsu_dcache_bus_if (lsu_dcache_bus_if),
         .dcr_flush_if    (dcr_flush_dcache_if),
@@ -1105,12 +1253,21 @@ import VX_tcu_pkg::*;
     assign busy = sched_busy || mem_unit_busy;
 
 `ifdef VX_CFG_CLOCK_GATING_ENABLE
+    // The clock stays on while the operand collectors zero their GPR banks after
+    // reset, one row per cycle (VX_opc_unit).
+    localparam GPR_CLEAR_CYCLES = SIMD_COUNT << `CLOG2(`VX_CFG_GPR_ROWS / `VX_CFG_NUM_GPR_BANKS);
+    localparam GPR_CLEAR_W      = `CLOG2(GPR_CLEAR_CYCLES + 1);
+    reg [GPR_CLEAR_W-1:0] gpr_clear_left_r;
     reg cg_busy_r;
     always @(posedge clk) begin
         if (reset) begin
+            gpr_clear_left_r <= GPR_CLEAR_W'(GPR_CLEAR_CYCLES);
             cg_busy_r <= 1'b0;
         end else begin
-            cg_busy_r <= busy || (| lsu_busy) || dcr_flush_if.req;
+            if (gpr_clear_left_r != 0) begin
+                gpr_clear_left_r <= gpr_clear_left_r - GPR_CLEAR_W'(1);
+            end
+            cg_busy_r <= busy || (| lsu_busy) || dcr_flush_if.req || (gpr_clear_left_r != 0);
         end
     end
     assign cg_busy = cg_busy_r;

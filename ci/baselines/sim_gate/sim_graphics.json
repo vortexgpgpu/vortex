@@ -1,0 +1,79 @@
+{
+  "sim_graphics:draw3d-evilskull:rtlsim": {
+    "64": {
+      "config_hash": "b3a3c61d455990a5",
+      "cycles": 156454,
+      "instrs": 162130
+    },
+    "app": "gfx_draw3d",
+    "args": "-w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  },
+  "sim_graphics:om:rtlsim": {
+    "64": {
+      "config_hash": "826ee8fe8463e41e",
+      "cycles": 33834,
+      "instrs": 36864
+    },
+    "app": "gfx_om",
+    "args": "-w 128 -h 128 -r whitebox_128.png",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  },
+  "sim_graphics:raster:rtlsim": {
+    "64": {
+      "config_hash": "24400f8248ebd16a",
+      "cycles": 5126,
+      "instrs": 2432
+    },
+    "app": "gfx_raster",
+    "args": "-w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  },
+  "sim_graphics:rt_evict:rtlsim": {
+    "64": {
+      "config_hash": "893a86f97a0107eb",
+      "cycles": 42591,
+      "instrs": 3200
+    },
+    "app": "rt_evict",
+    "args": "",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  },
+  "sim_graphics:rt_nested:rtlsim": {
+    "64": {
+      "config_hash": "a651b27bae46db02",
+      "cycles": 298749,
+      "instrs": 232096
+    },
+    "app": "rt_nested",
+    "args": "",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  },
+  "sim_graphics:rt_raycast:rtlsim": {
+    "64": {
+      "config_hash": "919b525107e7b5db",
+      "cycles": 36533,
+      "instrs": 6192
+    },
+    "app": "rt_raycast",
+    "args": "",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  },
+  "sim_graphics:tex:rtlsim": {
+    "64": {
+      "config_hash": "a3cbcae3ced7d13e",
+      "cycles": 11731,
+      "instrs": 6272
+    },
+    "app": "gfx_tex",
+    "args": "-i toad.png -r toad_ref_f0.png -f 0 -g 0",
+    "configs": "-DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1",
+    "driver": "rtlsim"
+  }
+}

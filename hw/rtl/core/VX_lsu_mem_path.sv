@@ -38,10 +38,14 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
 
     // the scheduler holds no request; the global-store path holds no store
     output wire             sched_empty,
+    output wire             sched_sent,
     output wire             store_empty,
     output wire             busy,
 
 `ifdef VX_CFG_LMEM_ENABLE
+    // unlike store_empty, past the engine: this block's local stores have
+    // issued their last bank pass
+    input wire              lmem_store_empty,
     VX_lsu_mem_if.master    lmem_if,
 `endif
     VX_mem_bus_if.master    dcache_bus_if [DCACHE_CHANNELS]
@@ -92,26 +96,30 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         .reset      (reset),
         .client_if  (sched_client_if),
         .empty      (sched_empty),
+        .sent       (sched_sent),
         .lsu_mem_if (lsu_mem_if)
     );
 
 `ifdef PERF_ENABLE
     // The block's own client only: the TCU metadata loads are the TCU's, not
-    // the program's loads.
+    // the program's loads. Nor is a fence's token, which goes out as a read on
+    // every lane and answers on every lane: the tag's LSB marks it
+    // (VX_lsu_block), and both of its ends stay out of the load counts.
+    wire perf_req_token = client_if.req_data.tag[0];
+    wire perf_rsp_token = client_if.rsp_data.tag[0];
     for (genvar j = 0; j < `VX_CFG_NUM_LSU_LANES; ++j) begin : g_perf
-        assign perf_rd_req_fire[j] = client_if.req_valid && client_if.req_data.mask[j] && client_if.req_ready && ~client_if.req_data.rw;
+        assign perf_rd_req_fire[j] = client_if.req_valid && client_if.req_data.mask[j] && client_if.req_ready && ~client_if.req_data.rw && ~perf_req_token;
         assign perf_wr_req_fire[j] = client_if.req_valid && client_if.req_data.mask[j] && client_if.req_ready && client_if.req_data.rw;
-        assign perf_rsp_fire[j]    = client_if.rsp_valid && client_if.rsp_data.mask[j] && client_if.rsp_ready;
+        assign perf_rsp_fire[j]    = client_if.rsp_valid && client_if.rsp_data.mask[j] && client_if.rsp_ready && ~perf_rsp_token;
     end
 `endif
 
     // Two terms keep a store visible until it reaches the D-cache port: the
     // coalescer (or the adapter input without one), and the adapter's request
     // buffer. A third keeps a local-memory request visible until the local
-    // memory takes it into an engine: an engine keeps every write in order
-    // against every read, but the requests waiting at its block inputs are
-    // arbitrated across blocks, so a read another block issues after a barrier
-    // could be taken ahead of a store still waiting there.
+    // memory takes it into an engine. The core also checks the engine's
+    // pending writes when the DMA ports (TCU reads, DXA writes) or row
+    // engines can reach the banks around the queue.
     wire path_empty;
     wire adapter_empty;
     wire local_empty;
@@ -130,10 +138,12 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         .GLOBAL_OUT_BUF(1),
         .LOCAL_OUT_BUF(1),
         .RSP_OUT_BUF  (1),
-        .ARBITER      ("P")
+        .ARBITER      ("P"),
+        .RELEASE_DRAIN((`VX_CFG_NUM_LSU_BLOCKS > 1) || `VX_CFG_TCU_WGMMA_ENABLED || `VX_CFG_EXT_DXA_ENABLED)
     ) lmem_switch (
         .clk          (clk),
         .reset        (reset),
+        .store_empty  (lmem_store_empty),
         .lsu_in_if    (lsu_mem_if),
         .global_out_if(lsu_dcache_if),
         .local_out_if (lmem_if)
@@ -176,6 +186,7 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
             .NUM_REQS       (`VX_CFG_NUM_LSU_LANES),
             .DATA_IN_SIZE   (LSU_WORD_SIZE),
             .DATA_OUT_SIZE  (DCACHE_WORD_SIZE),
+            .OUT_REQS       (DCACHE_CHANNELS),
             .ADDR_WIDTH     (LSU_ADDR_WIDTH),
             .USER_WIDTH     (MEM_ATTR_WIDTH),
             .TAG_WIDTH      (LSU_TAG_WIDTH),
@@ -239,6 +250,7 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         // DCACHE_CORE_TAG_WIDTH: the dcache tag-id space must cover the
         // mem-scheduler slot id or responses alias.
         `STATIC_ASSERT (DCACHE_CORE_TAG_WIDTH >= LSU_TAG_WIDTH, ("dcache tag-id space cannot hold the LSU outstanding slot id"))
+        `STATIC_ASSERT (DCACHE_CHANNELS == `VX_CFG_NUM_LSU_LANES, ("without a coalescer, DCACHE_CHANNELS must equal NUM_LSU_LANES"))
 
         VX_lsu_mem_connect dcache_coalesced_connect (
             .bus_in_if  (lsu_dcache_if),

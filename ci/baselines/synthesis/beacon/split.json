@@ -1,0 +1,998 @@
+{
+  "core_simt": {
+    "clock_mhz": 300,
+    "config_hash": "94413669bba1a511",
+    "configs": "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_EXT_TCU_DISABLE -DVX_CFG_TCU_TYPE_WMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DVX_CFG_TCU_SPARSE_DISABLE -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_ZERO_GATE_DISABLE -DVX_CFG_EXT_TFU_DISABLE -DVX_CFG_LMEM_DISABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE -DVX_CFG_EXT_DXA_DISABLE -DVX_CFG_BAR_ARRIVE_TX_DISABLE -DVX_CFG_EXT_M_DISABLE -DVX_CFG_NUM_FPU_LANES=4",
+    "dut": "core",
+    "profile": "fullgpu64",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_FPU_BLOCKS=2 -DVX_CFG_NUM_LSU_BLOCKS=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_EXT_TCU_DISABLE -DVX_CFG_TCU_TYPE_WMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DVX_CFG_TCU_SPARSE_DISABLE -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_ZERO_GATE_DISABLE -DVX_CFG_EXT_TFU_DISABLE -DVX_CFG_LMEM_DISABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE -DVX_CFG_EXT_DXA_DISABLE -DVX_CFG_BAR_ARRIVE_TX_DISABLE -DVX_CFG_EXT_M_DISABLE -DVX_CFG_NUM_FPU_LANES=4",
+    "result": {
+      "bram": 274.0,
+      "build_time_s": 115,
+      "deep_endpoints": 15249,
+      "deepest_paths": [
+        "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[56]",
+        "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[57]",
+        "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[58]",
+        "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[59]",
+        "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[60]",
+        "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[61]",
+        "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[62]",
+        "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[119]",
+        "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[120]",
+        "19  core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/icache_l0/out_tag_r[1] -> core/g_compute_slices.g_slices_0.compute_slice/frontend_slice/fetch/decompressor/buf_pc.d[121]"
+      ],
+      "dsp": 17,
+      "endpoints": 519022,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 545905,
+      "fix_levels": 12,
+      "interfaces": {
+        "core.dcache_bus_if_0_rsp_ready": 1,
+        "core.dcache_bus_if_10_rsp_ready": 1,
+        "core.dcache_bus_if_11_rsp_ready": 1,
+        "core.dcache_bus_if_12_rsp_ready": 1,
+        "core.dcache_bus_if_13_rsp_ready": 1,
+        "core.dcache_bus_if_14_rsp_ready": 1,
+        "core.dcache_bus_if_15_rsp_ready": 1,
+        "core.dcache_bus_if_1_rsp_ready": 1,
+        "core.dcache_bus_if_2_rsp_ready": 1,
+        "core.dcache_bus_if_3_rsp_ready": 1,
+        "core.dcache_bus_if_4_rsp_ready": 1,
+        "core.dcache_bus_if_5_rsp_ready": 1,
+        "core.dcache_bus_if_6_rsp_ready": 1,
+        "core.dcache_bus_if_7_rsp_ready": 1,
+        "core.dcache_bus_if_8_rsp_ready": 1,
+        "core.dcache_bus_if_9_rsp_ready": 1,
+        "core.icache_bus_if_0_rsp_ready": 1,
+        "core.kmu_bus_if_ready": 1
+      },
+      "lut": 539220,
+      "lutram": 44649,
+      "max_levels": 19,
+      "pred_fmax_mhz": 225.2,
+      "risk_endpoints": 306,
+      "tied_bits": 12,
+      "tied_ports": [
+        {
+          "bits": 6,
+          "port": "core.core_id",
+          "width": 6
+        },
+        {
+          "bits": 1,
+          "port": "core.cluster_flush_if_done",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.rtu_bus_if_arm_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.rtu_bus_if_req_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.rtu_bus_if_win_valid",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.tex_bus_if_req_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "core.tex_bus_if_rsp_valid",
+          "width": 1
+        }
+      ],
+      "units": {
+        "<top>": 8,
+        "core/frag_order_unit": 12,
+        "core/frag_order_unit/frag_order": 8,
+        "core/frag_order_unit/grant_reg": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/alu_block/alu_int/rsp_buf/g_eb1_pipe_buffer/g_register_g_pipe_regs_*_pipe_register": 12,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/alu_block/pe_switch/rsp_arb/g_passthru_g_out_buf_*_out_buf/g_eb2_stream_buffer": 13,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/csr_fpu": 12,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/g_shared_fpu_datapath/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg2": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/g_shared_fpu_datapath/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg3": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/g_shared_fpu_datapath/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg4": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/g_shared_fpu_datapath/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg5": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_block/g_shared_fpu_datapath/fpu_dsp/g_ncp_g_units_*_fncp_unit/pipe_reg0": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_dispatch": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/fpu_dispatch/g_blocks_*_g_partial_simd_packet_iter": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block": 13,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/agu_buf/g_eb2_stream_buffer": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/g_pid_pkt_allocator": 16,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/g_coalescing_mem_coalescer/req_ibuf/allocator": 12,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue": 13,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_req_queue_rw_req_queue/g_ebN_fifo_queue/g_depth_n_dp_ram": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/g_rsp_N_g_rsp_full_g_rsp_store_*_g_j_*_rsp_store": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/mem_path/lsu_scheduler/mem_scheduler/req_ibuf/allocator": 18,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/rsp_buf/g_eb2_stream_buffer": 13,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/lsu_block/swz_buf/g_eb2_stream_buffer": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/csr_unit": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/csr_unit/rsp_buf/g_eb2_stream_buffer": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/rtu_unit": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/rtu_unit/rtu_bus_reg/req_buf/g_eb2_stream_buffer": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/g_sh_buf_sh_req_buf/g_eb2_stream_buffer": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_block/wctl_unit/wctl_reg": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/execute_slice/sfu_dispatch/g_blocks_*_buf_out/g_eb2_stream_buffer": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/ibuffer/g_bufs_*_g_uop_uop_sequencer": 10,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/ibuffer/g_bufs_*_instr_buf/g_ebN_fifo_queue": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/ibuffer/g_bufs_*_instr_buf/g_ebN_fifo_queue/g_depth_n_dp_ram": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/ibuffer/g_bufs_*_instr_buf/g_ebN_fifo_queue/pending_size": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/operands/g_collectors_*_opc_unit/g_gpr_rams_*_gpr_bank/gpr_ram": 11,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/backend_slice/issue_slice/scoreboard/g_fu_goingfull_*_fu_pending": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/decode": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch/decompressor": 19,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch/decompressor/buffer_ram": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch/decompressor/rsp_buffer_ram": 8,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/fetch/req_buf/g_eb2_stream_buffer": 14,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/icache_l0": 12,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/warp_sched/g_sfu_ports_*_split_join/g_enable_ipdom_stack/ipdom_store": 9,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/warp_sched/g_warps_*_warp_ctx": 12,
+        "core/g_compute_slices_g_slices_*_compute_slice/frontend_slice/warp_sched/sched_buf/g_eb2_stream_buffer": 9,
+        "core/scheduler": 12,
+        "core/scheduler/cta_dispatcher": 12,
+        "core/scheduler/cta_dispatcher/rem_warps_ram": 9,
+        "core/scheduler/warp_shared_unit/bar_unit": 10
+      },
+      "uram": 0,
+      "watch_endpoints": 60301,
+      "watch_levels": 8
+    }
+  },
+  "fpu_block": {
+    "clock_mhz": 300,
+    "config_hash": "f73e8b5ef3754ad2",
+    "configs": "-DVX_CFG_NUM_FPU_BLOCKS=1",
+    "dut": "fpu_unit",
+    "profile": "fullgpu64",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_NUM_FPU_BLOCKS=1",
+    "result": {
+      "bram": 0.0,
+      "build_time_s": 35,
+      "deep_endpoints": 0,
+      "deepest_paths": [
+        "11  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg4/g_pipe.g_no_reset.pipe[11] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg5/g_pipe.g_no_reset.pipe.d[67]",
+        "11  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg4/g_pipe.g_no_reset.pipe[11] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg5/g_pipe.g_no_reset.pipe.d[68]",
+        "11  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg4/g_pipe.g_no_reset.pipe[11] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg5/g_pipe.g_no_reset.pipe.d[69]",
+        "11  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg4/g_pipe.g_no_reset.pipe[11] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg5/g_pipe.g_no_reset.pipe.d[70]",
+        "11  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg4/g_pipe.g_no_reset.pipe[11] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg5/g_pipe.g_no_reset.pipe.d[71]",
+        "11  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg4/g_pipe.g_no_reset.pipe[11] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg5/g_pipe.g_no_reset.pipe.d[72]",
+        "11  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg4/g_pipe.g_no_reset.pipe[11] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg5/g_pipe.g_no_reset.pipe.d[73]",
+        "11  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg4/g_pipe.g_no_reset.pipe[11] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_0.fcvt_unit/pipe_reg5/g_pipe.g_no_reset.pipe.d[74]",
+        "11  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_1.fcvt_unit/pipe_reg4/g_pipe.g_no_reset.pipe[11] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_1.fcvt_unit/pipe_reg5/g_pipe.g_no_reset.pipe.d[67]",
+        "11  fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_1.fcvt_unit/pipe_reg4/g_pipe.g_no_reset.pipe[11] -> fpu_unit/g_blocks_0.fpu_block/g_shared.fpu_datapath/fpu_dsp/g_cvt.g_units_1.fcvt_unit/pipe_reg5/g_pipe.g_no_reset.pipe.d[68]"
+      ],
+      "dsp": 64,
+      "endpoints": 112493,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 207598,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 143158,
+      "lutram": 75,
+      "max_levels": 11,
+      "pred_fmax_mhz": 285.9,
+      "risk_endpoints": 1,
+      "tied_bits": 0,
+      "tied_ports": [],
+      "units": {
+        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg2": 10,
+        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg3": 9,
+        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg4": 9,
+        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_dsp/g_cvt_g_units_*_fcvt_unit/pipe_reg5": 11,
+        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_dsp/g_ncp_g_units_*_fncp_unit/pipe_reg0": 9,
+        "fpu_unit/g_blocks_*_fpu_block/g_shared_fpu_datapath/fpu_dsp/rsp_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb1_pipe_buffer/g_register_g_pipe_regs_*_pipe_register": 8,
+        "fpu_unit/g_blocks_*_fpu_block/tag_store/allocator": 9
+      },
+      "uram": 0,
+      "watch_endpoints": 2219,
+      "watch_levels": 8
+    }
+  },
+  "gpu_shell": {
+    "clock_mhz": 300,
+    "config_hash": "b702ab73ba8c8494",
+    "configs": "",
+    "dut": "gpu_shell",
+    "profile": "fullgpu64",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE",
+    "result": {
+      "bram": 0.0,
+      "build_time_s": 2245,
+      "deep_endpoints": 191408,
+      "deepest_paths": [
+        "31  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/g_reserve.requests_r[0] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/tlb/mshr/count_r.d[0]",
+        "31  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/g_reserve.requests_r[0] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/tlb/mshr/count_r.d[1]",
+        "31  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/g_reserve.requests_r[0] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/tlb/mshr/count_r.d[2]",
+        "31  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/g_reserve.requests_r[0] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/tlb/mshr/count_r.d[3]",
+        "31  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/g_reserve.requests_r[0] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/tlb/mshr/count_r.d[4]",
+        "31  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/g_reserve.requests_r[0] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/tlb/mshr/count_r.d[5]",
+        "31  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/g_reserve.requests_r[0] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/tlb/mshr/count_r.d[6]",
+        "31  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/g_reserve.requests_r[0] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_0.socket/dmmu/tlb/mshr/count_r.d[7]",
+        "31  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_1.socket/dmmu/g_reserve.requests_r[0] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_1.socket/dmmu/tlb/mshr/count_r.d[0]",
+        "31  g_multi_port.vortex/g_clusters_0.cluster/g_sockets_1.socket/dmmu/g_reserve.requests_r[0] -> g_multi_port.vortex/g_clusters_0.cluster/g_sockets_1.socket/dmmu/tlb/mshr/count_r.d[1]"
+      ],
+      "dsp": 220,
+      "endpoints": 27887472,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 24859403,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 22836178,
+      "lutram": 862470,
+      "max_levels": 31,
+      "pred_fmax_mhz": 231.5,
+      "risk_endpoints": 18585,
+      "tied_bits": 659,
+      "tied_ports": [
+        {
+          "bits": 512,
+          "port": "g_multi_port.vortex.cp_mem_req_data",
+          "width": 512
+        },
+        {
+          "bits": 64,
+          "port": "g_multi_port.vortex.cp_mem_req_byteen",
+          "width": 64
+        },
+        {
+          "bits": 42,
+          "port": "g_multi_port.vortex.cp_mem_req_addr",
+          "width": 42
+        },
+        {
+          "bits": 37,
+          "port": "g_multi_port.vortex.cp_mem_req_tag",
+          "width": 37
+        },
+        {
+          "bits": 1,
+          "port": "g_multi_port.vortex.cp_mem_req_noalloc",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "g_multi_port.vortex.cp_mem_req_rw",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "g_multi_port.vortex.cp_mem_req_valid",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "g_multi_port.vortex.cp_mem_rsp_ready",
+          "width": 1
+        }
+      ],
+      "units": {
+        "g_axi_gate_*_mem_wr_gate": 9,
+        "g_multi_port_bank_adapter/g_rsp_xbar_data_in_*_rsp_buf/g_eb2_stream_buffer": 10,
+        "g_multi_port_bank_adapter/g_tag_buf_*_g_enabled_tag_buf/allocator": 13,
+        "g_multi_port_bank_adapter/g_tag_buf_*_g_enabled_tag_buf/data_table": 9,
+        "g_multi_port_bank_adapter/req_xbar/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_fanout_g_slice_arbs_*_fanout_slice_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 8,
+        "g_multi_port_bank_adapter/rsp_xbar/g_multi_inputs_g_multiple_outputs_g_xbar_arbs_*_xbar_arb/g_input_select_g_fanout_g_slice_arbs_*_fanout_slice_arb/g_input_select_g_arbiter_g_out_buf_*_out_buf/g_eb2_stream_buffer": 8,
+        "g_multi_port_g_vx_mem_adapter_*_mem_data_adapter/req_out_buf/g_eb2_stream_buffer": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/__buffer_ex803": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/cmmu": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/cmmu/tlb/cam": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/cmmu/tlb/mshr": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/__buffer_ex1478": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/dcache/g_core_store_*_g_shared_pending": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/dmmu": 30,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/dmmu/g_pipe_*_out_pipe/g_eb2_stream_buffer": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/dmmu/park_arb": 29,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/dmmu/tlb/cam": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/dmmu/tlb/mshr": 31,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/dmmu/tlb/mshr/reqpool": 29,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/immu": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/immu/park_arb": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/immu/tlb/cam": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/immu/tlb/mshr": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/ummu": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/ummu/tlb/cam": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/g_sockets_*_socket/ummu/tlb/mshr": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/g_om_ingress_*_om_ingress": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/g_om_ingress_*_om_ingress/rec_buf/g_eb2_stream_buffer": 18,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/g_om_ingress_*_om_ingress/req_buf/g_eb2_stream_buffer": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/g_om_steer_*_om_steer/om_req_buf/g_eb2_stream_buffer": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/g_om_steer_*_steer_pending": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fcvt0/pipe_reg2": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fcvt0/pipe_reg3": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fcvt0/pipe_reg4": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fcvt0/pipe_reg5": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fdiv0/conv_reg": 14,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fdiv0/ini_reg": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fdiv0/nrm_reg": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fdiv0/pre_reg": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma0/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma0/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma0/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma0/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma0/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma0/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma1/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma1/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma1/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma1/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma1/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma1/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma2/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma2/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma2/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma2/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma2/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma2/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma3/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma3/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma3/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma3/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma3/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma3/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma4/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma4/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma4/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma4/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma4/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma4/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma5/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma5/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma5/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma5/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma5/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma5/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma6/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma6/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma6/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma6/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma6/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma6/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma7/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma7/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma7/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma7/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma7/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma7/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma8/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma8/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma8/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma8/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma8/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma8/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma9/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma9/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma9/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma9/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma9/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fma9/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fsqrt0/conv_reg": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fsqrt0/g_srt_*_srt_reg": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fsqrt0/nrm_reg": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/prep/fsqrt0/pre_reg": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fcvt0/pipe_reg2": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fcvt0/pipe_reg3": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fcvt0/pipe_reg4": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fcvt0/pipe_reg5": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma0/g_mul_dsp_pm": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma0/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma0/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma0/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma0/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma0/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma0/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma1/g_mul_dsp_pm": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma1/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma1/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma1/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma1/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma1/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma1/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma2/g_mul_dsp_pm": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma2/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma2/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma2/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma2/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma2/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma2/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma3/g_mul_dsp_pm": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma3/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma3/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma3/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma3/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma3/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma3/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma4/g_mul_dsp_pm": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma4/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma4/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma4/pipe_ini": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma4/pipe_nrm": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma4/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/fma4/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/imul0/g_dsp_pipe_reg": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/rcp0/interp/mul1/pipe_reg": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/rcp0/interp/mul2/pipe_reg": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/rcp0/interp/s3_reg": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/rcp0/interp/s4b_reg": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/rcp0/interp/s6_reg": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/setup/rcp0/interp/s7_reg": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/stip_cvt/pipe_reg2": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/stip_cvt/pipe_reg3": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/stip_cvt/pipe_reg4": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/stip_sub/pipe_acc": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/stip_sub/pipe_aln": 15,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/stip_sub/pipe_nrm": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/stip_sub/pipe_rnd": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/core/stip_sub/pipe_rnd1": 12,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/cull": 14,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/fetch": 16,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/pipe/writer": 11,
+        "g_multi_port_vortex/g_clusters_*_cluster/graphics/geom_core/rec_fork/g_passthru_out_buf/g_eb2_stream_buffer": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/kmu_dist/g_out_*_out_buf/g_eb2_stream_buffer": 9,
+        "g_multi_port_vortex/g_clusters_*_cluster/kmu_merge/g_out_*_out_buf/g_eb2_stream_buffer": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/l2tlb": 10,
+        "g_multi_port_vortex/g_clusters_*_cluster/l2tlb/mega": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/l2tlb/mshr": 8,
+        "g_multi_port_vortex/g_clusters_*_cluster/l2tlb/mshr/reqpool": 9,
+        "host_wr_gate": 8,
+        "reset_seq": 8
+      },
+      "uram": 0,
+      "watch_endpoints": 14472098,
+      "watch_levels": 8
+    }
+  },
+  "lmem_multi": {
+    "clock_mhz": 300,
+    "config_hash": "dcad3adc01cfcd35",
+    "configs": "-DVX_CFG_LMEM_MULTI_REQ_ENABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=4",
+    "dut": "lmem",
+    "profile": "fullgpu64",
+    "resolved_configs": "-DVX_PROFILE=fullgpu64 -DVX_CFG_DCACHE_MSHR_SIZE=24 -DVX_CFG_DCACHE_SIZE=131072 -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_A_ENABLE -DVX_CFG_EXT_C_ENABLE -DVX_CFG_EXT_DMA_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_GEOM_ENABLE -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TFU_ENABLE -DVX_CFG_EXT_ZACAS_ENABLE -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_GPR_ROWS=512 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_L1_LINE_SIZE=128 -DVX_CFG_L1_LINK_LATENCY=2 -DVX_CFG_L1_SECTOR_SIZE=32 -DVX_CFG_L2_ENABLE -DVX_CFG_L2_MSHR_SIZE=192 -DVX_CFG_L2_NUM_BANKS=16 -DVX_CFG_L2_NUM_WAYS=16 -DVX_CFG_L2_SIZE=16777216 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_STORE_MERGE_ENABLE -DVX_CFG_NUM_CLUSTERS=4 -DVX_CFG_NUM_CORES=16 -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_SFU_BLOCKS=4 -DVX_CFG_NUM_TCU_BLOCKS=4 -DVX_CFG_NUM_TFU_LANES=32 -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_PLATFORM_CLOCK_RATE=2295 -DVX_CFG_PLATFORM_MEMORY_DATA_RATE=15000 -DVX_CFG_PLATFORM_MEMORY_LATENCY=367 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=32 -DVX_CFG_PLATFORM_MEMORY_PEAK_BW=960000 -DVX_CFG_PLATFORM_MEMORY_TYPE=GDDR6 -DVX_CFG_PLATFORM_MEMORY_TYPE_GDDR6 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_TYPE=WGMMA -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_VM_ENABLE -DVX_CFG_LMEM_MULTI_REQ_ENABLE -DVX_CFG_LMEM_WR_ROW_DISABLE -DVX_CFG_LMEM_RD_ROW_DISABLE -DVX_CFG_LMEM_STORE_MERGE_UNIT=4",
+    "result": {
+      "bram": 32.0,
+      "build_time_s": 70,
+      "deep_endpoints": 512,
+      "deepest_paths": [
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[32]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[33]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[34]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[35]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[36]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[37]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[38]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[39]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[40]",
+        "12  lmem_unit/g_data_store_0.bank/g_amo.amo_wb_byteen_r[0] -> lmem_unit/g_data_store_0.bank/lmem_store/g_no_asic.g_sync.g_bram.g_read_first.g_wren.ram.wd[41]"
+      ],
+      "dsp": 0,
+      "endpoints": 100909,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 91068,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 124278,
+      "lutram": 2599,
+      "max_levels": 12,
+      "pred_fmax_mhz": 305.7,
+      "risk_endpoints": 0,
+      "tied_bits": 92,
+      "tied_ports": [
+        {
+          "bits": 92,
+          "port": "dma_rd_buf.data_in",
+          "width": 108
+        }
+      ],
+      "units": {
+        "lmem_unit": 11,
+        "lmem_unit/engine_a": 10,
+        "lmem_unit/g_data_store_*_bank/lmem_store": 12
+      },
+      "uram": 0,
+      "watch_endpoints": 1118,
+      "watch_levels": 8
+    }
+  },
+  "tcu_arch_wgmma": {
+    "accepted": {
+      "against": "5246736040d615c0d86f972c2f4945fbf37ecba7",
+      "regressions": [
+        {
+          "after": 4750.0,
+          "before": 4166.0,
+          "kind": "area",
+          "name": "lutram"
+        }
+      ]
+    },
+    "clock_mhz": 300,
+    "config_hash": "3b8abea0e915c1bb",
+    "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "dut": "tcu",
+    "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_SWIZZLE_ENABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "result": {
+      "bram": 0.0,
+      "build_time_s": 55,
+      "deep_endpoints": 1046,
+      "deepest_paths": [
+        "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
+        "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[9]",
+        "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[10]",
+        "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[11]",
+        "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[12]",
+        "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[13]",
+        "16  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[14]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[14]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[15]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[16]"
+      ],
+      "dsp": 513,
+      "endpoints": 111930,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 114260,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 240039,
+      "lutram": 4750,
+      "max_levels": 16,
+      "pred_fmax_mhz": 265.5,
+      "risk_endpoints": 68,
+      "tied_bits": 0,
+      "tied_ports": [],
+      "units": {
+        "tcu_shared/wgmma/tbuf/bbuf": 16,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 11,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 11,
+        "tcu_unit/g_blocks_*_tcu_block/abuf": 8,
+        "tcu_unit/g_blocks_*_tcu_block/abuf/storage_ram": 9,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core": 9,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/norm_round/pipe_cut": 10,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_acc": 15,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_aln/g_merged_pipe_merged": 10,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_norm_round": 8,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/shared_mul/pipe_seam": 11,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/pipe_vld_mask": 9,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/landq_credits": 10,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue": 11,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue/g_depth_n_dp_ram": 9,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/mdata_queue/pending_size": 10,
+        "tcu_unit/g_out_bufs_*_dispatch_buf/g_rows_*_ctrl_buf/g_eb2_stream_buffer": 10,
+        "tcu_unit/g_out_bufs_*_dispatch_buf/out_buf/g_eb2_stream_buffer": 10
+      },
+      "uram": 0,
+      "watch_endpoints": 31688,
+      "watch_levels": 8
+    },
+    "variant": "wgmma"
+  },
+  "tcu_arch_wmma": {
+    "accepted": {
+      "against": "5246736040d615c0d86f972c2f4945fbf37ecba7",
+      "regressions": [
+        {
+          "after": 1239.0,
+          "before": 655.0,
+          "kind": "area",
+          "name": "lutram"
+        }
+      ]
+    },
+    "clock_mhz": 300,
+    "config_hash": "a511d4a6b5efdaf8",
+    "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "dut": "tcu",
+    "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE -DVX_CFG_TCU_TYPE_WMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "result": {
+      "bram": 0.0,
+      "build_time_s": 10,
+      "deep_endpoints": 1024,
+      "deepest_paths": [
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[14]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[15]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[16]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[17]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[18]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[19]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[20]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[21]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[22]",
+        "15  tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_aln/g_merged.pipe_merged/g_pipe.g_no_reset.pipe[510] -> tcu_unit/g_blocks_0.tcu_block/tcu_core/g_i_0.g_j_0.pe/fedp/pipe_acc/g_pipe.g_no_reset.pipe.d[23]"
+      ],
+      "dsp": 512,
+      "endpoints": 104845,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 113069,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 179646,
+      "lutram": 1239,
+      "max_levels": 15,
+      "pred_fmax_mhz": 266.8,
+      "risk_endpoints": 56,
+      "tied_bits": 0,
+      "tied_ports": [],
+      "units": {
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/norm_round/pipe_cut": 10,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_acc": 15,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_aln/g_merged_pipe_merged": 10,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/pipe_norm_round": 8,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/fedp/shared_mul/pipe_seam": 11,
+        "tcu_unit/g_blocks_*_tcu_block/tcu_core/g_i_*_g_j_*_pe/pipe_vld_mask": 8
+      },
+      "uram": 0,
+      "watch_endpoints": 22912,
+      "watch_levels": 8
+    },
+    "variant": "wmma"
+  },
+  "tcu_fedp": {
+    "accepted": {
+      "against": "5246736040d615c0d86f972c2f4945fbf37ecba7",
+      "regressions": [
+        {
+          "after": 3573.0,
+          "before": 2990.0,
+          "kind": "area",
+          "name": "lutram"
+        }
+      ]
+    },
+    "clock_mhz": 300,
+    "config_hash": "c62925be6e0ac18b",
+    "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_PE_RATIO=4 -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "dut": "tcu_fedp",
+    "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_F_DISABLE -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=1 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_TCU_PE_RATIO=4 -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "result": {
+      "bram": 0.0,
+      "build_time_s": 20,
+      "deep_endpoints": 8448,
+      "deepest_paths": [
+        "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[8]",
+        "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[9]",
+        "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[10]",
+        "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[11]",
+        "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[12]",
+        "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[13]",
+        "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[14]",
+        "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[15]",
+        "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[16]",
+        "20  execute_data[6174] -> tcu_core/g_i_0.g_j_0.pe/pipe_fanout_sf/g_pipe.g_no_reset.pipe.d[17]"
+      ],
+      "dsp": 4481,
+      "endpoints": 73148,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 172047,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 528787,
+      "lutram": 3573,
+      "max_levels": 20,
+      "pred_fmax_mhz": 278.3,
+      "risk_endpoints": 32,
+      "tied_bits": 0,
+      "tied_ports": [],
+      "units": {
+        "tcu_core/g_i_*_g_j_*_pe/fedp/acc/pipe_cut": 10,
+        "tcu_core/g_i_*_g_j_*_pe/fedp/norm_round/pipe_cut": 10,
+        "tcu_core/g_i_*_g_j_*_pe/fedp/pipe_norm_round": 10,
+        "tcu_core/g_i_*_g_j_*_pe/fedp/shared_mul/g_mul_f4_sf_*_mul_f4/g_grp_lnsf4_*_pipe_dot": 13,
+        "tcu_core/g_i_*_g_j_*_pe/fedp/shared_mul/g_mul_f4_sf_*_mul_f4/g_grp_nvfp4_*_pipe_dot": 13,
+        "tcu_core/g_i_*_g_j_*_pe/fedp/shared_mul/pipe_join": 17,
+        "tcu_core/g_i_*_g_j_*_pe/fedp/shared_mul/pipe_seam": 14,
+        "tcu_core/g_i_*_g_j_*_pe/pipe_fanout_sf": 20
+      },
+      "uram": 0,
+      "watch_endpoints": 9024,
+      "watch_levels": 8
+    }
+  },
+  "tcu_umma": {
+    "clock_mhz": 300,
+    "config_hash": "d97465bbf07d60da",
+    "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "dut": "tcu_umma",
+    "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "result": {
+      "bram": 58.0,
+      "build_time_s": 25,
+      "deep_endpoints": 0,
+      "deepest_paths": [
+        "10  dut/cmq_tgt_r[48] -> dut/cmq_count_r.d[0]",
+        "10  dut/cmq_tgt_r[48] -> dut/cmq_count_r.d[1]",
+        "10  dut/cmq_tgt_r[48] -> dut/cmq_count_r.d[2]",
+        "9  dut/g_q_0.op_skid/g_eb2.stream_buffer/g_buffer.valid_out_r[0] -> dut/g_bank_0.g_m_0.mem/g_no_asic.g_sync.g_auto.g_read_first.g_wren.ram.ra[4]",
+        "9  dut/g_q_0.op_skid/g_eb2.stream_buffer/g_buffer.valid_out_r[0] -> dut/g_bank_0.g_m_1.mem/g_no_asic.g_sync.g_auto.g_read_first.g_wren.ram.wa[1]",
+        "9  dut/g_q_0.op_skid/g_eb2.stream_buffer/g_buffer.valid_out_r[0] -> dut/g_bank_0.g_m_1.mem/g_no_asic.g_sync.g_auto.g_read_first.g_wren.ram.wa[2]",
+        "9  dut/g_q_0.op_skid/g_eb2.stream_buffer/g_buffer.valid_out_r[0] -> dut/g_bank_0.g_m_1.mem/g_no_asic.g_sync.g_auto.g_read_first.g_wren.ram.wa[3]",
+        "9  dut/g_q_0.op_skid/g_eb2.stream_buffer/g_buffer.valid_out_r[0] -> dut/g_bank_0.g_m_1.mem/g_no_asic.g_sync.g_auto.g_read_first.g_wren.ram.wa[4]",
+        "8  dut/g_q_0.op_skid/g_eb2.stream_buffer/g_buffer.valid_out_r[0] -> dut/g_bank_0.g_m_0.mem/g_no_asic.g_sync.g_auto.g_read_first.g_wren.ram.ra[1]",
+        "8  dut/g_q_0.op_skid/g_eb2.stream_buffer/g_buffer.valid_out_r[0] -> dut/g_bank_0.g_m_0.mem/g_no_asic.g_sync.g_auto.g_read_first.g_wren.ram.ra[2]"
+      ],
+      "dsp": 0,
+      "endpoints": 994,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 2590,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 9864,
+      "lutram": 62,
+      "max_levels": 10,
+      "pred_fmax_mhz": 352.4,
+      "risk_endpoints": 0,
+      "tied_bits": 2,
+      "tied_ports": [
+        {
+          "bits": 1,
+          "port": "dut.cp_lmem_if_req_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "dut.tcu_bar_if_ready",
+          "width": 1
+        }
+      ],
+      "units": {
+        "dut": 10,
+        "dut/g_bank_*_g_m_*_mem": 9,
+        "dut/g_q_*_op_skid/g_eb2_stream_buffer": 8,
+        "dut/opq_pay": 8
+      },
+      "uram": 0,
+      "watch_endpoints": 131,
+      "watch_levels": 8
+    }
+  },
+  "tcu_umma_tbuf": {
+    "clock_mhz": 300,
+    "config_hash": "2469c0199af6374d",
+    "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "dut": "tcu_umma_tbuf",
+    "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE",
+    "result": {
+      "bram": 58.0,
+      "build_time_s": 60,
+      "deep_endpoints": 20,
+      "deepest_paths": [
+        "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[8]",
+        "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[9]",
+        "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[10]",
+        "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[11]",
+        "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[12]",
+        "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[13]",
+        "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[14]",
+        "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_rsp_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_rsp_r.d[3]",
+        "15  tcu_shared/wgmma/tbuf/bbuf/km_word_off_rsp_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_rsp_r.d[4]",
+        "14  tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r[0] -> tcu_shared/wgmma/tbuf/bbuf/km_word_off_req_r.d[3]"
+      ],
+      "dsp": 1,
+      "endpoints": 27868,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 2993,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 37466,
+      "lutram": 5899,
+      "max_levels": 15,
+      "pred_fmax_mhz": 298.3,
+      "risk_endpoints": 0,
+      "tied_bits": 12606,
+      "tied_ports": [
+        {
+          "bits": 6300,
+          "port": "tcu_shared.exec_if_0_data",
+          "width": 6273
+        },
+        {
+          "bits": 6300,
+          "port": "tcu_shared.exec_if_1_data",
+          "width": 6273
+        },
+        {
+          "bits": 1,
+          "port": "g_blocks_0.abuf.req_is_sparse_in",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "g_blocks_1.abuf.req_is_sparse_in",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_0_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_0_valid",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_1_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_1_valid",
+          "width": 1
+        }
+      ],
+      "units": {
+        "g_blocks_*_abuf/storage_ram": 9,
+        "tcu_shared/umma": 11,
+        "tcu_shared/umma/g_bank_*_g_m_*_mem": 8,
+        "tcu_shared/umma/g_q_*_op_skid/g_eb2_stream_buffer": 10,
+        "tcu_shared/umma/opq_pay": 9,
+        "tcu_shared/wgmma/tbuf/bbuf": 15,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 9,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 8
+      },
+      "uram": 0,
+      "watch_endpoints": 536,
+      "watch_levels": 8
+    }
+  },
+  "tcu_umma_tbuf_opts": {
+    "clock_mhz": 300,
+    "config_hash": "c59e9085f3153976",
+    "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1",
+    "dut": "tcu_umma_tbuf",
+    "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1",
+    "result": {
+      "bram": 58.0,
+      "build_time_s": 111,
+      "deep_endpoints": 8935,
+      "deepest_paths": [
+        "25  g_blocks_0.abuf/slot_ldm_words_r[0] -> g_blocks_0.abuf/row_word_off_req_r.d[0]",
+        "25  g_blocks_0.abuf/slot_ldm_words_r[0] -> g_blocks_0.abuf/row_word_off_req_r.d[1]",
+        "25  g_blocks_0.abuf/slot_ldm_words_r[0] -> g_blocks_0.abuf/row_word_off_req_r.d[2]",
+        "25  g_blocks_0.abuf/slot_ldm_words_r[0] -> g_blocks_0.abuf/row_word_off_req_r.d[3]",
+        "25  g_blocks_0.abuf/slot_ldm_words_r[0] -> g_blocks_0.abuf/row_word_off_req_r.d[4]",
+        "25  g_blocks_0.abuf/slot_ldm_words_r[0] -> g_blocks_0.abuf/row_word_off_req_r.d[5]",
+        "25  g_blocks_0.abuf/slot_ldm_words_r[0] -> g_blocks_0.abuf/row_word_off_req_r.d[6]",
+        "25  g_blocks_0.abuf/slot_ldm_words_r[0] -> g_blocks_0.abuf/row_word_off_req_r.d[7]",
+        "25  g_blocks_0.abuf/slot_ldm_words_r[0] -> g_blocks_0.abuf/row_word_off_req_r.d[8]",
+        "25  g_blocks_0.abuf/slot_ldm_words_r[0] -> g_blocks_0.abuf/row_word_off_req_r.d[9]"
+      ],
+      "dsp": 1,
+      "endpoints": 31255,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 3163,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 92162,
+      "lutram": 7664,
+      "max_levels": 25,
+      "pred_fmax_mhz": 281.5,
+      "risk_endpoints": 8,
+      "tied_bits": 12606,
+      "tied_ports": [
+        {
+          "bits": 6300,
+          "port": "tcu_shared.exec_if_0_data",
+          "width": 6273
+        },
+        {
+          "bits": 6300,
+          "port": "tcu_shared.exec_if_1_data",
+          "width": 6273
+        },
+        {
+          "bits": 1,
+          "port": "g_blocks_0.abuf.req_is_sparse_in",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "g_blocks_1.abuf.req_is_sparse_in",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_0_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_0_valid",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_1_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_1_valid",
+          "width": 1
+        }
+      ],
+      "units": {
+        "<top>": 10,
+        "g_blocks_*_abuf": 25,
+        "g_blocks_*_abuf/storage_ram": 24,
+        "tcu_shared/umma": 14,
+        "tcu_shared/umma/g_bank_*_g_m_*_mem": 8,
+        "tcu_shared/umma/g_q_*_op_skid/g_eb2_stream_buffer": 10,
+        "tcu_shared/umma/opq_pay": 9,
+        "tcu_shared/wgmma/tbuf/bbuf": 18,
+        "tcu_shared/wgmma/tbuf/bbuf/g_pf_g_slots_*_slot_ram": 20,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 10,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 8
+      },
+      "uram": 0,
+      "watch_endpoints": 10396,
+      "watch_levels": 8
+    }
+  }
+}

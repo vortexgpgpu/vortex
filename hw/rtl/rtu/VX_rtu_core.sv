@@ -31,14 +31,20 @@
 //
 //   SLOTS    RTU_NUM_SLOTS traversals in flight, P per core served.
 //            A slot owns NUM_LANES contexts (NUM_CTX = NUM_SLOTS * NUM_LANES)
-//            inside the scheduler; here it is a small descriptor: the staging
-//            pointer, the warp identity, and a record-walk FSM. The fill engine
-//            claims a free slot of the trace's core for a staged ray and streams
+//            inside the scheduler, or, with RTU_CTX_POOL_ENABLE, its lanes take
+//            contexts from a pool of NUM_CTX as their rays land and a launch
+//            waits for the pool to hold its lanes; here it is a small
+//            descriptor: the staging pointer, the warp identity, and a
+//            record-walk FSM. The fill engine claims a free slot of the
+//            trace's core for a staged ray and streams
 //            the per-lane rays into the scheduler's ray store, lane by lane — each
 //            lane starts traversing as its ray lands. A staged trace may claim a
 //            slot only while the core's free slots cover its warp's remaining
 //            claim (free >= min(D, P) - k for a warp holding k slots), so traces
-//            without nesting traverse one per core. A warp may hold more open
+//            without nesting traverse one per core; with RTU_CTX_POOL_ENABLE
+//            the rule is shared: a warp holding none needs more than
+//            RSV = min(1, P - 1) free and a warp holding one any free slot.
+//            A warp may hold more open
 //            traces (D) than its core has slots: a nested trace that finds none
 //            free has a parked one evicted (below).
 //
@@ -151,18 +157,31 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 
     // ── the slot pool ─────────────────────────────────────────────────
     localparam NUM_SLOTS = `VX_CFG_RTU_NUM_SLOTS;
-    localparam NUM_CTX   = NUM_SLOTS * NUM_LANES;
+`ifdef VX_CFG_RTU_CTX_POOL_ENABLE
+    localparam CTX_POOL  = 1;
+`else
+    localparam CTX_POOL  = 0;
+`endif
+    localparam NUM_CTX   = `VX_CFG_RTU_NUM_CTX;
+    localparam NUM_TL    = NUM_SLOTS * NUM_LANES;   // the trace lanes {slot, lane}
     localparam SLOT_W    = `LOG2UP(NUM_SLOTS);
     localparam CTX_TAG_W = `LOG2UP(NUM_CTX);
+    localparam TL_W      = `LOG2UP(NUM_TL);
     localparam LANE_W    = `LOG2UP(NUM_LANES);
+    localparam NLW       = `CLOG2(NUM_LANES+1);
+    localparam AVW       = `CLOG2(NUM_CTX+1);
 
-    `STATIC_ASSERT((`VX_CFG_RTU_NUM_CTX == NUM_CTX),
+    `STATIC_ASSERT((CTX_POOL != 0) || (NUM_CTX == NUM_TL),
         ("VX_CFG_RTU_NUM_CTX must equal RTU_NUM_SLOTS * NUM_THREADS: a slot owns its contexts"))
+    `STATIC_ASSERT((CTX_POOL == 0) || (((NUM_CTX % NUM_LANES) == 0) && (NUM_CTX >= NUM_LANES)),
+        ("the RTU context pool must take a whole warp, in whole warps"))
     `STATIC_ASSERT(((NUM_SLOTS % NUM_SRCS) == 0),
         ("RTU slots must be a whole number per core served"))
     // slots per core served, and how many of them one warp's traces can claim
     localparam P         = NUM_SLOTS / NUM_SRCS;
     localparam KEEP      = (D < P) ? D : P;
+    // the shared reserve rule follows the context pool (a pure win there)
+    localparam SHARED_RSV = CTX_POOL;
 
     // MERGE_DEPTH — the MSHR file that merges duplicate node fetches. This core
     // issues one request per context per fetch (per-context tags), which is
@@ -245,7 +264,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire [SLOT_W-1:0]          ss_slot;
     wire [NUM_LANES-1:0]       ss_mask;
     wire                       rw_valid;
-    wire [CTX_TAG_W-1:0]       rw_ctx;
+    wire [TL_W-1:0]            rw_tl;
     wire [RTU_RAY_BEATS*32-1:0] rw_data;
     wire [15:0]                rw_flags;
     wire [7:0]                 rw_cull;
@@ -257,22 +276,34 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire                       sl_valid;      // ... and came back
     wire [SLOT_W-1:0]          sl_slot;
     wire                       sl_running;
-    wire [NUM_LANES-1:0]       sl_mask, sl_hit, sl_attr, sl_yld, sl_objv;
+    wire [NUM_LANES-1:0]       sl_mask, sl_hit, sl_attr, sl_yld, sl_objv, sl_prs;
     wire [NUM_LANES-1:0][RTU_CB_TYPE_BITS-1:0] sl_cbtype;
     wire                       sd_valid;      // its committed t
     wire [SLOT_W-1:0]          sd_slot;
     wire [NUM_LANES*32-1:0]    sd_data;
     wire [NUM_LANES-1:0]       sd_mask;
     wire                       cl_valid, cl_ready;   // its lanes' walk state
-    wire [CTX_TAG_W-1:0]       cl_ctx;
+    wire [TL_W-1:0]            cl_tl;
     wire [31:0]                cl_yld_t, cl_yld_ki, cl_yld_ko;
 
     wire [NUM_SLOTS-1:0]       sch_busy, sch_done, sch_yield;
-    wire [NUM_CTX-1:0]         sch_hit, sch_yld, sch_attrv, sch_objv;
-    wire [NUM_CTX-1:0][RTU_CB_TYPE_BITS-1:0] sch_cbtype;
+    wire [NUM_TL-1:0]          sch_hit, sch_yld, sch_attrv, sch_objv, sch_prs;
+    wire [NUM_TL-1:0][RTU_CB_TYPE_BITS-1:0] sch_cbtype;
+    // the same flags slot by slot: a slot's lanes are one slot-indexed select
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0] sch_hit_s, sch_yld_s, sch_attrv_s, sch_objv_s, sch_prs_s;
+    wire [NUM_SLOTS-1:0][NUM_LANES-1:0][RTU_CB_TYPE_BITS-1:0] sch_cbtype_s;
+    assign sch_hit_s    = sch_hit;
+    assign sch_yld_s    = sch_yld;
+    assign sch_attrv_s  = sch_attrv;
+    assign sch_objv_s   = sch_objv;
+    assign sch_prs_s    = sch_prs;
+    assign sch_cbtype_s = sch_cbtype;
     wire [NUM_SLOTS-1:0]       sch_resume;
-    wire [NUM_CTX-1:0][RTU_CB_ACTION_BITS-1:0] sch_action;
-    wire [NUM_CTX-1:0]         sch_answered;
+    wire [NUM_TL-1:0][RTU_CB_ACTION_BITS-1:0] sch_action;
+    wire [NUM_TL-1:0]          sch_answered;
+    wire                       ctx_resv_valid;
+    wire [NLW-1:0]             ctx_resv_cnt;
+    wire [AVW-1:0]             ctx_avail;
 
     localparam WS_ADDRW = SLOT_W + RTU_WS_WORD_BITS;
     localparam ROW_BITS = NUM_LANES * 32;
@@ -298,7 +329,9 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     VX_rtu_scheduler #(
         .INSTANCE_ID (INSTANCE_ID),
         .NUM_SLOTS   (NUM_SLOTS),
-        .NUM_CTX     (NUM_CTX)
+        .NUM_CTX     (NUM_CTX),
+        .NUM_LANES   (NUM_LANES),
+        .CTX_POOL    (CTX_POOL)
     ) scheduler (
         .clk              (clk),
         .reset            (reset),
@@ -309,7 +342,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         .slot_start_slot  (ss_slot),
         .slot_start_mask  (ss_mask),
         .ray_wr_valid     (rw_valid),
-        .ray_wr_ctx       (rw_ctx),
+        .ray_wr_tl        (rw_tl),
         .ray_wr_data      (rw_data),
         .ray_wr_flags     (rw_flags),
         .ray_wr_cull      (rw_cull),
@@ -326,16 +359,20 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         .slot_load_yld    (sl_yld),
         .slot_load_objv   (sl_objv),
         .slot_load_cbtype (sl_cbtype),
+        .slot_load_prs    (sl_prs),
         .seed_load_valid  (sd_valid),
         .seed_load_slot   (sd_slot),
         .seed_load_data   (sd_data),
         .seed_load_mask   (sd_mask),
         .ctx_load_valid   (cl_valid),
-        .ctx_load_ctx     (cl_ctx),
+        .ctx_load_tl      (cl_tl),
         .ctx_load_yld_t   (cl_yld_t),
         .ctx_load_yld_ki  (cl_yld_ki),
         .ctx_load_yld_ko  (cl_yld_ko),
         .ctx_load_ready   (cl_ready),
+        .ctx_resv_valid   (ctx_resv_valid),
+        .ctx_resv_cnt     (ctx_resv_cnt),
+        .ctx_avail        (ctx_avail),
         .busy             (sch_busy),
         .done             (sch_done),
         .yield            (sch_yield),
@@ -344,6 +381,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         .cb_types         (sch_cbtype),
         .obj_vld          (sch_objv),
         .attr_vld         (sch_attrv),
+        .prs_bits         (sch_prs),
         .resume           (sch_resume),
         .action           (sch_action),
         .answered         (sch_answered),
@@ -388,7 +426,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     localparam SP_REQS      = SP_ROWS * SP_PARTS;
     localparam CTAG_VW      = `MAX(CTX_TAG_W, SP_ROW_W + PART_TW);
     localparam CTAG_W       = 1 + CTAG_VW;
-    localparam FLAG_BITS    = 4 + RTU_CB_TYPE_BITS;
+    localparam FLAG_BITS    = 5 + RTU_CB_TYPE_BITS;
 
     localparam CACHE_TAG_VALUE_W = CACHE_TAG_WIDTH - UUID_WIDTH;
     `STATIC_ASSERT(CTAG_W <= CACHE_TAG_VALUE_W,
@@ -585,7 +623,33 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // trace arming only makes a just-written record unsafe once it has its own
     // record, and launches are spaced by a whole fill).
     reg [NUM_STG-1:0]   grantable_r;
+    wire [NUM_STG-1:0]  slot_fit_r;   // ... with a slot for it (grantable_r less the pool test)
     reg [NUM_SLOTS-1:0] single_r;
+
+    wire [NUM_STG-1:0] ctx_fit;   // the context pool holds the entry's lanes (g_ctx_resv)
+    // A spilled trace asked back goes ahead of every fresh trace of its core:
+    // an op waits on it, and a held CONTINUE stalls its whole SFU block. While
+    // one is asked back (until it is in again), the entry pick grants that
+    // core no fresh trace. The slot that frees for the restore frees for a
+    // fresh trace in the same cycle, so the hold is in place before the slot
+    // frees rather than following the restore's readiness. The eviction engine
+    // still sees the reservation rule alone (grantable_r).
+    // Release: the restore's rows are in (rst_fin clears stg_spl/stg_rst), or a
+    // FLUSH drops the trace. No wait cycle: the restore waits only on a slot,
+    // freed by an eviction that reads grantable_r and parked traces, never on a
+    // fresh launch. Stress: two slots, 32 warps, four SFU blocks
+    // (raytracing rt_evict_race_two_slots_fullgpu64).
+    reg [NUM_SRCS-1:0] rst_pend_r;
+    reg [NUM_STG-1:0]  grant_go_r;
+    for (genvar c = 0; c < NUM_SRCS; ++c) begin : g_rst_pend
+        always @(posedge clk) begin
+            if (reset) begin
+                rst_pend_r[c] <= 1'b0;
+            end else begin
+                rst_pend_r[c] <= (| (stg_spl[c * H +: H] & stg_rst[c * H +: H]));
+            end
+        end
+    end
 
     for (genvar i = 0; i < NUM_STG; ++i) begin : g_grantable
         localparam SRC = i / H;
@@ -600,8 +664,29 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         wire [CNTW-1:0] n_free, n_held;
         `POP_COUNT(n_free, part_free);
         `POP_COUNT(n_held, part_held);
+        wire slot_ok;
+        if (SHARED_RSV != 0) begin : g_shared
+            // the core's one reserve: one slot (none when the core has one)
+            localparam RSV = (1 < P) ? 1 : (P - 1);
+            `UNUSED_PARAM (KEEP)
+            assign slot_ok = (n_held != '0) || (n_free > CNTW'(RSV));
+        end else begin : g_per_warp
+            assign slot_ok = ((n_free + n_held) >= CNTW'(KEEP));
+        end
+        wire grantable = (n_free != '0) && slot_ok && ctx_fit[i];
         always @(posedge clk) begin
-            grantable_r[i] <= (n_free != '0) && ((n_free + n_held) >= CNTW'(KEEP));
+            grantable_r[i] <= grantable;
+            grant_go_r[i]  <= grantable && (~rst_pend_r[SRC] || (stg_spl[i] && stg_rst[i]));
+        end
+        if (CTX_POOL != 0) begin : g_slot_fit
+            reg slot_fit_q;
+            always @(posedge clk) begin
+                slot_fit_q <= (n_free != '0) && slot_ok;
+            end
+            assign slot_fit_r[i] = slot_fit_q;
+        end else begin : g_slot_fit
+            // without the pool the two tests are one
+            assign slot_fit_r[i] = grantable_r[i];
         end
     end
 
@@ -760,8 +845,8 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // A spilled trace asked back takes a slot under the same rule, one at a
     // time; its rays reload without starting a walk.
     wire rst_busy;
-    wire [NUM_STG-1:0] stg_ready = (stg_armed & stg_full & grantable_r)
-                                 | (stg_spl & stg_rst & grantable_r & {NUM_STG{~rst_busy}});
+    wire [NUM_STG-1:0] stg_ready = (stg_armed & stg_full & grant_go_r)
+                                 | (stg_spl & stg_rst & grant_go_r & {NUM_STG{~rst_busy}});
 
     // The pick is registered: a launch takes the entry the encoder chose the
     // cycle before, if that entry is still ready, so the 64-way encoder does
@@ -833,6 +918,42 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // no launch beside a FLUSH, so a flushed entry is never the one being claimed
     wire fill_launch = (fstate == F_IDLE) && fill_stg_valid && fill_slot_valid && ~is_flush;
 
+    // With the context pool a launch (a spilled trace's too) also waits for
+    // the pool to hold all its lanes: it reserves them at the launch.
+    if (CTX_POOL != 0) begin : g_ctx_resv
+        reg [NUM_STG-1:0][NLW-1:0] stg_nlanes;   // the arm's lane count
+        wire [NUM_LANES-1:0] arm_mask = rtu_bus_w.arm_data.mask;
+        wire [NLW-1:0] arm_nlanes;
+        `POP_COUNT(arm_nlanes, arm_mask);
+        always @(posedge clk) begin
+            if (arm_fire) begin
+                stg_nlanes[arm_stg_idx] <= arm_nlanes;
+            end
+        end
+        for (genvar i = 0; i < NUM_STG; ++i) begin : g_fit
+            assign ctx_fit[i] = (AVW'(stg_nlanes[i]) <= ctx_avail);
+        end
+        // registered: launches are a whole fill apart, so the next launch's
+        // test sees this one's reservation
+        reg            resv_valid_r;
+        reg [NLW-1:0]  resv_cnt_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                resv_valid_r <= 1'b0;
+            end else begin
+                resv_valid_r <= fill_launch;
+            end
+            resv_cnt_r <= stg_nlanes[fill_stg_pick];
+        end
+        assign ctx_resv_valid = resv_valid_r;
+        assign ctx_resv_cnt   = resv_cnt_r;
+    end else begin : g_ctx_resv
+        assign ctx_fit        = '1;
+        assign ctx_resv_valid = 1'b0;
+        assign ctx_resv_cnt   = '0;
+        `UNUSED_VAR (ctx_avail)
+    end
+
     // The copies take the entry's next value: the launch that hands a slot its
     // entry, else the slot's own entry, each with an arm landing on it this
     // cycle (and, at the launch, a spilled terminal's release). Every other
@@ -877,7 +998,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // straight off the RAM
     wire [31:0] fill_tmax = fill_pl ? fill_asm[RTU_RAY_BEATS - 1] : fill_word;
     assign rw_valid = fill_lane_done;
-    assign rw_ctx   = CTX_TAG_W'((32'(fill_slot) * NUM_LANES) + 32'(fill_lane));
+    assign rw_tl    = TL_W'((32'(fill_slot) * NUM_LANES) + 32'(fill_lane));
     assign rw_data  = {fill_tmax, fill_asm[RTU_RAY_BEATS-2:0]};
     assign rw_flags = fill_pl ? fill_asm[RTU_BEAT_PL_CFG][15:0]  : fill_flags;
     assign rw_cull  = fill_pl ? fill_asm[RTU_BEAT_PL_CFG][23:16] : fill_cull;
@@ -974,7 +1095,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                                                          : RTU_WS_WORD_BITS'(RTU_WS_CONT_ATTR)}
                                 : {rst_slot, sp_ws_word(sp_rsp_row)};
     assign ww_wren  = cont_beat0 ? {NUM_LANES{1'b1}}
-                    : cont_beat1 ? sch_yld[32'(cont_slot)*NUM_LANES +: NUM_LANES]
+                    : cont_beat1 ? sch_yld_s[cont_slot]
                                  : rst_part_mask;
     assign ww_data  = cont_beat ? rtu_bus_w.req_data.data : rst_row_data;
 
@@ -1012,13 +1133,15 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         assign sl_yld[i]    = rst_flags[i][2];
         assign sl_objv[i]   = rst_flags[i][3];
         assign sl_cbtype[i] = rst_flags[i][4 +: RTU_CB_TYPE_BITS];
+        assign sl_prs[i]    = rst_flags[i][4 + RTU_CB_TYPE_BITS];
     end
 
     // ── the eviction engine ───────────────────────────────────────────
     // A staged trace (or a spilled one asked back) that the reservation rule
     // holds back makes the lowest slot of its core holding a parked trace, not
-    // pinned, the victim, once every occupied slot of the core is parked. One
-    // eviction at a time.
+    // pinned, the victim, once every occupied slot of the core is parked (with
+    // the pool, one held back only by the pool picks among the parked traces
+    // that hold contexts). One eviction at a time.
     localparam [1:0] EV_IDLE = 2'd0, EV_SPILL = 2'd1, EV_ACK = 2'd2;
     reg [1:0]            ev_state;
     reg [SLOT_W-1:0]     ev_slot;
@@ -1029,10 +1152,34 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     reg                  ev_dirty;    // it moved on: the eviction is off
     reg [AW-1:0]         ev_addr;
 
-    wire [NUM_STG-1:0] stg_blocked = ((stg_armed & stg_full) | (stg_spl & stg_rst)) & ~grantable_r;
+    wire [NUM_STG-1:0] stg_wants   = (stg_armed & stg_full) | (stg_spl & stg_rst);
+    wire [NUM_STG-1:0] stg_blocked = stg_wants & ~grantable_r;
     wire [NUM_SRCS-1:0] src_blocked;
+    // With the pool, an entry short only of contexts evicts only a trace that
+    // holds some (a yielded any-hit or procedural lane keeps its context); one
+    // short of a slot evicts any parked trace.
+    wire [NUM_SLOTS-1:0] ev_frees;
     for (genvar c = 0; c < NUM_SRCS; ++c) begin : g_src_blocked
         assign src_blocked[c] = (| stg_blocked[c * H +: H]);
+    end
+    if (CTX_POOL != 0) begin : g_ev_ctx
+        wire [NUM_SRCS-1:0] src_slot_short;
+        for (genvar c = 0; c < NUM_SRCS; ++c) begin : g_src
+            assign src_slot_short[c] = (| (stg_wants[c * H +: H] & ~slot_fit_r[c * H +: H]));
+        end
+        for (genvar s = 0; s < NUM_SLOTS; ++s) begin : g_held
+            wire [NUM_LANES-1:0] held;
+            for (genvar l = 0; l < NUM_LANES; ++l) begin : g_l
+                assign held[l] = sch_yld_s[s][l]
+                    && ((sch_cbtype_s[s][l] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT))
+                     || (sch_cbtype_s[s][l] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC)));
+            end
+            assign ev_frees[s] = src_slot_short[s / P] || (| held);
+        end
+    end else begin : g_ev_ctx
+        // every block is a slot block
+        `UNUSED_VAR (slot_fit_r)
+        assign ev_frees = '1;
     end
     // only a partition gone quiet: no trace in its slots traversing, filling,
     // writing a record or resuming, so none of them frees a slot by itself
@@ -1057,6 +1204,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     localparam DBG_EV_BITS = `VX_DBG_RTU_EAGER_EVICT_BITS;
     `UNUSED_VAR (src_blocked)
     `UNUSED_VAR (src_quiet)
+    `UNUSED_VAR (ev_frees)
     reg [15:0] dbg_ev_lfsr;
     reg [NUM_SLOTS-1:0] dbg_ev_parked;
     reg [NUM_SLOTS-1:0][DBG_EV_BITS-1:0] dbg_ev_wait;
@@ -1083,7 +1231,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 `else
     for (genvar s = 0; s < NUM_SLOTS; ++s) begin : g_ev_able
         always @(posedge clk) begin
-            ev_able_r[s] <= parked[s] && ~pinned[s] && src_blocked[s / P] && src_quiet[s / P];
+            ev_able_r[s] <= parked[s] && ~pinned[s] && src_blocked[s / P] && src_quiet[s / P] && ev_frees[s];
         end
     end
 `endif
@@ -1111,6 +1259,11 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire ev_commit = ev_end && ~ev_dirty && (tstate[ev_slot] == ev_st)
                   && ~wait_hit[ev_slot] && ~arm_dlv_hit[ev_slot]
                   && ~stg_orph[ev_stg] && ~(is_flush && (req_stg_idx == ev_stg));
+    // the CONTINUE beats write tstate last: the eviction is the one other write
+    // that can land on a parked slot, and a CONTINUE never meets its commit (the
+    // unit holds a CONTINUE once the SPILLED is acknowledged)
+    `RUNTIME_ASSERT(~(is_cont && ev_commit && (ev_slot == cont_slot)),
+        ("%t: *** %s: a CONTINUE beat for slot %0d meets its eviction's commit", $time, INSTANCE_ID, cont_slot))
 
     // ── leaked traces ─────────────────────────────────────────────────
     // A warp that started over with a trace open flushes it: one with nothing
@@ -1133,6 +1286,10 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         .valid_out  (orph_any)
     );
     wire orph_rel = orph_any && ~ev_commit && ~wait_hit[orph_slot];
+    // nor does a release or an arm's claim: a restarted warp sends no CONTINUE
+    // for the trace it left, and an arm claims a delivered slot, never a parked one
+    `RUNTIME_ASSERT(~(is_cont && ((orph_rel && (orph_slot == cont_slot)) || arm_dlv_hit[cont_slot])),
+        ("%t: *** %s: a CONTINUE beat for slot %0d meets its release or an arm's claim", $time, INSTANCE_ID, cont_slot))
 
     // The copy takes the entry's next value: the launch that hands a slot its
     // entry, else the slot's own entry, with this cycle's FLUSH (sets it) and
@@ -1261,8 +1418,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     wire wr_sbt     = is_cand[ws] && (wr_idx == RTU_IDX_BITS'(14));
     // Object ray: a candidate from inside a BLAS staged its transformed ray in
     // the window store; any other lane's object ray is its world ray (staging).
-    wire [NUM_LANES-1:0] ws_objv = sch_objv[32'(ws)*NUM_LANES +: NUM_LANES]
-                                 & sch_yld[32'(ws)*NUM_LANES +: NUM_LANES];
+    wire [NUM_LANES-1:0] ws_objv = sch_objv_s[ws] & sch_yld_s[ws];
     wire wr_objrow  = wr_objray && (ws_objv != '0);
 
     // reads this word needs
@@ -1301,10 +1457,10 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                                    : BEAT_W'(RTU_RAY_BEATS - 1);   // t_max
 
     // per-lane word assembly (from the captured rows + the hot flags)
-    wire [CTX_TAG_W-1:0] wctx [NUM_LANES];
-    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_wctx
-        assign wctx[i] = CTX_TAG_W'((32'(ws) * NUM_LANES) + i);
-    end
+    wire [NUM_LANES-1:0] ws_hit_v   = sch_hit_s[ws];
+    wire [NUM_LANES-1:0] ws_yld_v   = sch_yld_s[ws];
+    wire [NUM_LANES-1:0] ws_attrv_v = sch_attrv_s[ws];
+    wire [NUM_LANES-1:0][RTU_CB_TYPE_BITS-1:0] ws_cbtype_v = sch_cbtype_s[ws];
 
     reg [NUM_LANES-1:0][31:0] status_word;
     always @(*) begin
@@ -1312,12 +1468,12 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
             // A candidate record is written once every lane's walk has ended,
             // so a lane with no candidate is final: it reads its terminal
             // status (and its hit, below) and leaves the proceed loop.
-            if (is_cand[ws] && sch_yld[wctx[i]]) begin
-                status_word[i] = (sch_cbtype[wctx[i]] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC))
+            if (is_cand[ws] && ws_yld_v[i]) begin
+                status_word[i] = (ws_cbtype_v[i] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC))
                                ? 32'(`VX_RT_STS_YIELD_PROC)
                                : 32'(`VX_RT_STS_YIELD_ANYHIT);
             end else begin
-                status_word[i] = sch_hit[wctx[i]] ? 32'(`VX_RT_STS_DONE_HIT)
+                status_word[i] = ws_hit_v[i] ? 32'(`VX_RT_STS_DONE_HIT)
                                                   : 32'(`VX_RT_STS_DONE_MISS);
             end
         end
@@ -1332,11 +1488,11 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                 win_word[i] = wr_pl_hi ? req_payload[ws][`VX_CFG_XLEN-1 -: 32]
                                        : req_payload[ws][31:0];
             end else if (wr_attr) begin
-                win_word[i] = sch_attrv[wctx[i]] ? wb_d1[i*32 +: 32] : 32'd0;
+                win_word[i] = ws_attrv_v[i] ? wb_d1[i*32 +: 32] : 32'd0;
             end else if (wr_hitspan) begin
-                if (is_cand[ws] && sch_yld[wctx[i]]) begin
+                if (is_cand[ws] && ws_yld_v[i]) begin
                     win_word[i] = wb_d1[i*32 +: 32];              // the candidate row
-                end else if (sch_hit[wctx[i]]) begin
+                end else if (ws_hit_v[i]) begin
                     win_word[i] = is_cand[ws] ? wb_d2[i*32 +: 32] // the hit row
                                               : wb_d1[i*32 +: 32];
                 end else begin
@@ -1346,7 +1502,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
             end else if (wr_objray) begin
                 win_word[i] = ws_objv[i] ? wb_d1[i*32 +: 32] : wb_ds[i];
             end else if (wr_cbtype) begin
-                win_word[i] = {{(32-RTU_CB_TYPE_BITS){1'b0}}, sch_cbtype[wctx[i]]};
+                win_word[i] = {{(32-RTU_CB_TYPE_BITS){1'b0}}, ws_cbtype_v[i]};
             end else if (wr_sbt) begin
                 win_word[i] = wb_d1[i*32 +: 32] & 32'hff;
             end else begin
@@ -1371,7 +1527,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // the hit span (a finished lane's terminal hit) and every whole-trace word
     // cover each active lane.
     wire wr_uniform = wr_status || wr_payload || wr_attr || wr_hitspan;
-    wire [NUM_LANES-1:0] wr_cb_mask = sch_yld[32'(ws)*NUM_LANES +: NUM_LANES];
+    wire [NUM_LANES-1:0] wr_cb_mask = sch_yld_s[ws];
     assign rtu_bus_w.win_data.mask    = win_note ? '0
                                       : ((is_cand[ws] && !wr_uniform) ? wr_cb_mask : req_mask[ws]);
     assign rtu_bus_w.win_data.slot    =
@@ -1386,11 +1542,12 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     reg [NUM_LANES-1:0][31:0] flags_row;
     always @(*) begin
         for (integer i = 0; i < NUM_LANES; ++i) begin
-            flags_row[i] = 32'({sch_cbtype[32'(ev_slot)*NUM_LANES + i],
-                                sch_objv[32'(ev_slot)*NUM_LANES + i],
-                                sch_yld[32'(ev_slot)*NUM_LANES + i],
-                                sch_attrv[32'(ev_slot)*NUM_LANES + i],
-                                sch_hit[32'(ev_slot)*NUM_LANES + i]});
+            flags_row[i] = 32'({sch_prs_s[ev_slot][i],
+                                sch_cbtype_s[ev_slot][i],
+                                sch_objv_s[ev_slot][i],
+                                sch_yld_s[ev_slot][i],
+                                sch_attrv_s[ev_slot][i],
+                                sch_hit_s[ev_slot][i]});
         end
     end
     wire sp_wr      = (wb_state == WB_SP_WR);
@@ -1415,7 +1572,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 
     // a restored candidate's lanes' walk state, from the rows just read
     assign cl_valid  = (wb_state == WB_CX_LD) && rst_yld[cx_lane];
-    assign cl_ctx    = CTX_TAG_W'((32'(rst_slot) * NUM_LANES) + 32'(cx_lane));
+    assign cl_tl     = TL_W'((32'(rst_slot) * NUM_LANES) + 32'(cx_lane));
     assign cl_yld_t  = wb_d1[32'(cx_lane)*32 +: 32];
     assign cl_yld_ki = wb_d2[32'(cx_lane)*32 +: 32];
     assign cl_yld_ko = wb_ds[cx_lane];
@@ -1459,16 +1616,12 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     end
 
     // ── control ───────────────────────────────────────────────────────
-    integer i;
     always_ff @(posedge clk) begin
         if (reset) begin
             tstate       <= '0;   // T_IDLE
-            stg_armed    <= '0;
             stg_full     <= '0;
-            stg_waited   <= '0;
             stg_spl      <= '0;
             stg_rst      <= '0;
-            stg_ntc      <= '0;
             stg_orph     <= '0;
             stg_fntc     <= '0;
             pinned       <= '0;
@@ -1548,15 +1701,13 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
 
             // ── the CONTINUE beats ────────────────────────────────────
             if (cont_beat0) begin
-                for (i = 0; i < NUM_LANES; ++i) begin
+                for (integer i = 0; i < NUM_LANES; ++i) begin
                     cont_action[cont_slot][i] <= rtu_bus_w.req_data.cb_action[i];
                 end
                 cont_lanes[cont_slot] <= rtu_bus_w.req_data.lanes;
-                tstate[cont_slot] <= T_CBATTR;
                 pinned[cont_slot] <= 1'b0;   // served: it walks again
-            end else if (cont_beat1) begin
-                tstate[cont_slot] <= T_RESUME;
             end
+            // (the beats' state writes are the block's last: see the end)
 
             // ── a WAIT names its record ───────────────────────────────
             // Before the record is ready it is marked to be written when it is;
@@ -1569,40 +1720,29 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
             if (wait_ok && ~(| wait_hit)) begin
                 if (stg_spl[req_stg_idx]) begin
                     if (wait_asks) begin
-                        stg_waited[req_stg_idx] <= 1'b1;
-                        stg_wref[req_stg_idx]   <= wait_refetch;
                         stg_wlast[req_stg_idx]  <= wait_last;
                         stg_rst[req_stg_idx]    <= 1'b1;
                     end else if (stg_spl_st[req_stg_idx] == SP_DELIV) begin
                         if (wait_last) begin
-                            stg_armed[req_stg_idx] <= 1'b0;
-                            stg_ntc[req_stg_idx] <= 1'b0;
                             stg_spl[req_stg_idx]   <= 1'b0;
                         end
                     end else if (stg_spl_st[req_stg_idx] == SP_HELD) begin
                         stg_rst[req_stg_idx] <= 1'b1;
                     end
                 end else if (wait_asks) begin
-                    stg_waited[req_stg_idx] <= 1'b1;
                     stg_wlast[req_stg_idx]  <= wait_last;
                 end
             end
             // the unit holds a CONTINUE for it: bring it back, or, if its
             // eviction was called off, say so
-            if (rsto_want && ~rsto_ev) begin
-                if (stg_spl[req_stg_idx]) begin
-                    stg_rst[req_stg_idx] <= 1'b1;
-                end else begin
-                    stg_ntc[req_stg_idx] <= 1'b1;
-                end
+            if (rsto_want && ~rsto_ev && stg_spl[req_stg_idx]) begin
+                stg_rst[req_stg_idx] <= 1'b1;
             end
             for (integer s = 0; s < NUM_SLOTS; s = s + 1) begin
                 if (wait_hit[s]) begin
                     case (tstate[s])
                     T_FILL, T_BUSY, T_RESUME, T_RWAIT: begin
                         if (hit_asks) begin
-                            stg_waited[req_stg[s]] <= 1'b1;
-                            stg_wref[req_stg[s]]   <= hit_refetch;
                             stg_wlast[req_stg[s]]  <= wait_last;
                         end
                     end
@@ -1628,8 +1768,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                     end
                     T_RSTR: begin
                         if (hit_asks) begin
-                            stg_waited[req_stg[s]] <= 1'b1;
-                            stg_wref[req_stg[s]]   <= hit_refetch;
                             stg_wlast[req_stg[s]]  <= wait_last;
                         end
                     end
@@ -1641,8 +1779,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                             wb_last[s]   <= wait_last;
                             tstate[s]    <= T_WRITE;
                         end else if (wait_last) begin
-                            stg_armed[req_stg[s]] <= 1'b0;
-                            stg_ntc[req_stg[s]] <= 1'b0;
                             tstate[s]             <= T_IDLE;
                         end
                     end
@@ -1666,7 +1802,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                             wb_waited[s]           <= rec_asked[s];
                             wb_last[s]             <= (wait_hit[s] && hit_asks) ? wait_last
                                                                                  : stg_wlast[req_stg[s]];
-                            stg_waited[req_stg[s]] <= 1'b0;
                             tstate[s]              <= T_WRITE;
                         end else begin
                             tstate[s] <= T_HELD;
@@ -1709,7 +1844,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                             stg_fntc[ntc_pick_r] <= 1'b0;
                             wb_nkind <= RTU_WIN_NOTICE_BITS'(RTU_WIN_FLUSHED);
                         end else begin
-                            stg_ntc[ntc_pick_r] <= 1'b0;
                             wb_nkind <= RTU_WIN_NOTICE_BITS'(RTU_WIN_RESTORED);
                         end
                         wb_nstg  <= ntc_pick_r;
@@ -1759,8 +1893,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                                   || (wait_hit[ws] && hit_asks && wait_last)) begin
                             // a WAIT is parked on this terminal: it is consumed
                             // as it lands, which releases the trace
-                            stg_armed[req_stg[ws]] <= 1'b0;
-                            stg_ntc[req_stg[ws]] <= 1'b0;
                             tstate[ws] <= T_IDLE;
                         end else begin
                             tstate[ws] <= T_DELIV;
@@ -1862,10 +1994,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                     stg_spl_cand[ev_stg]      <= is_cand[ev_slot];
                     stg_spl_st[ev_stg]        <= (ev_st == T_HELD)   ? SP_HELD
                                                : (ev_st == T_CBWAIT) ? SP_CBWAIT : SP_DELIV;
-                    stg_waited[ev_stg]        <= 1'b0;
-                end else begin
-                    // it moved on while its rows went out: the unit's mark is stale
-                    stg_ntc[ev_stg] <= 1'b1;
                 end
             end
 
@@ -1876,21 +2004,15 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                 end else if (| req_slot_hit) begin
                     stg_orph[req_stg_idx] <= 1'b1;
                 end else begin
-                    stg_armed[req_stg_idx]  <= 1'b0;
-                    stg_ntc[req_stg_idx] <= 1'b0;
                     stg_full[req_stg_idx]   <= 1'b0;
                     stg_spl[req_stg_idx]    <= 1'b0;
                     stg_rst[req_stg_idx]    <= 1'b0;
-                    stg_waited[req_stg_idx] <= 1'b0;
                     stg_fntc[req_stg_idx]   <= 1'b1;
                 end
             end
             if (orph_rel) begin
                 tstate[orph_slot]             <= T_IDLE;
-                stg_armed[req_stg[orph_slot]] <= 1'b0;
-                stg_ntc[req_stg[orph_slot]] <= 1'b0;
                 stg_orph[req_stg[orph_slot]]  <= 1'b0;
-                stg_waited[req_stg[orph_slot]] <= 1'b0;
                 stg_fntc[req_stg[orph_slot]]  <= 1'b1;
             end
 
@@ -1920,7 +2042,7 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
             if (rst_rsp_fire) begin
                 rst_rsp_cnt <= rst_rsp_cnt + $bits(rst_rsp_cnt)'(1);
                 if (rst_rsp_flags) begin
-                    for (i = 0; i < NUM_LANES; ++i) begin
+                    for (integer i = 0; i < NUM_LANES; ++i) begin
                         if (rst_part_mask[i]) begin
                             rst_flags[i] <= rst_row_data[i*32 +: FLAG_BITS];
                         end
@@ -1937,8 +2059,6 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                 rst_cx_done          <= 1'b0;
                 stg_spl[rst_stg]     <= 1'b0;
                 stg_rst[rst_stg]     <= 1'b0;
-                stg_waited[rst_stg]  <= 1'b0;
-                stg_ntc[rst_stg]     <= 1'b1;
                 pinned[rst_slot]     <= 1'b1;
                 is_cand[rst_slot]    <= rq_cand;
                 if (rq_waited && ~rq_orph && ((rq_spl_st == SP_HELD) || rq_wref)) begin
@@ -1958,14 +2078,98 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
                     tstate[s] <= T_IDLE;
                 end
             end
+            // The CONTINUE beats' state writes, after every other one: no other
+            // write lands on a slot parked for its CONTINUE (asserted at ev_commit
+            // and orph_rel), so the order changes nothing, and the beat, decoded
+            // off the bus, no longer runs through the whole chain of later writes
+            // to tstate.
+            if (cont_beat0) begin
+                tstate[cont_slot] <= T_CBATTR;
+            end else if (cont_beat1) begin
+                tstate[cont_slot] <= T_RESUME;
+            end
             if (arm_fire) begin
                 // NOT a beat reset: beats may have overtaken this arm.
-                stg_armed[arm_stg_idx]  <= 1'b1;
-                stg_ntc[arm_stg_idx] <= 1'b0;
                 stg_spl[arm_stg_idx]    <= 1'b0;
                 stg_gen[arm_stg_idx]    <= rtu_bus_w.arm_data.gen;
                 stg_pl[arm_stg_idx]     <= rtu_bus_w.arm_data.pl;
             end
+        end
+    end
+
+    // ── staging-entry flags ───────────────────────────────────────────
+    // The control block's writes to these flags as masks, one per run of
+    // writes of the same value in its program order: the next state is a few
+    // mask levels deep, not one mux level per write.
+    function automatic [NUM_STG-1:0] stg_bit(input logic en, input [STG_IDX_W-1:0] idx);
+        stg_bit = NUM_STG'(en) << idx;
+    endfunction
+
+    wire wait_free   = wait_ok && ~(| wait_hit);
+    wire wb_rec_rel  = (wb_state == WB_SEND) && win_fire && wr_status && ~is_cand[ws]
+                    && ((wb_waited[ws] && wb_last[ws]) || (wait_hit[ws] && hit_asks && wait_last));
+    wire ntc_sent    = (wb_state == WB_IDLE) && ~ev_go && ~rst_cx_req && ntc_valid && ntc_go && ~ntc_fl_r;
+    wire flush_rel   = is_flush && stg_armed[req_stg_idx] && ~(| req_slot_hit);
+
+    reg [NUM_STG-1:0] slot_waited_set, slot_waited_clr, slot_dlv_rel;
+    always @(*) begin
+        slot_waited_set = '0;
+        slot_waited_clr = '0;
+        slot_dlv_rel    = '0;
+        for (integer s = 0; s < NUM_SLOTS; ++s) begin
+            // a WAIT for a record not ready yet
+            slot_waited_set |= stg_bit(wait_hit[s] && hit_asks
+                && ((tstate[s] == T_FILL) || (tstate[s] == T_BUSY) || (tstate[s] == T_RESUME)
+                 || (tstate[s] == T_RWAIT) || (tstate[s] == T_RSTR)), req_stg[s]);
+            // the last WAIT for a delivered terminal
+            slot_dlv_rel    |= stg_bit(wait_hit[s] && (tstate[s] == T_DELIV) && ~hit_refetch && wait_last,
+                                       req_stg[s]);
+            // the record it asked for goes out
+            slot_waited_clr |= stg_bit(((tstate[s] == T_BUSY) || (tstate[s] == T_RWAIT))
+                && (sch_yield[s] || sch_done[s]) && (rec_asked[s] || single_r[s]) && ~stg_orph[req_stg[s]],
+                req_stg[s]);
+        end
+    end
+
+    // the entry's trace is let go
+    wire [NUM_STG-1:0] stg_rel = stg_bit(flush_rel, req_stg_idx) | stg_bit(orph_rel, orph_rel_stg);
+
+    wire [NUM_STG-1:0] waited_set = stg_bit(wait_free && wait_asks, req_stg_idx) | slot_waited_set;
+    wire [NUM_STG-1:0] waited_clr = slot_waited_clr | stg_bit(ev_commit, ev_stg) | stg_rel
+                                  | stg_bit(rst_fin, rst_stg);
+    wire [NUM_STG-1:0] waited_n   = (stg_waited | waited_set) & ~waited_clr;
+
+    wire [NUM_STG-1:0] wref_wait  = stg_bit(wait_free && stg_spl[req_stg_idx] && wait_asks, req_stg_idx);
+    wire [NUM_STG-1:0] wref_n     = (stg_wref & ~wref_wait & ~slot_waited_set)
+                                  | (wref_wait & ~slot_waited_set & {NUM_STG{wait_refetch}})
+                                  | (slot_waited_set & {NUM_STG{hit_refetch}});
+    wire [NUM_STG-1:0] armed_clr  = stg_bit(unsl_release, req_stg_idx) | slot_dlv_rel
+                                  | stg_bit(wb_rec_rel, req_stg[ws]) | stg_rel;
+    wire [NUM_STG-1:0] armed_set  = stg_bit(arm_fire, arm_stg_idx);
+    wire [NUM_STG-1:0] armed_n    = (stg_armed & ~armed_clr) | armed_set;
+
+    // A RESTORED notice: owed when the unit holds a CONTINUE for a trace that
+    // was not spilled, when an eviction is called off (the unit's mark is
+    // stale) and when a restore parks; paid when sent, and dropped when the
+    // trace is let go or its entry is armed again.
+    wire [NUM_STG-1:0] ntc_clr1 = stg_bit(unsl_release, req_stg_idx);
+    wire [NUM_STG-1:0] ntc_set2 = stg_bit(rsto_want && ~rsto_ev && ~stg_spl[req_stg_idx], req_stg_idx);
+    wire [NUM_STG-1:0] ntc_clr3 = slot_dlv_rel | stg_bit(ntc_sent, ntc_pick_r) | stg_bit(wb_rec_rel, req_stg[ws]);
+    wire [NUM_STG-1:0] ntc_set4 = stg_bit(ev_end && ~ev_commit, ev_stg);
+    wire [NUM_STG-1:0] ntc_set6 = stg_bit(rst_fin, rst_stg);
+    wire [NUM_STG-1:0] ntc_n    = ((((((stg_ntc & ~ntc_clr1) | ntc_set2) & ~ntc_clr3) | ntc_set4)
+                                  & ~stg_rel) | ntc_set6) & ~armed_set;
+
+    always_ff @(posedge clk) begin
+        if (reset) begin
+            stg_armed  <= '0;
+            stg_waited <= '0;
+            stg_ntc    <= '0;
+        end else begin
+            stg_armed  <= armed_n;
+            stg_waited <= waited_n;
+            stg_ntc    <= ntc_n;
+            stg_wref   <= wref_n;
         end
     end
 
@@ -2018,14 +2222,14 @@ module VX_rtu_core import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         end
     end
 
-    wire [NUM_LANES-1:0] ws_hit = sch_hit[32'(ws)*NUM_LANES +: NUM_LANES];
+    wire [NUM_LANES-1:0] ws_hit = sch_hit_s[ws];
 
     // Shader callbacks: any-hit and intersection candidates returned to the warp.
     wire [NUM_LANES-1:0] ws_cb;
     for (genvar l = 0; l < NUM_LANES; ++l) begin : g_perf_cb
         assign ws_cb[l] = wr_cb_mask[l]
-                       && ((sch_cbtype[wctx[l]] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT))
-                        || (sch_cbtype[wctx[l]] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC)));
+                       && ((ws_cbtype_v[l] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_ANYHIT))
+                        || (ws_cbtype_v[l] == RTU_CB_TYPE_BITS'(`VX_RT_CB_TYPE_PROC)));
     end
 
     wire [NUM_LANES-1:0] perf_ray_lanes = ss_valid  ? ss_mask : '0;

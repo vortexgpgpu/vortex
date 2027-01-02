@@ -1,40 +1,59 @@
 # The Vulkan scenarios on a device without the fixed-function units, where a
 # run takes hours: the software rasterizer walks every primitive over each 8x8
 # tile (no binning), so tessellated and mesh draws, which make many primitives,
-# cost 30-130x their all-on time. Each case alone outlives the tests job's
-# 180 min, and the 8-12 h ones a hosted runner's 6 h, so this is its own
-# category in the opt-in tier `long`, run by .github/workflows/long_tier.yml on
-# the self-hosted runner, never by ci.yml. Measured walls (x32 SimX, all pass):
-#   tess noraster 36,832 s, noff 34,751 s (61 cases);
-#   mesh noraster 32,421 s, noff 31,301 s; mesh devwin 9,452 s / 9,509 s.
-# Each timeout is 1.5x its wall rounded up to the hour: host load moves these
-# runs by tens of percent (tess hit 43,200 s at load 60-100).
-# stage-noraster-mesh (vulkan.yaml) keeps a 5,400 s subset in the default tier.
-# Each configuration has a known-bad control: the driver is told the missing
-# units are present (VORTEXPIPE_CAPS_FORCE) and the run must fail.
+# cost 30-130x their all-on time. This is its own category in the opt-in tier
+# `long`, run by .github/workflows/long_tier.yml on its weekly schedule, never
+# by ci.yml.
+# The device has none of TEX, RASTER and OM. Neither test samples a texture,
+# and vortexpipe merges in software whenever it rasterizes in software
+# (vp_fs_routing), so a device without RASTER alone would run these draws the
+# same way; stage-noraster-mesh (vulkan.yaml) keeps a subset on that device.
+# No job runs more than 3 h, so each test's cases are split into runs of at
+# most 1.5 h, packed from each case's time alone (x32 SimX at load ~90: tess
+# 19,066 s, mesh 7,640 s, devwin 4,431 s); run as CI runs them, the eight took
+# 4,000-4,975 s. Each tess run expects its share of the tessellation
+# attribution; each timeout is 1.5x its run, rounded up to the half hour.
+# The devwin run owns the four mesh cases whose launch words only the device
+# reads (taskwin, indirect, indcount, indwin) and allow no host read; the
+# other mesh runs leave those four out.
+# Each test has a known-bad control: the driver is told the missing units are
+# present (VORTEXPIPE_CAPS_FORCE) and the run must fail.
 category: vulkan_long
 defaults:
   xlen:
   - 32
   tier: long
 tests:
-- {id: long-noraster-tess, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, vars: {NO_RASTER: 1}, timeout: 57600,
+- {id: long-noff-tess-s1, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, timeout: 7200,
+   vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1, OPTS: "-c batches_dynamic_gs,dynamic_tri_odd,static_tri_odd_ccw,static_quad_equal_ccw,static_tri_equal_cw,static_iso_even,gs_iso,xfb_overflow_dynamic,restart_static,restart_all",
+          EXPECT_LINES: "vortexpipe-tess:_static=4_dynamic=6"},
    touches: [tests/vulkan/common.mk, sw/gfx/, sw/common/gfx_tess.h, tests/vulkan/tess]}
-- {id: ctl-long-noraster-tess, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, vars: {NO_RASTER: 1}, timeout: 1800,
-   env: {VORTEXPIPE_CAPS_FORCE: raster}, expect_fail: true}
-- {id: long-noff-tess, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1}, timeout: 54000,
+- {id: long-noff-tess-s2, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, timeout: 7200,
+   vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1, OPTS: "-c batches_dynamic,dynamic_iso_even,indexed,static_quad_even_cw,static_tri_even_cw,gs_points,cp16,batches_xfb_static,xfb_iso_dynamic,stats_outer_discard",
+          EXPECT_LINES: "vortexpipe-tess:_static=3_dynamic=7"},
+   touches: [tests/vulkan/common.mk, sw/gfx/, sw/common/gfx_tess.h, tests/vulkan/tess]}
+- {id: long-noff-tess-s3, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, timeout: 7200,
+   vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1, OPTS: "-c gs_wide,barrier,dynamic_quad_odd,dynamic_quad_even,dynamic_tri_equal,static_quad_even_ccw,static_tri_even_ccw,static_quad_odd_cw,pass,xfb_overflow_static,batches_xfb_dynamic,stats_outer_gs",
+          EXPECT_LINES: "vortexpipe-tess:_static=4_dynamic=8"},
+   touches: [tests/vulkan/common.mk, sw/gfx/, sw/common/gfx_tess.h, tests/vulkan/tess]}
+- {id: long-noff-tess-s4, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, timeout: 7200,
+   vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1, OPTS: "-c many,order,stats_static,dynamic_tri_even,dynamic_iso_odd,dynamic_iso_equal,multiview,static_quad_equal_cw,static_iso_equal,static_quad_odd_ccw,cp32,gs_bound,static_tri_points,static_quad_points",
+          EXPECT_LINES: "vortexpipe-tess:_static=6_dynamic=8"},
+   touches: [tests/vulkan/common.mk, sw/gfx/, sw/common/gfx_tess.h, tests/vulkan/tess]}
+- {id: long-noff-tess-s5, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, timeout: 7200,
+   vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1, OPTS: "-c batches_instanced,batches_static,batches_restart,restart,barrier_nested,stats_dynamic,dynamic_quad_equal,static_tri_odd_cw,static_tri_equal_ccw,dynamic_quad_points,gs_quad,xfb_quad_static,tri_in,static_iso_odd,static_iso_points",
+          EXPECT_LINES: "vortexpipe-tess:_static=6_dynamic=9"},
    touches: [tests/vulkan/common.mk, sw/gfx/, sw/common/gfx_tess.h, tests/vulkan/tess]}
 - {id: ctl-long-noff-tess, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/tess, vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1}, timeout: 1800,
    env: {VORTEXPIPE_CAPS_FORCE: "tex,raster,om"}, expect_fail: true}
-- {id: long-noraster-mesh, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/mesh, vars: {NO_RASTER: 1}, timeout: 50400,
+- {id: long-noff-mesh-s1, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/mesh, timeout: 7200,
+   vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1}, env: {MESH_CASE: "taskbig,task,point,line,static,partial,dyn,cull,tri,discard"},
    touches: [tests/vulkan/common.mk, sw/gfx/, sw/common/gfx_mesh_abi.h, tests/vulkan/mesh]}
-- {id: long-noff-mesh, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/mesh, vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1}, timeout: 50400,
+- {id: long-noff-mesh-s2, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/mesh, timeout: 7200,
+   vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1}, env: {MESH_CASE: "window,queries,layer,shared,taskfix,perprim,maxmem"},
    touches: [tests/vulkan/common.mk, sw/gfx/, sw/common/gfx_mesh_abi.h, tests/vulkan/mesh]}
 - {id: ctl-long-noff-mesh, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/mesh, vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1}, timeout: 1800,
    env: {MESH_CASE: static, VORTEXPIPE_CAPS_FORCE: "tex,raster,om"}, expect_fail: true}
-- {id: long-noraster-mesh-devwin, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/mesh, vars: {NO_RASTER: 1, EXPECT_NO_HOSTREAD: 1}, timeout: 14400,
-   env: {MESH_CASE: "taskwin,indirect,indcount,indwin"},
-   touches: [tests/vulkan/common.mk, sw/gfx/gfx_mesh_k.h, sw/gfx/gfx_mesh_post_k.h, tests/vulkan/mesh]}
-- {id: long-noff-mesh-devwin, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/mesh, vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1, EXPECT_NO_HOSTREAD: 1}, timeout: 14400,
-   env: {MESH_CASE: "taskwin,indirect,indcount,indwin"},
+- {id: long-noff-mesh-devwin, via: make-run, drivers: [simx], target: "run-{driver}", dir: tests/vulkan/mesh, timeout: 9000,
+   vars: {NO_TEX: 1, NO_RASTER: 1, NO_OM: 1, EXPECT_NO_HOSTREAD: 1}, env: {MESH_CASE: "taskwin,indwin,indirect,indcount"},
    touches: [tests/vulkan/common.mk, sw/gfx/gfx_mesh_k.h, sw/gfx/gfx_mesh_post_k.h, tests/vulkan/mesh]}

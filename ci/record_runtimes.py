@@ -10,14 +10,21 @@ Reads the junit report every test cell of the run uploaded -- the wall time the
 CI runners measured, never a local estimate -- and updates the per-xlen table
 the planner splits long cells with (testcase.shard_plan). Cases the run did not
 report keep their recorded time, so a run with a cancelled cell does not erase
-that cell's history.
+that cell's history. A failed case only raises its recorded time: one that
+failed in seconds says nothing about how long it runs when it passes. A case
+the catalog no longer runs at an XLEN loses its entries there.
 
 A shard compiles each sim once, in the first case it runs of the cases that
 share it (testcase.sim_group), so that case's time holds the build. The build
 is recorded apart, under "build", and the case keeps its own time: the planner
 weighs a build once per shard a group runs in, wherever the group's cases land.
+A build is recorded at what a warm cell (one that restored a class store of
+its fsim tools, `store_warm`) measured: a cold cell compiles every class anew,
+so its build only seeds a case with none recorded, and is recorded apart, under
+"build_cold", the last a cold cell measured: the plan of a run whose cells
+will find no store weighs that (testcase.PLAN_BUILDS).
 
-  ci/record_runtimes.py --run 37241939097 [--repo vortexgpgpu/vortex]
+  ci/record_runtimes.py --run 37241939097 [--repo vortexgpgpu/vortex] [--cold]
 
 Needs an authenticated `gh` CLI. Inside CI, a master run records its own times
 from the junit files it downloaded, with no API call:
@@ -61,17 +68,24 @@ def artifacts(repo, run):
 
 
 def xml_times(xml):
-    """{case id: seconds} from one junit report."""
+    """{case id: (seconds, passed, build seconds or None, warm)} from one junit
+    report. The build is the case's `build_s` property (conftest), absent from
+    a report written without VX_BUILD_TIMES; warm is its `store_warm` property,
+    None when the report has none."""
     times = {}
     for case in ET.fromstring(xml).iter("testcase"):
         m = CASE_RE.match(case.get("name", ""))
         if m and case.find("skipped") is None:
-            times[m.group(1)] = round(float(case.get("time", 0)))
+            passed = case.find("failure") is None and case.find("error") is None
+            props = {p.get("name"): p.get("value") for p in case.iter("property")}
+            build = round(float(props["build_s"])) if "build_s" in props else None
+            warm = {"1": True, "0": False}.get(props.get("store_warm"))
+            times[m.group(1)] = (round(float(case.get("time", 0))), passed, build, warm)
     return times
 
 
 def case_times(blob):
-    """{case id: seconds} from one junit artifact zip."""
+    """{case id: (seconds, passed, build)} from one junit artifact zip."""
     times = {}
     with zipfile.ZipFile(io.BytesIO(blob)) as zf:
         for name in zf.namelist():
@@ -81,7 +95,7 @@ def case_times(blob):
 
 
 def run_times(repo, run):
-    """[(xlen, {case id: seconds})] from a run's junit artifacts, by API."""
+    """[(xlen, {case id: (seconds, passed, build)})] from a run's junit artifacts, by API."""
     found = []
     for art in artifacts(repo, run):
         m = ARTIFACT_RE.match(art["name"])
@@ -94,7 +108,7 @@ def run_times(repo, run):
 
 
 def dir_times(directory):
-    """[(xlen, {case id: seconds})] from junit-<cell>.xml files on disk."""
+    """[(xlen, {case id: (seconds, passed, build)})] from junit-<cell>.xml files on disk."""
     found = []
     for name in sorted(os.listdir(directory)):
         m = ARTIFACT_RE.match(name[:-len(".xml")]) if name.endswith(".xml") else None
@@ -105,36 +119,55 @@ def dir_times(directory):
 
 
 def split_builds(xlen, reports):
-    """({case id: seconds}, {case id: build seconds}) of one xlen's reports.
+    """({case id: seconds}, {case id: build seconds}, {case id: seconds},
+    {case id: (build seconds, warm)}) of one xlen's reports: the passed cases'
+    times and inferred builds, the failed cases' times, then the builds the
+    passed cases measured.
 
-    `reports` holds one {case id: seconds} per shard, in the order it ran its
-    cases. The first case of each sim group in a shard paid the group's build:
-    over the run, the build is the median time of those cases less the median
-    of the group's other cases. A group with no other case keeps its builds in
-    its times.
+    `reports` holds one {case id: (seconds, passed, build, warm)} per shard, in the
+    order it ran its cases. A case that measured its build (`build` not None)
+    has it taken out of its time. For the others, the first case of each sim
+    group in a shard paid the group's build: over the run, the build is the
+    median time of those cases less the median of the group's other cases. A
+    group with no other case keeps its builds in its times. A failed case may
+    have stopped at any point, so its time enters neither median; it still
+    paid the build if it ran first.
     """
     first, rest, paid = {}, {}, set()
     for times in reports:
         seen = set()
-        for i, t in times.items():
+        for i, (t, passed, measured, _) in times.items():
+            if measured is not None:
+                continue
             g = tc.sim_group(i, xlen)
             if g in seen:
-                rest.setdefault(g, []).append(t)
+                if passed:
+                    rest.setdefault(g, []).append(t)
             else:
                 seen.add(g)
                 paid.add(i)
-                first.setdefault(g, []).append(t)
+                if passed:
+                    first.setdefault(g, []).append(t)
     build = {g: max(0, statistics.median(first[g]) - statistics.median(rest[g]))
              for g in first if g in rest}
-    runs, builds = {}, {}
+    runs, builds, failed, measured = {}, {}, {}, {}
     for times in reports:
-        for i, t in times.items():
+        for i, (t, passed, b, warm) in times.items():
             g = tc.sim_group(i, xlen)
-            if i in paid and g in build:
+            if not passed:
+                failed[i] = t
+            elif b is not None:
+                runs[i], measured[i] = max(0, t - b), (b, warm)
+            elif i in paid and g in build:
                 runs[i], builds[i] = round(max(0, t - build[g])), round(build[g])
             else:
                 runs[i] = t
-    return runs, builds
+    return runs, builds, failed, measured
+
+
+def catalog_ids(xlen):
+    """The ids of the catalog's cases that run at `xlen`."""
+    return {c.id for c in tc.load_all() if c.applies_to_xlen(int(xlen))}
 
 
 def main():
@@ -144,6 +177,10 @@ def main():
     p.add_argument("--junit-dir", help="read the run's junit-<cell>.xml files "
                    "from this directory instead of downloading them")
     p.add_argument("--sha", help="the run's commit (with --junit-dir)")
+    p.add_argument("--cold", action="store_true",
+                   help="the run's setup planned cold builds: record every build as cold, "
+                   "whatever its reports' store_warm say (a run before ci.yml qualified "
+                   "store_warm with that verdict)")
     args = p.parse_args()
 
     if args.junit_dir:
@@ -151,6 +188,9 @@ def main():
     else:
         sha = gh_api("repos/{}/actions/runs/{}".format(args.repo, args.run))["head_sha"]
         found = run_times(args.repo, args.run)
+    if args.cold:
+        found = [(x, {i: (t, passed, b, False) for i, (t, passed, b, _) in times.items()})
+                 for x, times in found]
     try:
         with open(tc.RUNTIMES_FILE) as fh:
             table = json.load(fh)
@@ -159,21 +199,62 @@ def main():
 
     updated = 0
     for xlen in sorted({x for x, _ in found}):
-        runs, builds = split_builds(int(xlen), [t for x, t in found if x == xlen])
-        table.setdefault(xlen, {}).update(runs)
+        runs, builds, failed, measured = split_builds(int(xlen), [t for x, t in found if x == xlen])
+        times = table.setdefault(xlen, {})
         recorded = table.setdefault("build", {}).setdefault(xlen, {})
+        cold = table.setdefault("build_cold", {}).setdefault(xlen, {})
+        # A warm cell's measured build is the build's cost. A cold cell's (or
+        # one of a report without store_warm) is its cold cost, and only seeds
+        # a case with no warm one: a cold class store makes a build compile
+        # every class. A case recorded with no build held it in its time,
+        # which seeds it too.
+        for i, (b, warm) in measured.items():
+            if warm:
+                if b:
+                    recorded[i] = b
+                continue
+            if b:
+                cold[i] = b
+            if i not in recorded:
+                seed = times[i] - runs[i] if i in times else 0
+                if max(b, seed):
+                    recorded[i] = max(b, seed)
+        times.update(runs)
         for i in runs:
+            if i in measured:
+                continue
             if i in builds:
                 recorded[i] = builds[i]
             else:
                 recorded.pop(i, None)
         updated += len(runs)
+        # A failed case's time bounds its runtime from below only: a case that
+        # failed fast would otherwise plan its cell as if it passed that fast.
+        estimates = tc.case_estimates(xlen)
+        for i, t in failed.items():
+            held = recorded.get(i, 0)
+            known = times[i] + held if i in times else estimates.get(i, tc.DEFAULT_CASE_S)
+            if t > known:
+                times[i] = t - held
+                updated += 1
+
+    # A case the catalog no longer runs at an XLEN (removed, renamed or
+    # narrowed) plans nothing there: its time and build go.
+    dropped = 0
+    for xlen in [k for k in table if k.isdigit()]:
+        keep = catalog_ids(xlen)
+        for t in (table[xlen], table.get("build", {}).get(xlen, {}),
+                  table.get("build_cold", {}).get(xlen, {})):
+            for i in [i for i in t if i not in keep]:
+                del t[i]
+                dropped += 1
 
     table["source"] = {"run": int(args.run), "sha": sha}
     with open(tc.RUNTIMES_FILE, "w") as fh:
         json.dump(table, fh, indent=1, sort_keys=True)
         fh.write("\n")
-    print("recorded {} case times from run {} ({})".format(updated, args.run, sha[:9]))
+    print("recorded {} case times from run {} ({}); dropped {} entries of cases the catalog "
+          "no longer runs".format(updated, args.run, sha[:9], dropped))
     return 0
 
 

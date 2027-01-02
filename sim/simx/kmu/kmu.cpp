@@ -12,7 +12,12 @@
 // limitations under the License.
 
 #include "kmu.h"
+#include "cta_dispatcher.h"
+#include <algorithm>
 #include <cassert>
+#include <cstdlib>
+#include <iostream>
+#include <lmem_slot.h>
 
 using namespace vortex;
 
@@ -22,11 +27,16 @@ Kmu::Kmu(const SimContext &ctx, const char *name, uint32_t num_cores, uint32_t n
     , credit_in(this, num_cores, 2)
 #ifdef VX_CFG_EXT_RASTER_ENABLE
     , kick_out(num_clusters, SimEventLink<FrameKick>(this))
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    , geom_kick_out(num_clusters, SimEventLink<FrameKick>(this))
+#endif
 #endif
     , PC_(0)
     , entry_(0)
     , param_(0)
     , lmem_size_(0)
+    , tmem_cols_(0)
+    , num_regs_(MAX_NUM_REGS)
     , block_size_(0)
     , running_(false)
     , cta_id_(0)
@@ -61,7 +71,6 @@ void Kmu::on_reset() {
   running_         = false;
   blocked_         = false;
   cta_id_          = 0;
-  rr_ptr_          = 0;
   cluster_locked_  = false;
   cluster_core_    = 0;
   group_origin_[0] = group_origin_[1] = group_origin_[2] = 0;
@@ -69,6 +78,17 @@ void Kmu::on_reset() {
   inflight_.assign(inflight_.size(), 0);
   idle_ready_.assign(idle_ready_.size(), true);
   tail_seen_ = true;
+  // The round-robin pointer is device state: the RTL launch routers clear it
+  // only on device reset, so a launch starts where the last one stopped.
+  // A device reset also returns the descriptor fields VX_kmu resets to their
+  // defaults: a launch that never programs them takes a full register set,
+  // no TMEM and a one-CTA cluster.
+  if (!SimPlatform::instance().launch_resetting()) {
+    rr_ptr_ = 0;
+    num_regs_ = MAX_NUM_REGS;
+    tmem_cols_ = 0;
+    cluster_dim_[0] = cluster_dim_[1] = cluster_dim_[2] = 1;
+  }
 }
 
 void Kmu::dcr_write(uint32_t addr, uint32_t value) {
@@ -86,6 +106,16 @@ void Kmu::dcr_write(uint32_t addr, uint32_t value) {
   case VX_DCR_KMU_GRID_DIM_Y:    grid_dim_[1]  = value; break;
   case VX_DCR_KMU_GRID_DIM_Z:    grid_dim_[2]  = value; break;
   case VX_DCR_KMU_LMEM_SIZE:     lmem_size_    = value; break;
+  case VX_DCR_KMU_TMEM_COLS:
+    tmem_cols_ = value;
+    break;
+  case VX_DCR_KMU_NUM_REGS:
+    // The x registers per thread of the launch's kernel, 0 for every register.
+    // A count above the device's saturates to every register, never fewer
+    // rows than the kernel names (VX_gpu_pkg's kmu_num_regs); the runtime
+    // refuses such a kernel before it is launched.
+    num_regs_ = (value == 0 || value > MAX_NUM_REGS) ? MAX_NUM_REGS : value;
+    break;
   case VX_DCR_KMU_BLOCK_SIZE:    block_size_   = value; break;
   case VX_DCR_KMU_WARP_STEP_X:   warp_step_[0] = value; break;
   case VX_DCR_KMU_WARP_STEP_Y:   warp_step_[1] = value; break;
@@ -95,6 +125,26 @@ void Kmu::dcr_write(uint32_t addr, uint32_t value) {
   case VX_DCR_KMU_CLUSTER_DIM_Z: cluster_dim_[2] = value; break;
   default: break;
   }
+}
+
+uint32_t Kmu::wave_ctas() const {
+  uint32_t num_cores = bus_out.size();
+  uint32_t stride = lmem_slot_pitch(lmem_size_);
+  uint32_t slots = (stride == 0) ? VX_CFG_NUM_WARPS : std::min<uint32_t>(VX_CFG_NUM_WARPS, VX_CFG_LMEM_SIZE / stride);
+  slots = std::max<uint32_t>(slots, 1);
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+  if (tmem_cols_ != 0) {
+    uint64_t budget = 32;
+    while (budget < tmem_cols_) {
+      budget <<= 1;
+    }
+    slots = std::min<uint32_t>(slots, std::max<uint64_t>(VX_CFG_TCU_TMEM_COLS / budget, 1));
+  }
+#endif
+  uint32_t fit = std::min<uint32_t>(VX_CFG_NUM_WARPS, (VX_CFG_GPR_ROWS / CtaDispatcher::set_regs(num_regs_)) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS));
+  uint32_t cta_warps = (block_size_ + VX_CFG_NUM_THREADS - 1) / VX_CFG_NUM_THREADS;
+  uint32_t ctas = (cta_warps == 0) ? 0 : std::min(slots, fit / cta_warps);
+  return num_cores * ((ctas == 0) ? VX_CFG_NUM_WARPS : ctas);
 }
 
 void Kmu::start() {
@@ -107,11 +157,17 @@ void Kmu::start() {
            && (cluster_dim_[2] > 0);
   ctx_id_ += 1;
   cluster_locked_ = false;
+  tail_ctas_ = this->wave_ctas();
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   if (this->launch_delegated()) {
     for (auto& kick : kick_out) {
-      kick.send({ctx_id_, PC_});
+      kick.send({ctx_id_, PC_, num_regs_});
     }
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    for (auto &kick : geom_kick_out) {
+      kick.send({ctx_id_, PC_, num_regs_});
+    }
+#endif
   }
 #endif
   if (running_) {
@@ -241,6 +297,23 @@ bool Kmu::next_cta(kmu_req_t* req, uint32_t core_id) {
   req->grid_dim[1]  = grid_dim_[1];
   req->grid_dim[2]  = grid_dim_[2];
   req->lmem_size    = lmem_size_;
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+  // A CTA's TMEM budget, a power-of-two run of 32-column chunks, counts
+  // toward occupancy like its LMEM: the resident CTAs' allocations fit.
+  if (tmem_cols_ != 0) {
+    uint64_t budget = 32;
+    while (budget < tmem_cols_) {
+      budget <<= 1;
+    }
+    if (budget > VX_CFG_TCU_TMEM_COLS) {
+      std::cout << "Error: a CTA TMEM budget of " << tmem_cols_ << " columns exceeds the "
+                << VX_CFG_TCU_TMEM_COLS << " of a core" << std::endl;
+      std::abort();
+    }
+    req->slot_limit = VX_CFG_TCU_TMEM_COLS / budget;
+  }
+#endif
+  req->num_regs = num_regs_;
   req->block_size   = block_size_;
   req->warp_step[0] = warp_step_[0];
   req->warp_step[1] = warp_step_[1];

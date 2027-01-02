@@ -94,7 +94,9 @@ read-only zero. The trap is precise: no instruction after the atomic runs
 before the handler, and the handler may return to `mepc + 4`. A register-pair
 atomic with an active lane in the interleaved stack window takes the same path
 with a store/AMO access fault (7) when no lane is misaligned (see **AMO64
-requests**).
+requests**), and so does any atomic other than `LR` with an active lane in the
+I/O window (`VX_MEM_IO_BASE_ADDR` to `VX_MEM_IO_END_ADDR`), which takes no
+atomic: the RISC-V PMA rule for a region without AMO support.
 
 - **The check.** The uop sequencer (`VX_uop_amo`) puts an alignment check
   ahead of every atomic: a branch-port uop on `rs1` (`INST_BR_AMOCHK`,
@@ -107,7 +109,9 @@ requests**).
   holding the first misaligned lane on, the atomic's packets perform no access
   and retire through the no-response path writing nothing. Packets ahead of it
   have gone to memory, so with several LSU packets per warp their lanes
-  perform their atomics.
+  perform their atomics. A dropped last packet holds the LSU block until
+  those packets are answered, and only then retires the instruction, so the
+  next instruction's requests never join the dropped one's.
 
 The stall costs an atomic a branch's fetch bubble.
 
@@ -117,8 +121,9 @@ the illegal-instruction trap (`mcause` 2, through the same ALU trap path as
 other than `.W`/`.D`, and on a 32-bit hart every `.D` atomic unless AMO64 is
 built in. Under AMO64, `LR.D`/`SC.D` and a `.D` atomic naming an odd `rd` or
 `rs2` still trap. A 32-bit hart also refuses the RV64 load and store encodings
-(`LD`, `LWU`, `SD`, and `FLD`/`FSD` when `FLEN` is 32), so on it an LSU op of
-64-bit width is only ever a register-pair atomic.
+(`LD`, `LWU`, `SD`), and the FP loads and stores do not exist (the FPU is
+Zfinx), so on it an LSU op of 64-bit width is only ever a register-pair
+atomic.
 
 ### 2.1 64-bit atomics on a 32-bit hart (AMO64)
 
@@ -164,8 +169,9 @@ arrives last. If HI arrives first, it marks the AMO's packet slot (recorded in
 the staging entry) and the response retires as usual. If the response arrives
 first, it writes `rd+1` without ending the instruction and marks the staging
 entry; HI then retires writing nothing, which releases `rd+1`. The memory
-response path never waits on HI. AMO64 needs FLEN 32: the LSU recognizes a
-pair atomic by its 8-byte operation type, which an `FLD` would otherwise share.
+response path never waits on HI. The LSU recognizes a pair atomic by its
+8-byte operation type. AMO64 asserts `FLEN` 32, which every 32-bit hart has:
+double precision (Zdinx) needs `XLEN` 64.
 
 ---
 
@@ -177,7 +183,7 @@ per lane into the lane's memory attribute
 
 | field | width | meaning |
 |---|---|---|
-| `hart_id` | `NC_BITS + NW_BITS + NT_BITS` | `{core, warp, thread}` — the reservation owner |
+| `hart_id` | `NC_BITS + NW_BITS + NT_BITS` | `{core, warp, thread}` — the reservation owner; the OM ingress pairs an export's words by its warp bits, which an OM build drives without the A extension |
 | `amo_cmp` | `XLEN`, 64 with AMO64 | compare-and-swap comparand; present only with Zacas |
 | `amo_wide` | 1 | AMO64 only: the lane is half of a 64-bit atomic on a 32-bit hart |
 | `amo_unsigned` | 1 | unsigned `MIN`/`MAX` |
@@ -443,7 +449,10 @@ to fetch and no level below: [`VX_lmem_unit.sv`](../../hw/rtl/mem/VX_lmem_unit.s
 commits in place. [`VX_lmem_switch.sv`](../../hw/rtl/mem/VX_lmem_switch.sv)
 passes the attribute through unchanged on the local path.
 
-The bank is single-ported, so an atomic owns it for three cycles:
+By default, each bank has a single port. Even with the optional TCU read
+port or [per-block row engines](lsu_pipeline_design.md#per-block-row-engines),
+an atomic retains exclusive access through write-back. A single-word atomic
+uses three cycles.
 
 | cycle | bank | reservation |
 |---|---|---|
@@ -525,7 +534,7 @@ Two of these differences matter when mirroring logic between the models:
   hart's `LR`. Both policies are RISC-V-legal and both produce correct final
   results, but they fail spuriously at different rates, so a contended retry
   loop runs a different number of iterations in each model. **An application
-  that uses `LR`/`SC` cannot host a `model_parity` case**, which requires an
+  that uses `LR`/`SC` cannot host a `sim_gate` case**, which requires an
   exact retired-instruction match. The read-modify-write atomics and
   compare-and-swap have no retry loop and are unaffected. Invalidation
   agrees: a committed write breaks every reservation on its line (on its
@@ -602,6 +611,17 @@ write-back LLC and (the `LR`/`SC` cases, on SimX) a write-through one, at 8
 threads, and across the 4-core L2 and L2+L3 hierarchies, alongside the
 `rv32ua` / `rv64ua` ISA conformance tests.
 
+A retry loop on one contended word (`lrsc_counter`, `lrsc_counter_aqrl`,
+`lrsc_lmem`, the `cas_counter` and `amo64_cas_counter` cases) has one winner
+per round, and a round costs an attempt from every hart that contends for the
+word, so its work grows as `c² · iters` for `c` contenders: every hart of the
+launch for a global counter, the block for a local-memory one. Both models make
+progress, but at 1024 harts (`fullgpu64`, one core) and the Makefile's `-n32`,
+`lrsc_counter_aqrl` alone would run about 330 M cycles. These cases hold a word
+to 2048 updates (`c · iters`, at least one iteration per hart;
+`CONTENDED_UPDATES` in `testcases.h`), the most any configuration of the suite
+reaches.
+
 Unsigned min/max cases need operands above `0x7fffffff`. With small positive
 values the signed and unsigned compares agree, and a test cannot tell the two
 variants apart.
@@ -616,7 +636,7 @@ variants apart.
   cache and local-memory integration.
 - **Reservation-policy convergence** between SimX and RTL (§8). Converging
   means adopting the bounded station set in SimX; until then `LR`/`SC`
-  applications are excluded from `model_parity`.
+  applications are excluded from `sim_gate`.
 - **DMA writes and local-memory reservations.** A DXA row write into a
   reserved local-memory word leaves the reservation valid in both models,
   against the RISC-V rule for writes from devices other than harts (§7).

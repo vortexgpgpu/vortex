@@ -12,12 +12,15 @@
 // limitations under the License.
 
 // ============================================================================
-// foldsim backend — a pure transport HAL (see callbacks.h): the target
-// carries no Command Processor, so the regfile surface comes from the
-// functional CommandProcessor model, and its hooks reach the foldsim
-// simulator. Device memory is the simulator's, in device memory at
-// FOLDSIM_REG_MEM_BASE; the target's DCR, start and busy are its command queue
-// and status (Foldsim's shell, include/foldsim_regs.h).
+// foldsim backend — a pure transport HAL (see callbacks.h). The target is
+// Vortex_gpu in its XRT top (hw/syn/foldsim), Command Processor included: the
+// CP's registers are the target's AXI4-Lite control port, which Foldsim's
+// shell maps at FOLDSIM_REG_TGT_BASE (Vortex_gpu's CP window at CP_BASE in
+// it, as for the xrt backend), and the CP reaches host memory through the
+// target's m_axi_host, which the shell's host-memory endpoint carries to the
+// card's host bridge (in-process: this process's memory). The CP is the sole
+// command and DMA engine: device memory is the simulator's, in device memory
+// at FOLDSIM_REG_MEM_BASE, and only the CP moves bytes in and out of it.
 //
 // TARGET=hw runs the image on its card (card.mk): on the V80 through VRT
 // (registers over AXI4-Lite, device memory over a QDMA queue), on an XRT card
@@ -28,8 +31,9 @@
 // same kernel in-process (sim/foldsim).
 //
 // Every transport gives the device address of target address 0 (mem_base,
-// written to MEM_BASE), moves bytes of the target's memory (mem_read,
-// mem_write) and of device memory past it (dev_alloc, dev_write), and places
+// written to MEM_BASE), allocates host memory the target's m_axi_host
+// reaches (host_alloc, host_free), moves bytes of device memory past the
+// target's (dev_alloc, dev_write), and places
 // copies of the virtual memories' region for masters that reach other banks
 // (place_windows: an XRT card's region masters, each on an HBM pseudo-channel
 // of its own). kParkAtExit: the last drain-then-reset of the process parks
@@ -39,7 +43,6 @@
 #include <VX_types.h>
 #include <common.h>
 
-#include <cmd_processor.h>
 #include <dram_timing.h>
 #include <foldsim_regs.h>
 #include <util.h>
@@ -52,6 +55,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <set>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string>
@@ -99,6 +103,12 @@ namespace {
 constexpr uint64_t kMemBase = 0x4000000000ull;
 constexpr uint64_t kTargetBytes = 4ull << 30;
 
+// Vortex_gpu's CP window in its AXI4-Lite control port (sw/runtime/xrt's
+// CP_BASE), and the alignment of the host memory the CP reaches: a cache
+// line, whole beats of its 512-bit m_axi_host.
+constexpr uint32_t kCpBase = 0x1000;
+constexpr uint64_t kHostAlign = CACHE_BLOCK_SIZE;
+
 // A master's window (FOLDSIM_REG_MWIN(i)), for place_windows.
 using window_writer_t = std::function<int(uint32_t master, uint64_t window)>;
 
@@ -114,13 +124,7 @@ public:
   // Every master reaches the one device memory.
   int place_windows(uint64_t, uint64_t, uint32_t, const window_writer_t&) { return 0; }
   int reg_write(uint32_t off, uint32_t v) { return sim_.reg_write(off, v); }
-  int reg_read(uint32_t off, uint32_t* v) { return sim_.reg_read(off, v); }
-  int mem_write(uint64_t addr, const void* src, uint64_t n) {
-    return sim_.mem_write(kMemBase + addr, src, n);
-  }
-  int mem_read(uint64_t addr, void* dst, uint64_t n) {
-    return sim_.mem_read(kMemBase + addr, dst, n);
-  }
+  int reg_read(uint32_t off, uint32_t *v) { return sim_.reg_read(off, v); }
   // Device memory past the target's, for the simulator's own use: here
   // nothing else is there.
   int dev_alloc(uint64_t n, uint64_t *dev_addr) {
@@ -130,6 +134,20 @@ public:
   }
   int dev_write(uint64_t dev_addr, const void *src, uint64_t n) {
     return sim_.mem_write(dev_addr, src, n);
+  }
+  // Host memory: the in-process host serves the target's m_axi_host from this
+  // process's memory, at the addresses the target gives (foldsim_emul.cpp).
+  int host_alloc(uint64_t n, void **ptr, uint64_t *addr) {
+    void *p = aligned_alloc(kHostAlign, n);
+    if (p == nullptr)
+      return -1;
+    *ptr = p;
+    *addr = reinterpret_cast<uint64_t>(p);
+    return 0;
+  }
+  int host_free(uint64_t addr) {
+    free(reinterpret_cast<void *>(addr));
+    return 0;
   }
 
 private:
@@ -143,12 +161,12 @@ private:
 // into the process. Its masters reach system memory through the SMMU, where
 // the device address is the IOVA: target address 0 is IOVA 0 (MEM_BASE 0),
 // and the runtime backs the target's allocations as the native Kria runtime
-// does (dev_mem_map, dev_backing.h), each backing also mapped into the process
-// (VXK_MMAP_DEV) for mem_read and mem_write, since the kernel has no DMA
-// engine. The virtual memories' region is host memory of the driver's, above
-// the target's 4 GiB. No port snoops the CPU caches: the driver maps every
-// page non-cacheable on both sides, and the register accesses order the
-// process's memory accesses against the kernel's.
+// does (dev_mem_map, dev_backing.h); the target's Command Processor moves
+// the bytes. The virtual memories' region and the host memory the target's
+// m_axi_host reaches are host memory of the driver's, above the target's
+// 4 GiB. No port snoops the CPU caches: the driver maps every page
+// non-cacheable on both sides, and the register accesses order the process's
+// memory accesses against the kernel's.
 class transport_t {
 public:
   // The kernel runs in the PL whether or not the host looks.
@@ -221,14 +239,6 @@ public:
     return 0;
   }
 
-  int mem_write(uint64_t addr, const void* src, uint64_t n) {
-    return copy(addr, const_cast<void*>(src), n, true);
-  }
-
-  int mem_read(uint64_t addr, void* dst, uint64_t n) {
-    return copy(addr, dst, n, false);
-  }
-
   // The target's device addresses, backed on demand (the runtime's callbacks).
   int dev_mem_map(uint64_t addr, uint64_t size) { return backing_.map(addr, size); }
   int dev_mem_unmap(uint64_t addr) { return backing_.unmap(addr); }
@@ -236,6 +246,14 @@ public:
   // Device memory past the target's (the virtual memories' region): host
   // memory of the driver's, above the target's IOVAs.
   int dev_alloc(uint64_t n, uint64_t* dev_addr) {
+    void *ptr = nullptr;
+    return host_alloc(n, &ptr, dev_addr);
+  }
+
+  // Host memory the target's m_axi_host reaches (HPC0): the driver's, mapped
+  // into the process, at the IOVA the driver gives, as the native Kria
+  // runtime allocates it.
+  int host_alloc(uint64_t n, void **host_ptr, uint64_t *dev_addr) {
     vxk_host_alloc req = {};
     req.size = (n + dev_backing_t::kPageSize - 1) & ~(dev_backing_t::kPageSize - 1);
     if (ioctl(fd_, VXK_IOC_HOST_ALLOC, &req) != 0) {
@@ -250,7 +268,24 @@ public:
     }
     std::lock_guard<std::mutex> lock(mutex_);
     host_[req.cp_addr] = {ptr, req.size};
+    *host_ptr = ptr;
     *dev_addr = req.cp_addr;
+    return 0;
+  }
+
+  int host_free(uint64_t dev_addr) {
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      auto it = host_.find(dev_addr);
+      if (it == host_.end())
+        return -1;
+      munmap(it->second.ptr, it->second.size);
+      host_.erase(it);
+    }
+    if (ioctl(fd_, VXK_IOC_HOST_FREE, &dev_addr) != 0) {
+      fprintf(stderr, "[VXDRV] VXK_IOC_HOST_FREE failed: %s\n", strerror(errno));
+      return -1;
+    }
     return 0;
   }
 
@@ -304,32 +339,6 @@ private:
     if (ioctl(fd_, VXK_IOC_UNMAP, &addr) != 0) {
       fprintf(stderr, "[VXDRV] VXK_IOC_UNMAP(0x%lx) failed: %s\n", (unsigned long)addr, strerror(errno));
       return -1;
-    }
-    return 0;
-  }
-
-  // Copies between the process and target memory, across the backing ranges
-  // that hold [addr, addr + n); every byte must be backed.
-  int copy(uint64_t addr, void* buf, uint64_t n, bool to_device) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto* p = static_cast<uint8_t*>(buf);
-    while (n != 0) {
-      auto it = maps_.upper_bound(addr);
-      if (it == maps_.begin() || addr >= std::prev(it)->first + std::prev(it)->second.size) {
-        fprintf(stderr, "[VXDRV] target memory at 0x%lx is not allocated\n", (unsigned long)addr);
-        return -1;
-      }
-      --it;
-      const uint64_t off = addr - it->first;
-      const uint64_t k = std::min<uint64_t>(n, it->second.size - off);
-      uint8_t* dev = static_cast<uint8_t*>(it->second.ptr) + off;
-      if (to_device)
-        memcpy(dev, p, k);
-      else
-        memcpy(p, dev, k);
-      addr += k;
-      p += k;
-      n -= k;
     }
     return 0;
   }
@@ -428,24 +437,6 @@ public:
     return 0;
   }
 
-  int mem_write(uint64_t addr, const void* src, uint64_t n) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    XRT_TRY()
-      target_.write(src, n, addr);
-      target_.sync(XCL_BO_SYNC_BO_TO_DEVICE, n, addr);
-    XRT_CATCH(-1)
-    return 0;
-  }
-
-  int mem_read(uint64_t addr, void* dst, uint64_t n) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    XRT_TRY()
-      target_.sync(XCL_BO_SYNC_BO_FROM_DEVICE, n, addr);
-      target_.read(dst, n, addr);
-    XRT_CATCH(-1)
-    return 0;
-  }
-
   // Device memory past the target's (the virtual memories' region): a buffer
   // in the bank of the first region master, the master after the memory
   // ports' (else the target's memory group, when no master has a bank of its
@@ -514,11 +505,35 @@ public:
     return 0;
   }
 
+  // Host memory the target's m_axi_host reaches through the card's host
+  // bridge (gen_platform.py xrt-link --host): host-only buffers, as the
+  // native xrt runtime allocates them.
+  int host_alloc(uint64_t n, void **ptr, uint64_t *addr) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    XRT_TRY()
+    xrt::bo bo(device_, n, xrt::bo::flags::host_only, 0);
+    *ptr = bo.map<uint8_t *>();
+    *addr = bo.address();
+    host_.emplace(*addr, std::move(bo));
+    XRT_CATCH(-1)
+    return 0;
+  }
+
+  int host_free(uint64_t addr) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    XRT_TRY()
+    if (host_.erase(addr) == 0)
+      return -1;
+    XRT_CATCH(-1)
+    return 0;
+  }
+
 private:
   xrt::device device_;
   xrt::ip ip_;
   xrt::bo target_;
   std::vector<xrt::bo> own_;
+  std::map<uint64_t, xrt::bo> host_;
   std::map<std::string, int> groups_;
   uint64_t base_ = 0;
   uint32_t region_first_ = 0;
@@ -714,13 +729,6 @@ measure_clock(uint64_t want_hz, int attempt) {
     return 0;
   }
 
-  // QDMA moves any byte range: only the offset into the staging buffer must
-  // be page aligned, not the device address or the length. A write is the
-  // bytes it writes, with no read of the pages around them.
-  int mem_write(uint64_t addr, const void* src, uint64_t n) {
-    return dev_write(kMemBase + addr, src, n);
-  }
-
   // Device memory past the target's, for the simulator's own use, outside the
   // target's 4 GB (HBM regions 0-7), as one vrtd buffer: one contiguous device
   // address range, within one 512 MiB region up to a region's size, across
@@ -772,21 +780,19 @@ measure_clock(uint64_t want_hz, int attempt) {
     return 0;
   }
 
-  int mem_read(uint64_t addr, void* dst, uint64_t n) {
-    std::lock_guard<std::mutex> lock(mutex_);
-    auto* bytes = static_cast<uint8_t*>(dst);
-    while (n != 0) {
-      const uint64_t span = std::min<uint64_t>(kDmaChunk, n);
-      if (dma(kMemBase + addr, staging_, span, false) != 0) {
-        return -1;
-      }
-      std::memcpy(bytes, staging_, span);
-      addr += span;
-      bytes += span;
-      n -= span;
-    }
-    return 0;
+  // Host memory the target's m_axi_host reaches. The V80's compute shell
+  // never completes the kernel's reads through its QDMA slave bridge (its
+  // HOST tag is refused), so its host master is linked to HBM8 (Foldsim's
+  // v80.toml), where the runtime would have to stage the CP's ring and
+  // buffers and publish them on the CP's ring writes, as the native aved
+  // backend does (sw/runtime/aved). That staging is not shared with this
+  // backend yet, so the image is refused rather than hung.
+  int host_alloc(uint64_t, void **, uint64_t *) {
+    fprintf(stderr, "[VXDRV] foldsim on the V80: the CP's host memory needs the staged protocol of the aved "
+                    "backend, which this backend lacks; run the image on an XRT card or a Kria SoM\n");
+    return -1;
   }
+  int host_free(uint64_t) { return -1; }
 
 private:
   static constexpr uint64_t kDmaChunk = 64ull << 20;
@@ -864,16 +870,6 @@ public:
     ++stats.reads;
     return transport_t::reg_read(off, v);
   }
-  int mem_write(uint64_t addr, const void* src, uint64_t n) {
-    timer_t t(stats.dma_s);
-    stats.dma_bytes += n;
-    return transport_t::mem_write(addr, src, n);
-  }
-  int mem_read(uint64_t addr, void* dst, uint64_t n) {
-    timer_t t(stats.dma_s);
-    stats.dma_bytes += n;
-    return transport_t::mem_read(addr, dst, n);
-  }
   int dev_write(uint64_t dev_addr, const void *src, uint64_t n) {
     timer_t t(stats.dma_s);
     stats.dma_bytes += n;
@@ -886,7 +882,7 @@ public:
 
 class vx_device {
 public:
-  vx_device() : cp_(make_cp_hooks()) {}
+  vx_device() = default;
 
   ~vx_device() {
     if (open_)
@@ -897,8 +893,8 @@ public:
     if (rst_present_) {
       drain_reset("close", transport_t::kParkAtExit ? FOLDSIM_RST_PARK : FOLDSIM_RST_GO);
     }
-    for (auto& kv : host_regions_)
-      free(reinterpret_cast<void*>(kv.first));
+    for (auto addr : host_regions_)
+      transport_.host_free(addr);
     host_regions_.clear();
   }
 
@@ -1079,49 +1075,52 @@ public:
   }
 
   // ----- CP register channel -----
-  // No hardware CP: the functional model answers, ticked around each access.
-  // The model's hooks return no status: a device error they hit fails every
-  // access from then on, so the command that hit it does not complete as a
-  // success.
+  // The CP's registers, in Vortex_gpu's CP window (CP_BASE, as the xrt
+  // backend has it) of the target's AXI4-Lite control port, which the shell
+  // maps at FOLDSIM_REG_TGT_BASE. An access lasts target cycles: the shell
+  // runs the target in lockstep with it.
   int cp_reg_write(uint32_t off, uint32_t value) {
-    cp_.mmio_write(off, value);
-    for (int i = 0; i < 256 && cp_.busy(); ++i)
-      cp_.tick();
-    return failed_ ? -1 : 0;
+    if (failed_)
+      return -1;
+    if (transport_.reg_write(FOLDSIM_REG_TGT(kCpBase + off), value) != 0)
+      return fail("cannot write a CP register");
+    return 0;
   }
 
   int cp_reg_read(uint32_t off, uint32_t* value) {
-    for (int i = 0; i < 256 && cp_.busy(); ++i)
-      cp_.tick();
-    *value = cp_.mmio_read(off);
-    return failed_ ? -1 : 0;
+    if (failed_)
+      return -1;
+    if (transport_.reg_read(FOLDSIM_REG_TGT(kCpBase + off), value) != 0)
+      return fail("cannot read a CP register");
+    // The common core polls the CP while a launch or a copy runs. Every so
+    // often the shell's status is checked too: a memory error stops the run
+    // instead of leaving the CP waiting on an answer that never comes.
+    uint32_t s = 0;
+    if ((++cp_reads_ & 0x3f) == 0 && (status(&s) != 0 || mem_error(s)))
+      return -1;
+    return 0;
   }
 
   // ----- CP-visible host memory -----
-  // The CP model reads host memory directly; only device memory crosses the
-  // transport.
+  // What the target's m_axi_host reaches: the transport's (in-process, this
+  // process's memory at its own addresses; on a card, memory behind the
+  // card's host bridge).
   int host_mem_alloc(uint64_t size, void** host_ptr, uint64_t* cp_addr) {
-    uint64_t asize = aligned_size(size, CACHE_BLOCK_SIZE);
-    void* ptr = aligned_alloc(CACHE_BLOCK_SIZE, asize);
-    if (ptr == nullptr)
+    const uint64_t asize = aligned_size(size, kHostAlign);
+    if (transport_.host_alloc(asize, host_ptr, cp_addr) != 0)
       return -1;
     std::lock_guard<std::mutex> g(host_mu_);
-    host_regions_[reinterpret_cast<uint64_t>(ptr)] = asize;
-    *host_ptr = ptr;
-    *cp_addr = reinterpret_cast<uint64_t>(ptr);
+    host_regions_.insert(*cp_addr);
     return 0;
   }
 
   int host_mem_free(uint64_t cp_addr) {
     {
       std::lock_guard<std::mutex> g(host_mu_);
-      auto it = host_regions_.find(cp_addr);
-      if (it == host_regions_.end())
+      if (host_regions_.erase(cp_addr) == 0)
         return -1;
-      host_regions_.erase(it);
     }
-    free(reinterpret_cast<void*>(cp_addr));
-    return 0;
+    return transport_.host_free(cp_addr);
   }
 
   int host_mem_pull(uint64_t /*cp_addr*/) { return 0; }
@@ -1511,13 +1510,13 @@ private:
                 "gone idle");
   }
 
-  // The memory endpoint takes single-beat transactions; a target that makes a
-  // burst stops the simulation there, busy for good.
+  // A memory transaction the shell does not take stops the simulation there,
+  // busy for good.
   bool mem_error(uint32_t s) {
     if (!(s & FOLDSIM_STATUS_MEM_ERR))
       return false;
-    fail("the target made a memory burst, which the memory model does not take; "
-         "the simulation is stopped");
+    fail("the target made a memory transaction the shell does not take (for one, a host-memory "
+         "burst longer than the host endpoint's buffer); the simulation is stopped");
     return true;
   }
 
@@ -1542,143 +1541,15 @@ private:
     std::this_thread::sleep_for(std::chrono::microseconds(us));
   }
 
-  // The host pointer behind a cp_addr this backend handed out (cp_addr is the
-  // pointer). The CP reaches only those regions as host memory, so an access
-  // outside them is a runtime bug.
-  void* host_ptr(uint64_t addr, std::size_t bytes) {
-    std::lock_guard<std::mutex> g(host_mu_);
-    auto it = host_regions_.upper_bound(addr);
-    if (it != host_regions_.begin()) {
-      --it;
-      if (addr >= it->first && addr + bytes <= it->first + it->second)
-        return reinterpret_cast<void*>(addr);
-    }
-    std::fprintf(stderr, "error: CP host access [0x%llx, +%zu) outside every CP-visible host region\n",
-                 (unsigned long long)addr, bytes);
-    std::abort();
-  }
-
-  vortex::CommandProcessor::Hooks make_cp_hooks() {
-    vortex::CommandProcessor::Hooks h;
-    h.host_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
-      std::memcpy(dst, this->host_ptr(addr, bytes), bytes);
-    };
-    h.host_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
-      std::memcpy(this->host_ptr(addr, bytes), src, bytes);
-    };
-    h.dram_read = [this](uint64_t addr, void* dst, std::size_t bytes) {
-      if (failed_ || transport_.mem_read(addr, dst, bytes) != 0) {
-        fail("cannot read device memory");
-        std::memset(dst, 0, bytes);
-      }
-    };
-    h.dram_write = [this](uint64_t addr, const void* src, std::size_t bytes) {
-      if (failed_ || transport_.mem_write(addr, src, bytes) != 0)
-        fail("cannot write device memory");
-    };
-    h.vortex_dcr_write = [this](uint32_t addr, uint32_t value) {
-      if (!failed_)
-        command(FOLDSIM_CMD_DCR_WRITE, addr, value);
-    };
-    h.vortex_dcr_read = [this](uint32_t addr, uint32_t tag) -> uint32_t {
-      return this->dcr_read(addr, tag);
-    };
-    h.vortex_start = [this]() {
-      if (!failed_ && command(FOLDSIM_CMD_START, 0, 0) == 0) {
-        launch_start_ = std::chrono::steady_clock::now();
-        if (cmd_trace_) {
-          trace_start_ = read64(FOLDSIM_REG_TCYCLES_LO);
-          trace_open_ = true;
-        }
-      }
-    };
-    // A failed device reads idle, so the launch ends (busy_from_start below);
-    // the access after it reports the failure.
-    h.vortex_busy = [this]() -> bool {
-      uint32_t s = 0;
-      if (failed_ || status(&s) != 0 || mem_error(s))
-        return false;
-      const bool busy = (s & FOLDSIM_STATUS_BUSY) != 0;
-      if (!busy && trace_open_)
-        this->trace_launch();
-      if (busy && launch_timeout_s_ > 0 && elapsed_s(launch_start_) > launch_timeout_s_) {
-        char msg[128];
-        snprintf(msg, sizeof(msg), "launch exceeded VORTEX_FOLDSIM_TIMEOUT_S=%.0f s; "
-                 "the simulation is stopped", launch_timeout_s_);
-        fail(msg, true);
-        return false;
-      }
-      poll_backoff(busy);
-      return busy;
-    };
-    // The shell's busy covers a queued start the target has not yet answered
-    // with busy, so it holds from the command until the kernel is done. The
-    // target runs between two status reads -- on the card while the host is
-    // off the CPU or across a PCIe round trip, in-process for the kernel cycles
-    // each register access costs -- and a short kernel can be done by the
-    // first.
-    h.busy_from_start = true;
-#ifdef VX_CFG_VM_ENABLE
-    h.mmu_fault_report = true;
-#endif
-    return h;
-  }
-
-  uint32_t dcr_read(uint32_t addr, uint32_t tag) {
-    uint32_t value = 0;
-    if (failed_ || command(FOLDSIM_CMD_DCR_READ, addr, tag) != 0 ||
-        poll([](uint32_t s) { return (s & FOLDSIM_STATUS_RSP) != 0; }, true,
-             "answered a DCR read") != 0)
-      return 0;
-    if (transport_.reg_read(FOLDSIM_REG_DCR_RSP, &value) != 0) {
-      fail("cannot read a DCR response");
-      return 0;
-    }
-    return value;
-  }
-
-  // VORTEX_CMD_TRACE=1: per launch, the target cycle read after its start
-  // command and when the host first sees it idle, the gap since the previous
-  // one, and core 0's MCYCLE and MINSTRET read after it (busy cycles and
-  // retired instructions so far): the rtlsim runtime's line, to find the first
-  // launch two simulators of one configuration disagree on. The reads run the
-  // target (the host's accesses take target cycles).
-  void trace_launch() {
-    trace_open_ = false;
-    const uint64_t end = read64(FOLDSIM_REG_TCYCLES_LO);
-    auto mpm = [this](uint32_t csr) -> uint64_t {
-      const uint32_t id = csr - VX_CSR_MPM_BASE;
-      const uint32_t lo = this->dcr_read(VX_DCR_BASE_MPM_VALUE, id << 16);
-      const uint32_t hi = this->dcr_read(VX_DCR_BASE_MPM_VALUE, (id + 32) << 16);
-      return (uint64_t(hi) << 32) | lo;
-    };
-    const uint64_t mcycle = mpm(VX_CSR_MCYCLE), minstret = mpm(VX_CSR_MINSTRET);
-    printf("[VXCMD] launch=%u start=%llu end=%llu dur=%llu gap=%llu mcycle=%llu minstret=%llu\n",
-           trace_n_, (unsigned long long)trace_start_, (unsigned long long)end,
-           (unsigned long long)(end - trace_start_), (unsigned long long)(trace_start_ - trace_prev_end_),
-           (unsigned long long)mcycle, (unsigned long long)minstret);
-    fflush(stdout);
-    trace_prev_end_ = end;
-    ++trace_n_;
-  }
-  static bool cmd_trace_env() {
-    const char* v = getenv("VORTEX_CMD_TRACE");
-    return v != nullptr && v[0] != '\0' && v[0] != '0';
-  }
-  const bool cmd_trace_ = cmd_trace_env();
-  bool trace_open_ = false;
-  uint32_t trace_n_ = 0;
-  uint64_t trace_start_ = 0, trace_prev_end_ = 0;
-
   // Polls back to back before the first sleep: about a millisecond at a PCIe
   // round trip each.
   static constexpr uint64_t kSpinPolls = 1024;
   static constexpr uint64_t kMaxPollSleepUs = 100;
 
-  // Wall-clock seconds a launch may run before the device is failed; 0, the
-  // default, never. A command, DCR read or reset the target leaves unanswered
-  // while it advances no cycle for that long fails it too, after 60 s when it
-  // is unset.
+  // Wall-clock seconds a command or reset the target leaves unanswered while
+  // it advances no cycle may take before the device is failed; 60 s when
+  // unset. (A launch's own bound is the common core's
+  // VORTEX_CP_POLL_TIMEOUT_S, as on every CP backend.)
   static double timeout_env() {
     const char* s = getenv("VORTEX_FOLDSIM_TIMEOUT_S");
     return (s != nullptr && s[0] != '\0') ? atof(s) : 0.0;
@@ -1687,9 +1558,7 @@ private:
 
   counted_transport_t transport_;
   uint64_t busy_polls_ = 0;
-  const double launch_timeout_s_ = timeout_env();
-  const double control_timeout_s_ = (launch_timeout_s_ > 0) ? launch_timeout_s_ : kControlTimeoutS;
-  std::chrono::steady_clock::time_point launch_start_;
+  const double control_timeout_s_ = (timeout_env() > 0) ? timeout_env() : kControlTimeoutS;
   bool failed_ = false;
   bool open_ = false;
   bool rst_present_ = false;
@@ -1697,9 +1566,9 @@ private:
   uint32_t mem_ports_ = 1;
   uint64_t vmem_bytes_ = 0, vmem_base_ = 0;
   std::vector<std::vector<uint64_t>> vmem_tel_base_;
-  vortex::CommandProcessor cp_;
+  uint64_t cp_reads_ = 0;
   std::mutex host_mu_;
-  std::map<uint64_t, uint64_t> host_regions_;
+  std::set<uint64_t> host_regions_;
 };
 
 #include <callbacks.inc>

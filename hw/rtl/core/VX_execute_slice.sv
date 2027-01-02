@@ -52,9 +52,11 @@ import VX_tcu_pkg::*;
     output wire [PERF_CTR_BITS-1:0] lsu_coalescer_misses,
 `endif
     output wire             lsu_sched_empty,
+    output wire             lsu_sched_sent,
     output wire             lsu_store_empty,
     output wire             lsu_busy,
 `ifdef VX_CFG_LMEM_ENABLE
+    input wire              lmem_store_empty,
     VX_lsu_mem_if.master    lmem_if,
 `endif
     VX_mem_bus_if.master    dcache_bus_if [DCACHE_CHANNELS],
@@ -80,11 +82,16 @@ import VX_tcu_pkg::*;
     input wire              tcu_bbuf_ready,
     input wire              tcu_cta_conflict,
     VX_mem_bus_if.master    tcu_abuf_lmem_if,
+`ifdef TCU_WARP_WGMMA_ENABLE
     VX_txbar_bus_if.master  tcu_txbar_bus_if,
+`endif
 `ifdef PERF_ENABLE
     output wire [PERF_CTR_BITS-1:0] tcu_abuf_stalls,
     output wire [PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads,
 `endif
+`endif
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    VX_tcu_job_if.block     tcu_job_if,
 `endif
 
     // SFU warp control and CSRs
@@ -196,9 +203,11 @@ import VX_tcu_pkg::*;
         .tcu_mem_if       (lsu_tcu_mem_if),
     `endif
         .sched_empty      (lsu_sched_empty),
+        .sched_sent       (lsu_sched_sent),
         .store_empty      (lsu_store_empty),
         .busy             (lsu_busy),
     `ifdef VX_CFG_LMEM_ENABLE
+        .lmem_store_empty (lmem_store_empty),
         .lmem_if          (lmem_if),
     `endif
         .dcache_bus_if    (dcache_bus_if)
@@ -368,6 +377,38 @@ import VX_tcu_pkg::*;
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) tcu_result_if[1]();
 
+`ifdef TCU_WARP_WGMMA_ENABLE
+    // the dispatch output buffer, with the FEDP array rows' control copies
+    VX_execute_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) tcu_dispatch_if[1]();
+
+    VX_lane_dispatch #(
+        .BLOCK_SIZE (1),
+        .NUM_LANES  (`VX_CFG_NUM_TCU_LANES),
+        .OUT_BUF    (0),
+        .NUM_PORTS  (1)
+    ) tcu_dispatch (
+        .clk        (clk),
+        .reset      (reset),
+        .port_base  (slice_id),
+        .dispatch_if(dispatch_if[EX_TCU +: 1]),
+        .execute_if (tcu_dispatch_if)
+    );
+
+    wire [TCU_PE_M-1:0][TCU_PE_CTRL_W-1:0] tcu_pe_ctrl;
+
+    VX_tcu_dispatch_buf #(
+        .INSTANCE_ID (`SFORMATF(("%s-tcu-dispatch", INSTANCE_ID))),
+        .OUT_BUF     (3)
+    ) tcu_dispatch_buf (
+        .clk     (clk),
+        .reset   (reset),
+        .in_if   (tcu_dispatch_if[0]),
+        .out_if  (tcu_execute_if[0]),
+        .pe_ctrl (tcu_pe_ctrl)
+    );
+`else
     VX_lane_dispatch #(
         .BLOCK_SIZE (1),
         .NUM_LANES  (`VX_CFG_NUM_TCU_LANES),
@@ -380,6 +421,7 @@ import VX_tcu_pkg::*;
         .dispatch_if(dispatch_if[EX_TCU +: 1]),
         .execute_if (tcu_execute_if)
     );
+`endif
 
     VX_tcu_block #(
         .INSTANCE_ID (`SFORMATF(("%s-tcu", INSTANCE_ID))),
@@ -394,11 +436,17 @@ import VX_tcu_pkg::*;
         .bbuf_ready       (tcu_bbuf_ready),
         .cta_conflict     (tcu_cta_conflict),
         .abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef TCU_WARP_WGMMA_ENABLE
         .txbar_bus_if     (tcu_txbar_bus_if),
+        .pe_ctrl          (tcu_pe_ctrl),
+    `endif
     `ifdef PERF_ENABLE
         .abuf_stalls      (tcu_abuf_stalls),
         .abuf_lmem_reads  (tcu_abuf_lmem_reads),
     `endif
+    `endif
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        .job_if           (tcu_job_if),
     `endif
     `ifdef TCU_META_ENABLE
         .tcu_mem_if       (lsu_tcu_mem_if),

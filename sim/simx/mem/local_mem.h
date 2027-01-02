@@ -17,13 +17,10 @@
 
 namespace vortex {
 
-// Warp-wide local memory, single-ported banks. It takes whole warp requests
-// from the LSU blocks, one per cycle, and serves
-// each in passes: each pass gives every bank to the lowest pending lane that
-// maps to it, and every pending read lane of the same word rides along. Lanes
-// left over replay in later passes, one every other cycle, and a request
-// retires before the next one starts, so the banks see every lane in program
-// order.
+// The shared engine takes one warp request per cycle (two with multi-request).
+// Row engines take one each and claim disjoint banks. A pass gives each
+// bank to its lowest pending lane and broadcasts reads of the same word.
+// Leftover lanes replay before the engine starts the next request.
 class LocalMem : public SimObject<LocalMem> {
 public:
   // A DMA access covers one full bank row. A row wider than a mem_block
@@ -31,6 +28,11 @@ public:
   static constexpr uint32_t DMA_ROW_SIZE = VX_CFG_LMEM_NUM_BANKS * (VX_CFG_XLEN / 8);
   static constexpr uint32_t DMA_PORTS =
       (DMA_ROW_SIZE > VX_CFG_MEM_BLOCK_SIZE) ? (DMA_ROW_SIZE / VX_CFG_MEM_BLOCK_SIZE) : 1;
+  static constexpr uint32_t DMA_PORT_BYTES = DMA_ROW_SIZE / DMA_PORTS;
+  // The DMA ports (TCU reads, DXA writes) and independent row engines reach
+  // the banks around a block's request queue: each store or atomic then
+  // reports its last pass, and the LSU block counts it until then.
+  static constexpr bool WRITE_DRAIN = (VX_CFG_LMEM_WR_ROW_ENABLED && VX_CFG_NUM_LSU_BLOCKS > 1) || VX_CFG_TCU_WGMMA_ENABLED || VX_CFG_EXT_DXA_ENABLED;
 
   struct Config {
     uint32_t capacity;
@@ -45,11 +47,24 @@ public:
     uint64_t reads = 0;
     uint64_t writes = 0;
     uint64_t bank_stalls = 0;
+    // bank-row sharing: rows each agent got, and cycles it waited on another
+    uint64_t pass_rows = 0;
+    uint64_t pass_dma_stalls = 0;
+    uint64_t dma_wr_rows = 0;
+    uint64_t dma_wr_stalls = 0;
+    uint64_t dma_rd_rows = 0;
+    uint64_t dma_rd_stalls = 0;
 
     PerfStats& operator+=(const PerfStats& rhs) {
       this->reads += rhs.reads;
       this->writes += rhs.writes;
       this->bank_stalls += rhs.bank_stalls;
+      this->pass_rows += rhs.pass_rows;
+      this->pass_dma_stalls += rhs.pass_dma_stalls;
+      this->dma_wr_rows += rhs.dma_wr_rows;
+      this->dma_wr_stalls += rhs.dma_wr_stalls;
+      this->dma_rd_rows += rhs.dma_rd_rows;
+      this->dma_rd_stalls += rhs.dma_rd_stalls;
       return *this;
     }
   };
@@ -62,10 +77,17 @@ public:
   // cycle if the arbiter chose the block and stage 0 has room, both
   // registers, so the level leaves at the end of the tick.
   SimPortOutArray<bool> ReqReadyOut;
+  // One completion for each store or atomic, after its last pass.
+  SimPortOutArray<bool> WriteDoneOut;
 
   // DMA port: client c uses channels [c * DMA_PORTS, (c + 1) * DMA_PORTS).
   SimPortInArray<MemReq> DmaInputs;
   SimPortOutArray<MemRsp> DmaOutputs;
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  // The barrier of a DXA transfer whose last row was just written to the
+  // banks: the transfer completes when its data is visible.
+  SimEventLink<uint32_t> DxaReleaseOut;
+#endif
 
   LocalMem(const SimContext& ctx, const char* name, const Config& config);
   virtual ~LocalMem();

@@ -1,7 +1,8 @@
 #!/bin/bash
 # The author's self-check before asking for review (docs/guidelines/README.md).
-# Runs the mechanical checks CI runs, plus the change-impact class, in seconds
-# and without a build:
+# Runs the mechanical checks CI runs, plus the change-impact class, and reads
+# whether the gates the diff selects passed for HEAD, in seconds and without a
+# build:
 #
 #   ci/precheck.sh [base]          # base defaults to origin/master
 #
@@ -82,11 +83,33 @@ section "change impact (docs/review/code-review-policy.md)"
 python3 ci/change_impact.py --repo . classify --base "$(git merge-base "$BASE" HEAD)" --head HEAD
 record ci/change_impact.py $? fail
 
+section "gates the diff selects (X-EV-10)"
+# The gates are not run here: the gate cases record their results in the
+# checkout's gate ledger (ci/gate_ledger.py), and a selected case without a
+# pass for HEAD's inputs is NOT RUN, with the command that runs it.
+python3 ci/gate_ledger.py status --base "$BASE"
+record ci/gate_ledger.py $? fail
+
+section "re-recorded synthesis baselines measured on this design (X-EV-1)"
+python3 ci/check_baseline_design.py --strict "$BASE"
+record ci/check_baseline_design.py $? findings
+
+section "smoke tier budget (X-EV-9)"
+python3 ci/smoke_budget.py
+record ci/smoke_budget.py $? fail
+
+section "every CI plan within 3 h of wall time"
+python3 ci/wall_budget.py
+record ci/wall_budget.py $? fail
+
+section "cases the diff adds to smoke (X-EV-9, report only)"
+python3 ci/change_impact.py --repo . smoke --base "$(git merge-base "$BASE" HEAD)" --head HEAD
+
 section "reminders the tools cannot check"
 cat <<'EOF'
 - Golden data: not edited by hand; re-recorded only by its update command, with the CI toolchain,
   and the commit says who ran it (X-EV-1).
-- Cycles moved? The SimX side and a model_parity case are in the change (X-EV-3).
+- Cycles moved? The SimX side and a sim_gate case are in the change (X-EV-3).
 - RTL depth or area can move? Beacon against the parent, knob on and off (X-EV-4, X-CFG-4).
 - Shared pipeline stage touched for a feature? The V-ISO-6 justification is in the PR.
 - The PR says what ran, what did not, and why (X-EV-6).

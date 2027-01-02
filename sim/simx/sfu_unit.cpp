@@ -12,12 +12,13 @@
 // limitations under the License.
 
 #include "sfu_unit.h"
-#include "core.h"
-#include "socket.h"
 #include "cluster.h"
-#include "scheduler.h"
-#include "mem/local_mem.h"
+#include "core.h"
 #include "debug.h"
+#include "lsu_unit.h"
+#include "mem/local_mem.h"
+#include "scheduler.h"
+#include "socket.h"
 #ifdef VX_CFG_EXT_RTU_ENABLE
 #include <VX_types.h>
 #endif
@@ -27,8 +28,9 @@ using namespace vortex;
 // With several SFU blocks, their TEX/RTU/DXA requests merge onto the core's bus
 // through one registered arbiter stage.
 static constexpr uint32_t kBusMergeDelay = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
-// With several SFU blocks, warp-control requests are registered toward the
-// core-wide warp-control unit; a sole block reaches it directly.
+// With several SFU blocks, warp-control requests to the core-wide resources
+// queue per block toward the shared unit's arbiter; a sole block reaches the
+// unit directly, in the cycle its op fires.
 static constexpr bool kWctlBuffered = (VX_CFG_NUM_SFU_BLOCKS > 1);
 #ifdef VX_CFG_EXT_RTU_ENABLE
 // A decode-stall release is registered at the unit's output, so the scheduler
@@ -46,8 +48,10 @@ SfuUnit::SfuUnit(const SimContext &ctx, const char *name, Core *core, const Sche
     , sched_unlock_out(this)
     , sched_csr_wr_out(this)
     , lsu_drained_in(this, 2)
-#ifdef VX_CFG_VM_ENABLE
-    , dcache_path_idle_in(this, DCACHE_PATH_NUM_LEVELS, 2)
+    , requests_sent_in(this, 2)
+#ifdef FENCE_DCACHE_PATH
+    // A shared port can retire one store and accept another in the same cycle.
+    , dcache_path_idle_in(this, DCACHE_PATH_NUM_LEVELS, 4)
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
     , frag_launch_in(this)
@@ -156,36 +160,73 @@ void SfuUnit::send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass
 	q.insert(it, OutPe{arrive, pe});
 }
 
-// BAR (vx_barrier and vx_barrier_arrive) is also a workgroup-scope memory
-// barrier (CUDA __syncthreads, OpenCL barrier(CLK_LOCAL_MEM_FENCE)): the
-// warp's earlier instructions must have reached the LSU and every request must
-// have left the LSU blocks for the data cache, or been taken in by the local
-// memory's engines.
-bool SfuUnit::mem_drained(uint32_t wid) const {
-#ifdef VX_CFG_VM_ENABLE
-  if (dcache_path_busy_ != 0) {
-    return false;
+// The LSU blocks that can hold a warp's memory requests: the block of its
+// issue slot, and block 0 when the TCU blocks share that block's port.
+static uint32_t warp_lsu_blocks(uint32_t wid) {
+  uint32_t blocks = 1u << (wid % VX_CFG_NUM_LSU_BLOCKS);
+#ifdef TCU_META_ENABLE
+  if (TCU_AGU_PORTS == 1) {
+    blocks |= 1u;
   }
 #endif
-  return pending_alm_empty_.at(wid) && lsu_drained_ && core_->mem_req_drained();
+  return blocks;
+}
+
+// BAR (vx_barrier and vx_barrier_arrive) is also a workgroup-scope memory
+// barrier (CUDA __syncthreads, OpenCL barrier(CLK_LOCAL_MEM_FENCE)): the
+// warp's earlier instructions must have reached the LSU and every request of
+// the LSU blocks that serve the warp must have left them for the data cache,
+// or reached LMEM. TCU reads and DXA writes reach LMEM around the LSU, so
+// with them (or row engines) LMEM must also finish the last pass of each
+// write before arrival. Another block's requests
+// are other warps' and order nothing of this warp's, so they do not hold it:
+// a barrier that waited on them would hold its SFU block's queue, and the
+// warps of its issue slot behind it, for as long as other slots keep their
+// own blocks busy.
+bool SfuUnit::mem_drained(const instr_trace_t *trace) const {
+  uint32_t blocks = warp_lsu_blocks(trace->wid);
+#ifdef FENCE_DCACHE_PATH
+  if (dcache_path_busy_.at(DCACHE_PATH_CORE_LEVEL) != 0) {
+    return false;
+  }
+  for (uint32_t b = 0; b < VX_CFG_NUM_LSU_BLOCKS; ++b) {
+    if ((blocks & (1u << b)) && dcache_path_busy_.at(b) != 0) {
+      return false;
+    }
+  }
+#endif
+  return pending_alm_empty_.at(trace->wid) && lsu_ready(trace, blocks) && core_->mem_req_drained(blocks);
+}
+
+bool SfuUnit::lsu_ready(const instr_trace_t *trace, uint32_t blocks) const {
+  // Only a blocking barrier can leave other warps' reads in flight.
+  auto op = std::get_if<WctlType>(&trace->op_type);
+  bool scoped = VX_CFG_BAR_DRAIN_SCOPE != 0 && op && *op == WctlType::BAR && !std::get<IntrWctlArgs>(trace->instr_ptr->get_args()).is_bar_arrive;
+  uint32_t ready = scoped ? requests_sent_ : lsu_drained_;
+  return (ready & blocks) == blocks;
 }
 
 void SfuUnit::on_tick() {
+  while (!requests_sent_in.empty()) {
+    requests_sent_ = requests_sent_in.peek();
+    requests_sent_in.pop();
+  }
   while (!lsu_drained_in.empty()) {
     lsu_drained_ = lsu_drained_in.peek();
     lsu_drained_in.pop();
   }
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
   for (uint32_t i = 0; i < DCACHE_PATH_NUM_LEVELS; ++i) {
     auto &in = dcache_path_idle_in.at(i);
     while (!in.empty()) {
       bool idle = in.pop();
       if (idle != dcache_path_idle_[i]) {
         dcache_path_idle_[i] = idle;
+        auto &busy = dcache_path_busy_.at(dcache_path_level_block(i));
         if (idle) {
-          --dcache_path_busy_;
+          --busy;
         } else {
-          ++dcache_path_busy_;
+          ++busy;
         }
       }
     }
@@ -263,7 +304,17 @@ void SfuUnit::on_tick() {
 	}
 #endif
 
-  // Grant each shared resource to one requesting block this cycle.
+  // A block may queue a warp-control request this cycle if its buffer had
+  // room at the start of it, before this cycle's grant frees an entry.
+  bool sh_room[VX_CFG_NUM_SFU_BLOCKS];
+  for (uint32_t b = 0; b < VX_CFG_NUM_SFU_BLOCKS; ++b) {
+    sh_room[b] = sh_req_buf_.at(b).size() < SH_REQ_BUF_SIZE;
+  }
+  if (kWctlBuffered) {
+    this->grant_shared();
+  }
+
+  // Grant each other shared resource to one requesting block this cycle.
   SharedRes want[VX_CFG_NUM_SFU_BLOCKS];
   int winner[RES_COUNT];
   instr_trace_t* winner_head[RES_COUNT] = {};
@@ -276,25 +327,43 @@ void SfuUnit::on_tick() {
 	for (uint32_t r = RES_WCTL; r < RES_COUNT; ++r) {
 		for (uint32_t i = 0; i < VX_CFG_NUM_SFU_BLOCKS; ++i) {
 			uint32_t b = (res_rr_[r] + i) % VX_CFG_NUM_SFU_BLOCKS;
-			if (want[b] == r) {
-				winner[r] = b;
-				winner_head[r] = Inputs.at(b).peek();
-				break;
-			}
-		}
-	}
+      bool wants = (want[b] == r);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+      // a block's side beats ask for the RTU request channel as its ops do
+      wants = wants || (r == RES_RTU && rtu_unit_->side_pending(b));
+#endif
+      if (wants) {
+        winner[r] = b;
+        winner_head[r] = Inputs.at(b).empty() ? nullptr : Inputs.at(b).peek();
+        break;
+      }
+    }
+  }
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  // The block holding the request channel sends its side beat ahead of its op.
+  int rtu_side_block = -1;
+  if (winner[RES_RTU] >= 0 && rtu_unit_->send_side(winner[RES_RTU])) {
+    rtu_side_block = winner[RES_RTU];
+  }
+#endif
 
-	// PE switch: peek input, route to the matching sub-unit (WCTL / CSR /
-	// DXA / TEX / OM / RASTER) by op_type, gather to the single result port.
-	for (uint32_t b = 0; b < VX_CFG_NUM_SFU_BLOCKS; ++b) {
-		auto& input = Inputs.at(b);
-		if (input.empty())
-			continue;
-		if (want[b] != RES_NONE && winner[want[b]] != int(b)) {
-			continue; // another block holds the shared resource this cycle
-		}
-		auto& output = Outputs.at(b);
-		auto trace = input.peek();
+  // PE switch: peek input, route to the matching sub-unit (WCTL / CSR /
+  // DXA / TEX / OM / RASTER) by op_type, gather to the single result port.
+  for (uint32_t b = 0; b < VX_CFG_NUM_SFU_BLOCKS; ++b) {
+    auto &input = Inputs.at(b);
+    if (input.empty()) {
+      continue;
+    }
+    if (want[b] != RES_NONE && winner[want[b]] != int(b)) {
+      continue; // another block holds the shared resource this cycle
+    }
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    if (want[b] == RES_RTU && rtu_side_block == int(b)) {
+      continue; // its side beat took the request channel
+    }
+#endif
+    auto &output = Outputs.at(b);
+    auto trace = input.peek();
 
 #ifdef VX_CFG_EXT_TEX_ENABLE
 		// TEX path is async: don't gate on output.full() yet — that check
@@ -413,33 +482,40 @@ void SfuUnit::on_tick() {
 			continue;
     }
 
-    // A barrier arrive is the one shared request with a response. With
-		// several SFU blocks its request is registered toward the shared unit,
-		// which answers it two cycles after it is sent; it is sent once the LSU
-		// has drained, and the arrival takes effect as it is sent, as the
-		// unit's one grant per cycle orders it among the other arrivals. A sole
-		// block is answered in the cycle it asks, like any other op.
-		bool bar_arrive = false;
-		if (auto wctl_p = std::get_if<WctlType>(&trace->op_type);
-		    kWctlBuffered && wctl_p && *wctl_p == WctlType::BAR && trace->eop) {
-			auto args = std::get<IntrWctlArgs>(trace->instr_ptr->get_args());
-			bar_arrive = args.is_bar_arrive;
-		}
-		if (bar_arrive) {
-			auto& ba = bar_arrive_.at(b);
-			uint64_t now = SimPlatform::instance().cycles();
-			if (ba.trace != trace) {
-				if (!this->mem_drained(trace->wid)) {
-					continue;
-				}
-				ba = BarArrive{trace, now, false, WarpCtl()};
-				ba.release_warp = wctl_unit_->process(trace, &ba.ctl);
-				continue;
-			}
-			if (now < ba.sent + 2 || output.full()) {
-				continue;
-			}
-		}
+    // With several SFU blocks, a warp-control op that ends a shared request
+    // queues it in its block's buffer. A posted request completes as it is
+    // queued; a barrier arrive, the one request with a response, is queued
+    // once the LSU has drained and completes once the unit has answered it.
+    // A thread-mask op may retire its warp, so it fires only while the buffer
+    // has room. A sole block is answered in the cycle it asks, like any
+    // other op.
+    auto wctl_p = std::get_if<WctlType>(&trace->op_type);
+    bool bar_arrive = false;
+    bool sh_post = false;
+    bool sh_room_only = false;
+    if (kWctlBuffered && wctl_p && trace->eop) {
+      bar_arrive = *wctl_p == WctlType::BAR && std::get<IntrWctlArgs>(trace->instr_ptr->get_args()).is_bar_arrive;
+      sh_post = !bar_arrive && wctl_unit_->is_shared(trace);
+      sh_room_only = *wctl_p == WctlType::TMC || *wctl_p == WctlType::PRED;
+    }
+    if (bar_arrive) {
+      auto &ba = bar_arrive_.at(b);
+      if (ba.trace != trace) {
+        if (!sh_room[b] || !this->mem_drained(trace)) {
+          continue;
+        }
+        ba = BarArrive();
+        ba.trace = trace;
+        ShReq req;
+        req.queued = SimPlatform::instance().cycles();
+        req.arrive = trace;
+        sh_req_buf_.at(b).push_back(req);
+        continue;
+      }
+      if (!ba.granted || SimPlatform::instance().cycles() <= ba.grant_cycle || output.full()) {
+        continue;
+      }
+    }
 
 #ifdef VX_CFG_EXT_TFU_ENABLE
     // Each SFU block has its own TFU serializer, as in the RTL.
@@ -467,42 +543,57 @@ void SfuUnit::on_tick() {
 		if (pe != PE_OTHER && this->pe_buf_full(b, pe))
 			continue;
 
-		// WSYNC has a structural gate: cannot complete until prior insts retire.
-		if (auto wctl_p = std::get_if<WctlType>(&trace->op_type)) {
-			if (trace->eop) {
-				if (*wctl_p == WctlType::WSYNC) {
-					if (!pending_alm_empty_.at(trace->wid))
-						continue; // wait for the warp's prior instrs to retire
+    // WSYNC has a structural gate: cannot complete until prior insts retire.
+    if (wctl_p) {
+      if (trace->eop) {
+        if (*wctl_p == WctlType::WSYNC) {
+          if (!pending_alm_empty_.at(trace->wid)) {
+            continue; // wait for the warp's prior instrs to retire
+          }
         } else if (*wctl_p == WctlType::FRAG_RELEASE || (*wctl_p == WctlType::BAR && !bar_arrive)) {
-					if (!this->mem_drained(trace->wid))
-						continue;
-				}
-			}
-		}
+          // FRAG_RELEASE drains as a barrier does, local writes included (RTL wctl)
+          if (!this->mem_drained(trace)) {
+            continue;
+          }
+        }
+      }
+    }
 
-		bool release_warp = trace->fetch_stall;
+    if ((sh_post || sh_room_only) && !sh_room[b]) {
+      continue;
+    }
+
+    bool release_warp = trace->fetch_stall;
     WarpCtl ctl(trace->wid, WarpCtl::RELEASE);
     if (bar_arrive) {
       release_warp = bar_arrive_.at(b).release_warp;
       ctl = bar_arrive_.at(b).ctl;
       bar_arrive_.at(b).trace = nullptr;
-    } else if (std::get_if<WctlType>(&trace->op_type)) {
-      release_warp = wctl_unit_->process(trace, &ctl);
+    } else if (wctl_p) {
+      WctlShared shared;
+      release_warp = wctl_unit_->process(trace, &ctl, &shared);
+      if (sh_post) {
+        ShReq req;
+        req.queued = SimPlatform::instance().cycles();
+        req.shared = shared;
+        req.send_ctl = ctl.op == WarpCtl::EXIT || ctl.op == WarpCtl::WSPAWN;
+        req.ctl = ctl;
+        sh_req_buf_.at(b).push_back(req);
+        if (req.send_ctl) {
+          ctl = WarpCtl(trace->wid, WarpCtl::RELEASE);
+        }
+      } else {
+        wctl_unit_->apply(shared);
 #ifdef VX_CFG_EXT_RASTER_ENABLE
-      // an exiting warp releases the primitive-order ticket it still holds
-      if (ctl.op == WarpCtl::EXIT) {
-        frag_order_->exit(trace->wid);
-      }
+        // an exiting warp releases the primitive-order ticket it still holds
+        if (ctl.op == WarpCtl::EXIT) {
+          frag_order_->exit(trace->wid);
+        }
 #endif
+      }
     } else if (is_csr) {
       csr_unit_->process(trace);
       csr_read_done_.at(b) = nullptr;
-      // An mstatus access holds its warp from decode; it is released as the
-			// request fires, not when its result retires.
-			if (trace->fetch_stall && trace->eop) {
-        warp_ctl_out.send(WarpCtl(trace->wid, WarpCtl::RELEASE), 1);
-        release_warp = false;
-      }
 #ifdef VX_CFG_EXT_DXA_ENABLE
 		} else if (std::get_if<DxaType>(&trace->op_type)) {
 			// process() returns nullptr on backpressure (idempotent retry next
@@ -522,7 +613,7 @@ void SfuUnit::on_tick() {
     // warp, retires it, or, for a wspawn, releases it once the spawned warps
     // launch; a join first pops the divergence stack, which takes one more
     // cycle.
-    if (auto wctl_p = std::get_if<WctlType>(&trace->op_type); wctl_p && trace->eop && (release_warp || ctl.op != WarpCtl::RELEASE)) {
+    if (wctl_p && trace->eop && (release_warp || ctl.op != WarpCtl::RELEASE)) {
       warp_ctl_out.send(ctl, (*wctl_p == WctlType::JOIN) ? 2 : 1);
       release_warp = false;
     }
@@ -532,21 +623,70 @@ void SfuUnit::on_tick() {
   }
 
   // A granted request that went through moves its resource's pointer past it.
-	for (uint32_t r = RES_WCTL; r < RES_COUNT; ++r) {
-		if (winner[r] < 0) {
-			continue;
-		}
-		auto& input = Inputs.at(winner[r]);
-		if (input.empty() || input.peek() != winner_head[r]
-		 || bar_arrive_.at(winner[r]).trace == winner_head[r]) {
-			res_rr_[r] = (winner[r] + 1) % VX_CFG_NUM_SFU_BLOCKS;
-		}
-	}
+  for (uint32_t r = RES_WCTL; r < RES_COUNT; ++r) {
+    if (winner[r] < 0) {
+      continue;
+    }
+    auto &input = Inputs.at(winner[r]);
+    bool granted = winner_head[r] && (input.empty() || input.peek() != winner_head[r]);
+#ifdef VX_CFG_EXT_RTU_ENABLE
+    granted = granted || (r == RES_RTU && rtu_side_block == winner[r]);
+#endif
+    if (granted) {
+      res_rr_[r] = (winner[r] + 1) % VX_CFG_NUM_SFU_BLOCKS;
+    }
+  }
 }
 
 // The primitive-order merge and the RTU's warp-start watch step every cycle.
+// A queued warp-control request waits for its grant.
 bool SfuUnit::busy() const {
-  return VX_CFG_EXT_RASTER_ENABLED != 0 || VX_CFG_EXT_RTU_ENABLED != 0;
+  if (VX_CFG_EXT_RASTER_ENABLED != 0 || VX_CFG_EXT_RTU_ENABLED != 0) {
+    return true;
+  }
+  for (auto &buf : sh_req_buf_) {
+    if (!buf.empty()) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// The shared unit grants one queued request per cycle, round-robin over the
+// blocks whose oldest entry was queued in an earlier cycle.
+void SfuUnit::grant_shared() {
+  uint64_t now = SimPlatform::instance().cycles();
+  for (uint32_t i = 0; i < VX_CFG_NUM_SFU_BLOCKS; ++i) {
+    uint32_t b = (sh_rr_ + i) % VX_CFG_NUM_SFU_BLOCKS;
+    auto &buf = sh_req_buf_.at(b);
+    if (buf.empty() || buf.front().queued >= now) {
+      continue;
+    }
+    ShReq req = buf.front();
+    buf.pop_front();
+    if (req.arrive) {
+      // the arrive reads the barrier's phase as it takes effect
+      auto &ba = bar_arrive_.at(b);
+      WctlShared shared;
+      ba.release_warp = wctl_unit_->process(req.arrive, &ba.ctl, &shared);
+      wctl_unit_->apply(shared);
+      ba.granted = true;
+      ba.grant_cycle = now;
+    } else {
+      wctl_unit_->apply(req.shared);
+      if (req.send_ctl) {
+        warp_ctl_out.send(req.ctl, 1);
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+        // an exiting warp releases the primitive-order ticket it still holds
+        if (req.ctl.op == WarpCtl::EXIT) {
+          frag_order_->exit(req.ctl.wid);
+        }
+#endif
+      }
+    }
+    sh_rr_ = (b + 1) % VX_CFG_NUM_SFU_BLOCKS;
+    break;
+  }
 }
 
 void SfuUnit::on_reset() {
@@ -557,10 +697,15 @@ void SfuUnit::on_reset() {
   rtu_beats_.fill(RtuBeats{});
 #endif
   bar_arrive_.fill(BarArrive{});
-  lsu_drained_ = true;
-#ifdef VX_CFG_VM_ENABLE
+  for (auto &buf : sh_req_buf_) {
+    buf.clear();
+  }
+  sh_rr_ = 0;
+  lsu_drained_ = ~0u;
+  requests_sent_ = ~0u;
+#ifdef FENCE_DCACHE_PATH
   dcache_path_idle_.fill(true);
-  dcache_path_busy_ = 0;
+  dcache_path_busy_.fill(0);
 #endif
   pending_alm_empty_.fill(true);
 #ifdef VX_CFG_EXT_RASTER_ENABLE
@@ -626,36 +771,30 @@ SfuUnit::SharedRes SfuUnit::shared_res(uint32_t block) {
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
 	if (auto rtu_p = std::get_if<GfxwType>(&trace->op_type)) {
-		if (*rtu_p == GfxwType::TRACE || *rtu_p == GfxwType::CB_RET) {
-			return RES_RTU;
-		}
-	}
+    // a block asks for the request channel only when its op can send a beat
+    if ((*rtu_p == GfxwType::TRACE || *rtu_p == GfxwType::CB_RET || *rtu_p == GfxwType::WAIT) && rtu_unit_->op_ready(trace, block)) {
+      return RES_RTU;
+    }
+  }
 #endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
 	if (std::get_if<DxaType>(&trace->op_type)) {
 		return RES_DXA;
 	}
 #endif
-	if (auto wctl_p = std::get_if<WctlType>(&trace->op_type)) {
-		// a barrier arrive whose request has left no longer needs the port
-		if (bar_arrive_.at(block).trace == trace) {
-			return RES_NONE;
-		}
-		// A block requests only when its op could fire this cycle. A barrier
-		// arrive's request does not wait on the output: it completes later.
-		bool bar_arrive = false;
-		if (*wctl_p == WctlType::BAR && trace->eop) {
-			bar_arrive = std::get<IntrWctlArgs>(trace->instr_ptr->get_args()).is_bar_arrive;
-		}
-		if (!bar_arrive && Outputs.at(block).full()) {
-			return RES_NONE;
-		}
-    if ((*wctl_p == WctlType::BAR || *wctl_p == WctlType::FRAG_RELEASE) && trace->eop && !lsu_drained_) {
+  // With several blocks, warp-control requests queue toward the shared unit.
+  if (auto wctl_p = std::get_if<WctlType>(&trace->op_type); wctl_p && !kWctlBuffered) {
+    // A block requests only when its op could fire this cycle.
+    if (Outputs.at(block).full()) {
+      return RES_NONE;
+    }
+    if ((*wctl_p == WctlType::BAR || *wctl_p == WctlType::FRAG_RELEASE) && trace->eop
+     && !this->mem_drained(trace)) {
       return RES_NONE;
     }
     if (wctl_unit_->is_shared(trace)) {
-			return RES_WCTL;
-		}
-	}
-	return RES_NONE;
+      return RES_WCTL;
+    }
+  }
+  return RES_NONE;
 }

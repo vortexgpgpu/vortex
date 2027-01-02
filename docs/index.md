@@ -42,9 +42,12 @@ Detailed architectural specifications for Vortex subsystems live under
   - [Microarchitecture Overview](designs/microarchitecture.md)
   - [Kernel Entry and Dispatch](designs/kernel_entry_and_dispatch.md)
   - [CTA Dispatch Architecture](designs/cta_dispatch_architecture.md)
+  - [Barrier Unit](designs/barrier_unit.md)
   - [LSU Pipeline](designs/lsu_pipeline_design.md)
   - [Floating-Point Unit and Transcendental Function Unit](designs/floating_point_unit.md)
   - [Compressed Instruction Support](designs/compressed_instruction_support.md)
+  - [Register Windows](designs/register_windows.md)
+  - [Register File: Allocation, Occupancy and the Scoreboard](designs/register_file.md)
   - [Trap and Exception Foundation](designs/trap_and_exception_foundation.md)
   - [Custom Accelerator ISA Extensions](designs/custom_accelerator_isa_extensions.md)
 - **Memory system**

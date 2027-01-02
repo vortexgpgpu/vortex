@@ -78,6 +78,8 @@ public:
   SimPortIn<BranchCtl> branch_ctl_in;
   SimPortIn<WarpCtl>  warp_ctl_in;
   SimPortIn<uint32_t> bar_unlock_in;
+  // The barrier unit's activity this cycle, for the stall watchdog.
+  SimPortIn<bool> bar_active_in;
   // Warps an SFU unit releases from a decode stall when the stalling op retires.
   SimPortIn<uint32_t> sched_unlock_in;
   // Writes of the scheduler-held CSRs, from the CSR unit.
@@ -114,9 +116,19 @@ public:
   void icache_l0_flush();
 #endif
 
-  // Every request has left the LSU blocks' paths to the data cache and the
-  // local memory's block inputs (a barrier's memory drain).
-  bool mem_req_drained() const;
+  // Creates the fetch slices' L0s, if any; the socket calls it right after
+  // creating the core, so that they tick after it.
+  void create_fetch_l0s();
+
+  // Every request has left the paths of the given LSU blocks (bit b for
+  // block b) to the data cache and the local memory's inputs of those blocks
+  // (a barrier's memory drain).
+  bool mem_req_drained(uint32_t blocks) const;
+
+  // A DCR cache flush: each dcache flush injector sends its token once the
+  // core's stores have drained; done once every token is answered.
+  void dcache_flush_begin(uint32_t fence_op);
+  bool dcache_flush_done() const;
 
   uint32_t id() const {
     return core_id_;
@@ -141,6 +153,11 @@ public:
   void dtm_set_ireg(uint32_t wid, uint32_t reg, Word val);
 
   int dcr_write(uint32_t addr, uint32_t value);
+
+#ifdef VX_CFG_VM_ENABLE
+  // the device satp, which the satp CSR reads back
+  void set_satp(uint64_t satp);
+#endif
 
   int dcr_read(uint32_t addr, uint32_t tag, uint32_t* value);
 

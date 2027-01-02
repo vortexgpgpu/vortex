@@ -1,0 +1,30 @@
+# sim_gate, graphics suite: rasterization, texture, output merger and ray
+# tracing, on the one sim_gate image (see sim_simt.yaml).
+#
+# gfx_draw3d draws evilskull, the trace that exercises the most of the fixed
+# pipeline at once: depth test on and off, texturing in both environment modes,
+# and blending. The unit workloads measure each unit alone.
+category: sim_graphics
+defaults:
+  check: sim_gate
+  via: blackbox
+  tier: smoke
+  xlen: [64]
+  env: {PROFILE: fullgpu64}
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
+  touches: [hw/rtl/core/, hw/rtl/cache/, hw/rtl/mem/, hw/rtl/tex/, hw/rtl/raster/, hw/rtl/om/,
+            hw/rtl/rtu/, hw/rtl/geom/, hw/rtl/VX_gpu_pkg.sv, hw/dpi/, sim/simx/, sim/rtlsim/,
+            sim/common/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/runtime/, sw/common/,
+            VX_config.toml, VX_types.toml, profiles/fullgpu64.json, ci/blackbox.sh,
+            ci/testcase.py, ci/test_runner.py, ci/sim_baseline.py, ci/testcases/sim_graphics.yaml,
+            tests/graphics/, tests/raytracing/]
+tests:
+- id: draw3d-evilskull
+  app: gfx_draw3d
+  args: -w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png
+- {id: tex, app: gfx_tex, args: -i toad.png -r toad_ref_f0.png -f 0 -g 0}
+- {id: raster, app: gfx_raster, args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png}
+- {id: om, app: gfx_om, args: -w 128 -h 128 -r whitebox_128.png}
+- {id: rt_raycast, app: rt_raycast}
+- {id: rt_nested, app: rt_nested}
+- {id: rt_evict, app: rt_evict}

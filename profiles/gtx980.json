@@ -26,6 +26,7 @@
   },
   "sources": {
     "SM (core knobs other than DCACHE_SIZE)": "Inherited from gtx1080: Pascal's GP104 SM keeps Maxwell's GM204 layout (4 processing blocks of 32 CUDA cores, 8 LD/ST units and 8 SFUs, 4 FP64 units per SM, 96 KB shared memory, 64 resident warps) (NVIDIA GeForce GTX 980 whitepaper)",
+    "NUM_RV_REGS, GPR_ROWS": "The GTX 1080's (gtx1080): 65,536 32-bit registers per SM, at most 255 per thread, 64 resident warps on GM204 as on GP104 (NVIDIA GeForce GTX 980 whitepaper: 64K 32-bit registers per SM; CUDA C++ Programming Guide, technical specifications per compute capability, compute capability 5.2), so the same byte-matched NUM_RV_REGS=256 and GPR_ROWS=256 and the same occupancy",
     "DCACHE_SIZE": "24 KB L1/texture per SM (Jia et al., Table 3.1, M60: the same GM204): 6 ways over power-of-two sets",
     "NUM_CORES": "16 SMs, 2048 CUDA cores (GTX 980 whitepaper)",
     "L2_SIZE": "Inherited from gtx1080: 2 MB L2 (GTX 980 whitepaper)",

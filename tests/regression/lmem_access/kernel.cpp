@@ -7,6 +7,10 @@
 // the word again, two other lanes store the two halves of its 8 bytes in one
 // instruction, and its store-conditional must fail.
 //
+// LMEM_ROW_ORDER first checks a bank-conflicting column write followed by
+// a cross-warp row read, same-lane and neighbor reads after stores, and
+// (with atomics) cross-warp invalidation of even lanes' reservations.
+//
 // Per iteration k, lane s = k % W then takes a turn:
 //
 //   shared words - lanes in groups of 1, 2, 4, ... W read one word; then 2
@@ -57,12 +61,82 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   const uint32_t NW    = bsize / W;
   const uint32_t words = arg->lmem_words;
 
+  uint32_t errors = 0;
+#ifdef LMEM_ROW_ORDER
+  // A column maps to one bank on RV32. The next warp must see the
+  // last replay even if its own engine has already drained.
+  const uint32_t stride = W < NW ? NW : W;
+  const uint32_t value = ro_word(lane + warp);
+  const uint32_t other = (warp + 1) % NW;
+  auto tail = &lmem[(W - 1) * stride + other];
+  __syncthreads();
+  lmem[lane * stride + warp] = value;
+  __syncthreads();
+  if (*tail != ro_word(W - 1 + other)) {
+    ++errors;
+  }
+  __syncthreads();
+
+  // Reuse the dump region before initialization. Adjacent lanes share a bank
+  // word at XLEN 64, while the neighbor warp uses a different LSU block.
+  auto word = &lmem[lid];
+  *word = ro_word(lid);
+  const uint32_t before = *word;
+  *word = ~ro_word(lid);
+  const uint32_t after = *word;
+  *reinterpret_cast<volatile uint8_t*>(word) = 0x5a;
+  const uint32_t patched = *word;
+  if (before != ro_word(lid) || after != ~ro_word(lid)
+      || patched != ((~ro_word(lid) & ~0xffu) | 0x5a)) {
+    ++errors;
+  }
+  if (lane % 3 == 1) {
+    *word = ro_word(lid);
+    if (*word != ro_word(lid)) {
+      ++errors;
+    }
+  }
+  *word = lid;
+  __syncthreads();
+  const uint32_t next = ((warp + 1) % NW) * W + lane;
+  if (lmem[lid ^ 1] != (lid ^ 1) || lmem[next] != next) {
+    ++errors;
+  }
+  __syncthreads();
+
+  #if VX_CFG_EXT_A_ENABLED
+  // A store by warp 1 breaks only the even lanes' reservations. Keep the
+  // odd lanes on separate bank words so their store-conditionals must succeed.
+  auto reserved = const_cast<uint32_t*>(&lmem[2 * lane]);
+  if (warp == 0) {
+    uint32_t old;
+    asm volatile ("lr.w %0, (%1)" : "=r"(old) : "r"(reserved) : "memory");
+    if (old != 2 * lane) {
+      ++errors;
+    }
+  }
+  __syncthreads();
+  if (warp == 1 && (lane & 1) == 0) {
+    lmem[2 * lane] = 0x2000 + lane;
+  }
+  __syncthreads();
+  if (warp == 0) {
+    uint32_t fail;
+    asm volatile ("sc.w %0, %2, (%1)" : "=&r"(fail) : "r"(reserved), "r"(0x3000 + lane) : "memory");
+    const bool overwritten = (lane & 1) == 0;
+    if ((fail != 0) != overwritten || lmem[2 * lane] != (overwritten ? 0x2000 : 0x3000) + lane) {
+      ++errors;
+    }
+  }
+  __syncthreads();
+  #endif
+#endif
+
   for (uint32_t i = lid; i < words; i += bsize) {
     lmem[i] = ro_word(i);
   }
   __syncthreads();
 
-  uint32_t errors = 0;
 #if VX_CFG_EXT_A_ENABLED
   if (warp == 0 && W >= 4) {
     for (uint32_t r = 0; r < RESV_ROUNDS; ++r) {

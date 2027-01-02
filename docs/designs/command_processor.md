@@ -452,7 +452,7 @@ the CP and consumed identically by every backend:
   the CP regfile on every backend.
 
 The duplicated capability blocks have been removed from both AFU shells —
-neither `VX_afu_wrap.sv` nor `vortex_afu.sv` mentions caps any more, so the
+neither `Vortex_gpu.sv` nor `vortex_afu.sv` mentions caps any more, so the
 CP regfile is the only producer on every target.
 
 **`GPU_DEV_CAPS`** (`0x018`/`0x01C`) — producers and decoder agree exactly:
@@ -480,9 +480,17 @@ before they existed.
 
 **`GPU_DEV_CAPS_EXT`** (`0x00C`) carries the exact counts that no longer fit
 in `GPU_DEV_CAPS`: `[7:0]` socket_size (`VX_CAPS_SOCKET_SIZE`), `[11:8]` the
-RTU trace depth (`VX_CAPS_RTU_TRACE_DEPTH`, 0 without an RTU), the rest zero.
+RTU trace depth (`VX_CAPS_RTU_TRACE_DEPTH`, 0 without an RTU), `[22:12]`
+the tensor memory columns per core (`VX_CAPS_TMEM_COLS`, 0 without UMMA)
+and `[29:23]` the TCU blocks per core (`VX_CAPS_TCU_BLOCKS`, 0 without the TCU).
+Bits `[31:30]` are zero.
 It reads zero on devices built before it existed, so the decoder falls back to
 the log2 socket_size field `[16:14]`.
+A runtime built before the TCU and tensor memory fields took bits `[31:12]`
+as reserved, so on any device with a TCU it ignores the whole word: it reports
+the log2 socket size (a three-core socket reads as four, and the core count
+with it) and an RTU trace depth of 0. Use a runtime at least as new as the
+device.
 
 `VX_CAPS_NUM_CORES` is derived, not a field:
 `num_clusters × cluster_size × socket_size`, from the exact counts. `CACHE_LINE_SIZE`,
@@ -500,7 +508,11 @@ FPU and on older devices; see
 [floating_point_unit.md §3.4](floating_point_unit.md)), and `[58:57]` where
 the TFU keeps pace with the FP divider and square root
 (`VX_ISA_TFU_RCP_FAST`, `VX_ISA_TFU_RSQRT_FAST`; see
-[floating_point_unit.md §2.3](floating_point_unit.md)).
+[floating_point_unit.md §2.3](floating_point_unit.md)), `[59]` the Zfinx FPU
+(`VX_ISA_EXT_ZFINX`), `[60]` Zdinx (`VX_ISA_EXT_ZDINX`), `[61]` the
+descriptor-mode depth compare (`VX_ISA_EXT_TEX_DESC_CMP`), and `[63:62]` log2
+of the x registers per thread over 32 (`VX_CAPS_NUM_RV_REGS`, decoded by
+`VX_ISA_RV_REGS`; 0, so 32, on devices built before the field existed).
 
 **Feature bits live in `CP_DEV_CAPS` (`0x008`), not `GPU_DEV_CAPS`** — the
 upper byte of the CP's own caps word is free, and the Emulation CP uses it
@@ -603,7 +615,7 @@ plain `VX_pipe_register`s on `start` (a pulse), `dcr_rsp` (valid-only), and
 
 Because that is the whole interface, everything the CP configures — KMU
 launch geometry, TEX/RASTER/OM/RTU state, cache maintenance, the display
-engine — is just DCR traffic. With `VX_CFG_DISPLAY_ENABLE`, `VX_afu_wrap`
+engine — is just DCR traffic. With `VX_CFG_DISPLAY_ENABLE`, `Vortex_gpu`
 routes DCRs `0x300–0x319` to the display engine beside the CP instead of to
 Vortex, and ORs its read responses into `dcr_rsp`
 ([kria_port.md §2.2](kria_port.md#22-dcr-routing)). The CP knows nothing about what any DCR means; the meanings live
@@ -807,7 +819,7 @@ host-side instead. They become usable once queues get independent rings.
 
 ### 9.1 FPGA backends
 
-- **XRT and AVED** ([`hw/rtl/afu/common/VX_afu_wrap.sv`](../../hw/rtl/afu/common/VX_afu_wrap.sv),
+- **XRT and AVED** ([`hw/rtl/afu/common/Vortex_gpu.sv`](../../hw/rtl/afu/common/Vortex_gpu.sv),
   wrapped by `afu/xrt/vortex_afu.v` and `afu/aved/vortex_afu.v`) —
   AXI-Lite is split on bit 12: `0x000–0x0FFF` → a minimal `VX_afu_ctrl`
   ap_ctrl stub + SCOPE; `0x1000–0x1FFF` → the CP regfile. The legacy
@@ -822,17 +834,14 @@ host-side instead. They become usable once queues get independent rings.
   offset-relative like Vortex's own, and `PLATFORM_MEMORY_OFFSET` is added
   once, at the bank port, for both masters.
 - **OPAE** ([`hw/rtl/afu/opae/vortex_afu.sv`](../../hw/rtl/afu/opae/vortex_afu.sv)) —
-  `VX_cp_core` instantiated at [`:325`](../../hw/rtl/afu/opae/vortex_afu.sv#L325).
-  MMIO uses a word-address bit-10 demux (the 0x1000 byte boundary) to the
-  CP regfile; CCI-P packs AW+W into one `mmioWrValid` pulse and has no B
-  channel, so the shim presents them together and ties `bready` high.
-  `axi_host` reaches host memory over CCI-P through `VX_membus_from_axi`
-  ([`:369`](../../hw/rtl/afu/opae/vortex_afu.sv#L369)); `axi_dev` is
-  bridged to `VX_mem_bus` and shares local memory with Vortex's bank-0
-  port. The CCI-P AFU has no platform interrupt pin, so the CP's `irq` is
-  left unconsumed. The runtime
+  the same `Vortex_gpu` on CCI-P: MMIO bytes 0x10000 and up are its
+  AXI-Lite map, one 32-bit transaction per access (CCI-P posts writes with
+  no B channel, so the top queues them and absorbs B); `m_axi_host` reaches
+  host memory over CCI-P c0/c1 one line at a time; the memory masters reach
+  the Avalon banks through `VX_mem_to_avs`. The CCI-P AFU has no platform
+  interrupt pin, so `interrupt` is left unconsumed. The runtime
   ([`sw/runtime/opae/vortex.cpp`](../../sw/runtime/opae/vortex.cpp))
-  implements `cp_reg_*` at `CP_BASE=0x1000` and `host_mem_alloc`.
+  implements `cp_reg_*` at `CP_BASE=0x11000` and `host_mem_alloc`.
 
 ---
 

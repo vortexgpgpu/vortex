@@ -24,7 +24,8 @@
 // Each block's A buffer (VX_tcu_abuf) lives in its VX_tcu_block; only its
 // LMEM fill reaches here.
 //
-// LMEM master count: BLOCK_SIZE (abufs) + 1 (bbuf).
+// LMEM master count: BLOCK_SIZE (abufs) + 1 (bbuf), + 1 (tensor-job copy,
+// lowest priority) in UMMA builds.
 //
 // Sparse-metadata note: WGMMA sparse — both RS and SS — preloads metadata
 // into VX_tcu_sp_meta SRAM via TCU_LD ahead of the MMA dispatch; no buffer
@@ -62,6 +63,10 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Per-block A-buffer LMEM masters
     VX_mem_bus_if.slave                                                 abuf_lmem_if [BLOCK_SIZE],
 
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    VX_mem_bus_if.slave                                                 tcu_cp_lmem_if,
+`endif
+
     // Single LMEM master out (post-arb)
     VX_mem_bus_if.master                                                tcu_lmem_if,
 
@@ -72,7 +77,8 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `UNUSED_SPARAM (INSTANCE_ID)
 
     localparam BBUF_IDX         = BLOCK_SIZE;
-    localparam NUM_LMEM_MASTERS = BLOCK_SIZE + 1;
+    localparam CBUF_IDX         = BLOCK_SIZE + 1;
+    localparam NUM_LMEM_MASTERS = BLOCK_SIZE + 1 + `VX_CFG_TCU_UMMA_ENABLED;
 
     // -----------------------------------------------------------------------
     // LMEM master fan-in interface array (BLOCK_SIZE abufs + 1 bbuf)
@@ -117,10 +123,11 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire                          bbuf_req_setup;
     wire                          bbuf_req_is_first_uop;
     wire                          bbuf_req_is_last_uop;
+    wire [TCU_TBUF_PF_W-1:0]      bbuf_req_pf_n;
     wire                          bbuf_req_is_sparse;
     wire [3:0]                    bbuf_req_step_m;
     wire [3:0]                    bbuf_req_step_k;
-    wire [3:0]                    bbuf_req_step_n;
+    wire [TCU_TBUF_N_W-1:0]       bbuf_req_step_n;
     wire [1:0]                    bbuf_req_cd_nregs;
     wire [NCTA_WIDTH-1:0]         bbuf_req_cta_id;
     wire [`VX_CFG_XLEN-1:0]       bbuf_req_desc_b;
@@ -145,6 +152,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign bbuf_req_setup        = req[0].setup_fire;
         assign bbuf_req_is_first_uop = req[0].is_first_uop;
         assign bbuf_req_is_last_uop  = req[0].is_last_uop;
+        assign bbuf_req_pf_n  = req[0].pf_n;
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         assign bbuf_req_is_sparse    = req[0].is_sparse;
     `else
@@ -183,8 +191,8 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     assign ahead_of[k] = 1'b0;
                 end else begin : g_other
                     wire same_tile = (req[b].desc_b[TCU_SMEM_DESC_OFF_BITS-1:0] == req[k].desc_b[TCU_SMEM_DESC_OFF_BITS-1:0]);
-                    wire [7:0] pos_b = {req[b].step_k, req[b].step_n};
-                    wire [7:0] pos_k = {req[k].step_k, req[k].step_n};
+                    wire [TCU_TBUF_N_W+3:0] pos_b = {req[b].step_k, req[b].step_n};
+                    wire [TCU_TBUF_N_W+3:0] pos_k = {req[k].step_k, req[k].step_n};
                     wire later  = (pos_b > pos_k) || ((pos_b == pos_k) && req[b].pass_fire && ~req[k].pass_fire);
                     wire yields = (ahead_r[b] || req[b].pass_fire) && ~req[k].pass_fire;
                     assign ahead_of[k] = req[b].valid && req[k].valid && (same_tile ? later : yields);
@@ -215,10 +223,11 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         // One-hot mux of the representative's fields.
         logic              sel_is_first_uop;
         logic              sel_is_last_uop;
+        logic [TCU_TBUF_PF_W-1:0] sel_pf_n;
         logic              sel_is_sparse;
         logic [3:0]        sel_step_m;
         logic [3:0]        sel_step_k;
-        logic [3:0]        sel_step_n;
+        logic [TCU_TBUF_N_W-1:0] sel_step_n;
         logic [1:0]        sel_cd_nregs;
         logic [NCTA_WIDTH-1:0] sel_cta_id;
         logic [`VX_CFG_XLEN-1:0]  sel_desc_b;
@@ -233,6 +242,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         always_comb begin
             sel_is_first_uop = 1'b0;
             sel_is_last_uop  = 1'b0;
+            sel_pf_n  = '0;
             sel_is_sparse    = 1'b0;
             sel_step_m       = '0;
             sel_step_k       = '0;
@@ -246,6 +256,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                 if (bbuf_sel_oh[b]) begin
                     sel_is_first_uop = req[b].is_first_uop;
                     sel_is_last_uop  = req[b].is_last_uop;
+                    sel_pf_n  = req[b].pf_n;
                 `ifdef VX_CFG_TCU_SPARSE_ENABLE
                     sel_is_sparse = req[b].is_sparse;
                 `endif
@@ -266,6 +277,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign bbuf_req_setup        = |req_setup_v;
         assign bbuf_req_is_first_uop = sel_is_first_uop;
         assign bbuf_req_is_last_uop  = sel_is_last_uop;
+        assign bbuf_req_pf_n  = sel_pf_n;
         assign bbuf_req_is_sparse    = sel_is_sparse;
         assign bbuf_req_step_m       = sel_step_m;
         assign bbuf_req_step_k       = sel_step_k;
@@ -293,6 +305,7 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .req_setup        (bbuf_req_setup),
         .req_is_first_uop (bbuf_req_is_first_uop),
         .req_is_last_uop  (bbuf_req_is_last_uop),
+        .req_pf_n  (bbuf_req_pf_n),
         .req_is_sparse    (bbuf_req_is_sparse),
         .req_step_m       (bbuf_req_step_m),
         .req_step_k       (bbuf_req_step_k),
@@ -307,6 +320,15 @@ module VX_tcu_tbuf import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .bbuf_ready       (bbuf_ready_w),
         .bbuf_rs2_data    (bbuf_rs2_data_w)
     );
+
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    VX_mem_bus_connect cp_lmem_connect (
+        .bus_in_if  (tcu_cp_lmem_if),
+        .bus_out_if (lmem_masters[CBUF_IDX])
+    );
+`else
+    `UNUSED_PARAM (CBUF_IDX)
+`endif
 
     // -----------------------------------------------------------------------
     // LMEM port arbitration (NUM_LMEM_MASTERS → 1)

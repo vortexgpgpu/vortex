@@ -7,9 +7,10 @@
 
 #include "vortex2_internal.h"
 
+#include "common.h" // CACHE_BLOCK_SIZE
+#include "occupancy.h"
 #include <VX_types.h>
 #include <cp_launch_abi.h>
-#include "common.h"    // CACHE_BLOCK_SIZE
 
 #include <algorithm>
 #include <array>
@@ -17,15 +18,75 @@
 
 namespace vx {
 
+// The admission contract of a launch, checked by vx_enqueue_launch and by a
+// command batch (vx_enqueue_commands) alike. A CTA runs on one core, so its
+// block fits the core's threads (NUM_WARPS x NUM_THREADS) and its shared
+// memory the core's local memory. Every warp of a CTA, and of all the CTAs of
+// its cluster, is resident at once, so together they must fit the kernel's
+// register fit (the warps whose registers the register file holds at its
+// register count; a launch without a kernel runs with every register): the
+// CTA dispatcher never places a warp past it, so a larger CTA or cluster
+// could never be admitted and the launch would never finish. A grid-less
+// launch (a draw's fragment kick) admits no CTA, so only the block and shared
+// memory bounds apply; an indirect launch (`device_grid`) takes its grid from
+// device memory, so its CTAs are always checked. ndim 0 is the legacy hatch:
+// the caller programmed the launch DCRs itself.
+static vx_result_t check_launch_admission(Device *device, Kernel *kernel, uint32_t ndim,
+                                          const uint32_t *grid, const uint32_t *block,
+                                          const uint32_t *cluster, uint32_t lmem_size,
+                                          bool device_grid) {
+  if (ndim == 0) {
+    return VX_SUCCESS;
+  }
+  uint64_t nt = 0, nw = 0, lmem_cap = 0, rows = 0, parts = 0, align = 0, set_regs = 0;
+  vx_result_t r;
+  if ((r = device->query_caps(VX_CAPS_NUM_THREADS, &nt)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_NUM_WARPS, &nw)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_REG_FILE_ROWS, &rows)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_REG_FILE_PARTS, &parts)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_REG_FILE_ALIGN, &align)) != VX_SUCCESS)
+    return r;
+  if ((r = device->query_caps(VX_CAPS_NUM_RV_REGS, &set_regs)) != VX_SUCCESS)
+    return r;
+  uint64_t block_size = 1, ctas = 1, cluster_ctas = 1;
+  for (uint32_t i = 0; i < ndim; ++i) {
+    block_size *= block[i];
+    ctas *= grid[i];
+    cluster_ctas *= cluster[i];
+  }
+  if (block_size > nt * nw || lmem_size > lmem_cap) {
+    return VX_ERR_INVALID_VALUE;
+  }
+  if (ctas == 0 && !device_grid) {
+    return VX_SUCCESS;
+  }
+  const uint64_t regs = kernel ? kernel->num_regs() : 0;
+  const uint64_t fit = gpr_fit_warps(nw, rows, parts, set_regs, align, regs);
+  const uint64_t cta_warps = (block_size + nt - 1) / nt;
+  if (cta_warps * cluster_ctas > fit) {
+    return VX_ERR_OUT_OF_RESOURCES;
+  }
+  return VX_SUCCESS;
+}
+
 // ============================================================================
 // Construction / destruction
 // ============================================================================
 
-Queue::Queue(Device* dev, const vx_queue_info_t& info)
+Queue::Queue(Device* dev, const vx_queue_info_t& info, bool holds_device_ref)
     : device_(dev),
       priority_(static_cast<uint32_t>(info.priority)),
-      flags_(info.flags) {
-    device_->retain();
+      flags_(info.flags),
+      holds_device_ref_(holds_device_ref) {
+    if (holds_device_ref_) {
+        device_->retain();
+    }
     device_->register_queue(this);
     worker_ = std::thread([this]{ this->worker_loop(); });
 }
@@ -42,7 +103,9 @@ Queue::~Queue() {
 
     if (device_) {
         device_->unregister_queue(this);
-        device_->release();
+        if (holds_device_ref_) {
+            device_->release();
+        }
     }
 }
 
@@ -55,7 +118,19 @@ vx_result_t Queue::create(Device* dev, const vx_queue_info_t* info,
     default_info.flags       = 0;
     if (!info) info = &default_info;
     if (info->struct_size < sizeof(vx_queue_info_t)) return VX_ERR_INVALID_INFO;
-    *out = new Queue(dev, *info);
+    *out = new Queue(dev, *info, /*holds_device_ref=*/true);
+    return VX_SUCCESS;
+}
+
+vx_result_t Queue::create_device_owned(Device* dev, Queue** out) {
+    if (!dev || !out) {
+        return VX_ERR_INVALID_VALUE;
+    }
+    vx_queue_info_t info = {};
+    info.struct_size = sizeof(info);
+    info.priority    = VX_QUEUE_PRIORITY_NORMAL;
+    info.flags       = 0;
+    *out = new Queue(dev, info, /*holds_device_ref=*/false);
     return VX_SUCCESS;
 }
 
@@ -298,6 +373,12 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
         return this->enqueue_commands(&c, 1, nw, w, out);
     }
 
+    uint64_t tmem_cap = 0;
+    auto caps_result = device_->query_caps(VX_CAPS_TMEM_COLS, &tmem_cap);
+    if (caps_result != VX_SUCCESS) {
+        return caps_result;
+    }
+
     // info->kernel is a vx_kernel_h (vx_module_get_kernel). NULL is the legacy
     // escape hatch — the caller pre-programmed the PC DCRs itself. Retain the
     // kernel for the worker's lifetime so the underlying module image
@@ -344,43 +425,24 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
         lg_in[i] = lg;
     }
 
-    // A CTA maps to a single core, so its block cannot exceed the core's thread
-    // capacity (NUM_WARPS × NUM_THREADS). Reject an oversized block here — the
-    // maxThreadsPerBlock contract — instead of letting the KMU block-size
-    // descriptor silently wrap to a bogus value. A shared-memory request larger
-    // than the core's local memory is rejected for the same reason: the
-    // dispatcher would admit the CTA into a slot too small to hold it and the
-    // kernel would read and write past it.
-    if (ndim > 0) {
-        uint64_t nt = 0, nw = 0, lmem_cap = 0;
-        auto r = device_->query_caps(VX_CAPS_NUM_THREADS, &nt);
-        if (r == VX_SUCCESS) {
-            r = device_->query_caps(VX_CAPS_NUM_WARPS, &nw);
-        }
-        if (r == VX_SUCCESS) {
-            r = device_->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap);
-        }
-        if (r != VX_SUCCESS) {
-            if (kernel) kernel->release();
-            return r;
-        }
-        uint32_t block_size = 1;
-        for (uint32_t i = 0; i < ndim; ++i) {
-            block_size *= block_in[i];
-        }
-        if (block_size > (uint32_t)(nt * nw)) {
-            if (kernel) kernel->release();
-            return VX_ERR_INVALID_VALUE;
-        }
-        if (lmem_size > lmem_cap) {
-            if (kernel) kernel->release();
-            return VX_ERR_INVALID_VALUE;
-        }
+    // A block larger than the core's threads would wrap the KMU block-size
+    // descriptor, a shared-memory request larger than the core's local memory
+    // would overrun its slot, and a CTA or cluster past the register fit would
+    // never be admitted: refuse them here (the maxThreadsPerBlock contract).
+    {
+      auto r = check_launch_admission(device_, kernel, ndim, grid_in.data(),
+                                      block_in.data(), lg_in.data(), lmem_size,
+                                      false);
+      if (r != VX_SUCCESS) {
+        if (kernel)
+          kernel->release();
+        return r;
+      }
     }
 
     Command cmd;
     cmd.queued_ns = now_ns();
-    cmd.work = [this, kernel, ndim, lmem_size, grid_in, block_in, lg_in,
+    cmd.work = [this, kernel, ndim, lmem_size, tmem_cap, grid_in, block_in, lg_in,
                 args_blob = std::move(args_blob)](uint64_t* s, uint64_t* e) {
         // Launch PCs, derived from the retained kernel handle. has_kernel is
         // false on the legacy escape hatch (caller pre-programmed the DCRs).
@@ -392,6 +454,7 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
         // paired *_ADDR0/1 / *_ENTRY0/1 DCRs below.
         const bool     has_kernel = (kernel != nullptr);
         const uint64_t kernel_pc  = has_kernel ? kernel->pc() : 0;
+        const uint32_t kernel_regs = has_kernel ? kernel->num_regs() : 0;
         const uint64_t program_pc = has_kernel ? kernel->module()->base_address() : 0;
         // ---- Compute the full KMU descriptor (block_size, warp_step).
         uint64_t num_threads = 0, num_warps = 0;
@@ -460,11 +523,21 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                     return _r;                                                \
                 }                                                             \
             } while (0)
+            if (has_kernel && kernel->module()->has_tls()) {
+              const uint64_t tls = kernel->module()->tls_dcr();
+              WR(VX_DCR_BASE_TLS_LO, tls & 0xffffffffu);
+              WR(VX_DCR_BASE_TLS_HI, tls >> 32);
+            }
             if (has_kernel) {
                 WR(VX_DCR_KMU_STARTUP_ADDR0, program_pc & 0xffffffffu);
                 WR(VX_DCR_KMU_STARTUP_ADDR1, program_pc >> 32);
                 WR(VX_DCR_KMU_KERNEL_ENTRY0, kernel_pc & 0xffffffffu);
                 WR(VX_DCR_KMU_KERNEL_ENTRY1, kernel_pc >> 32);
+            }
+            // The register count is the kernel's, or every register (0) for
+            // a caller-programmed PC: never the previous launch's.
+            if (has_kernel || ndim > 0) {
+              WR(VX_DCR_KMU_NUM_REGS, kernel_regs);
             }
             if (args_staged) {
                 WR(VX_DCR_KMU_STARTUP_ARG0, args_addr & 0xffffffffu);
@@ -486,6 +559,11 @@ vx_result_t Queue::enqueue_launch(const vx_launch_info_t* info,
                 WR(VX_DCR_KMU_CLUSTER_DIM_X, lg_in[0]);
                 WR(VX_DCR_KMU_CLUSTER_DIM_Y, lg_in[1]);
                 WR(VX_DCR_KMU_CLUSTER_DIM_Z, lg_in[2]);
+            }
+            // Extended launches run through enqueue_commands. Clear their
+            // reservation even if an earlier batch only partially executed.
+            if (tmem_cap) {
+                WR(VX_DCR_KMU_TMEM_COLS, 0);
             }
             #undef WR
 
@@ -534,6 +612,8 @@ struct CmdRec {
     std::vector<uint8_t>   args;
     uint32_t               ndim      = 0;
     uint32_t               lmem_size = 0;
+    uint32_t               tmem_cols = 0;
+    bool                   has_tmem  = false;
     std::array<uint32_t,3> grid      = {1, 1, 1};
     std::array<uint32_t,3> block     = {1, 1, 1};
     std::array<uint32_t,3> cluster   = {1, 1, 1};
@@ -576,12 +656,21 @@ vx_result_t cmd_parse_launch_ext(Device* device, const vx_launch_info_t* info,
         const void*      next;
         vx_struct_type_e type;
     };
+    bool seen_tmem = false;
     for (const void* p = info->next; p != nullptr; ) {
         const auto* hdr = static_cast<const ext_header_t*>(p);
         if (hdr->struct_size < sizeof(ext_header_t)) {
             return VX_ERR_INVALID_INFO;
         }
         switch (hdr->type) {
+        case VX_STRUCT_TYPE_LAUNCH_TMEM:
+            if (hdr->struct_size < sizeof(vx_launch_tmem_t) || seen_tmem) {
+                return VX_ERR_INVALID_INFO;
+            }
+            seen_tmem = true;
+            r.tmem_cols = static_cast<const vx_launch_tmem_t*>(p)->tmem_cols;
+            p = hdr->next;
+            continue;
         case VX_STRUCT_TYPE_LAUNCH_INDIRECT:
             break;
         default:
@@ -667,20 +756,13 @@ vx_result_t cmd_build_recs(Device* device, const vx_command_t* commands,
                            std::vector<Kernel*>& retained) {
     recs.reserve(count);
     auto fail = [&](vx_result_t e) -> vx_result_t {
-        for (Kernel* k : retained) k->release();
-        retained.clear();
-        return e;
+      for (Kernel *k : retained)
+        k->release();
+      retained.clear();
+      return e;
     };
-    // A CTA runs on one core: its block fits the core's threads and its shared
-    // memory the core's local memory (the vx_enqueue_launch contract).
-    uint64_t nt = 0, nw = 0, lmem_cap = 0;
-    auto rq = device->query_caps(VX_CAPS_NUM_THREADS, &nt);
-    if (rq == VX_SUCCESS) {
-        rq = device->query_caps(VX_CAPS_NUM_WARPS, &nw);
-    }
-    if (rq == VX_SUCCESS) {
-        rq = device->query_caps(VX_CAPS_LOCAL_MEM_SIZE, &lmem_cap);
-    }
+    uint64_t tmem_cap = 0;
+    auto rq = device->query_caps(VX_CAPS_TMEM_COLS, &tmem_cap);
     if (rq != VX_SUCCESS) {
         return rq;
     }
@@ -707,15 +789,9 @@ vx_result_t cmd_build_recs(Device* device, const vx_command_t* commands,
             }
             r.ndim      = info->ndim;
             r.lmem_size = info->lmem_size;
-            uint64_t block_size = 1;
             for (uint32_t d = 0; d < info->ndim; ++d) {
                 r.grid [d] = info->grid_dim [d];
                 r.block[d] = info->block_dim[d];
-                block_size *= info->block_dim[d];
-            }
-            if (info->ndim > 0 &&
-                (block_size > nt * nw || info->lmem_size > lmem_cap)) {
-                return fail(VX_ERR_INVALID_VALUE);
             }
             for (uint32_t d = 0; d < info->ndim; ++d) {
                 uint32_t lg = info->cluster_dim[d];
@@ -729,6 +805,29 @@ vx_result_t cmd_build_recs(Device* device, const vx_command_t* commands,
                     return fail(re);
                 }
                 if (r.skip_cmds > count - 1 - i) {
+                    return fail(VX_ERR_INVALID_VALUE);
+                }
+            }
+            // the vx_enqueue_launch contract
+            auto ra = check_launch_admission(device, r.kernel, r.ndim, r.grid.data(),
+                                             r.block.data(), r.cluster.data(), r.lmem_size,
+                                             r.indirect);
+            if (ra != VX_SUCCESS) {
+              return fail(ra);
+            }
+            r.has_tmem = tmem_cap != 0;
+            if (r.tmem_cols) {
+                // All cluster members must fit concurrently. Divide the
+                // capacity to avoid overflowing a product of dimensions.
+                uint64_t available = tmem_cap;
+                for (auto dim : r.cluster) {
+                    available /= dim;
+                }
+                uint64_t budget = 32;
+                while (budget < r.tmem_cols) {
+                    budget <<= 1;
+                }
+                if (!r.ndim || budget > available) {
                     return fail(VX_ERR_INVALID_VALUE);
                 }
             }
@@ -771,6 +870,7 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
         // 2) KMU descriptor values (same derivation as vx_enqueue_launch).
         const bool     has_kernel = (rec.kernel != nullptr);
         const uint64_t kernel_pc  = has_kernel ? rec.kernel->pc() : 0;
+        const uint32_t kernel_regs = has_kernel ? rec.kernel->num_regs() : 0;
         const uint64_t program_pc = has_kernel
                                   ? rec.kernel->module()->base_address() : 0;
         uint32_t eff_block[3] = {1, 1, 1};
@@ -792,11 +892,21 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
         auto put = [&](uint32_t addr, uint32_t val) {
             qmd.push_back(addr); qmd.push_back(val);
         };
+        if (has_kernel && rec.kernel->module()->has_tls()) {
+          const uint64_t tls = rec.kernel->module()->tls_dcr();
+          put(VX_DCR_BASE_TLS_LO, uint32_t(tls & 0xffffffffu));
+          put(VX_DCR_BASE_TLS_HI, uint32_t(tls >> 32));
+        }
         if (has_kernel) {
             put(VX_DCR_KMU_STARTUP_ADDR0, uint32_t(program_pc & 0xffffffffu));
             put(VX_DCR_KMU_STARTUP_ADDR1, uint32_t(program_pc >> 32));
             put(VX_DCR_KMU_KERNEL_ENTRY0, uint32_t(kernel_pc & 0xffffffffu));
             put(VX_DCR_KMU_KERNEL_ENTRY1, uint32_t(kernel_pc >> 32));
+        }
+        // The register count is the kernel's, or every register (0) for a
+        // caller-programmed PC: never the previous launch's.
+        if (has_kernel || rec.ndim > 0) {
+          put(VX_DCR_KMU_NUM_REGS, kernel_regs);
         }
         if (st.args_active) {
             put(VX_DCR_KMU_STARTUP_ARG0, uint32_t(st.args_addr & 0xffffffffu));
@@ -817,6 +927,9 @@ vx_result_t cmd_stage_qmds(Device* device_, const std::vector<CmdRec>& recs,
             put(VX_DCR_KMU_CLUSTER_DIM_X, rec.cluster[0]);
             put(VX_DCR_KMU_CLUSTER_DIM_Y, rec.cluster[1]);
             put(VX_DCR_KMU_CLUSTER_DIM_Z, rec.cluster[2]);
+        }
+        if (rec.has_tmem) {
+            put(VX_DCR_KMU_TMEM_COLS, rec.tmem_cols);
         }
         qmd[0] = uint32_t((qmd.size() - 2) / 2);   // pair count
 

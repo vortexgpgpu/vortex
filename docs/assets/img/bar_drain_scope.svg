@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 284" role="img" aria-labelledby="title desc">
+  <title id="title">When a blocking barrier may issue</title>
+  <desc id="desc">Two warps share a load/store block. Warp A can issue its barrier after its earlier instructions retire and its stores drain. With scoped drain, warp B's outstanding cache miss can complete later.</desc>
+  <style>
+    text { font: 13px Helvetica, Arial, sans-serif; fill: #1b2733 }
+    .head { font-size: 15px; font-weight: bold }
+    .note { font-size: 12px; fill: #5a6772 }
+    .path { fill: #f3f5f8; stroke: #94a6b6 }
+    .ok { fill: #e3f3ea; stroke: #1f7a4d }
+    .guide { fill: none; stroke: #5a7184; stroke-dasharray: 4 3 }
+  </style>
+  <rect width="800" height="284" fill="white"/>
+  <text class="head" x="18" y="25">Two warps share an LSU block</text>
+  <text class="note" x="780" y="25" text-anchor="end">Time advances to the right →</text>
+  <text x="18" y="65">Warp B</text>
+  <rect class="path" x="153" y="43" width="517" height="34" rx="5"/>
+  <text x="166" y="65">① Load sent</text>
+  <text class="note" x="390" y="65" text-anchor="middle">Cache miss outstanding</text>
+  <text x="658" y="65" text-anchor="end">Reply arrives</text>
+  <text x="18" y="115">Warp A</text>
+  <rect class="path" x="181" y="93" width="317" height="34" rx="5"/>
+  <text x="339" y="115" text-anchor="middle">② Earlier instructions retire, stores drain</text>
+  <path class="guide" d="M498 127 V231 M670 77 V231"/>
+  <text x="18" y="167">Scoped drain</text>
+  <rect class="ok" x="498" y="145" width="108" height="34" rx="5"/>
+  <text x="552" y="167" text-anchor="middle">③ Issue BAR</text>
+  <text x="18" y="219">Default drain</text>
+  <rect class="path" x="498" y="197" width="172" height="34" rx="5"/>
+  <text x="584" y="219" text-anchor="middle">Wait for B’s reply</text>
+  <rect class="ok" x="670" y="197" width="108" height="34" rx="5"/>
+  <text x="724" y="219" text-anchor="middle">Issue BAR</text>
+  <text class="note" x="18" y="254">At ② the selected blocks have sent all requests. The last shared-memory bank pass has finished.</text>
+  <text class="note" x="18" y="271">With scoped drain, a pipelined L1 link must also be clear of stores. Other participants can still delay barrier completion.</text>
+</svg>

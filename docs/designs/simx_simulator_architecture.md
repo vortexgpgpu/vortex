@@ -62,12 +62,14 @@ instruction buffer is not full.
 
 The slice sends the PC to the icache, through its `IcacheL0`
 ([`icache_l0.cpp`](../../sim/simx/icache_l0.cpp)) when the
-[fetch L0](mlp_optimizations.md#fetch-l0) is on. With a
-[fetch group](mlp_optimizations.md#fetch-groups) of two, the response carries the
-instruction after the PC too, and decode takes it the next cycle, ahead of the
-slice's next response. With the C extension, the per-slice
-`Decompressor` keeps the per-warp half-word buffer and refetch queue for
-instructions that straddle a fetch.
+[fetch L0](mlp_optimizations.md#fetch-l0) is on. The L0 ticks after its
+core and, as `VX_icache_l0` does, holds a fetch its lookup cannot take in a
+one-entry bypass buffer and answers through one response register. The latch
+from the scheduler frees a slot a cycle late, as the registered ready of
+`VX_warp_sched`'s request buffer does. With the C extension, the per-slice
+`Decompressor` times the fetch as `VX_decompressor` does: the per-warp
+half-word buffer, the stage-1 register of the slow path, and the follow fetch of
+an instruction that straddles a word.
 
 ### 3.3 ③ Decode
 
@@ -97,7 +99,10 @@ blocks and lanes, with per-unit credits. The ALU and FPU may hold more credits
 than queue entries (`VX_CFG_DISPATCH_ALU_CREDITS`, `VX_CFG_DISPATCH_FPU_CREDITS`):
 an op whose queue is full then waits in its slice's one collector output
 register, and the slice's later ops wait behind it, as in the RTL
-([mechanism](microarchitecture.md#vortex-pipelinedatapath)).
+([mechanism](microarchitecture.md#vortex-pipelinedatapath)). A full-bandwidth
+ALU or FPU takes its ops straight off the queue, so the op it holds at its
+input (behind a busy divider, say) is the queue's head, one of its
+`VX_CFG_DISPATCH_QUEUE_SIZE` entries, as in `VX_dispatcher`'s elastic buffer.
 
 ### 3.7 ⑦ Execute
 
@@ -209,12 +214,12 @@ in the previous cycle.
 
 ### 4.6 Performance model
 
-- **Accuracy.** Each `model_parity` case in
+- **Accuracy.** Each `sim_gate` case in
   [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) requires the same
   retired-instruction count as rtlsim and cycles within the case tolerance
-  (default 5%). Each `perf_gate` case also checks SimX against the same
+  (default 5%). Each `sim_gate` case also checks SimX against the same
   rtlsim run; the rtlsim baselines are in
-  [`ci/baselines/perf/`](../../ci/baselines/perf/).
+  [`ci/baselines/sim_gate/`](../../ci/baselines/sim_gate/).
 - **Host speed.** Scales with active units (§4.1) and up to one worker per
   socket (§4.2). No gate tracks host speed.
 
@@ -248,7 +253,7 @@ All hardware knobs come from `VX_config.toml`, shared with the RTL (see
 
 | Check | Where |
 |---|---|
-| SimX vs rtlsim instructions and cycles | `model_parity` and `perf_gate` cases in [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) |
+| SimX vs rtlsim instructions and cycles | `sim_gate` cases in [`ci/testcases/core.yaml`](../../ci/testcases/core.yaml) |
 | serial vs `SIMX_MT`, functional kernel, quantum | `simx_mt-1`, `simx_functional-{1,2,3}` in [`ci/testcases/debug.yaml`](../../ci/testcases/debug.yaml) |
 | no threading code in model units | [`ci/check_simx_mt_boundary.sh`](../../ci/check_simx_mt_boundary.sh) (precheck and `ci.yml`) |
 | SST build and run | `sst` in [`ci/testcases/integration/sst.yaml`](../../ci/testcases/integration/sst.yaml) (nightly) |

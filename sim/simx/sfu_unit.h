@@ -73,9 +73,11 @@ public:
   // Writes of the scheduler-held CSRs, registered toward the scheduler.
   SimPortOut<SchedCsrWrite> sched_csr_wr_out;
 
-  // The LSU's drained level, which a barrier waits on.
-  SimPortIn<bool> lsu_drained_in;
-#ifdef VX_CFG_VM_ENABLE
+  // The LSU blocks' drained levels, one bit per block, which a barrier
+  // waits on.
+  SimPortIn<uint32_t> lsu_drained_in;
+  SimPortIn<uint32_t> requests_sent_in;
+#ifdef FENCE_DCACHE_PATH
   // The idle levels of this core's dcache path past the core, which a
   // barrier also waits on, indexed as DCACHE_PATH_NUM_LEVELS describes.
   SimPortInArray<bool> dcache_path_idle_in;
@@ -119,6 +121,25 @@ public:
 	void on_tick();
 	bool busy() const;
 
+#ifdef FENCE_DCACHE_PATH
+  // None of the core's requests is on the dcache path past its ports: in the
+  // dMMU lanes, on the links, or in the dcache's input stages.
+  // A level still on its way counts as busy, whichever ticks first.
+  bool dcache_path_idle() const {
+    for (uint32_t busy : dcache_path_busy_) {
+      if (busy != 0) {
+        return false;
+      }
+    }
+    for (auto &in : dcache_path_idle_in) {
+      if (in.size() != 0) {
+        return false;
+      }
+    }
+    return true;
+  }
+#endif
+
 private:
 	uint32_t latency_of(const instr_trace_t* trace) const;
 
@@ -152,7 +173,8 @@ private:
 	bool pe_buf_full(uint32_t b, PeClass pe);
 	void send_out(uint32_t b, instr_trace_t* trace, uint32_t delay, PeClass pe);
 	// A barrier's memory drain: see SfuUnit::mem_drained in sfu_unit.cpp.
-	bool mem_drained(uint32_t wid) const;
+  bool mem_drained(const instr_trace_t *trace) const;
+  bool lsu_ready(const instr_trace_t *trace, uint32_t blocks) const;
 #ifdef VX_CFG_EXT_RASTER_ENABLE
   std::unique_ptr<FragOrder> frag_order_;
   // The fragment warps started in the last cycle, in launch order.
@@ -195,22 +217,43 @@ private:
   };
   std::array<RtuBeats, VX_CFG_NUM_SFU_BLOCKS> rtu_beats_{};
 #endif
-  // Per block, the barrier arrive waiting for the shared barrier unit's
-  // response, which carries the phase it writes back.
+  // With several SFU blocks, each block queues its warp-control requests to
+  // the core-wide resources in a buffer of SH_REQ_BUF_SIZE entries, which
+  // takes a request while it held fewer than that at the start of the cycle.
+  // An entry reaches the shared unit's one round-robin grant per cycle the
+  // cycle after it is queued; its effects apply as it is granted.
+  struct ShReq {
+    uint64_t queued = 0;
+    // A barrier arrive, which holds its block until the unit answers it;
+    // null for a posted request, which completed as it was queued.
+    instr_trace_t *arrive = nullptr;
+    WctlShared shared;
+    // A wspawn or warp retirement, sent to the scheduler at the grant.
+    bool send_ctl = false;
+    WarpCtl ctl;
+  };
+  static constexpr uint32_t SH_REQ_BUF_SIZE = 2;
+  std::array<std::deque<ShReq>, VX_CFG_NUM_SFU_BLOCKS> sh_req_buf_;
+  uint32_t sh_rr_ = 0;
+  void grant_shared();
+  // Per block, the barrier arrive whose request is queued or granted; the
+  // unit answers it, with the phase it writes back, the cycle after the grant.
   struct BarArrive {
     const instr_trace_t *trace = nullptr;
-    uint64_t sent = 0;
-		bool release_warp = false;
+    bool granted = false;
+    uint64_t grant_cycle = 0;
+    bool release_warp = false;
     WarpCtl ctl;
   };
   std::array<BarArrive, VX_CFG_NUM_SFU_BLOCKS> bar_arrive_{};
-  // The newest level seen on lsu_drained_in.
-  bool lsu_drained_ = true;
-#ifdef VX_CFG_VM_ENABLE
+  // The newest levels received from the LSU.
+  uint32_t lsu_drained_ = ~0u;
+  uint32_t requests_sent_ = ~0u;
+#ifdef FENCE_DCACHE_PATH
   // The newest level seen on each dcache_path_idle_in port, and how many
-  // of them are busy.
+  // of each LSU block's, and of the core-wide ones, are busy.
   std::array<bool, DCACHE_PATH_NUM_LEVELS> dcache_path_idle_;
-  uint32_t dcache_path_busy_ = 0;
+  std::array<uint32_t, VX_CFG_NUM_LSU_BLOCKS + 1> dcache_path_busy_{};
 #endif
   // The newest level per warp seen on pending_alm_empty_in.
   std::array<bool, VX_CFG_NUM_WARPS> pending_alm_empty_;

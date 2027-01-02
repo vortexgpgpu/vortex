@@ -29,21 +29,29 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
     // Pipeline drain status of the scheduler's warps, by SFU-block-local warp id
     wire [SFU_BLOCK_WARPS-1:0] warp_pending_alm_empty;
 
-    // Every LSU block's memory scheduler is empty, and the translation path
-    // drained (MMU_EMPTY_W status bits: none of this core's data requests is in
-    // its dMMU lanes or on the link to the dcache, and none waits at the dMMU
-    // input). VX_wctl_unit ANDs
-    // them to gate BAR (both vx_barrier and
-    // vx_barrier_arrive) so the barrier acts as a SMEM/GMEM fence — pending
-    // LSU memory ops finish before the warp suspends or the barrier arrival is
-    // registered. This is the CUDA __syncthreads / OpenCL
-    // barrier(CLK_LOCAL_MEM_FENCE) contract.
+    // Each LSU block's memory scheduler is empty, and the data path has
+    // drained (no waiting core request, no request in the dMMU or link, no
+    // store in a shared dcache input arbiter for this core, and none of the
+    // block's stores in the dcache's request stages). VX_wctl_unit ANDs
+    // those of the LSU blocks that serve the warp, MMU bits included, to
+    // gate BAR (both vx_barrier and vx_barrier_arrive)
+    // so the barrier acts as a SMEM/GMEM fence — the warp's pending LSU memory
+    // ops finish before it suspends or its barrier arrival is registered.
+    // This is the CUDA __syncthreads / OpenCL barrier(CLK_LOCAL_MEM_FENCE)
+    // contract.
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_empty;
     wire [MMU_EMPTY_W-1:0] mmu_empty;
 
-    // Every LSU block's store path has handed its requests to the L1 and local
+    // Each LSU scheduler has sent all accepted requests. Only read replies
+    // may still be pending. With VX_CFG_BAR_DRAIN_SCOPE, a blocking BAR
+    // uses this instead of lsu_sched_empty because warp_pending_alm_empty
+    // covers the warp's own loads. Tied low when the option is off.
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_sched_sent;
+
+    // Each LSU block's store path has handed its requests to the L1 and local
     // memory, past the last point where two blocks' requests can reorder. BAR
-    // waits for it, so a peer warp past the barrier sees this warp's stores.
+    // waits for it on the warp's blocks, so a peer warp past the barrier sees
+    // this warp's stores.
     wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lsu_store_empty;
 
     // IPDOM stack address and mscratch of the warp at dvstack_wid
@@ -62,6 +70,7 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
         output sjoin,
         input  warp_pending_alm_empty,
         input  lsu_sched_empty,
+        input  lsu_sched_sent,
         input  lsu_store_empty,
         input  mmu_empty,
         output dvstack_wid,
@@ -80,6 +89,7 @@ interface VX_warp_ctl_if import VX_gpu_pkg::*; ();
         input  sjoin,
         output warp_pending_alm_empty,
         output lsu_sched_empty,
+        output lsu_sched_sent,
         output lsu_store_empty,
         output mmu_empty,
         input  dvstack_wid,

@@ -159,6 +159,9 @@ inline void vx_tex_cmp_uv(int u_fx, int v_fx, unsigned layer, unsigned level,
 // This lane's sample coverage as rasterized: bit k = sample k under 4x
 // multisampling (VX_DCR_RASTER_SAMPLES), bit 0 alone at one sample.
 #define vx_frag_mask() ((uint32_t)csr_read(VX_CSR_FRAG_MASK))
+// The samples of vx_frag_mask() that passed early-Z, the ones a draw whose depth
+// test early-Z owns exports (the same as vx_frag_mask() where early-Z did not test).
+#define vx_frag_zmask() ((uint32_t)csr_read(VX_CSR_FRAG_ZMASK))
 
 // Primitive-order merge. Warps run in any order, so two fragments of one pixel
 // can reach the merge out of primitive order. Each fragment warp takes a ticket

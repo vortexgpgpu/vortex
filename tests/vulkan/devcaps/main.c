@@ -2,7 +2,7 @@
  * Copyright © 2026  Vortex GPGPU
  * SPDX-License-Identifier: MIT
  *
- * Which Vortex devices vortexpipe offers: every vortexpipe kernel is compiled for rv32imaf / rv64imafd, so a
+ * Which Vortex devices vortexpipe offers: every vortexpipe kernel is compiled for rv32ima_zfinx / rv64ima_zdinx, so a
  * device built without the RISC-V A extension cannot run them -- SimX stops at
  * the first AMO, and the RTL retires it as something else and renders wrong
  * pixels without a word. vortexpipe must refuse such a device when it opens it:
@@ -104,6 +104,11 @@ main(int argc, char **argv)
    const char *vs_path = argc > 1 ? argv[1] : "devcaps.vert.spv";
    const char *fs_path = argc > 2 ? argv[2] : "devcaps.frag.spv";
    const bool expect_refusal = argc > 3 && !strcmp(argv[3], "--expect-refusal");
+   /* Mesa opens the log file only when it first logs: a run that logs nothing
+    * (a full-featured device, e.g. the rtx5080 profile) leaves the file as the
+    * last run in this directory wrote it -- after a NO_A=1 run, a stale refusal
+    * that fails the default check. Start from no file. */
+   remove(LOG);
    setenv("MESA_LOG_FILE", LOG, 1);
    vkm_t m;
    int n = vkm_instance(&m, "vortexpipe-devcaps");

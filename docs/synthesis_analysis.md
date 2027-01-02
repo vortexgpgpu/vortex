@@ -225,6 +225,39 @@ make tcu-power SAIF_FILE=/path/to/trace.saif SAIF_INST=*.tensor_unit
 
 Each target creates its build under `<target>/<BUILD_DIR>/` (e.g., `tcu/build/`).
 
+#### Component gates (`asic_gate`, `logic_gate`)
+
+The gates do not keep their own build lists. `ci/testcases/logic_gate.yaml` is the one component list: each build names the platforms it is measured on, `yosys` (ASAP7, 1 GHz, `ci/asic_gate.py`) and Beacon's `fpga` (this flow, U55C, 300 MHz) and `asic` (`ci/logic_gate.py`). No gate runs Vivado on a component: the U55C gate, `fpga_gate`, builds whole images (see [Image gate](#image-gate)). A build's configuration resolves in one order, lowest first: its profile, the flow's `<dut>_CFG` from `dut/catalog.mk` (the defines that enable the DUT's unit), the platform's `shape`, the build's variant, its `configs`. The Yosys flow puts the profile over its catalog entry instead, since that catalog also carries shapes for builds without a profile. Print what a build resolves to, layer by layer:
+
+```bash
+ci/logic_gate.py --show-config core_simt              # platform fpga
+ci/logic_gate.py --show-config core_simt --platform yosys
+```
+
+The gates write the same resolved flags next to their results, and `config_hash` covers them, so any layer that changes a flag makes the baseline STALE. The hash does not cover the RTL, so each entry also records the design it was measured on (`design`: a digest of the RTL, configuration and submodules, and the commit). `ci/check_baseline_design.py`, in `ci/precheck.sh` (a finding) and on a pull request whose diff changes a baseline or the check (a warning, and a table in the step summary), reports an entry the change re-records on another design than the tree it merges with, with the design commits it did not measure, and lists the design commits a re-record absorbs since the entry's last record. It does not fail, so a long re-record is not redone for each design commit that lands meanwhile; `--strict` exits 1. The DUT flows merge the layers with `ci/gen_config.py --merge-configs`: one flag per knob, the last wins, so a `_DISABLE` overrides an earlier `_ENABLE`.
+
+The whole core does not fit the U55C at `fullgpu64` (Beacon estimates 810 % of the device), so the platforms measure it split (group `split`):
+
+| Build | DUT | What it measures |
+|-------|-----|------------------|
+| `core_simt` | `core` | the SIMT pipeline at `fullgpu64`, issue width 2, TCU, TFU, LMEM, DXA and M off, 4 FPU lanes per block |
+| `fpu_block` | `fpu_unit` | one FPU block at 32 lanes, the platform's own FPU type (DSP on `fpga`, STD on ASIC) |
+| `lmem_multi` | `lmem` | the multi-request local memory, which excludes the row engines the `lmem` build measures |
+| `tcu_arch_wmma`, `tcu_arch_wgmma` | `tcu` | the tensor unit, one block, FP16 |
+| `tcu_umma` | `tcu_umma` | the UMMA control and tensor memory (`VX_tcu_umma_top`) |
+| `tcu_umma_tbuf`, `tcu_umma_tbuf_opts` | `tcu_umma_tbuf` | the UMMA engine with its A and B tile buffers and their ready signals, tile-buffer options off and on (`VX_tcu_umma_tbuf_top`); `tcu_umma_tbuf_opts` on Beacon only |
+| `tcu_fedp` | `tcu_fedp` | the FEDP datapath, every format, at `TCU_PE_RATIO=4` (`VX_tcu_core_top`) |
+| `gpu_shell` | `gpu_shell` | `Vortex_gpu` at `fullgpu64` with the units black-boxed (Beacon only) |
+
+The unit DUTs (`cache`, `kmu`, `lmem`, `dxa`, `tfu`, `rtu`, `raster`, `om`, `tex`, `geom`, `cp`, `display`, and opt-in `llc` and `vm`) run on every platform at the same configuration. `ci/config_lint.py`, run by `ci/testcase.py lint`, checks that every feature is on in `fullgpu64` or listed as an exclusion with its reason, that a feature a split build turns off is measured by another build, that each layer sets only what it may, and that the image profile `u55c_gate` pins no knob to its derived value.
+
+A DUT's replicated modules, the catalog's `<dut>_OOC` (`VX_compute_slice` in `core`, `VX_core` in `vortex` and `top`), are synthesized once and read into every instance with `OOC=1`, as in the XRT flow's [replicated units](#replicated-units), when they have at least `OOC_MIN_INSTANCES` (2) instances. The default builds the DUT whole, and `OPT_LEVEL=0` always does.
+
+A black-boxed module is named in the catalog's `<dut>_BLACKBOX`: the flow marks its declaration `(* black_box = "yes" *)` in the generated sources (`hw/scripts/black_box_modules.py`), and `pre_opt_hook.tcl` lowers the INBB-3 check to a warning. The build lists the modules in `interfaces:`, so their port lists are part of what the build measures.
+
+A Yosys build fails with `NO BUDGET` until its `area_budget_um2` is set in `logic_gate.yaml`, a reviewed edit made from its first measurement.
+
+
 #### Netlist-Level SAIF
 
 `read_saif` matches activity to the implemented design by net name. An RTL SAIF from `rtlsim`
@@ -379,6 +412,42 @@ Key variables:
 | `NUM_CORES` | - | Shorthand for core configuration |
 | `CONFIGS` | - | Additional design macros |
 | `MAX_JOBS` | 8 | Parallel Vivado jobs |
+| `FREQ_SCALING` | 1 | 0: a kernel clock miss fails the build instead of programming a slower clock |
+| `PROFILE_KERNEL` | - | Set to add v++ kernel profiling (`--profile_kernel`); `PROFILE` is the hardware profile |
+| `IP_CACHE_DIR` | `~/.cache/vortex/xrt_ip_cache/<xsa>` | The v++ IP cache shared by the builds for a card; empty passes `--no_ip_cache` |
+| `SYNTH_MAX_THREADS` | 4 | Threads of the kernel's synthesis run (vpl caps every synthesis run at 1) |
+| `OOC` | `0` | `1` synthesizes `VX_core` once and reads it into every instance (`hw` only); `0` builds the kernel whole |
+| `OOC_UNITS` | `VX_core` with `OOC=1` | The replicated modules to synthesize once, overriding `OOC` |
+| `OOC_MIN_INSTANCES` | 2 | A module with fewer instances is built whole |
+| `OOC_CACHE_DIR` | `~/.cache/vortex/ooc/<part>` | Their netlists, kept by the hash of their sources |
+
+The module interface check (every module boundary registered, `MODULE_INTERFACE_CHECK=error|warn|off`) elaborates the kernel beside v++ and logs to `<build dir>/interface_check.log`; a failure stops v++ and fails the build.
+
+#### Replicated units
+
+Vivado optimizes every instance of a module again, even when all of them are the same module. The flow synthesizes each module of `OOC_UNITS` once, out of context, and reads its netlist into every instance:
+
+1. `hw/scripts/ooc_wrap.py` elaborates the kernel and gives each module `M` a wrapper `M__ooc` with a plain port per signal of `M`'s ports, its interfaces built at the parameters the parent gives them. An interface port of a synthesis top takes the interface's default parameters, so `M` itself cannot be the top. It checks that every instance is the same module: parameters and port widths.
+2. `hw/scripts/xilinx_ooc_build.sh` synthesizes each `M__ooc` in the background while the kernel is packaged and synthesized with `M` a black box. A module inside another one of `OOC_UNITS` is counted, checked and linked inside one instance of it.
+3. The kernel's post-synthesis hook waits for that build, failing when it fails, dies or takes longer than `OOC_WAIT_MAX_S` (4 h), then reads the netlist (EDIF) into every instance (`update_design -from_file`, `hw/scripts/xilinx_ooc_link.tcl`), then writes the run's checkpoint again. The checkpoint is whole: implementation and reports see a complete netlist, as in the flat flow.
+
+Optimization does not cross a unit's boundary: `core_id`, a port, is not propagated into the core as a constant, and shift registers do not pack across it. The flow is opt-in: measured 2026-12-31 on Vivado 2024.2, on the 2-core DUT `vortex` at 300 MHz it synthesizes +0.7 % LUT and routes 63 ps worse (WNS -0.147 ns against -0.084 ns flat), while on image B it reaches implementation 37 % sooner with the same post-phys_opt WNS; the default builds flat.
+
+#### Image gate
+
+`ci/fpga_image_gate.py`, the `fpga_gate`, builds the two images in the `images:` block of `ci/testcases/fpga_gate.yaml` in parallel: `flat`, the `u55c_gate` profile through this flow (`TARGET=hw`, U55C, `KERNEL_FREQ=300`, `FREQ_SCALING=0`), and `fold`, `fullgpu64` with the image's `configs` through Foldsim (`hw/syn/foldsim`, `FOLDSIM_FREQ=250`). It checks each kernel clock with `hw/scripts/xilinx_check_kernel_clock.py --no-scaling`, runs the `workloads:` on the card one image after the other, and compares their cycles with `ci/baselines/fpga_image/<image>.json`. Each build tree is `~/.cache/vortex/fpga_image/<image>`, configured at its profile (its `configs` passed as `CONFIGS`), outside the checkout so that a clean keeps its checkpoints.
+
+```bash
+source ~/dev/xilinx_setup.sh
+ci/fpga_image_gate.py --list                                  # the resolved images and their workloads
+ci/fpga_image_gate.py                                         # build both, check the clocks, run
+ci/fpga_image_gate.py --image flat                            # one image
+ci/fpga_image_gate.py --resume flat=vpl.impl.route_design     # continue an interrupted build
+ci/fpga_image_gate.py --run-only                           # rerun the workloads on the built image
+ci/fpga_image_gate.py --update-baseline                    # record card cycles (human-reviewed)
+```
+
+It refuses to start while another `blackbox.sh` run (`--driver=xrt` or `--driver=foldsim`) holds the card. It never restarts a build or deletes a checkpoint: a tree of another configuration is reported; an interrupted build, or one that failed with implementation checkpoints, is resumed with `--from_step` after its `prj.runs` is copied aside. A build that fails a third time with checkpoints has its `prj.runs` moved to `<tree>.failed.<date>` and fails the gate. Only a tree whose image finished is deleted; any other previous tree moves to `<tree>.prev.<date>`.
 
 #### Power Analysis
 
@@ -550,7 +619,11 @@ Key variables:
 | `DELAY_IO` | 0.05 | I/O delay (fraction of period) |
 | `ABC_DRIVER_CELL` | ASAP7 RVT: `BUFx4_ASAP7_75t_R` | Input driver cell used by ABC for buffering and sizing |
 | `ABC_LOAD` | ASAP7: `5.0` | ABC primary-output load in fF |
-| `YOSYS_FLATTEN` | 1 | Flatten hierarchy before technology mapping for better cross-module optimization |
+| `YOSYS_FLATTEN` | 1 | Flatten hierarchy before technology mapping for better cross-module optimization; the units the keep plan keeps stay modules |
+| `YOSYS_HIER` | 0 | 1 elaborates and synthesizes each unique module once ([Unique-module flow](#unique-module-flow-yosys_hier)); 0 elaborates the design flat. The gate chooses it per build (`make estimate`) |
+| `YOSYS_KEEP_MIN` | 20000 | Gate estimate from which a replicated module keeps its boundary |
+| `YOSYS_KEEP_COST` | 3000000 | Gate estimate above which any module keeps its boundary, to bound memory |
+| `STA_SPLIT` | 1 | Time a netlist that kept units one unique unit at a time ([Split STA](#split-sta-sta_split)) |
 | `YOSYS_SHARE` | 1 | Enable Yosys resource sharing before mapping; set to 0 to disable |
 | `PDK` | `asap7` | `asap7` or the legacy `nangate45` library |
 | `ASAP7_VT` | `rvt` | ASAP7 threshold-voltage library: `rvt` or `lvt` |
@@ -563,13 +636,53 @@ Key variables:
 
 Example synthesizing a TFR FEDP unit with FP8 and MX enabled with ASAP7 RVT at the default 800 MHz:
 ```bash
-make -C build/hw/syn/yosys timing TOP_LEVEL_ENTITY=VX_tcu_fedp_tfr PREFIX=tfr_fedp CORNER=tt EXTRA_CONFIGS='-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_NUM_THREADS=32 -DVX_CFG_TCU_FEDP_FP8_ENABLE -DVX_CFG_TCU_MX_ENABLE'
+make -C build/hw/syn/yosys timing TOP_LEVEL_ENTITY=VX_tcu_fedp_tfr PREFIX=tfr_fedp CORNER=tt EXTRA_CONFIGS='-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_NUM_THREADS=32 -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_MX_ENABLE'
 ```
 Output reports are written to `build/hw/syn/yosys/tfr_fedp_VX_tcu_fedp_tfr/reports/`
 
 Build directory: `<PREFIX>_<TOP_LEVEL_ENTITY>/` (e.g., `test_Vortex/`).
 
 Yosys reads the same preprocessed, RAM-folded sources as every other synthesis flow, never an elaborated netlist, and elaborates them itself with its built-in slang frontend (`read_slang`, in [hw/syn/yosys/run_synth.sh](../hw/syn/yosys/run_synth.sh)). The SRAM macros (`BB_MODULES`) stay black-box instances with their parameter values (`--blackboxed-module`).
+
+#### Unique-module flow (`YOSYS_HIER`)
+
+A design replicates its blocks: core_simt has two compute slices, an FPU block in each, and thousands of identical lanes below them. Elaborated flat, every copy costs memory and time: tcu_fedp's flat elaboration passed 24 GB, and core_simt's flat run peaked at 24.7 GB in Yosys (Yosys 0.69, 2026-12). The flow works on one copy of each kept module, and keeps only as many as it takes to fit:
+
+```
+ sources ──read_slang──> one module per unique body      (instance caching)
+            ├─ rtlil_dedup.py: merge the modules whose bodies came out identical
+            ├─ keep_plan.py: keep the replicated module that saves the most,
+            │  until the design fits
+            ├─ keep_hierarchy -min_cost YOSYS_KEEP_COST; flatten the rest
+            ├─ opt_hier: constants and unused bits across the kept boundaries
+            ├─ coarse passes, techmap, ABC: once per kept unit
+ netlist ──sta_split.py──> each kept unit timed once (Split STA, below)
+```
+
+- **Elaboration.** `--disable-instance-caching=false` elaborates a (module, parameters, interfaces) triple once, and `--best-effort-hierarchy` keeps it a module (the sources keep their modports, `gen_sources.sh -K`, in this flow and in `make estimate` only: the flat flow and the Beacon recipe read copies without them, which CIRCT needs for the whole-GPU tops).
+- **Where it runs: the fit check.** A boundary costs quality: ABC optimizes no path through it, and logic that sibling instances would share flat (a decoder of one shared input, a constant) is built once per instance. Run on every build, the flow lost up to 15 % area and 26 % Fmax against flat (2026-12: cache, dxa, rtu, tex). So it runs only where flat does not fit. `ci/synth_gate.py` elaborates each build first (`make estimate`; 2026-12: up to two minutes, core_simt), and [keep_plan.py](../hw/syn/yosys/keep_plan.py) `--size` counts its wire and memory bits, each instance's own. Over 8.0M bits, the build gets `YOSYS_HIER=1`; under it, `YOSYS_HIER=0`, the flat flow as written. A build whose estimate fails is reported as a build failure, never sent flat by default. A `--resume` reuses the verdict the build recorded beside its stamp (`flow.json`). On the gate's 21 builds (2026-12), the 18 that fit flat hold at most 6.5M bits (tcu_arch_wgmma, 9.3 GB peak), and core_simt, fpu_block and tcu_fedp hold 12.6M to 23.2M (24.7 GB and more). The limit sits below the middle of that gap: a build sent flat that does not fit is killed with no report, while one sent to this flow needlessly only loses some quality. The gate's mapped area and keep_hierarchy's gate estimates do not predict the peak (tex estimates 9.0M gates and peaks at 5.4 GB; core_simt, 5.8M gates and 24.7 GB). `yosys: {impl_strategy: hier}` or `flat` in `ci/testcases/logic_gate.yaml` overrides the check.
+- **Boundaries: the fit plan.** The candidates have at least two instances inside their nearest kept ancestor, an estimate of at least `YOSYS_KEEP_MIN` gates, and at most a quarter of their input bits read from a net another instance also reads, or from a constant the instances do not share. On tcu_fedp this keeps the 8 PEs but not the multipliers inside them, which share 87-92 % of their inputs. The one that saves the most bits, (instances - 1) times its bits, is kept first, until the bits held (each kept module once) are 6.0M or fewer: 12 GB at the flow's measured ~2.0 KB per held bit (core_simt, 2026-12). core_simt's and fpu_block's `VX_fma_unit` lanes, 11k bits each, are not needed and stay flat.
+- **Single-threaded.** geom_core crashed Yosys in `opt_clean` in the flow. That crash is Yosys 0.69's multithreaded `opt_clean` racing after `opt_hier` ([yosys#6418](https://github.com/YosysHQ/yosys/issues/6418), fixed in v0.71), so the flow and `make estimate` run Yosys single-threaded (`YOSYS_MAX_THREADS=1`): the same netlist in ~1.6x the time. The setting goes once the toolchain's Yosys is 0.71 or later.
+- **Mapping.** ABC sees nets, not pins, at a boundary. Inside a kept unit it buffers the input ports (`buffer -p`), so the parent sees one pin load per port. In the parent, [boundary_bufs.py](../hw/syn/yosys/boundary_bufs.py) puts a `$_BUF_` in front of each kept instance's input pin, so that ABC buffers a net for the instances it really drives (fpu_block without it, 2026-12: one HB1 drove 106 lane inputs in 1.1 ns).
+
+#### Split STA (`STA_SPLIT`)
+
+OpenSTA holds every instance of a netlist: core_simt's flat netlist peaked at 16.7 GB in OpenSTA 3.1.0 (2026-12). When the mapped netlist kept units (more than one module: the unique-module flow's kept units, or `YOSYS_FLATTEN=0`), `run_synth.sh` times it with [hw/syn/yosys/sta_split.py](../hw/syn/yosys/sta_split.py) instead, each unique unit once, however many instances share it:
+
+```
+ leaf ──STA: own cells──────────────> paths between leaf's registers
+   └─ILM: the cells a path through its ports reaches, and their loads
+ mid ──STA: own cells + leaf ILMs───> paths between mid's registers, through leaf's ports
+   └─ILM
+ top ──STA: own cells + mid ILMs────> the rest
+ combine: worst slack = min over levels; TNS = each endpoint once, at its worst slack
+```
+
+- **Interface logic model.** A unit's ILM keeps the logic from its inputs to the first registers, from the last registers to its outputs, from its output nets back in, every clock gate, and every cell loading a net those drive, so the level above times a boundary path with its real cells, slews and loads (OpenSTA's `write_timing_model` tables ignore the input slew and read a toy design 39 ps optimistic).
+- **Side inputs.** OpenSTA carries the worst slew of a cell's inputs to its output, so an ILM cell whose other input's driver was cut away would read a sharp slew there. Each unit's run measures the slews on those side inputs, and the level above sets them (`set_assigned_transition`); unannotated, core_simt read 3 ps optimistic.
+- **Netlist.** The ILMs are cut from an RTLIL copy of the netlist (`<top>_mapped.il`, named as the Verilog by `rename -enumerate`), which Yosys reads in a fraction of the Verilog frontend's time and memory.
+- **Units.** A unit's own run takes the clocks of `project.sdc` but no I/O delays (`STA_UNIT=1`); a unit with no clock port gets a virtual clock.
+- **Results.** Worst slack and TNS equal the whole-design STA (`ci-sta-split`, on a toy two-level design). Power adds each level's own cells once per instance at a fixed toggle rate on every pin (`POWER_ACTIVITY`, 0.1), so it does not depend on where the boundaries fall. A SAIF annotation still runs whole-design STA.
 
 #### Per-DUT synthesis
 
@@ -586,11 +699,12 @@ make -C build/hw/syn/yosys/dut om CLOCK_FREQ=500    # override the target clock
 
 #### Synthesis-regression gate (`asic_gate`)
 
-`ci/asic_gate.py` runs that catalog against checked-in goldens in `ci/baselines/synthesis/yosys/` and fails when Fmax falls more than 2% below the build's target clock or cell area grows more than 5% over its `area_budget_um2`; both limits live in the catalog. It is the ASIC sibling of `ci/fpga_gate.py` and shares its implementation (`ci/synth_gate.py`).
+`ci/asic_gate.py` synthesizes the builds that list platform `yosys` in `ci/testcases/logic_gate.yaml` through that catalog, against checked-in goldens in `ci/baselines/synthesis/yosys/`, and fails when Fmax falls more than 2% below the build's target clock or cell area grows more than 5% over its `area_budget_um2`; both limits live in `logic_gate.yaml`. It measures the same builds as Beacon at the same resolved configuration, and shares its implementation with `ci/logic_gate.py` (`ci/synth_gate.py`); see [Component gates](#component-gates-asic_gate-logic_gate).
 
 ```bash
 ci/asic_gate.py --list             # builds and their recorded baselines
 ci/asic_gate.py -b om -b tex       # gate two builds
+ci/asic_gate.py --show-config tcu_fedp  # the resolved flags, layer by layer
 ci/asic_gate.py --update-baseline  # re-record (human-reviewed, never in CI)
 ```
 
@@ -638,15 +752,19 @@ Use the gate-level SAIF for power. An RTL SAIF through `normalize-saif` matches 
 
 ### SRAM Area Estimation
 
-Yosys uses blackbox modules (`VX_dp_ram_asic`, `VX_sp_ram_asic`) for SRAM. The `sram_cost.py` script estimates SRAM area from the Yosys JSON netlist by inferring width and depth from port connectivity:
+Yosys uses blackbox modules (`VX_dp_ram_asic`, `VX_sp_ram_asic`) for SRAM. The `sram_cost.py` script estimates SRAM area from the netlist, reading each RAM's width, depth and ports from its connections and parameters:
 
 ```
-Area = (width x depth x SRAM_BIT_AREA) + SRAM_OVERHEAD
+Area = (width x depth x SRAM_BIT_AREA + SRAM_OVERHEAD) x (1 + SRAM_PORT_AREA x (ports - 1))
 ```
 
-Defaults: `SRAM_BIT_AREA=0.1` um^2/bit, `SRAM_OVERHEAD=100.0` um^2. These can be overridden via environment variables. This total is the `sram_area_um2` that `synth_summary.csv` and the gates read.
+Defaults: `SRAM_BIT_AREA=0.1` um^2/bit, `SRAM_OVERHEAD=100.0` um^2, `SRAM_PORT_AREA=0.9`. Environment variables override them in the Yosys flow only. The depth is the RAM's `SIZE`, not the power of two its address reaches. This total is the `sram_area_um2` that `synth_summary.csv` and the gates read.
 
-The report also tiles every macro on the banks of the ASAP7 SRAM generator (`ASAP7_SRAM_0p0`: 256, 512 or 1,024 words of 16 to 80 bits, each bank's area from its Liberty file): the fewest words that hold the array's `SIZE` and the cheapest set of bank widths that covers its width. Each macro gets a line with both figures and its bank grid, and `TOTAL SRAM TILED AREA` sums them. The tiled figure is the one to compare with flip-flops: below 256 words a bank is partly empty, which the per-bit estimate does not see.
+`ports` counts the address ports: `VX_sp_ram_asic` has one, `VX_dp_ram_asic` (one read, one write) two, so it costs 1.9 times the single-port RAM of its shape. The factor comes from two public sources: the compiled macros of the open IHP SG13G2 PDK (two ports over one: 1.88 to 2.05 times from 256 x 16 to 1,024 x 32 bits) and CACTI 7 at 22 nm (one read and one write port over one shared port: 1.98 to 2.10 times from 8 KB x 64 to 32 KB x 256 bits). A foundry's 8T one-read, one-write cell can land lower, so read it as a planning number.
+
+The three ASIC flows price RAMs by this one formula: Yosys from its JSON netlist, Beacon (`beacon` target, `sram_area.rpt`; `ci/logic_gate.py --tool beacon_asic`) from the netlist it reads, and Synopsys `synthesis-estsram` through `hw/syn/synopsys/sram_area.tcl`. `ci/test_sram_cost.py` holds them together.
+
+The report also tiles every macro on the banks of the ASAP7 SRAM generator (`ASAP7_SRAM_0p0`: 256, 512 or 1,024 words of 16 to 80 bits, each bank's area from its Liberty file): the fewest words that hold the array's `SIZE` and the cheapest set of bank widths that covers its width. The banks are single-port; a two-port RAM's tiled area carries the same port factor. Each RAM shape gets a line with its count, both figures and its bank grid, and `TOTAL SRAM TILED AREA` sums them. The tiled figure is the one to compare with flip-flops: below 256 words a bank is partly empty, which the per-bit estimate does not see.
 
 Which arrays become macros is the RTL's decision, not the estimator's: on ASIC, `VX_dp_ram` and `VX_sp_ram` instantiate the black box for every synchronously read array of at least 32 words and 2 Kb (`ASIC_SRAM` in `hw/rtl/VX_platform.vh`), whatever their FPGA `LUTRAM` hint; `VX_fifo_queue` and the RAM fold give such arrays a synchronous read where the original read is combinational, cycle for cycle the same. From 32 words a 256-word bank is about the size of the flip-flops and read multiplexer it replaces (a flip-flop is 0.29 um^2, `DFFHQNx1_ASAP7_75t_R`); a 16-word array would need a bank 16 times its depth and stays in flip-flops. See [Block RAM and asynchronous reads](hardware_library.md#block-ram-and-asynchronous-reads).
 
@@ -739,7 +857,7 @@ Build directory: `<PREFIX>_<TOP_LEVEL_ENTITY>/` (e.g., `test_Vortex/`).
 
 - **`synthesis`**: Full synthesis with generated SRAM wrappers from the technology library's SRAM `.db` files. Requires the library to provide SRAM models.
 - **`synthesis-nosram`**: Synthesis without any SRAM logic. RAM modules are inferred by DC.
-- **`synthesis-estsram`**: Blackboxes `VX_dp_ram_asic` and `VX_sp_ram_asic`, then estimates their area from port dimensions (same approach as Yosys).
+- **`synthesis-estsram`**: Blackboxes `VX_dp_ram_asic` and `VX_sp_ram_asic`, then estimates their area with the formula [Yosys uses](#sram-area-estimation).
 
 ### Where to Find Reports
 

@@ -2,7 +2,7 @@
 """Collapse the Yosys/OpenSTA report set into one synth_summary.csv.
 
 The Xilinx flow's project.tcl already emits a single synth_summary.csv, and
-ci/fpga_gate.py reads only that file. The Yosys flow instead scatters its
+ci/synth_gate.py reads only that file. The Yosys flow instead scatters its
 numbers across reports/{stat_lib,sram_area,wns,tns,power}.rpt, so a gate over
 this flow would need a parser per report. Emitting the same one-row CSV here
 keeps report-format knowledge next to the tool that produces it, and lets the
@@ -24,7 +24,7 @@ import sys
 
 COLUMNS = ("top", "clock_mhz", "fmax_mhz", "wns_ns", "tns_ns", "cell_area_um2",
            "seq_area_um2", "sram_area_um2", "cell_count", "power_mw",
-           "aux_wns_ns")
+           "aux_wns_ns", "yosys_peak_mb", "sta_peak_mb")
 
 
 def read(path):
@@ -45,8 +45,12 @@ def slack(path):
 def area(path):
     """Total and sequential cell area, plus cell count, from `stat -liberty`."""
     text = read(path)
+    # A netlist that kept units reports each module, then the design's totals
+    # (each unit once per instance) under "design hierarchy".
+    if "=== design hierarchy ===" in text:
+        text = text.split("=== design hierarchy ===", 1)[1]
     out = {}
-    m = re.search(r"Chip area for module\s+'\\?[^']*':\s*([\d.]+)", text)
+    m = re.search(r"Chip area for (?:top )?module\s+'\\?[^']*':\s*([\d.]+)", text)
     if m:
         out["cell_area_um2"] = round(float(m.group(1)), 3)
     m = re.search(r"used for sequential elements:\s*([\d.]+)", text)
@@ -68,6 +72,14 @@ def power(path):
     """Total power in mW. OpenSTA's report_power prints Watts."""
     m = re.search(r"^Total\s+\S+\s+\S+\s+\S+\s+([\d.eE+-]+)", read(path), re.M)
     return round(float(m.group(1)) * 1000.0, 6) if m else None
+
+
+def peak_mb(path):
+    """A tool's peak memory (MB): the largest resident set among it and its
+    children, from the KB value GNU time writes as the last line of its -o
+    file."""
+    lines = (read(path) or "").split()
+    return round(int(lines[-1]) / 1024) if lines and lines[-1].isdigit() else None
 
 
 def main(argv=None):
@@ -97,6 +109,10 @@ def main(argv=None):
     # The worst slack of the design's other clocks (EXTRA_CLOCKS), each at a
     # fixed period; with them, worst_slack.rpt is the target clock's alone.
     row["aux_wns_ns"] = slack(os.path.join(rpt, "aux_slack.rpt"))
+    # What decides whether a build fits its runner (16 GB on a hosted one).
+    # Yosys stays resident while ABC runs, so their sum can exceed the larger.
+    row["yosys_peak_mb"] = peak_mb(os.path.join(rpt, "yosys_peak_kb.rpt"))
+    row["sta_peak_mb"] = peak_mb(os.path.join(rpt, "sta_peak_kb.rpt"))
 
     # Achieved frequency from the constrained period and its worst slack. A
     # positive WNS means the design closed with margin, so Fmax is above target;

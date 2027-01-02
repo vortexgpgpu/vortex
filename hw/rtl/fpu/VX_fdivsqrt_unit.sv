@@ -27,11 +27,22 @@
 //   SUPER=F32: NR_STAGES=13 -> LATENCY 17
 //   SUPER=F64: NR_STAGES=28 -> LATENCY 32
 //
-// DIV: Non-restoring radix-2 NR.  W, D scaled x2^SCALE_DIV; NR invariant |W|<=D.
-// SQRT: NR radix-2 with W and S (partial root) scaled x2^SCALE_SQRT.
+// Radix-2 SRT, digits {-1, 0, +1}, carry-save remainder W, two steps per stage.
+// Each digit comes from a 5-bit estimate of 2W (the sum of the top bits of its
+// two components), so no step resolves W's sign. On-the-fly conversion keeps
+// the result Q and QM = Q - ulp, each digit set by OR at its fixed place,
+// never by adding.
+// DIV: W, D scaled x2^SCALE_DIV; D in [1/2, 1); invariant -D <= W < D.
+// SQRT: W and S (partial root) scaled x2^SCALE_SQRT; invariant
+//   -2S + 2u <= W' < 2S + 2u, u the next digit's weight, W' = W (2W if NRO).
 //   SCALE_SQRT is chosen by SUPER_SIG parity so the per-stage ULP schedule
-//   lands on the same endpoints (step-B ULP last = 2 for NRO=0, 1 for NRO=1)
-//   for both formats, keeping the CONV correction format-independent.
+//   lands on the same endpoints for both formats (last digit weight 2; under
+//   NRO a final weight-1 digit, below the round bit, is forced to 0 and only
+//   doubles W), keeping the CONV correction format- and NRO-independent.
+// The estimate takes 1.0 at D's (DIV) or S's (SQRT) leading place, at 1/4
+// resolution; under NRO, whose W is half the true remainder, the same bits
+// read at 1/2 resolution, and the digit rule is the same: +1 when the
+// estimate is >= 0, 0 at the first step below 0, -1 below that.
 
 `include "VX_fpu_define.vh"
 
@@ -54,6 +65,11 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     output wire [FLEN-1:0] result,
     output wire [`FP_FLAGS_BITS-1:0] fflags
 );
+`ifdef FDIVSQRT_SRT_COVERAGE
+    // Unit-test hook: tallies each SRT digit selection by (estimate, divisor or root range).
+    import "DPI-C" function void dpi_fdivsqrt_srt_cov(input int is_sqrt, input int nro, input int est, input int range);
+`endif
+
     localparam HAS_D     = (FLEN >= 64);
     wire is_d = HAS_D && (fmt == INST_FMT_D);
     `UNUSED_VAR (fmt)
@@ -79,6 +95,11 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // SQRT scaled-S leading-bit position: S in [2^SQRT_LEAD, 2^(SQRT_LEAD+1))
     localparam SQRT_LEAD = SUPER_SIG + SCALE_SQRT - 1;   // 27 / 57
 
+    // Top bit, in W, of the 5-bit digit-selection estimate of 2W.
+    localparam EST_DIV = CS_BITS - 1;                    // 30 / 59
+    localparam EST_SQ  = SQRT_LEAD + 2;                  // 29 / 59
+    `STATIC_ASSERT(SQRT_LEAD - 2 == NR_BITS - 1, ("VX_fdivsqrt_unit: the NRO SQRT digit places must equal the DIV places"))
+
     `STATIC_ASSERT(LATENCY == (PRE_LATENCY + INI_LATENCY + NR_STAGES + CONV_LATENCY + NRM_LATENCY), ("VX_fdivsqrt_unit: LATENCY must be %0d, got %0d", PRE_LATENCY+INI_LATENCY+NR_STAGES+CONV_LATENCY+NRM_LATENCY, LATENCY))
 
     reg [LATENCY-1:0] mask_pipe;
@@ -99,9 +120,10 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     localparam SGN_LO  = FRM_LO  + INST_FRM_BITS;
     localparam EXP_LO  = SGN_LO  + 1;
     localparam QI_LO   = EXP_LO  + EXP_W;
-    localparam QB_LO   = QI_LO   + 1;
+    localparam QB_LO   = QI_LO   + 1;                     // Q fraction (DIV)
     localparam DS_LO   = QB_LO   + NR_BITS;               // D (DIV) or S (SQRT)
-    localparam W_LO    = DS_LO   + W_BITS;                // Ws (CS_BITS wide)
+    localparam RM_LO   = DS_LO   + W_BITS;                // QM fraction (DIV) or S - ulp (SQRT)
+    localparam W_LO    = RM_LO   + W_BITS;                // Ws (CS_BITS wide)
     localparam WC_LO   = W_LO    + CS_BITS;               // Wc (CS_BITS wide)
     localparam NRO_LO  = WC_LO   + CS_BITS;               // nr_offset
     localparam SQ_LO   = NRO_LO  + 1;                     // is_sqrt
@@ -112,8 +134,6 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // Active-format unpack: classify, LZC-normalize the active significand, then
     // LEFT-justify it into the SUPER significand. Exponent stays in active frame.
     // =========================================================================
-    wire [EXP_W-1:0] BIAS = is_d ? EXP_W'(1023) : EXP_W'(127);
-
     // -- raw active field extraction --
     wire s_a = is_d ? dataa[FLEN-1] : dataa[31];
     wire s_b = is_d ? datab[FLEN-1] : datab[31];
@@ -200,7 +220,6 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // PRE: DIV path
     // =========================================================================
     wire        sign_r0_div  = s_a ^ s_b;
-    wire signed [EXP_W-1:0] exp_r0_div = exp_a - exp_b + BIAS;
 
     wire nv0_div  = snan_a | snan_b | (zero_a & zero_b) | (inf_a & inf_b);
     wire dz0_div  = zero_b & ~nan_a & ~nan_b & ~zero_a & ~inf_a; // DZ only for finite x/0
@@ -212,8 +231,6 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // =========================================================================
     // PRE: SQRT path
     // =========================================================================
-    wire signed [EXP_W-1:0] exp_r0_sqrt = ($signed(exp_a) + BIAS) >>> 1;
-
     wire nv0_sq   = snan_a | (s_a & ~nan_a & ~zero_a);
     wire rnan_sq  = nan_a | nv0_sq;
     wire rinf_sq  = inf_a & ~rnan_sq;
@@ -221,40 +238,18 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [4:0] exc0_sq  = {rnan_sq, rinf_sq, rzro_sq, 1'b0, nv0_sq};
     wire sign_r0_sq = zero_a & s_a;   // sqrt(-0) = -0; other valid: +
 
-    // Biased exponent even <=> unbiased odd (both F32/F64 biases are odd) -> scale sig x2.
-    // Biased-exponent LSB of the radicand (active format); FLEN=32 has only F32.
-    wire ea_lsb_sq = exp_a[0]; // normalized-exponent parity (correct for subnormals)
-    wire is_scale2_sq = ~ea_lsb_sq;
-    // Q_0=1.5 pre-commit when scaling and sig >= 1.125 (top 3 mantissa bits nonzero).
-    wire [2:0] top3_man = siga_ljn[SUPER_SIG-2 -: 3];
-    wire nr_offset0_sq = is_scale2_sq & (|top3_man);
-
-    // man (fraction) as integer at SUPER width
-    wire [SUPER_MAN-1:0] man_a = siga_ljn[SUPER_MAN-1:0];
-
-    // SQRT W_0 / S_0 (see header; derived symbolically; reduce to the F32 constants at SUPER=F32)
-    wire [W_BITS-1:0] manSC1 = W_BITS'(man_a) << (SCALE_SQRT + 1);  // man * 2^(SC+1)
-
-    wire [W_BITS-1:0] S0_sq = nr_offset0_sq ? W_BITS'(3) << (SQRT_LEAD - 1)  // 3*2^(LEAD-1)
-                                            : W_BITS'(1) << SQRT_LEAD;        // 2^LEAD
-
-    wire [W_BITS-1:0] W0_sq = !is_scale2_sq  ? (W_BITS'(man_a) << SCALE_SQRT)              // case1: man*2^SC
-                             : !nr_offset0_sq ? ((W_BITS'(1) << SQRT_LEAD) + manSC1)        // case2: 2^LEAD + man*2^(SC+1)
-                             :                  (manSC1 - (W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 3))); // case3
-
     // =========================================================================
-    // PRE pipeline register (cycle 1): normalize + exc.
+    // PRE pipeline register (cycle 1): normalize + exc. The exponent sums and
+    // the SQRT start values are formed in INI, beside the DIV compare-subtract,
+    // so PRE ends at the normalize shifter.
     // =========================================================================
     localparam INI_SIG_LO   = 0;
     localparam INI_SIGB_LO  = INI_SIG_LO   + SUPER_SIG;
-    localparam INI_EXPD_LO  = INI_SIGB_LO  + SUPER_SIG;
-    localparam INI_EXPS_LO  = INI_EXPD_LO  + EXP_W;
-    localparam INI_SGND_LO  = INI_EXPS_LO  + EXP_W;
+    localparam INI_EXPA_LO  = INI_SIGB_LO  + SUPER_SIG;
+    localparam INI_EXPB_LO  = INI_EXPA_LO  + EXP_W;
+    localparam INI_SGND_LO  = INI_EXPB_LO  + EXP_W;
     localparam INI_SGNS_LO  = INI_SGND_LO  + 1;
-    localparam INI_NRO_LO   = INI_SGNS_LO  + 1;
-    localparam INI_W0SQ_LO  = INI_NRO_LO   + 1;
-    localparam INI_S0SQ_LO  = INI_W0SQ_LO  + W_BITS;
-    localparam INI_EXCDV_LO = INI_S0SQ_LO  + W_BITS;
+    localparam INI_EXCDV_LO = INI_SGNS_LO  + 1;
     localparam INI_EXCSQ_LO = INI_EXCDV_LO + 5;
     localparam INI_FRM_LO   = INI_EXCSQ_LO + 5;
     localparam INI_SQRT_LO  = INI_FRM_LO   + INST_FRM_BITS;
@@ -264,13 +259,10 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [INI_W-1:0] ini_in;
     assign ini_in[INI_SIG_LO   +: SUPER_SIG]     = siga_ljn;
     assign ini_in[INI_SIGB_LO  +: SUPER_SIG]     = sigb_ljn;
-    assign ini_in[INI_EXPD_LO  +: EXP_W]         = exp_r0_div;
-    assign ini_in[INI_EXPS_LO  +: EXP_W]         = exp_r0_sqrt;
+    assign ini_in[INI_EXPA_LO  +: EXP_W]         = exp_a;
+    assign ini_in[INI_EXPB_LO  +: EXP_W]         = exp_b;
     assign ini_in[INI_SGND_LO]                   = sign_r0_div;
     assign ini_in[INI_SGNS_LO]                   = sign_r0_sq;
-    assign ini_in[INI_NRO_LO]                    = nr_offset0_sq;
-    assign ini_in[INI_W0SQ_LO  +: W_BITS]        = W0_sq;
-    assign ini_in[INI_S0SQ_LO  +: W_BITS]        = S0_sq;
     assign ini_in[INI_EXCDV_LO +: 5]             = exc0_div;
     assign ini_in[INI_EXCSQ_LO +: 5]             = exc0_sq;
     assign ini_in[INI_FRM_LO   +: INST_FRM_BITS] = frm;
@@ -284,26 +276,52 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     );
 
     // =========================================================================
-    // INI pipeline register (cycle 2): DIV initial W0, pack SRT state.
+    // INI pipeline register (cycle 2): result exponent, W_0 and D_0/S_0, pack SRT state.
     // =========================================================================
     wire [SUPER_SIG-1:0]     i_sig_a   = ini_out[INI_SIG_LO   +: SUPER_SIG];
     wire [SUPER_SIG-1:0]     i_sig_b   = ini_out[INI_SIGB_LO  +: SUPER_SIG];
-    wire [EXP_W-1:0]         i_exp_div = ini_out[INI_EXPD_LO  +: EXP_W];
-    wire [EXP_W-1:0]         i_exp_sq  = ini_out[INI_EXPS_LO  +: EXP_W];
+    wire signed [EXP_W-1:0]  i_exp_a   = ini_out[INI_EXPA_LO  +: EXP_W];
+    wire signed [EXP_W-1:0]  i_exp_b   = ini_out[INI_EXPB_LO  +: EXP_W];
     wire                     i_sgn_div = ini_out[INI_SGND_LO];
     wire                     i_sgn_sq  = ini_out[INI_SGNS_LO];
-    wire                     i_nro_sq  = ini_out[INI_NRO_LO];
-    wire [W_BITS-1:0]        i_W0_sq   = ini_out[INI_W0SQ_LO  +: W_BITS];
-    wire [W_BITS-1:0]        i_S0_sq   = ini_out[INI_S0SQ_LO  +: W_BITS];
     wire [4:0]               i_exc_div = ini_out[INI_EXCDV_LO +: 5];
     wire [4:0]               i_exc_sq  = ini_out[INI_EXCSQ_LO +: 5];
     wire [INST_FRM_BITS-1:0] i_frm     = ini_out[INI_FRM_LO   +: INST_FRM_BITS];
     wire                     i_sqrt    = ini_out[INI_SQRT_LO];
     wire                     i_isd     = ini_out[INI_ISD_LO];
 
+    wire [EXP_W-1:0] i_bias = i_isd ? EXP_W'(1023) : EXP_W'(127);
+    wire signed [EXP_W-1:0] i_exp_div = i_exp_a - i_exp_b + i_bias;
+    wire signed [EXP_W-1:0] i_exp_sq  = ($signed(i_exp_a) + i_bias) >>> 1;
+
+    // Biased exponent even <=> unbiased odd (both F32/F64 biases are odd) -> scale sig x2.
+    // Biased-exponent LSB of the radicand (active format); FLEN=32 has only F32.
+    wire is_scale2_sq = ~i_exp_a[0]; // normalized-exponent parity (correct for subnormals)
+    // Q_0=1.5 pre-commit when scaling and sig >= 1.125 (top 3 mantissa bits nonzero).
+    wire [2:0] top3_man = i_sig_a[SUPER_SIG-2 -: 3];
+    wire i_nro_sq = is_scale2_sq & (|top3_man);
+
+    // man (fraction) as integer at SUPER width
+    wire [SUPER_MAN-1:0] man_a = i_sig_a[SUPER_MAN-1:0];
+
+    // SQRT W_0 / S_0 (see header; derived symbolically; reduce to the F32 constants at SUPER=F32)
+    wire [W_BITS-1:0] manSC1 = W_BITS'(man_a) << (SCALE_SQRT + 1);  // man * 2^(SC+1)
+
+    wire [W_BITS-1:0] i_S0_sq = i_nro_sq ? W_BITS'(3) << (SQRT_LEAD - 1)  // 3*2^(LEAD-1)
+                                         : W_BITS'(1) << SQRT_LEAD;        // 2^LEAD
+    // S_0 minus the weight of its last committed digit (1 for S_0 = 1, 1/2 for 1.5).
+    wire [W_BITS-1:0] i_SM0_sq = i_nro_sq ? W_BITS'(1) << SQRT_LEAD : W_BITS'(0);
+
+    wire [W_BITS-1:0] i_W0_sq = !is_scale2_sq ? (W_BITS'(man_a) << SCALE_SQRT)              // case1: man*2^SC
+                              : !i_nro_sq     ? ((W_BITS'(1) << SQRT_LEAD) + manSC1)        // case2: 2^LEAD + man*2^(SC+1)
+                              :                 (manSC1 - (W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 3))); // case3
+
+    // The borrow of sig_a - sig_b is the integer quotient bit, so one
+    // subtractor gives both and no comparator precedes it.
     wire [W_BITS-1:0]    i_D0_div     = {1'b0, i_sig_b, {SCALE_DIV{1'b0}}};
-    wire                 i_q_int0_div = (i_sig_a >= i_sig_b);
-    wire [SUPER_SIG-1:0] i_pre_diff   = i_sig_a - (i_q_int0_div ? i_sig_b : {SUPER_SIG{1'b0}});
+    wire [SUPER_SIG:0]   i_ab_diff    = {1'b0, i_sig_a} - {1'b0, i_sig_b};
+    wire                 i_q_int0_div = ~i_ab_diff[SUPER_SIG];
+    wire [SUPER_SIG-1:0] i_pre_diff   = i_q_int0_div ? i_ab_diff[SUPER_SIG-1:0] : i_sig_a;
     wire [W_BITS-1:0]    i_W0_div     = {1'b0, i_pre_diff, {SCALE_DIV{1'b0}}};
 
     wire [STAGE_W-1:0] srt_stage [0:NR_STAGES];
@@ -312,6 +330,7 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     assign pre_in[W_LO  +: CS_BITS]        = i_sqrt ? {1'b0, i_W0_sq} : {1'b0, i_W0_div};
     assign pre_in[WC_LO +: CS_BITS]        = '0;
     assign pre_in[DS_LO +: W_BITS]         = i_sqrt ? i_S0_sq  : i_D0_div;
+    assign pre_in[RM_LO +: W_BITS]         = i_sqrt ? i_SM0_sq : W_BITS'(0);
     assign pre_in[QB_LO +: NR_BITS]        = {NR_BITS{1'b0}};
     assign pre_in[QI_LO]                   = i_sqrt ? 1'b1     : i_q_int0_div;
     assign pre_in[EXP_LO +: EXP_W]         = i_sqrt ? i_exp_sq : i_exp_div;
@@ -328,18 +347,9 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     );
 
     // =========================================================================
-    // SRT stages 1..NR_STAGES (two NR steps each, carry-save W).  Format-independent.
+    // SRT stages 1..NR_STAGES (two steps each, carry-save W).  Format-independent.
     // =========================================================================
     for (genvar k = 0; k < NR_STAGES; k++) begin : g_srt
-        localparam [W_BITS-1:0] ULP_A_NRO0 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 2 - 2*k);
-        localparam [W_BITS-1:0] ULP_B_NRO0 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 3 - 2*k);
-        localparam [W_BITS-1:0] ULP_A_NRO1 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 3 - 2*k);
-        localparam [W_BITS-1:0] ULP_B_NRO1 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 4 - 2*k);
-
-        wire [CS_BITS-1:0]       Ws_in  = srt_stage[k][W_LO  +: CS_BITS];
-        wire [CS_BITS-1:0]       Wc_in  = srt_stage[k][WC_LO +: CS_BITS];
-        wire [W_BITS-1:0]        DS_in  = srt_stage[k][DS_LO +: W_BITS];
-        wire [NR_BITS-1:0]       qb_in  = srt_stage[k][QB_LO +: NR_BITS];
         wire                     qi_in  = srt_stage[k][QI_LO];
         wire [EXP_W-1:0]         exp_in = srt_stage[k][EXP_LO +: EXP_W];
         wire                     sgn_in = srt_stage[k][SGN_LO];
@@ -348,58 +358,95 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         wire                     nro_in = srt_stage[k][NRO_LO];
         wire                     sq_in  = srt_stage[k][SQ_LO];
         wire                     isd_in = srt_stage[k][ISD_LO];
+        wire                     vld_in = mask_pipe[PRE_LATENCY+INI_LATENCY-1+k];
 
-        wire [W_BITS-1:0] ulp_a = nro_in ? ULP_A_NRO1 : ULP_A_NRO0;
-        wire [W_BITS-1:0] ulp_b = nro_in ? ULP_B_NRO1 : ULP_B_NRO0;
+        wire [2:0][CS_BITS-1:0] ws;
+        wire [2:0][CS_BITS-1:0] wc;
+        wire [2:0][W_BITS-1:0]  ds;   // D, or S
+        wire [2:0][W_BITS-1:0]  rm;   // QM fraction, or S - ulp
+        wire [2:0][NR_BITS-1:0] qb;   // Q fraction
+        assign ws[0] = srt_stage[k][W_LO  +: CS_BITS];
+        assign wc[0] = srt_stage[k][WC_LO +: CS_BITS];
+        assign ds[0] = srt_stage[k][DS_LO +: W_BITS];
+        assign rm[0] = srt_stage[k][RM_LO +: W_BITS];
+        assign qb[0] = srt_stage[k][QB_LO +: NR_BITS];
 
-        // --- Step A ---
-        wire [W_BITS-1:0] D_S_a30 = sq_in ? (nro_in ? DS_in : {DS_in[W_BITS-2:0], 1'b0}) : DS_in;
-        wire [W_BITS-1:0] D_ulp_a = sq_in ? (nro_in ? (ulp_a >> 1) : ulp_a) : '0;
-        wire [W_BITS-1:0] val_a_add = D_S_a30 - D_ulp_a;
-        wire [W_BITS-1:0] val_a_neg = D_S_a30 + D_ulp_a;
-        wire [W_BITS-1:0] DS_a_plus  = DS_in + ulp_a;
-        wire [W_BITS-1:0] DS_a_minus = DS_in - ulp_a;
+        for (genvar t = 0; t < 2; ++t) begin : g_step
+            localparam [W_BITS-1:0] ULP_NRO0 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 2 - 2*k - t);
+            localparam [W_BITS-1:0] ULP_NRO1 = W_BITS'(1) << (SUPER_SIG + SCALE_SQRT - 3 - 2*k - t);
+            // Under NRO the last digit weighs 1, so its term S +- 1/2 has no
+            // integer W; that digit lies below the round bit and is forced to
+            // 0, so W only doubles and S keeps its last digit of weight 2.
+            localparam LAST = (k == NR_STAGES - 1) && (t == 1);
+            wire hold = LAST && sq_in && nro_in;
+            wire [W_BITS-1:0] ulp = nro_in ? ULP_NRO1 : ULP_NRO0;
+            localparam [NR_BITS-1:0] ULP_DIV = NR_BITS'(1) << (NR_BITS - 1 - 2*k - t);
 
-        wire [CS_BITS:0] W_a_sum = {1'b0, Ws_in} + {1'b0, Wc_in};
-        wire q_a = ~W_a_sum[CS_BITS-1];
+            wire [4:0] est_s = sq_in ? ws[t][EST_SQ -: 5] : ws[t][EST_DIV -: 5];
+            wire [4:0] est_c = sq_in ? wc[t][EST_SQ -: 5] : wc[t][EST_DIV -: 5];
+            wire [4:0] est   = est_s + est_c;
+            wire q_pos = ~est[4] & ~hold;
+            wire q_neg = est[4] & ~(&est[3:0]) & ~hold;
 
-        wire [CS_BITS-1:0] X_a    = q_a ? {1'b1, ~val_a_neg} : {1'b0, val_a_add};
-        wire [CS_BITS-1:0] W2s_a  = {Ws_in[CS_BITS-2:0], q_a};
-        wire [CS_BITS-1:0] W2c_a  = {Wc_in[CS_BITS-2:0], 1'b0};
-        wire [CS_BITS-1:0] Ws_a   = W2s_a ^ W2c_a ^ X_a;
-        wire [W_BITS-1:0]  Wca_raw = (W2s_a[W_BITS-1:0] & W2c_a[W_BITS-1:0]) | (W2c_a[W_BITS-1:0] & X_a[W_BITS-1:0]) | (W2s_a[W_BITS-1:0] & X_a[W_BITS-1:0]);
-        wire [CS_BITS-1:0] Wc_a   = {Wca_raw, 1'b0};
+            // The subtrahend: D, or 2S + u and 2S - u (S +- u/2 under NRO),
+            // formed from S and S - ulp by setting bits below their last digit.
+            wire [W_BITS-1:0] f_ulp = nro_in ? (ulp >> 1) : ulp;
+            wire [W_BITS-1:0] s_x   = nro_in ? ds[t] : {ds[t][W_BITS-2:0], 1'b0};
+            wire [W_BITS-1:0] sm_x  = nro_in ? rm[t] : {rm[t][W_BITS-2:0], 1'b0};
+            wire [W_BITS-1:0] f_pos = sq_in ? (s_x | f_ulp) : ds[t];
+            wire [W_BITS-1:0] f_neg = sq_in ? (sm_x | f_ulp | (f_ulp << 1)) : ds[t];
 
-        wire [W_BITS-1:0] DS_a = sq_in ? (q_a ? DS_a_plus : DS_a_minus) : DS_in;
+            wire [CS_BITS-1:0] x   = ({CS_BITS{q_pos}} & {1'b1, ~f_pos})
+                                   | ({CS_BITS{q_neg}} & {1'b0, f_neg});
+            wire [CS_BITS-1:0] w2s = {ws[t][CS_BITS-2:0], q_pos};
+            wire [CS_BITS-1:0] w2c = {wc[t][CS_BITS-2:0], 1'b0};
+            wire [W_BITS-1:0]  wc_raw = (w2s[W_BITS-1:0] & w2c[W_BITS-1:0])
+                                      | (w2c[W_BITS-1:0] & x[W_BITS-1:0])
+                                      | (w2s[W_BITS-1:0] & x[W_BITS-1:0]);
+            assign ws[t+1] = w2s ^ w2c ^ x;
+            assign wc[t+1] = {wc_raw, 1'b0};
 
-        // --- Step B ---
-        wire [W_BITS-1:0] D_S_b30 = sq_in ? (nro_in ? DS_a : {DS_a[W_BITS-2:0], 1'b0}) : DS_a;
-        wire [W_BITS-1:0] D_ulp_b = sq_in ? (nro_in ? (ulp_b >> 1) : ulp_b) : '0;
-        wire [W_BITS-1:0] val_b_add = D_S_b30 - D_ulp_b;
-        wire [W_BITS-1:0] val_b_neg = D_S_b30 + D_ulp_b;
-        wire [W_BITS-1:0] DS_b_plus  = DS_a + ulp_b;
-        wire [W_BITS-1:0] DS_b_minus = DS_a - ulp_b;
+            // On-the-fly conversion: the result R (S, or the Q fraction) and
+            // RM = R - u hold each digit at a fixed place, set by OR.
+            wire [W_BITS-1:0] r     = sq_in ? ds[t] : W_BITS'(qb[t]);
+            wire [W_BITS-1:0] r_ulp = sq_in ? (hold ? '0 : ulp) : W_BITS'(ULP_DIV);
+            wire [W_BITS-1:0] r_nxt  = q_neg ? (rm[t] | r_ulp) : (r | (q_pos ? r_ulp : '0));
+            wire [W_BITS-1:0] rm_nxt = q_pos ? r : (q_neg ? rm[t] : (rm[t] | r_ulp));
+            assign qb[t+1] = sq_in ? qb[t] : r_nxt[NR_BITS-1:0];
+            assign ds[t+1] = sq_in ? r_nxt : ds[t];
+            assign rm[t+1] = rm_nxt;
 
-        wire [CS_BITS:0] W_b_sum = {1'b0, Ws_a} + {1'b0, Wc_a};
-        wire q_b = ~W_b_sum[CS_BITS-1];
-
-        wire [CS_BITS-1:0] X_b    = q_b ? {1'b1, ~val_b_neg} : {1'b0, val_b_add};
-        wire [CS_BITS-1:0] W2s_b  = {Ws_a[CS_BITS-2:0], q_b};
-        wire [CS_BITS-1:0] W2c_b  = {Wc_a[CS_BITS-2:0], 1'b0};
-        wire [CS_BITS-1:0] Ws_b   = W2s_b ^ W2c_b ^ X_b;
-        wire [W_BITS-1:0]  Wcb_raw = (W2s_b[W_BITS-1:0] & W2c_b[W_BITS-1:0]) | (W2c_b[W_BITS-1:0] & X_b[W_BITS-1:0]) | (W2s_b[W_BITS-1:0] & X_b[W_BITS-1:0]);
-        wire [CS_BITS-1:0] Wc_b   = {Wcb_raw, 1'b0};
-
-        wire [W_BITS-1:0] DS_b = sq_in ? (q_b ? DS_b_plus : DS_b_minus) : DS_a;
-
-        `UNUSED_VAR (qb_in[NR_BITS-1:NR_BITS-2])
-        wire [NR_BITS-1:0] qb_new = {qb_in[NR_BITS-3:0], q_a, q_b};
+        `ifdef SIMULATION
+            // Containment: -D <= W < D, or -2S + 2u <= W' < 2S + 2u (W' = 2W under NRO).
+            // NaN, infinite and zero results bypass the recurrence.
+            wire [CS_BITS-1:0] w_chk = ws[t] + wc[t];
+            wire signed [CS_BITS+2:0] w_v  = (sq_in && nro_in) ? ((CS_BITS+3)'($signed(w_chk)) <<< 1)
+                                                               :  (CS_BITS+3)'($signed(w_chk));
+            wire signed [CS_BITS+2:0] s2_v = (CS_BITS+3)'({ds[t], 1'b0});
+            wire signed [CS_BITS+2:0] u2_v = (CS_BITS+3)'({ulp, 1'b0});
+            wire signed [CS_BITS+2:0] d_v  = (CS_BITS+3)'(ds[t]);
+            wire contained = sq_in ? ((w_v >= (u2_v - s2_v)) && (w_v < (s2_v + u2_v)))
+                                   : ((w_v >= -d_v) && (w_v < d_v));
+            `RUNTIME_ASSERT (~(enable && vld_in && ~|exc_in[4:2]) || contained,
+                ("%t: fdivsqrt SRT remainder out of bounds at stage %0d step %0d (sqrt=%b nro=%b)", $time, k, t, sq_in, nro_in))
+        `endif
+        `ifdef FDIVSQRT_SRT_COVERAGE
+            wire [1:0] cov_range = sq_in ? ds[t][SQRT_LEAD-1 -: 2] : ds[t][W_BITS-3 -: 2];
+            always @(posedge clk) begin
+                if (!reset && enable && vld_in && ~|exc_in[4:2] && !hold) begin
+                    dpi_fdivsqrt_srt_cov(int'(sq_in), int'(nro_in), int'($signed(est)),
+                                         int'(cov_range));
+                end
+            end
+        `endif
+        end
 
         wire [STAGE_W-1:0] s_out;
-        assign s_out[W_LO  +: CS_BITS]        = Ws_b;
-        assign s_out[WC_LO +: CS_BITS]        = Wc_b;
-        assign s_out[DS_LO +: W_BITS]         = DS_b;
-        assign s_out[QB_LO +: NR_BITS]        = qb_new;
+        assign s_out[W_LO  +: CS_BITS]        = ws[2];
+        assign s_out[WC_LO +: CS_BITS]        = wc[2];
+        assign s_out[DS_LO +: W_BITS]         = ds[2];
+        assign s_out[RM_LO +: W_BITS]         = rm[2];
+        assign s_out[QB_LO +: NR_BITS]        = qb[2];
         assign s_out[QI_LO]                   = qi_in;
         assign s_out[EXP_LO +: EXP_W]         = exp_in;
         assign s_out[SGN_LO]                  = sgn_in;
@@ -409,11 +456,35 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         assign s_out[SQ_LO]                   = sq_in;
         assign s_out[ISD_LO]                  = isd_in;
 
-        VX_pipe_register #(.DATAW (STAGE_W), .DEPTH (1)) srt_reg (
-            .clk (clk), .reset (reset),
-            .enable (enable && mask_pipe[PRE_LATENCY+INI_LATENCY-1+k]),
-            .data_in (s_out), .data_out (srt_stage[k+1])
+        // Q and RM have no bit below this stage's last digit (SQRT digits sit
+        // at the DIV places under NRO, one place above them otherwise), so the
+        // register leaves out the LIVE_LO bits under each.
+        localparam LIVE_LO = NR_BITS - 2 - 2*k;
+        localparam REG_W   = STAGE_W - 2 * LIVE_LO;
+        wire [REG_W-1:0] reg_in = {s_out[STAGE_W-1 : RM_LO + LIVE_LO],
+                                   s_out[RM_LO-1 : QB_LO + LIVE_LO],
+                                   s_out[QB_LO-1 : 0]};
+        wire [REG_W-1:0] reg_out;
+
+        VX_pipe_register #(
+            .DATAW (REG_W),
+            .DEPTH (1)
+        ) srt_reg (
+            .clk      (clk),
+            .reset    (reset),
+            .enable   (enable && vld_in),
+            .data_in  (reg_in),
+            .data_out (reg_out)
         );
+
+        if (LIVE_LO != 0) begin : g_dead
+            `UNUSED_VAR ({s_out[RM_LO +: LIVE_LO], s_out[QB_LO +: LIVE_LO]})
+            assign srt_stage[k+1] = {reg_out[REG_W-1 : RM_LO - LIVE_LO], LIVE_LO'(0),
+                                     reg_out[RM_LO-LIVE_LO-1 : QB_LO], LIVE_LO'(0),
+                                     reg_out[QB_LO-1 : 0]};
+        end else begin : g_full
+            assign srt_stage[k+1] = reg_out;
+        end
     end
 
     // =========================================================================
@@ -422,6 +493,7 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [CS_BITS-1:0]       Ws_cv  = srt_stage[NR_STAGES][W_LO  +: CS_BITS];
     wire [CS_BITS-1:0]       Wc_cv  = srt_stage[NR_STAGES][WC_LO +: CS_BITS];
     wire [W_BITS-1:0]        DS_cv  = srt_stage[NR_STAGES][DS_LO +: W_BITS];
+    wire [W_BITS-1:0]        RM_cv  = srt_stage[NR_STAGES][RM_LO +: W_BITS];
     wire [NR_BITS-1:0]       qb_cv  = srt_stage[NR_STAGES][QB_LO +: NR_BITS];
     wire                     qi_cv  = srt_stage[NR_STAGES][QI_LO];
     wire [EXP_W-1:0]         exp_cv = srt_stage[NR_STAGES][EXP_LO +: EXP_W];
@@ -429,6 +501,7 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire [INST_FRM_BITS-1:0] frm_cv = srt_stage[NR_STAGES][FRM_LO +: INST_FRM_BITS];
     wire [4:0]               exc_cv = srt_stage[NR_STAGES][EXC_LO +: 5];
     wire                     nro_cv = srt_stage[NR_STAGES][NRO_LO];
+    `UNUSED_VAR (nro_cv)
     wire                     sq_cv  = srt_stage[NR_STAGES][SQ_LO];
     wire                     isd_cv = srt_stage[NR_STAGES][ISD_LO];
 
@@ -438,12 +511,10 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     `UNUSED_VAR (W_cv_sum[CS_BITS])
 
     // ---- DIV CONV ----
-    wire [NR_BITS:0] Q_frac = {qb_cv, 1'b0} - {1'b0, {NR_BITS{1'b1}}};
-    `UNUSED_VAR (Q_frac[NR_BITS])
-    wire [NR_BITS:0] Q_tot  = {qi_cv, Q_frac[NR_BITS-1:0]};
-
+    // The first DIV digit is +1 (W_0 >= 0), so Q >= ulp and QM never borrows
+    // from the integer bit.
     wire              W_neg_div = W_cv[W_BITS-1];
-    wire [NR_BITS:0]  Q_corr    = W_neg_div ? (Q_tot - 1'b1) : Q_tot;
+    wire [NR_BITS:0]  Q_corr    = {qi_cv, W_neg_div ? RM_cv[NR_BITS-1:0] : qb_cv};
     wire [W_BITS-1:0] W_corr_div = W_neg_div ? (W_cv + DS_cv) : W_cv;
     wire              sticky_div_r = (W_corr_div != '0);
 
@@ -467,13 +538,23 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // The final SQRT remainder spans the full carry-save width: with SCALE_SQRT
     // equal to SCALE_DIV (F64 super format) it reaches -(2^(W_BITS-1)) - 2.
     wire              W_neg_sq  = W_cv_cs[CS_BITS-1];
-    wire [W_BITS-1:0] ulp_last  = nro_cv ? W_BITS'(1) : W_BITS'(2);
-    wire [W_BITS-1:0] S_corr    = W_neg_sq ? (DS_cv - ulp_last) : DS_cv;
+    wire [W_BITS-1:0] S_corr    = W_neg_sq ? RM_cv : DS_cv;
 
-    wire [CS_BITS-1:0] W_D_sq    = nro_cv ? ({1'b0, DS_cv} - {1'b0, ulp_last})
-                                          : ({DS_cv, 1'b0}  - {1'b0, ulp_last});
+    wire [CS_BITS-1:0] W_D_sq    = {DS_cv, 1'b0} - CS_BITS'(2);
     wire [CS_BITS-1:0] W_corr_sq = W_neg_sq ? (W_cv_cs + W_D_sq) : W_cv_cs;
     wire sticky_sq_w  = (W_corr_sq != '0);
+
+`ifdef SIMULATION
+    // Final remainder bound (last digit weight 2): -D <= W < D, or -2S + 2 <= W < 2S + 2.
+    wire signed [CS_BITS+2:0] cv_w  = (CS_BITS+3)'($signed(W_cv_cs));
+    wire signed [CS_BITS+2:0] cv_s2 = (CS_BITS+3)'({DS_cv, 1'b0});
+    wire signed [CS_BITS+2:0] cv_d  = (CS_BITS+3)'(DS_cv);
+    wire signed [CS_BITS+2:0] cv_two = (CS_BITS+3)'(2);
+    wire cv_contained = sq_cv ? ((cv_w >= (cv_two - cv_s2)) && (cv_w < (cv_s2 + cv_two)))
+                              : ((cv_w >= -cv_d) && (cv_w < cv_d));
+    `RUNTIME_ASSERT (~(enable && valid_conv && ~|exc_cv[4:2]) || cv_contained,
+        ("%t: fdivsqrt final remainder out of bounds (sqrt=%b nro=%b)", $time, sq_cv, nro_cv))
+`endif
 
     // S_corr leading bit at SQRT_LEAD; man=[LEAD -: act_sig], guard=[LEAD-act_sig], etc.
     wire [SUPER_SIG-1:0] man_sq_d   = S_corr[SQRT_LEAD -: SUPER_SIG];
@@ -574,30 +655,39 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     wire sub_sticky = (dsh == 0) ? (s_round | s_sticky)
                     : ((huge_denorm ? (|s_man) : (|(s_man & below_gmsk))) | s_guard | s_round | s_sticky);
 
-    wire [SUPER_SIG-1:0] abs_rounded;
-    wire        round_sign, exact_zero;
+    wire        round_up, round_sign, exact_zero;
     VX_fp_rounding #(.DAT_WIDTH(SUPER_SIG)) u_rnd (
         .abs_value_i            (sub_man),
         .sign_i                 (s_sign),
         .round_sticky_bits_i    ({sub_guard, sub_sticky}),
         .rnd_mode_i             (s_frm),
         .effective_subtraction_i(1'b0),
-        .abs_rounded_o          (abs_rounded),
+        `UNUSED_PIN             (abs_rounded_o),
         .sign_o                 (round_sign),
         .exact_zero_o           (exact_zero),
-        `UNUSED_PIN             (round_up_o)
+        .round_up_o             (round_up)
     );
+
+    // Select-add: man+1 is formed beside the round decision, and the carries
+    // the exponent and overflow need come from the all-ones test of sub_man,
+    // not from the incremented value, so neither waits on the adder.
+    wire [SUPER_SIG-1:0] man_inc     = sub_man + SUPER_SIG'(1);
+    wire [SUPER_SIG-1:0] abs_rounded = round_up ? man_inc : sub_man;
+    `UNUSED_VAR (abs_rounded[SUPER_MAN])
 
     // A subnormal that rounds up into the hidden bit becomes the smallest
     // normal: the carry leaves the active format's significand (bit 23 for F32).
-    wire sub_carry = act_d ? abs_rounded[SUPER_MAN] : abs_rounded[23];
+    // Bit k of sub_man + round_up is sub_man[k] ^ (round_up & &sub_man[k-1:0]).
+    wire sub_carry = act_d ? (sub_man[SUPER_MAN] ^ (round_up & (&sub_man[SUPER_MAN-1:0])))
+                           : (sub_man[23] ^ (round_up & (&sub_man[22:0])));
     wire norm_carry;
     if (HAS_D) begin : g_rcarry_d
-        wire rc_d = (abs_rounded == '0) & (sub_man != '0); // 53-bit wrap (F64)
-        wire rc_s = abs_rounded[24];                       // carry out of 24-bit man (F32)
+        wire rc_d = round_up & (&sub_man);       // 53-bit wrap (F64)
+        // Carry out of the 24-bit F32 significand; bits above it are zero.
+        wire rc_s = sub_man[24] ^ (round_up & (&sub_man[23:0]));
         assign norm_carry = act_d ? rc_d : rc_s;
     end else begin : g_rcarry_s
-        assign norm_carry = (abs_rounded == '0) & (sub_man != '0); // 24-bit wrap
+        assign norm_carry = round_up & (&sub_man); // 24-bit wrap
     end
     wire [EXP_W-1:0] fin_exp = result_sub ? (sub_carry ? EXP_W'(1) : '0)
                                           : (norm_carry ? s_exp_p1 : s_exp_bits);
@@ -631,7 +721,7 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         else                           res_s = norm_s; // includes subnormals
     end
 
-    // Pack into FLEN: F64 fills the width; F32 is NaN-boxed (upper bits ones).
+    // Pack into FLEN: F64 fills the width; F32 is sign-extended (Zfinx).
     // The F64 packing is only elaborated when HAS_D (fin_exp/fin_man are wide enough).
     wire [FLEN-1:0] nrm_result;
     if (HAS_D) begin : g_pack_d
@@ -648,7 +738,7 @@ module VX_fdivsqrt_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
             else if (is_zero | exact_zero) res_d = zero_d;
             else                           res_d = norm_d; // includes subnormals
         end
-        assign nrm_result = act_d ? FLEN'(res_d) : {{(FLEN-32){1'b1}}, res_s};
+        assign nrm_result = act_d ? FLEN'(res_d) : FLEN'(signed'(res_s));
     end else begin : g_pack_s
         assign nrm_result = FLEN'(res_s);
         `UNUSED_VAR (fin_man_d)

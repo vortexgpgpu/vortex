@@ -9,10 +9,11 @@ The directory/file layout of the Vortex codebase is as follows:
   layered over `VX_config.toml` (see [Hardware Profiles](simulation.md#hardware-profiles))
 - `ci`: continuous integration scripts
   - `testcases`: declarative test catalog (YAML), executed by the pytest harness
-  - `baselines/perf`: golden performance baselines for the perf-regression gate
-  - `baselines/synthesis/xilinx`: golden FPGA synthesis baselines for the fpga_gate
+  - `baselines/sim_gate`: golden rtlsim cycle baselines of the `sim_gate` suites
+  - `baselines/fpga_image`: golden card cycles of the fpga_gate's U55C images
   - `baselines/synthesis/yosys`: golden ASIC synthesis baselines for the asic_gate
-  - `synth_gate.py`: synthesis-regression gate; `fpga_gate.py`/`asic_gate.py` pin its tool
+  - `synth_gate.py`: synthesis-regression gate; `logic_gate.py`/`asic_gate.py` pin its tool
+  - `fpga_image_gate.py`: the fpga_gate, two whole GPUs built as U55C images and run on the card
   - `blackbox.sh`: universal application launcher for all drivers
   - `regression.sh`: local entry point into the CI catalog
 - `docs`: documentation
@@ -29,6 +30,8 @@ The directory/file layout of the Vortex codebase is as follows:
     - `rtu`: ray-tracing unit (BVH traversal, intersection)
     - `raster`, `tex`, `om`, `gfx`: graphics fixed-function pipeline
       (rasterizer, texture units, output merger, shared graphics logic)
+    - `geom`: the cluster's geometry front end (vertex fetch, setup, cull,
+      record writer, record fork to the raster engines)
     - `display`: display engine (scanout CRTC beside the command processor)
     - `afu`: FPGA accelerator functional unit shells (OPAE, XRT, AVED, Kria)
     - `interfaces`: SystemVerilog interfaces for inter-module communication
@@ -60,7 +63,8 @@ The directory/file layout of the Vortex codebase is as follows:
     hardware models, shared helpers) — never installed
   - `gfx`: graphics fixed-function software emitters
 - `sim`: simulators
-  - `simx`: cycle-approximate C++ simulator
+  - `simx`: cycle-approximate C++ simulator; its units mirror `hw/rtl`
+    (`geom`: the geometry front end, `raster`, `tex`, `om`, `rtu`, ...)
   - `rtlsim`: Verilator-based processor RTL simulator
   - `opaesim`: Intel OPAE AFU RTL simulator
   - `xrtsim`: Xilinx XRT AFU RTL simulator
@@ -80,8 +84,8 @@ The directory/file layout of the Vortex codebase is as follows:
   - `raytracing`: ray-tracing unit tests
   - `runtime`: driver API tests
   - `mpi`: multi-process tests
-- `third_party`: external library submodules (cvfpu, softfloat, hardfloat,
-  ramulator, cocogfx); `ramulator_ext` holds the build of the GDDR6 device
+- `third_party`: external library submodules (cvfpu, softfloat, ramulator,
+  cocogfx); `ramulator_ext` holds the build of the GDDR6 device
   model Ramulator ships but does not build
 - `perf`: performance analysis resources
 - `miscs`: miscellaneous resources

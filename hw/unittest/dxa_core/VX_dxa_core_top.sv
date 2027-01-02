@@ -58,15 +58,16 @@ module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output wire                          dxa_req_ready,
 
     // -----------------------------------------------------------------------
-    // LMEM bank-write bus (master, SOCKET_SIZE ports)
+    // LMEM bank-write bus (master): one port, as VX_cluster gives each DXA worker
     // -----------------------------------------------------------------------
-    output wire [`VX_CFG_SOCKET_SIZE-1:0]                       lmem_req_valid,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0]                       lmem_req_rw,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_ADDR_W-1:0]  lmem_req_addr,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_WORD_SIZE*8-1:0] lmem_req_data,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_WORD_SIZE-1:0] lmem_req_byteen,
-    output wire [`VX_CFG_SOCKET_SIZE-1:0][DXA_LMEM_ATTR_W-1:0]  lmem_req_attr,
-    input  wire [`VX_CFG_SOCKET_SIZE-1:0]                       lmem_req_ready,
+    output wire [0:0]                       lmem_req_valid,
+    output wire [0:0]                       lmem_req_rw,
+    output wire [0:0][DXA_LMEM_ADDR_W-1:0]  lmem_req_addr,
+    output wire [0:0][DXA_LMEM_WORD_SIZE*8-1:0] lmem_req_data,
+    output wire [0:0][DXA_LMEM_WORD_SIZE-1:0] lmem_req_byteen,
+    output wire [0:0][DXA_LMEM_ATTR_W-1:0]  lmem_req_attr,
+    output wire [0:0]                       lmem_req_done,   // the write completes a transfer
+    input  wire [0:0]                       lmem_req_ready,
 
     // -----------------------------------------------------------------------
     // Global memory bus (master, GMEM_OUT_PORTS ports)
@@ -107,21 +108,25 @@ module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
-        .TAG_WIDTH   (DXA_LMEM_TAG_W),
+        .TAG_WIDTH   (DXA_LMEM_OUT_TAG_W), // with the worker select, as VX_socket
         .ATTR_WIDTH (DXA_LMEM_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
-    ) lmem_bus_if[`VX_CFG_SOCKET_SIZE]();
+    ) lmem_bus_if[1]();
 
-    for (genvar i = 0; i < `VX_CFG_SOCKET_SIZE; i++) begin
+    for (genvar i = 0; i < 1; i++) begin
         assign lmem_req_valid[i]         = lmem_bus_if[i].req_valid;
         assign lmem_req_rw[i]            = lmem_bus_if[i].req_data.rw;
         assign lmem_req_addr[i]          = lmem_bus_if[i].req_data.addr;
         assign lmem_req_data[i]          = lmem_bus_if[i].req_data.data;
         assign lmem_req_byteen[i]        = lmem_bus_if[i].req_data.byteen;
         assign lmem_req_attr[i]         = lmem_bus_if[i].req_data.attr;
+        assign lmem_req_done[i]         = lmem_bus_if[i].req_data.attr[DXA_LMEM_DONE_W-1];
         assign lmem_bus_if[i].req_ready  = lmem_req_ready[i];
         assign lmem_bus_if[i].rsp_valid  = 1'b0;
         assign lmem_bus_if[i].rsp_data   = '0;
+        // writes only: no response returns on the worker select in the tag
+        `UNUSED_VAR (lmem_bus_if[i].req_data.tag)
+        `UNUSED_VAR (lmem_bus_if[i].rsp_ready)
     end
 
     VX_mem_bus_if #(

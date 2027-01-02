@@ -52,6 +52,12 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     // Bank-parallel LMEM read port.
     VX_mem_bus_if.master                                                 tcu_lmem_if,
 
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    // Tensor-job steps own the tile buffers; warps do not issue WGMMA.
+    input  tcu_tbuf_req_t [BLOCK_SIZE-1:0]                               job_req,
+    VX_mem_bus_if.slave                                                  job_cp_lmem_if,
+`endif
+
     // Outputs to the blocks.
     output wire [BLOCK_SIZE-1:0][TCU_WG_RS2_WIDTH-1:0][`VX_CFG_XLEN-1:0] bbuf_rs2_data,
     output wire [BLOCK_SIZE-1:0]                                         bbuf_ready,
@@ -59,6 +65,9 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    assign cta_conflict = '0;
+`else
     // -----------------------------------------------------------------------
     // CTA lock. is_first_uop / is_last_uop come from op_args.tcu, set by
     // VX_tcu_uops. A WGMMA holds only the slice's TCU, never the FU lock.
@@ -66,6 +75,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     wire [BLOCK_SIZE-1:0]                  is_wgmma_b_w;
     wire [BLOCK_SIZE-1:0][NCTA_WIDTH-1:0]  new_cta_b_w;
     wire [BLOCK_SIZE-1:0]                  exec_fire_b_w;
+    wire [BLOCK_SIZE-1:0]                  exec_valid_b_w;
     wire [BLOCK_SIZE-1:0]                  is_first_uop_b_w;
     wire [BLOCK_SIZE-1:0]                  is_last_uop_b_w;
     wire [BLOCK_SIZE-1:0]                  is_setup_uop_b_w;
@@ -81,19 +91,18 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
                     `endif
                        ;
         assign is_setup_uop_b_w[bi] = is_wgmma_op && !exec_if[bi].data.header.wb;
-        assign needs_setup_b_w[bi] =
-            `ifdef VX_CFG_TCU_FEDP2K
-                is_wgmma_op && !exec_if[bi].data.op_args.tcu.a_from_smem
+        // a dense uop with A in registers takes the B descriptor in a setup
+        // uop under FEDP2K and with packed registers (XLEN 64), as VX_tcu_uops
+        assign needs_setup_b_w[bi] = (1'(TCU_FEDP2K_EN) || 1'(MTX_PACKED))
+                && is_wgmma_op && !exec_if[bi].data.op_args.tcu.a_from_smem
             `ifdef VX_CFG_TCU_SPARSE_ENABLE
                 && (exec_if[bi].data.op_type != INST_TCU_WGMMA_SP)
-            `endif
-            `else
-                1'b0
             `endif
                 ;
         assign is_wgmma_b_w[bi]     = exec_if[bi].valid && is_wgmma_op && !is_setup_uop_b_w[bi];
         assign new_cta_b_w[bi]      = exec_if[bi].data.header.cta_id;
         assign exec_fire_b_w[bi]    = exec_if[bi].valid && exec_if[bi].ready;
+        assign exec_valid_b_w[bi]   = exec_if[bi].valid;
         assign is_first_uop_b_w[bi] = is_wgmma_op && exec_if[bi].data.op_args.tcu.is_first_uop;
         assign is_last_uop_b_w[bi]  = is_wgmma_op && exec_if[bi].data.op_args.tcu.is_last_uop;
         assign desc_b_b_w[bi]       = exec_if[bi].data.rs2_data[0];
@@ -104,7 +113,7 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             desc_b_r <= '0;
         end else begin
             for (int bi = 0; bi < BLOCK_SIZE; ++bi) begin
-                if (exec_fire_b_w[bi]
+                if (exec_valid_b_w[bi]
                  && (is_setup_uop_b_w[bi]
                   || (is_first_uop_b_w[bi] && !needs_setup_b_w[bi]))) begin
                     desc_b_r[bi] <= desc_b_b_w[bi];
@@ -112,7 +121,6 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             end
         end
     end
-
     VX_tcu_cta_lock #(
         .INSTANCE_ID (`SFORMATF(("%s-lockstep", INSTANCE_ID))),
         .BLOCK_SIZE  (BLOCK_SIZE)
@@ -147,20 +155,26 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         assign req[bi].cta_id       = exec_if[bi].data.header.cta_id;
         assign req[bi].step_m       = exec_if[bi].data.op_args.tcu.step_m;
         assign req[bi].step_k       = exec_if[bi].data.op_args.tcu.step_k;
-        assign req[bi].step_n       = exec_if[bi].data.op_args.tcu.step_n;
+        assign req[bi].step_n       = TCU_TBUF_N_W'(exec_if[bi].data.op_args.tcu.step_n);
         assign req[bi].cd_nregs     = exec_if[bi].data.op_args.tcu.cd_nregs;
         wire use_live_desc = is_first_uop_b_w[bi]
                           && !needs_setup_b_w[bi];
         assign req[bi].desc_b       = use_live_desc ? exec_if[bi].data.rs2_data[0] : desc_b_r[bi];
         assign req[bi].is_first_uop = exec_if[bi].data.op_args.tcu.is_first_uop;
+        assign req[bi].pf_n         = '0;
         assign req[bi].is_last_uop  = exec_if[bi].data.op_args.tcu.is_last_uop;
         assign req[bi].setup_fire   = exec_if[bi].valid && exec_if[bi].ready && is_setup_uop;
+        // B is released after its last m-step: every uop of a packed (dense,
+        // XLEN 64) WGMMA covers both
         assign req[bi].pass_fire    = exec_fire_b_w[bi] && is_wgmma_b_w[bi]
-                                    && (exec_if[bi].data.op_args.tcu.step_m == 4'(TCU_WG_M_STEPS - 1));
+                                    && ((exec_if[bi].data.op_args.tcu.step_m == 4'(TCU_WG_M_STEPS - 1))
+                                     || (1'(MTX_PACKED) && (exec_if[bi].data.op_type == INST_TCU_WGMMA)));
     `ifdef VX_CFG_TCU_SPARSE_ENABLE
         assign req[bi].is_sparse = (exec_if[bi].data.op_type == INST_TCU_WGMMA_SP);
     `endif
     end
+
+`endif
 
 `ifdef PERF_ENABLE
     wire [PERF_CTR_BITS-1:0] tbuf_stalls_w;
@@ -183,7 +197,12 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .abuf_stalls    (abuf_stalls),
         .abuf_lmem_reads(abuf_lmem_reads),
     `endif
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        .req            (job_req),
+        .tcu_cp_lmem_if (job_cp_lmem_if),
+    `else
         .req            (req),
+    `endif
         .abuf_lmem_if   (abuf_lmem_if),
         .tcu_lmem_if    (tcu_lmem_if),
         .bbuf_rs2_data  (bbuf_rs2_data),
@@ -225,6 +244,13 @@ module VX_tcu_wgmma import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     end
     assign tcu_perf.wgmma_instrs = wgmma_instrs_ctr_r;
     assign tcu_perf.wgmma_stalls = wgmma_stalls_ctr_r;
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    assign tcu_perf.mma_busy     = '0;
+    assign tcu_perf.opnd_waits   = '0;
+    assign tcu_perf.job_other    = '0;
+    assign tcu_perf.idle         = '0;
+    assign tcu_perf.tmem_xfers   = '0;
+`endif
 `endif
 
 endmodule

@@ -57,10 +57,22 @@ ProcessorImpl::ProcessorImpl()
   : clusters_(VX_CFG_NUM_CLUSTERS)
 {
   SimPlatform::instance().initialize();
+  static_assert(!VX_CFG_L2_SLICE_BIND || (VX_CFG_NUM_CLUSTERS == 1 && VX_CFG_L2_ENABLED && !VX_CFG_L3_ENABLED),
+                "slice binding requires a single cluster with L2 as the LLC");
+  static_assert(!VX_CFG_L2_SLICE_BIND || (ispow2(VX_CFG_PLATFORM_MEMORY_NUM_BANKS) && VX_CFG_PLATFORM_MEMORY_NUM_BANKS <= 64 && VX_CFG_L2_NUM_BANKS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS && VX_CFG_L2_MEM_PORTS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS && VX_CFG_L3_MEM_PORTS == VX_CFG_PLATFORM_MEMORY_NUM_BANKS),
+                "slice binding requires equal power-of-two counts of L2 banks, memory ports, and DRAM channels");
+  static_assert(!VX_CFG_L2_SLICE_BIND || (ispow2(VX_CFG_L2_SLICE_GRANULE) && VX_CFG_L2_SLICE_GRANULE >= VX_CFG_L2_LINE_SIZE && VX_CFG_L2_SLICE_GRANULE >= VX_CFG_PLATFORM_MEMORY_DATA_SIZE && ispow2(VX_CFG_PLATFORM_MEMORY_DATA_SIZE) && VX_CFG_PLATFORM_MEMORY_DATA_SIZE == VX_CFG_MEM_BLOCK_SIZE && VX_CFG_L2_SECTOR_SIZE == VX_CFG_MEM_BLOCK_SIZE && VX_CFG_L3_SECTOR_SIZE == VX_CFG_L2_SECTOR_SIZE),
+                "slice binding requires a granule of at least one line and matching memory transfer sizes");
+  static_assert(!VX_CFG_L2_SLICE_BIND || (log2ceil(VX_CFG_L2_SLICE_GRANULE) + log2ceil(VX_CFG_PLATFORM_MEMORY_NUM_BANKS) + (VX_CFG_PLATFORM_MEMORY_NUM_BANKS > 1) <= VX_CFG_MEM_ADDR_WIDTH),
+                "slice binding granule and channel bits must fit the physical address");
+
   SimPlatform::instance().set_num_workers(SIMX_NUM_WORKERS);
   SimPlatform::instance().set_quantum(SIMX_QUANTUM_CYCLES);
 
-	assert(VX_CFG_PLATFORM_MEMORY_DATA_SIZE == VX_CFG_MEM_BLOCK_SIZE);
+  // Its DXA path moves whole memory blocks; VX_config.toml rejects a narrower
+  // beat at configure time, for the RTL too.
+  static_assert(VX_CFG_PLATFORM_MEMORY_DATA_SIZE >= VX_CFG_MEM_BLOCK_SIZE,
+                "SimX needs a platform beat wide enough for one memory block");
 
   // create kernel management unit (SimObject)
   constexpr uint32_t total_cores = VX_CFG_NUM_CLUSTERS * NUM_SOCKETS * VX_CFG_SOCKET_SIZE;
@@ -69,7 +81,7 @@ ProcessorImpl::ProcessorImpl()
   // create memory simulator; with the CP writing into the last-level cache,
   // the memory side carries a transfer's fills across the launch reset
   auto dram_config = DramSim::platform_config();
-  dram_config.block_size = VX_CFG_MEM_BLOCK_SIZE;
+
   {
     SimPlatform::LaunchKeepScope keep(CP_ON_L2 != 0 || CP_ON_L3 != 0);
     memsim_ = Memory::Create("dram", Memory::Config{VX_CFG_L3_MEM_PORTS, dram_config});
@@ -87,6 +99,9 @@ ProcessorImpl::ProcessorImpl()
   // Draw kicks: a grid-less start reaches every cluster's raster engine.
   for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
     kmu_->kick_out.at(i).bind(&clusters_.at(i)->raster_core()->kick_in);
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    kmu_->geom_kick_out.at(i).bind(&clusters_.at(i)->geom_core()->kick_in);
+#endif
   }
 #endif
 
@@ -178,7 +193,8 @@ ProcessorImpl::ProcessorImpl()
       true,                            // core-response register (behind the bypass layer)
       0,                               // read_merge
       CP_ON_L3 != 0,                   // write_around
-      VX_CFG_L3_MRSQ_SIZE != 0,        // memory-response queue
+      VX_CFG_L3_MRSQ_SIZE,        // memory-response queue
+      false, true, false, false, false, true, VX_CFG_L3_CRSQ_SIZE, VX_CFG_L3_MREQ_SIZE,
       }
     );
   }
@@ -212,23 +228,30 @@ ProcessorImpl::ProcessorImpl()
 
 #ifdef VX_CFG_VM_ENABLE
   // Device-level walker: every cluster's L2-TLB miss link folds through the
-  // mux into one shared Ptw whose PTE fetches ride the LLC.
+  // mux into one shared Ptw whose PTE fetches ride the LLC. The mux is the
+  // RTL's device arbiter, registered both ways; with one cluster that
+  // arbiter is a wire and the cluster's link binds to the walker directly.
   dev_ptw_ = Ptw::Create("dev-ptw");
-  dev_ptw_mux_ = PtwMux::Create("dev-ptwmux", VX_CFG_NUM_CLUSTERS);
-  for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
-    clusters_.at(i)->ptw_req_out().bind(&dev_ptw_mux_->ReqIn.at(i));
-    dev_ptw_mux_->RspOut.at(i).bind(&clusters_.at(i)->ptw_rsp_in());
+  if constexpr (VX_CFG_NUM_CLUSTERS > 1) {
+    dev_ptw_mux_ = PtwMux::Create("dev-ptwmux", VX_CFG_NUM_CLUSTERS);
+    for (uint32_t i = 0; i < VX_CFG_NUM_CLUSTERS; ++i) {
+      clusters_.at(i)->ptw_req_out().bind(&dev_ptw_mux_->ReqIn.at(i));
+      dev_ptw_mux_->RspOut.at(i).bind(&clusters_.at(i)->ptw_rsp_in());
+    }
+    dev_ptw_mux_->ReqOut.bind(&dev_ptw_->ReqIn);
+    dev_ptw_->RspOut.bind(&dev_ptw_mux_->RspIn);
+  } else {
+    clusters_.at(0)->ptw_req_out().bind(&dev_ptw_->ReqIn);
+    dev_ptw_->RspOut.bind(&clusters_.at(0)->ptw_rsp_in());
   }
-  dev_ptw_mux_->ReqOut.bind(&dev_ptw_->ReqIn);
-  dev_ptw_->RspOut.bind(&dev_ptw_mux_->RspIn);
   // PTE fetches ride the LLC: the single cluster's L2 when that L2 is the
   // LLC (PTW_ON_L2), the L3's dedicated client slot otherwise.
   if constexpr (PTW_ON_L2 != 0) {
     dev_ptw_->MemReqOut.bind(&clusters_.at(0)->ptw_mem_req_in());
     clusters_.at(0)->ptw_mem_rsp_out().bind(&dev_ptw_->MemRspIn);
   } else {
-    dev_ptw_->MemReqOut.bind(l3cache_->core_req_in.at(VX_CFG_L3_PTW_IDX));
-    l3cache_->core_rsp_out.at(VX_CFG_L3_PTW_IDX)->bind(&dev_ptw_->MemRspIn);
+    dev_ptw_->MemReqOut.bind(l3cache_->core_req_in.at(L3_PTW_IDX));
+    l3cache_->core_rsp_out.at(L3_PTW_IDX)->bind(&dev_ptw_->MemRspIn);
   }
 #endif
 
@@ -245,9 +268,18 @@ ProcessorImpl::ProcessorImpl()
     }
   }
 
-  // connect L3 memory interfaces
+  // connect L3 memory interfaces. With the geometry unit and no cache level
+  // to acknowledge its writes, the memory answers them, and the requests reach
+  // it through the register that follows the write hold (VX_mem_wrsp).
   for (uint32_t i = 0; i < VX_CFG_L3_MEM_PORTS; ++i) {
+#if defined(VX_CFG_EXT_GEOM_ENABLE) && !VX_CFG_L2_ENABLED && !VX_CFG_L3_ENABLED
+    snprintf(sname, 100, "mem-wrsp-req%u", i);
+    auto req_reg = DelayBuffer<MemReq>::Create(sname, 1);
+    l3cache_->mem_req_out.at(i)->bind(&req_reg->In);
+    req_reg->Out.bind(memsim_->mem_req_in.at(i));
+#else
     l3cache_->mem_req_out.at(i)->bind(memsim_->mem_req_in.at(i));
+#endif
     memsim_->mem_rsp_out.at(i)->bind(l3cache_->mem_rsp_in.at(i));
   }
 
@@ -280,13 +312,9 @@ void ProcessorImpl::attach_ram(RAM* ram) {
 #endif
 }
 
-void ProcessorImpl::flush_caches(uint32_t fence_op) {
-  // Cache hierarchy is drained inside-out: issue all L1 flush_begin() calls
-  // up-front so icache, dcache, and graphics caches flush in parallel, then
-  // tick until all surfaces report flush_done().
-
-  // L1 surfaces: dcache + icache + graphics caches.
-  // Each walks, writing back and dropping its lines, under the fence rule.
+void ProcessorImpl::flush_begin(uint32_t fence_op) {
+  // A core's tokens flush its dcache and, forwarded, the L2 and L3; the
+  // caches that forward no flush are walked under the same fence rule.
   for (auto& cluster : clusters_) {
     cluster->dcache_flush_begin(fence_op);
     cluster->icache_flush_begin();
@@ -303,43 +331,38 @@ void ProcessorImpl::flush_caches(uint32_t fence_op) {
     cluster->rtcache_flush_begin();
 #endif
   }
-  tick_until([&]() {
-    bool all_done = true;
-    for (auto& cluster : clusters_) {
-      if (!cluster->dcache_flush_done()) { all_done = false; break; }
-      if (!cluster->icache_flush_done()) { all_done = false; break; }
+}
+
+bool ProcessorImpl::flush_done(uint32_t core_id) const {
+  for (auto &cluster : clusters_) {
+    if (!cluster->dcache_flush_done(core_id)) {
+      return false;
+    }
+    if (!cluster->icache_flush_done()) {
+      return false;
+    }
 #ifdef VX_CFG_EXT_TEX_ENABLE
-      if (!cluster->tcache_flush_done()) { all_done = false; break; }
+    if (!cluster->tcache_flush_done()) {
+      return false;
+    }
 #endif
 #ifdef VX_CFG_EXT_RASTER_ENABLE
-      if (!cluster->rcache_flush_done()) { all_done = false; break; }
+    if (!cluster->rcache_flush_done()) {
+      return false;
+    }
 #endif
 #ifdef VX_CFG_EXT_OM_ENABLE
-      if (!cluster->ocache_flush_done()) { all_done = false; break; }
+    if (!cluster->ocache_flush_done()) {
+      return false;
+    }
 #endif
 #ifdef VX_CFG_EXT_RTU_ENABLE
-      if (!cluster->rtcache_flush_done()) { all_done = false; break; }
+    if (!cluster->rtcache_flush_done()) {
+      return false;
+    }
 #endif
-    }
-    return all_done && SimPlatform::instance().idle();
-  });
-
-  // L2 caches.
-  for (auto& cluster : clusters_) {
-    cluster->l2_flush_begin(fence_op);
   }
-  tick_until([&]() {
-    for (auto& cluster : clusters_) {
-      if (!cluster->l2_flush_done()) {
-        return false;
-      }
-    }
-    return SimPlatform::instance().idle();
-  });
-
-  // L3 cache (single instance at processor level).
-  l3cache_->flush_begin(fence_op);
-  tick_until([&]() { return l3cache_->flush_done() && SimPlatform::instance().idle(); });
+  return true;
 }
 
 // VX_SIMX_LAUNCH_LOG=1 prints one line per launch to stderr: the kernel entry,
@@ -381,7 +404,7 @@ int ProcessorImpl::run() {
     for (auto &cluster : clusters_) {
       raster0 += cluster->raster_core()->perf_stats().raster_cycles;
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-      const auto &g = cluster->raster_core()->geom_perf_stats();
+      const auto &g = cluster->geom_core()->perf_stats();
       geom_busy0 += g.busy_cycles;
       geom_recs0 += g.records;
       geom_culled0 += g.small_culled;
@@ -466,7 +489,7 @@ int ProcessorImpl::run() {
 #ifdef VX_CFG_EXT_GEOM_ENABLE
     uint64_t geom_busy1 = 0, geom_recs1 = 0, geom_culled1 = 0, geom_prims1 = 0, geom_jobs1 = 0;
     for (auto &cluster : clusters_) {
-      const auto &g = cluster->raster_core()->geom_perf_stats();
+      const auto &g = cluster->geom_core()->perf_stats();
       geom_busy1 += g.busy_cycles;
       geom_recs1 += g.records;
       geom_culled1 += g.small_culled;
@@ -600,10 +623,11 @@ int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
     return 0;
   }
   if (addr == VX_DCR_BASE_CACHE_FLUSH) {
-    // The flush itself runs on the per-core reads.
-    flush_op_ = value & ((1u << VX_FENCE_OP_BITS) - 1);
+    // The write starts every core's flush; the per-core reads wait for them.
+    uint32_t flush_op = value & ((1u << VX_FENCE_OP_BITS) - 1);
     // a cache flush is ACQ|REL at device or system scope
-    assert((flush_op_ | VX_FENCE_SYS) == (VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS));
+    assert((flush_op | VX_FENCE_SYS) == (VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS));
+    this->flush_begin(flush_op);
     return 0;
   }
 #ifdef VX_CFG_VM_ENABLE
@@ -638,10 +662,13 @@ int ProcessorImpl::dcr_write(uint32_t addr, uint32_t value) {
 
 int ProcessorImpl::dcr_read(uint32_t addr, uint32_t tag, uint32_t* value) {
   if (addr == VX_DCR_BASE_CACHE_FLUSH) {
-    // After flush_caches() returns every dirty line of the flushed levels has
-    // reached memsim_'s backing RAM; a device-scope flush leaves the shared
-    // last-level cache in place.
-    this->flush_caches(flush_op_);
+    // The core's tokens are answered once every dirty line of the levels
+    // they flush has reached memory; a device-scope flush leaves the shared
+    // last-level cache in place. The read also waits for the other cores'
+    // flushes still in flight, which the launch reset must not meet.
+    uint32_t core_id = tag & 0xffff;
+    assert(core_id < VX_CFG_NUM_CLUSTERS * VX_CFG_NUM_CORES);
+    tick_until([&]() { return this->flush_done(core_id) && SimPlatform::instance().idle(); });
     *value = 0;
     return 0;
   }
@@ -716,6 +743,10 @@ void Processor::attach_ram(RAM* mem) {
 
 void Processor::reset() {
   impl_->reset();
+}
+
+void Processor::shutdown() {
+  SimPlatform::instance().shutdown();
 }
 
 void Processor::cp_mem_write(uint64_t addr, const void* src, uint64_t size, bool noalloc) {

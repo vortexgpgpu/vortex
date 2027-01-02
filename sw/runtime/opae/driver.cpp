@@ -81,6 +81,8 @@ int drv_init(opae_drv_api_t* opae_drv_funcs) {
 	SET_API (fpgaGetUserClock);
 	SET_API (fpgaCopyBuffer);
 	SET_API (fpgaErrStr);
+  SET_API(fpgaWriteMMIO32);
+  SET_API(fpgaReadMMIO32);
 
   return 0;
 }

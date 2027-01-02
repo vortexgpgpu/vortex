@@ -1,0 +1,120 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 420" role="img" aria-label="Tagless DXA reads. Before, each read held a slot in a per-read table (LMEM address, offset, length, out-of-bounds and last bits) found by a free-slot finder, and VX_CFG_DXA_MAX_INFLIGHT slots bounded the reads in flight; that table is removed. Now the address generator emits each line's address with a tag: the transfer context and the line tag, which holds the line's LMEM place, the offset and the length of its bytes in the line. The read leaves through a two-entry request buffer to global memory; an out-of-bounds line reads nothing and its tag waits in a two-entry queue. A response's tag is the line's placement, so the SMEM writer writes it to local memory with no lookup and no arithmetic. Each context counts its lines between issue and drain, and the write of its last line completes the transfer. Only the memory's backpressure bounds the reads in flight.">
+  <title>Tagless DXA reads. Before, each read held a slot in a per-read table (LMEM address, offset, length, out-of-bounds and last bits) found by a free-slot finder, and VX_CFG_DXA_MAX_INFLIGHT slots bounded the reads in flight; that table is removed. Now the address generator emits each line's address with a tag: the transfer context and the line tag, which holds the line's LMEM place, the offset and the length of its bytes in the line. The read leaves through a two-entry request buffer to global memory; an out-of-bounds line reads nothing and its tag waits in a two-entry queue. A response's tag is the line's placement, so the SMEM writer writes it to local memory with no lookup and no arithmetic. Each context counts its lines between issue and drain, and the write of its last line completes the transfer. Only the memory's backpressure bounds the reads in flight.</title>
+  <defs><marker id="dxatl_a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1b2733"/></marker><marker id="dxatl_g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#1f7a4d"/></marker><marker id="dxatl_m" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,0 L10,5 L0,10 z" fill="#9aa5ae"/></marker></defs>
+  <style>
+    text { font-family: Helvetica, Arial, sans-serif; fill: #1b2733; font-size: 11.5px; }
+    .dh { font-size: 13px; font-weight: bold; }
+    .dm { fill: #5a6772; font-size: 11px; }
+    .ds { font-size: 10.5px; }
+    .db { fill: #fbfcfd; stroke: #5a7184; stroke-width: 1.2; }
+    .dgood { fill: #e3f3ea; stroke: #1f7a4d; stroke-width: 1.2; }
+    .didle { fill: #f3f5f8; stroke: #c9d1d9; stroke-width: 1.2; }
+    .dold { fill: #f6f7f9; stroke: #b5bec6; stroke-width: 1.1; }
+    .ln { stroke: #1b2733; stroke-width: 1.3; fill: none; }
+    .lg { stroke: #1f7a4d; stroke-width: 1.5; fill: none; }
+    .lm { stroke: #9aa5ae; stroke-width: 1.2; fill: none; }
+    .lx { stroke: #b3261e; stroke-width: 2.2; fill: none; }
+    .dash { stroke-dasharray: 4 3; }
+    text.o-t { fill: #8a949c; }
+    text.x-t { fill: #b3261e; }
+    text.g-t { fill: #1f7a4d; }
+  </style>
+  <rect width="760" height="420" fill="#ffffff"/>
+  <text x="380" y="20" class="dh" text-anchor="middle">DXA reads: the tag says where the line lands</text>
+
+  <!-- before: per-read slot table, crossed out -->
+  <text x="16" y="46" class="dm">Before: a slot per read</text>
+  <rect x="16" y="54" width="84" height="36" class="dold"/>
+  <text x="58" y="70" text-anchor="middle" class="ds o-t">address gen</text>
+  <text x="58" y="83" text-anchor="middle" class="ds o-t">line + place</text>
+  <line x1="100" y1="72" x2="122" y2="72" class="lm" marker-end="url(#dxatl_m)"/>
+  <rect x="124" y="54" width="88" height="36" class="dold"/>
+  <text x="168" y="70" text-anchor="middle" class="ds o-t">free-slot finder</text>
+  <text x="168" y="83" text-anchor="middle" class="ds o-t">busy bitmap</text>
+  <line x1="212" y1="72" x2="234" y2="72" class="lm" marker-end="url(#dxatl_m)"/>
+  <rect x="236" y="54" width="186" height="36" class="dold"/>
+  <text x="329" y="70" text-anchor="middle" class="ds o-t">slot table, MAX_INFLIGHT entries:</text>
+  <text x="329" y="83" text-anchor="middle" class="ds o-t">LMEM addr · offset · length · OOB · last</text>
+  <line x1="422" y1="72" x2="444" y2="72" class="lm" marker-end="url(#dxatl_m)"/>
+  <rect x="446" y="54" width="100" height="36" class="dold"/>
+  <text x="496" y="70" text-anchor="middle" class="ds o-t">tag = slot index</text>
+  <text x="496" y="83" text-anchor="middle" class="ds o-t">response: lookup</text>
+  <line x1="16" y1="50" x2="546" y2="94" class="lx"/>
+  <line x1="16" y1="94" x2="546" y2="50" class="lx"/>
+  <text x="562" y="66" class="ds x-t">removed, with</text>
+  <text x="562" y="80" class="ds x-t">VX_CFG_DXA_MAX_INFLIGHT,</text>
+  <text x="562" y="94" class="ds x-t">its bound on reads in flight</text>
+
+  <line x1="16" y1="112" x2="744" y2="112" stroke="#c9d1d9" stroke-width="1"/>
+  <text x="16" y="132" class="dm">Now: nothing kept per read</text>
+
+  <!-- 1 address generator -->
+  <circle cx="30" cy="150" r="9" class="dgood"/><text x="30" y="154" text-anchor="middle" class="ds">1</text>
+  <rect x="16" y="160" width="104" height="40" class="db"/>
+  <text x="68" y="177" text-anchor="middle">address gen</text>
+  <text x="68" y="192" text-anchor="middle" class="dm">cl_addr + tag</text>
+  <line x1="120" y1="180" x2="162" y2="180" class="ln" marker-end="url(#dxatl_a)"/>
+
+  <!-- tag fields -->
+  <text x="164" y="146" class="dm">read tag (context over dxa_line_tag_t)</text>
+  <rect x="164" y="160" width="44" height="40" class="dgood"/>
+  <text x="186" y="177" text-anchor="middle" class="ds">ctx</text>
+  <text x="186" y="191" text-anchor="middle" class="ds">(or last)</text>
+  <rect x="208" y="160" width="44" height="40" class="dgood"/>
+  <text x="230" y="177" text-anchor="middle" class="ds">off</text>
+  <text x="230" y="191" text-anchor="middle" class="ds">6 b</text>
+  <rect x="252" y="160" width="44" height="40" class="dgood"/>
+  <text x="274" y="177" text-anchor="middle" class="ds">len</text>
+  <text x="274" y="191" text-anchor="middle" class="ds">6 b</text>
+  <rect x="296" y="160" width="112" height="40" class="dgood"/>
+  <text x="352" y="177" text-anchor="middle" class="ds">place: LMEM byte</text>
+  <text x="352" y="191" text-anchor="middle" class="ds">LMEM_LOG_SIZE b</text>
+  <text x="164" y="216" class="dm">len 0 = whole line; 64-byte line shown</text>
+  <line x1="408" y1="180" x2="446" y2="180" class="ln" marker-end="url(#dxatl_a)"/>
+
+  <!-- 2 request buffer and memory -->
+  <circle cx="462" cy="150" r="9" class="dgood"/><text x="462" y="154" text-anchor="middle" class="ds">2</text>
+  <rect x="448" y="160" width="108" height="40" class="db"/>
+  <text x="502" y="177" text-anchor="middle">request buffer</text>
+  <text x="502" y="192" text-anchor="middle" class="dm">2 × {addr, uuid, tag}</text>
+  <line x1="556" y1="180" x2="610" y2="180" class="ln" marker-end="url(#dxatl_a)"/>
+  <rect x="612" y="160" width="132" height="40" class="didle"/>
+  <text x="678" y="177" text-anchor="middle">global memory</text>
+  <text x="678" y="192" text-anchor="middle" class="dm">returns tag with line</text>
+
+  <!-- 6 backpressure -->
+  <circle cx="598" cy="232" r="9" class="dgood"/><text x="598" y="236" text-anchor="middle" class="ds">6</text>
+  <path d="M640,200 L640,232 L612,232" class="ln dash"/>
+  <path d="M584,232 L68,232 L68,202" class="ln dash" marker-end="url(#dxatl_a)"/>
+  <text x="140" y="248" class="ds">ready: the memory's backpressure is the only bound on reads in flight</text>
+
+  <!-- 3 OOB queue -->
+  <circle cx="30" cy="272" r="9" class="dgood"/><text x="30" y="276" text-anchor="middle" class="ds">3</text>
+  <rect x="44" y="262" width="176" height="40" class="db"/>
+  <text x="132" y="279" text-anchor="middle">out-of-bounds line</text>
+  <text x="132" y="294" text-anchor="middle" class="dm">no read; tag in a 2-entry queue</text>
+  <path d="M220,282 L420,282 L420,318" class="ln" marker-end="url(#dxatl_a)"/>
+  <text x="232" y="276" class="dm">when no response arrives</text>
+
+  <!-- 4 response straight to LMEM -->
+  <path d="M700,200 L700,340 L520,340" class="ln" marker-end="url(#dxatl_a)"/>
+  <text x="704" y="290" class="dm">line +</text>
+  <text x="704" y="304" class="dm">its tag</text>
+  <circle cx="532" cy="310" r="9" class="dgood"/><text x="532" y="314" text-anchor="middle" class="ds">4</text>
+  <rect x="320" y="320" width="198" height="40" class="dgood"/>
+  <text x="419" y="337" text-anchor="middle">SMEM writer: place, off, len</text>
+  <text x="419" y="352" text-anchor="middle" class="ds g-t">from the tag: no lookup, no arithmetic</text>
+  <line x1="320" y1="340" x2="262" y2="340" class="ln" marker-end="url(#dxatl_a)"/>
+  <rect x="158" y="325" width="102" height="30" class="didle"/>
+  <text x="209" y="344" text-anchor="middle">local memory</text>
+
+  <!-- 5 per-context counts -->
+  <circle cx="30" cy="330" r="9" class="dgood"/><text x="30" y="334" text-anchor="middle" class="ds">5</text>
+  <rect x="16" y="342" width="132" height="50" class="dgood"/>
+  <text x="22" y="357" class="ds">per context: lines in</text>
+  <text x="22" y="371" class="ds">flight, +1 issue, −1 drain</text>
+  <text x="22" y="385" class="ds">issued, one left: last</text>
+  <path d="M209,355 L209,398 L240,398" class="lg" marker-end="url(#dxatl_g)"/>
+  <path d="M148,380 L207,380" class="lg"/>
+  <text x="246" y="402" class="ds g-t">the write of the context's last line completes the transfer (barrier)</text>
+</svg>

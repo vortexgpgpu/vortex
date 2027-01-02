@@ -6,7 +6,9 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
 
 - **Threads**
   - Smallest unit of computation
-  - Each thread has its own register file (32 int + 32 fp registers)
+  - Each thread has its own register file: 32 x registers, which hold integer
+    and FP values (the FPU is Zfinx: there are no f registers); 64, 128 or 256
+    with [register windows](register_windows.md) (`VX_CFG_NUM_RV_REGS`)
   - Threads execute in parallel
 - **Warps**
   - A logical cluster of threads
@@ -14,6 +16,18 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
     - The PC is shared; maintain thread mask for Writeback
   - Warp's execution is time-multiplexed at log steps
     - Ex. warp 0 executes at cycle 0, warp 1 executes at cycle 1
+
+### Base ISA
+
+- RV32IM or RV64IM, with A (`VX_CFG_EXT_A_ENABLE`) and C
+  (`VX_CFG_EXT_C_ENABLE`) optional
+- Floating point is Zfinx (Zdinx at XLEN 64, Zhinxmin for half conversions):
+  FP values live in the x registers. The F and D extensions are not
+  implemented: there are no f registers, FP loads and stores, or FP-integer
+  moves, and those encodings raise an illegal-instruction exception
+  ([floating_point_unit.md](floating_point_unit.md)). Kernels build for
+  `rv32ima_zfinx`/`ilp32` or `rv64ima_zdinx`/`lp64`.
+- 32 x registers per thread, or 64, 128 or 256 through register windows (below)
 
 ### Vortex RISC-V ISA Extension
 
@@ -29,7 +43,14 @@ Vortex uses the SIMT (Single Instruction, Multiple Threads) execution model with
     - `JOIN`: pop IPDOM stack to restore thread mask
     - `PRED` *predicate, restore_mask*: thread predicate instruction
 - **Warp Synchronization**
-  - `BAR` *id, count*: stall warps entering barrier *id* until count is reached
+  - `BAR` *id, count*: stall warps entering barrier *id* until count is reached ([Barrier Unit](barrier_unit.md))
+- **Register Windows** (every build with `VX_CFG_NUM_RV_REGS` 64, 128 or 256; none at 32, [register_windows.md](register_windows.md))
+  - `vx_rwin` *wd, ws1, ws2, ws3*: set the warp's window per register field; a field `f` under window `w` names `x(32w + f)`
+  - `vx_rpfx` *wd, ws1, ws2, ws3*: the same for the warp's next instruction only
+- **Tensor core** (`VX_CFG_EXT_TCU_ENABLE`, [tensor_core_wgmma_engine.md](tensor_core_wgmma_engine.md))
+  - `vx_wmma` *rd, rs1, rs2*: warp MMA on the register groups its fields name (C/D, A, B)
+  - `vx_wgmma` *rd, flags*: warpgroup MMA into the accumulator group `rd` names, A and B from shared memory or A from `x56`–`x59`
+- The other custom instructions, by opcode: [custom_accelerator_isa_extensions.md](custom_accelerator_isa_extensions.md#opcode-map)
 
 ### Vortex Pipeline/Datapath
 
@@ -50,18 +71,26 @@ Vortex has a 6-stage pipeline:
   - Retrieve instructions from memory
   - Handle I-cache requests/responses
   - Hit in a per-slice fetch L0 (`VX_CFG_ICACHE_L0_ENABLE`) before the I-cache
-  - Hand decode an aligned pair of instructions per L0 hit, one a cycle (`VX_CFG_ICACHE_L0_FETCH_GROUP` = 2)
+  - With register windows and no C extension, fetch an aligned 8-byte word, so decode can take a window write and the instruction after it together ([register_windows.md](register_windows.md))
 - **Decode**
   - Decode fetched instructions
   - Notify warp scheduler on control instructions
+  - With register windows, apply the warp's windows to the register fields and consume window writes, which never reach the IBuffer
 - **Issue**
   - IBuffer
     - Store decoded instructions in separate per-warp queues
   - Scoreboard
-    - Track in-use registers
+    - Track each warp's registers with a write in flight: a busy bit per
+      register up to 128 registers, a 12-entry table of 8-register sectors at
+      256 ([register_file.md](register_file.md))
     - Check register use for decoded instructions
   - Operands Collector
     - Fetch the operands for issued instructions from the register file
+    - Each collector holds `VX_CFG_GPR_ROWS` warp-register rows; the warps
+      resident are those whose register sets fit at the kernel's register
+      count ([register_file.md](register_file.md))
+    - Zero the register file after reset, before the first instruction
+      ([register_file.md](register_file.md))
   - Dispatch credits
 
     ![The scoreboard takes a dispatch credit at issue; an ALU op past its 4-entry queue waits in the slice's collector output register, holding the slice's later ops; the unit returns the credit when it takes an op from its queue](../assets/img/dispatch_credits.svg)
@@ -102,14 +131,15 @@ Vortex has a 6-stage pipeline:
 
     ![One SIMD slice: the dispatcher resolves each thread's source lane and the lane dispatch reads rs1 from it as it cuts the packets; several slices: the ALU collects the packets and replays them shuffled](../assets/img/shfl_warp_reach.svg)
   - FPU Unit
-    - Handle floating-point operations
+    - Handle floating-point operations on the x registers (Zfinx, Zdinx,
+      Zhinxmin); see [floating_point_unit.md](floating_point_unit.md)
   - LSU Unit
     - Handle load/store operations
   - SFU Unit
     - Handle warp control operations
     - Handle Control Status Registers (CSRs) operations
   - TCU Unit
-    - Handle warp matrix multiply accumulate operations
+    - Execute warp and warpgroup matrix instructions or [UMMA with tensor memory](tensor_memory.md)
     - See [tensor_core_wgmma_engine.md](tensor_core_wgmma_engine.md); its
       dot-product unit is in
       [tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md)

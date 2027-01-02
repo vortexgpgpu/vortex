@@ -14,14 +14,30 @@
 #include <VX_types.h>
 #include "processor.h"
 
-#ifdef AXI_BUS
+// The model of the top, by the build's engine (SIM_TOOL): Verilator's
+// (VERILATED_MODEL) or fsim's (SIM_TOOL_FSIM), the same ports as members of
+// its model class.
+#if defined(SIM_TOOL_FSIM) && defined(AXI_BUS)
+#include "rtlsim_axi_shim_model.h"
+typedef rtlsim_axi_shimModel Device;
+#elif defined(SIM_TOOL_FSIM)
+#include "rtlsim_shim_model.h"
+typedef rtlsim_shimModel Device;
+#elif defined(AXI_BUS)
+#define VERILATED_MODEL
 #include "Vrtlsim_axi_shim.h"
-#include <axi_latency_pipe.h>
-#include <dram_bank_model.h>
 typedef Vrtlsim_axi_shim Device;
 #else
+#define VERILATED_MODEL
 #include "Vrtlsim_shim.h"
 typedef Vrtlsim_shim Device;
+#endif
+
+#ifdef AXI_BUS
+#include <axi_latency_pipe.h>
+#include <dram_bank_model.h>
+#else
+#include <dram_memory_adapter.h>
 #endif
 
 #ifdef VCD_OUTPUT
@@ -36,16 +52,20 @@ typedef Vrtlsim_shim Device;
 #error "VCD_OUTPUT and SAIF_OUTPUT cannot both be defined"
 #endif
 
+#if !defined(VERILATED_MODEL) && (defined(VCD_OUTPUT) || defined(SAIF_OUTPUT))
+#error "only SIM_TOOL=verilator writes a waveform: VCD and SAIF need it"
+#endif
 
 #include <algorithm>
+#include <atomic>
+#include <cout_drainer.h>
 #include <cstdlib>
 #include <cstring>
-#include <iostream>
 #include <fstream>
-#include <iomanip>
-#include <mem.h>
 #include <host_monitor.h>
-#include <cout_drainer.h>
+#include <iomanip>
+#include <iostream>
+#include <mem.h>
 
 #include <VX_config.h>
 #include <ostream>
@@ -116,9 +136,53 @@ typedef uint64_t Word;
 
 using namespace vortex;
 
+// Every cache initializes its tags after reset, one set of each bank per cycle
+// (VX_cache_flush's init state), and takes no request until it is done. The
+// cycles that takes, for the largest cache the configuration builds. The L2
+// and L3 bank counts derive from request counts that only the RTL and SimX
+// compute, so their sweep is bounded with one bank: a longer settle moves no
+// cycle count, which starts at the launch.
+static constexpr uint32_t cache_init_sets(uint32_t size, uint32_t line_size, uint32_t ways, uint32_t banks) {
+  return size / (line_size * ways * banks);
+}
+static constexpr uint32_t cache_init_cycles() {
+  uint32_t n = 0;
+#ifdef VX_CFG_ICACHE_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_ICACHE_SIZE, VX_CFG_L1_LINE_SIZE, VX_CFG_ICACHE_NUM_WAYS, VX_CFG_ICACHE_NUM_BANKS));
+#endif
+#ifdef VX_CFG_DCACHE_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_DCACHE_SIZE, VX_CFG_DCACHE_LINE_SIZE, VX_CFG_DCACHE_NUM_WAYS, VX_CFG_DCACHE_NUM_BANKS));
+#endif
+#ifdef VX_CFG_L2_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_L2_SIZE, VX_CFG_L2_LINE_SIZE, VX_CFG_L2_NUM_WAYS, 1));
+#endif
+#ifdef VX_CFG_L3_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_L3_SIZE, VX_CFG_L3_LINE_SIZE, VX_CFG_L3_NUM_WAYS, 1));
+#endif
+#ifdef VX_CFG_EXT_TEX_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_TCACHE_SIZE, VX_CFG_L2_WORD_SIZE, VX_CFG_TCACHE_NUM_WAYS, VX_CFG_TCACHE_NUM_BANKS));
+#endif
+#ifdef VX_CFG_EXT_RASTER_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_RCACHE_SIZE, VX_CFG_L2_WORD_SIZE, VX_CFG_RCACHE_NUM_WAYS, VX_CFG_RCACHE_NUM_BANKS));
+#endif
+#ifdef VX_CFG_EXT_OM_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_OCACHE_SIZE, VX_CFG_L2_WORD_SIZE, VX_CFG_OCACHE_NUM_WAYS, VX_CFG_OCACHE_NUM_BANKS));
+#endif
+#ifdef VX_CFG_EXT_RTU_ENABLE
+  n = std::max(n, cache_init_sets(VX_CFG_RTCACHE_SIZE, VX_CFG_L2_WORD_SIZE, VX_CFG_RTCACHE_NUM_WAYS, VX_CFG_RTCACHE_NUM_BANKS));
+#endif
+  return n;
+}
+
 #ifndef AXI_BUS
+#if VX_USE_DRAM_ADAPTER
+#if !VX_CFG_L2_SLICE_BIND && !VX_CFG_PLATFORM_MEMORY_INTERLEAVE
+static const uint32_t g_mem_bank_addr_width = (VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH - log2ceil(VX_CFG_PLATFORM_MEMORY_NUM_BANKS));
+#endif
+#else
 static uint64_t g_mem_done_seq = 0;
 static uint32_t g_mem_bank_addr_width = (VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH - log2ceil(VX_CFG_PLATFORM_MEMORY_NUM_BANKS));
+#endif
 #endif
 
 static uint64_t timestamp = 0;
@@ -146,10 +210,21 @@ public:
 #ifdef AXI_BUS
   Impl() {
 #else
+#if VX_USE_DRAM_ADAPTER
+  Impl()
+      : dram_config_(DramSim::platform_config())
+      , memory_(dram_config_) {
+#else
   Impl() : dram_sim_(DramSim::platform_config()) {
+#endif
 #endif
     // restart sim time so a re-created model registers at time zero
     timestamp = 0;
+
+#ifndef VERILATED_MODEL
+    // fsim: no context; 2-state, a register without a reset starts at 0.
+    device_ = new Device();
+#else
 
     // A context of our own rather than the process-wide default. A model
     // registers a trace callback on its context at construction, and
@@ -190,51 +265,64 @@ public:
 
     // create device instance
     device_ = new Device(context_);
+#endif
 
-  #ifdef VCD_OUTPUT
+#ifdef VCD_OUTPUT
     context_->traceEverOn(true);
     tfp_ = new VerilatedVcdC();
     device_->trace(tfp_, 99);
     const char* vcd_file = std::getenv("VCD_FILE");
     tfp_->open(vcd_file ? vcd_file : "trace.vcd");
-  #endif
+#endif
 
-  #ifdef SAIF_OUTPUT
+#ifdef SAIF_OUTPUT
     context_->traceEverOn(true);
     sfp_ = new VerilatedSaifC();
     device_->trace(sfp_, 99);
     const char* saif_file = std::getenv("SAIF_FILE");
     sfp_->open(saif_file ? saif_file : "trace.saif");
-  #endif
+#endif
 
     ram_ = nullptr;
 
     // reset the device
     this->reset();
 
+#ifdef VERILATED_MODEL
     // Turn on assertion after reset
     context_->assertOn(true);
+#endif
   }
 
   ~Impl() {
     this->cout_flush();
 
-  #ifdef VCD_OUTPUT
+#ifdef VCD_OUTPUT
     tfp_->close();
     delete tfp_;
-  #endif
-  #ifdef SAIF_OUTPUT
+#endif
+#ifdef SAIF_OUTPUT
     sfp_->close();
     delete sfp_;
     // Runs the port recorders' final blocks, which close their files.
     device_->final();
-  #endif
+#endif
 
     // Model before context: the model holds a reference to the context it was
     // built with, so releasing the context first would leave that reference
     // dangling through the model's own destruction.
     delete device_;
+#ifdef VERILATED_MODEL
     delete context_;
+#endif
+  }
+
+  void shutdown() {
+    shutdown_.store(true, std::memory_order_release);
+  }
+
+  bool is_shutdown() const {
+    return shutdown_.load(std::memory_order_acquire);
   }
 
   void cout_flush() {
@@ -268,7 +356,7 @@ public:
     // then busy never re-asserts after the start pulse. Bound the wait so such a
     // frame drains immediately instead of spinning forever. Real work asserts
     // busy within a few cycles of start, far below this window.
-    for (uint32_t i = 0; !device_->busy && i < NO_WORK_TIMEOUT; ++i) {
+    for (uint32_t i = 0; !device_->busy && i < NO_WORK_TIMEOUT && !this->is_shutdown(); ++i) {
       this->tick();
     }
 
@@ -279,7 +367,7 @@ public:
     // it's drained here (cf. Device::drain_cout). Drainer is only wired
     // by sim/rtlsim/main.cpp — the runtime path leaves it null so the
     // runtime's own drainer is the sole COUT consumer.
-    while (device_->busy) {
+    while (device_->busy && !this->is_shutdown()) {
       this->tick();
       if (cout_drainer) cout_drainer->tick();
       if (monitor && monitor->enabled() && monitor->tick(*ram_))
@@ -397,6 +485,9 @@ private:
     print_bufs_.clear();
 
 #ifndef AXI_BUS
+#if VX_USE_DRAM_ADAPTER
+    memory_.reset();
+#else
     for (auto& reqs : pending_mem_reqs_) {
       reqs.clear();
     }
@@ -405,6 +496,7 @@ private:
       std::queue<mem_req_t*> empty;
       std::swap(dram_queue_[b], empty);
     }
+#endif
 #endif
 
     device_->start = 0;
@@ -420,21 +512,23 @@ private:
 
     device_->reset = 0;
 
-    // Pump clocks after reset drops to allow internal pipeline states to settle.
-    for (int i = 0; i < VX_CFG_RESET_DELAY; ++i) {
+    // Pump clocks after reset drops to allow internal pipeline states to settle,
+    // and until the caches have initialized: a host opens the device long before
+    // its first launch, so a launch never waits on the caches' reset sweep.
+    for (uint32_t i = 0; i < VX_CFG_RESET_DELAY + cache_init_cycles(); ++i) {
       device_->clk = 0;
       this->eval();
       device_->clk = 1;
       this->eval();
     }
 
-  #ifdef AXI_BUS
+#ifdef AXI_BUS
     this->axi_drive();
-  #else
+#else
     for (int b = 0; b < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++b) {
       device_->mem_req_ready[b] = 1;
     }
-  #endif
+#endif
   }
 
 #ifdef AXI_BUS
@@ -467,6 +561,10 @@ private:
     this->mem_bus_eval(1);
     this->cp_mem_eval(1);
 
+#if VX_USE_DRAM_ADAPTER
+    memory_.tick();
+    this->drive_mem_responses();
+#else
     dram_sim_.tick();
 
     for (int b = 0; b < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++b) {
@@ -482,10 +580,10 @@ private:
         dram_queue_[b].pop();
       }
     }
-
-  #ifndef NDEBUG
+#endif
+#ifndef NDEBUG
     fflush(stdout);
-  #endif
+#endif
   }
 #endif
 
@@ -506,6 +604,10 @@ private:
 
 #if defined(AXI_BUS) && defined(AXI_MEM_BANK)
   static constexpr uint32_t AXI_BEAT_SIZE = VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+  // One bank endpoint per port: a mixed interleave, which hashes addresses
+  // across channels, is modeled only without AXI_BUS.
+  static_assert(VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE <= VX_CFG_PLATFORM_MEMORY_DATA_SIZE,
+                "the AXI bank model does not model a mixed interleave: use rtlsim or simx, or set VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE = VX_CFG_PLATFORM_MEMORY_DATA_SIZE");
 
   // The read and write slots of foldsim's memory endpoint, whose timing this
   // is cycle for cycle.
@@ -746,6 +848,76 @@ private:
     }
   }
 
+#if VX_USE_DRAM_ADAPTER
+  uint64_t physical_address(uint32_t port) const {
+    uint64_t beat = device_->mem_req_addr[port];
+#if VX_CFG_L2_SLICE_BIND
+    return dram_config_.bound_physical(port, beat * VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
+#elif VX_CFG_PLATFORM_MEMORY_INTERLEAVE
+    return (beat * VX_CFG_PLATFORM_MEMORY_NUM_BANKS + port) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+#else
+    return (beat | (uint64_t(port) << g_mem_bank_addr_width)) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+#endif
+  }
+
+  void mem_bus_eval(bool clk) {
+    if (!clk) {
+      for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
+        device_->mem_req_ready[p] = !device_->mem_req_valid[p];
+      }
+      memory_.accept_requests([&](uint32_t p, uint64_t &addr) {
+        if (!device_->mem_req_valid[p]) {
+          return false;
+        }
+        addr = physical_address(p);
+        return true; }, [&](uint32_t p, uint64_t addr) {
+        device_->mem_req_ready[p] = 1;
+        this->take_mem_request(p, addr); });
+      // Settle the combinational ready path before sampling the rising edge.
+      device_->eval();
+      for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
+        mem_rd_rsp_ready_[p] = device_->mem_rsp_valid[p] && device_->mem_rsp_ready[p];
+      }
+      return;
+    }
+    for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
+      if (mem_rd_rsp_ready_[p]) {
+        memory_.pop_response(p);
+      }
+    }
+  }
+
+  void drive_mem_responses() {
+    for (uint32_t p = 0; p < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++p) {
+      const auto *rsp = memory_.response(p);
+      device_->mem_rsp_valid[p] = (rsp != nullptr);
+      if (rsp) {
+        device_->mem_rsp_tag[p] = rsp->tag;
+        memcpy(VDataCast<void *, VX_CFG_PLATFORM_MEMORY_DATA_SIZE>::get(device_->mem_rsp_data[p]),
+               rsp->data.data(), VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
+      }
+    }
+  }
+
+  void take_mem_request(uint32_t port, uint64_t byte_addr) {
+    if (device_->mem_req_rw[port]) {
+      // Console writes also reach backing memory so the host can drain them.
+      auto byteen = device_->mem_req_byteen[port];
+      auto data = VDataCast<uint8_t *, VX_CFG_PLATFORM_MEMORY_DATA_SIZE>::get(device_->mem_req_data[port]);
+      for (int i = 0; i < VX_CFG_PLATFORM_MEMORY_DATA_SIZE; ++i) {
+        if ((byteen >> i) & 1) {
+          (*ram_)[byte_addr + i] = data[i];
+        }
+      }
+      memory_.write(byte_addr);
+    } else {
+      MemoryResponse rsp;
+      rsp.tag = device_->mem_req_tag[port];
+      ram_->read(rsp.data.data(), byte_addr, VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
+      memory_.read(port, byte_addr, std::move(rsp));
+    }
+  }
+#else
   void mem_bus_eval(bool clk) {
     if (!clk) {
       for (int b = 0; b < VX_CFG_PLATFORM_MEMORY_NUM_BANKS; ++b) {
@@ -786,11 +958,11 @@ private:
 
       // process memory requests
       if (device_->mem_req_valid[b] && device_->mem_req_ready[b]) {
-      #if VX_CFG_PLATFORM_MEMORY_INTERLEAVE == 1
+#if VX_CFG_PLATFORM_MEMORY_INTERLEAVE == 1
         uint64_t byte_addr = (uint64_t(device_->mem_req_addr[b]) * VX_CFG_PLATFORM_MEMORY_NUM_BANKS + b) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
-      #else
+#else
         uint64_t byte_addr = (uint64_t(device_->mem_req_addr[b]) + (b << g_mem_bank_addr_width)) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
-      #endif
+#endif
         // check read/write
         if (device_->mem_req_rw[b]) {
           auto byteen = device_->mem_req_byteen[b];
@@ -837,6 +1009,7 @@ private:
       }
     }
   }
+#endif
 #endif
 
   void dcr_bus_reset() {
@@ -940,6 +1113,17 @@ private:
   std::array<std::deque<std::vector<uint8_t>>, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_rd_data_;
   std::array<std::deque<uint64_t>, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> axi_wr_addr_;
 #else
+#if VX_USE_DRAM_ADAPTER
+  struct MemoryResponse {
+    std::array<uint8_t, VX_CFG_PLATFORM_MEMORY_DATA_SIZE> data;
+    uint64_t tag;
+  };
+
+  std::array<bool, VX_CFG_PLATFORM_MEMORY_NUM_BANKS> mem_rd_rsp_ready_;
+
+  DramSim::Config dram_config_;
+  DramMemoryAdapter<MemoryResponse> memory_;
+#else
   typedef struct {
     std::array<uint8_t, VX_CFG_PLATFORM_MEMORY_DATA_SIZE> data;
     uint64_t addr;
@@ -958,9 +1142,15 @@ private:
 
   DramSim dram_sim_;
 #endif
+#endif
 
+#ifdef VERILATED_MODEL
   VerilatedContext* context_;
+#endif
   Device* device_;
+
+  // Set from another thread (close or exit) to end a run in progress.
+  std::atomic<bool> shutdown_{false};
 
   RAM* ram_;
 
@@ -988,6 +1178,10 @@ void Processor::attach_ram(RAM* mem) {
 
 void Processor::run(HostMonitor* monitor, CoutDrainer* cout_drainer) {
   impl_->run(monitor, cout_drainer);
+}
+
+void Processor::shutdown() {
+  impl_->shutdown();
 }
 
 int Processor::dcr_write(uint32_t addr, uint32_t value) {

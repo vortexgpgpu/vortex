@@ -22,13 +22,19 @@
 using namespace vortex;
 
 // Cycles from a barrier op's arrival on req_in to its effect in the barrier
-// store: req_in registers the op a cycle after it read the store, and with
-// several SFU blocks the request is also registered out of its block. A
-// transaction-barrier completion crosses the completion queue and a register
-// before it applies; a global-barrier release applies as it arrives. A release
-// then reaches the warp scheduler registered.
-static constexpr uint32_t kOpApplyLag    = (VX_CFG_NUM_SFU_BLOCKS > 1) ? 1 : 0;
-static constexpr uint32_t kEventApplyLag = 2;
+// store. None: req_in registers the op a cycle after it read the store, and
+// with several SFU blocks the register out of the op's block is the SFU's
+// warp-control queue, whose grant already comes a cycle after the op enters
+// it. A transaction-barrier completion arrives on release_in from the head of
+// its completion queue, which addresses the store's registered read, and
+// applies the cycle after; a global-barrier release applies as it arrives. A
+// release then reaches the warp scheduler registered.
+static constexpr uint32_t kOpApplyLag = 0;
+static constexpr uint32_t kEventApplyLag = 1;
+
+// With UMMA, a completion also crosses the output register of the arbiter
+// that merges it with the tensor core's posted arrivals.
+static constexpr bool kTxbarReg = (VX_CFG_TCU_UMMA_ENABLED != 0);
 
 // With one core no other core takes part in a global barrier: the core
 // completes it itself, as it does a local barrier, and the device unit is unused.
@@ -45,15 +51,18 @@ BarrierUnit::BarrierUnit(const SimContext &ctx, const char *name, Core *core, Sc
     , req_in(this, 2)
     , arrive_in(this, 4 * VX_CFG_ISSUE_WIDTH)
     , unlock_out(this)
+    , active_out(this)
     , gbar_arrive_out(this)
     , gbar_resume_in(this)
     , release_in(this)
     , gbar_send_next_(0)
+    , release_reg_(this)
     , core_(core)
     , scheduler_(scheduler)
     , barriers_(VX_CFG_NUM_WARPS * VX_CFG_NUM_BARRIERS) {
   gbar_resume_in.bind(this, &BarrierUnit::on_gbar_resume);
   release_in.bind(this, &BarrierUnit::on_release);
+  release_reg_.bind(this, &BarrierUnit::on_release_reg);
 }
 
 BarrierUnit::~BarrierUnit() {}
@@ -89,7 +98,7 @@ void BarrierUnit::gbar_complete(uint32_t bar_id, uint32_t count, uint32_t lag) {
   barrier.phase ^= 1u;
 }
 
-// The kernel names the phase it arrives in, so a barrier reused before its
+// When specified, the kernel names the phase it arrives in, so a barrier reused before its
 // previous generation completed, or with a lost or extra arrival, is caught here.
 void BarrierUnit::posted_arrive(const BarArrive &req) {
   if (barriers_.at(req.bar_id).arrived) {
@@ -97,7 +106,7 @@ void BarrierUnit::posted_arrive(const BarArrive &req) {
               << core_->id() << ", wid=" << req.wid << ", bar_id=" << req.bar_id << std::endl;
     std::abort();
   }
-  if (this->get_phase(req.bar_id) != req.phase) {
+  if (req.check_phase && this->get_phase(req.bar_id) != req.phase) {
     std::cerr << "*** posted arrival phase mismatch: core=" << core_->id() << ", wid=" << req.wid
               << ", bar_id=" << req.bar_id << ", expected=" << req.phase << std::endl;
     std::abort();
@@ -106,6 +115,11 @@ void BarrierUnit::posted_arrive(const BarArrive &req) {
 }
 
 void BarrierUnit::on_tick() {
+  // The completion handlers run before this unit in the cycle.
+  if (released_ || !req_in.empty() || !arrive_in.empty()) {
+    active_out.send(true);
+  }
+  released_ = false;
   if (req_in.empty() && !arrive_in.empty()) {
     this->posted_arrive(arrive_in.peek());
     arrive_in.pop();
@@ -130,6 +144,7 @@ void BarrierUnit::on_tick() {
 
 void BarrierUnit::on_reset() {
   gbar_send_next_ = 0;
+  released_ = false;
   for (auto& barrier : barriers_) {
     barrier.reset();
   }
@@ -242,6 +257,16 @@ void BarrierUnit::event_attach(uint32_t bar_id, uint32_t count) {
 
 // The raw id carries the CTA in its low byte and the barrier above it.
 void BarrierUnit::on_release(const uint32_t &raw_bar_id) {
+  if (kTxbarReg) {
+    release_reg_.send(raw_bar_id, 1);
+    return;
+  }
+  released_ = true;
+  this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
+}
+
+void BarrierUnit::on_release_reg(const uint32_t &raw_bar_id) {
+  released_ = true;
   this->event_release(bar_decode_id(raw_bar_id, VX_CFG_NUM_BARRIERS));
 }
 

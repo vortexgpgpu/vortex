@@ -70,7 +70,13 @@ selects descriptor mode: the texture is the one whose descriptor address the
 warp last wrote to `VX_CSR_TEX_DESC` (0x800, XLEN bits; the unit reads the low
 `VX_CFG_MEM_ADDR_WIDTH`). The core captures
 that address with the operands when the request issues, so a following `csrw`
-cannot change an issued sample. `vx_tex_cmp` ignores `funct2[1]`.
+cannot change an issued sample. With `VX_CFG_TEX_DESC_CMP_ENABLE` (default on)
+a `vx_tex_cmp` may name the descriptor the same way: the descriptor's texstate
+filter word carries the compare function in three free bits (`[1:0]` at 31:30,
+`[2]` at 15; `gfx_sw_tex_filter_hw_cmp_pack`), which the unit loads into the
+slot's compare field, and 0 there is ALWAYS. The device reports it as misa
+ext bit 29 (`VX_ISA_EXT_TEX_DESC_CMP`), so a driver enables the descriptor
+form from the device. Off, `vx_tex_cmp` ignores `funct2[1]`.
 
 Coordinates are normalized: 1.0 is `1 << 23` (23 = `VX_TEX_DIM_BITS` 15 +
 `VX_TEX_SUBPIXEL_BITS` 8). The low 8 fraction bits below the texel become the
@@ -218,7 +224,9 @@ At the input of [`VX_tex_core.sv`](../../hw/rtl/tex/VX_tex_core.sv):
   A request carries its state from entry on, so a row may be rewritten while
   its samples are in flight. Each lane's lod operand gives its filter, its
   layer and the two levels a sample can read (at `VX_TEX_LOD_MAX` both are that
-  level); the store reads both levels' offsets in the compare cycle.
+  level); the compare registers each lane's bank addresses for both levels,
+  and the store reads the offsets in the entry cycle, so the tag compare never
+  drives a bank address.
 - **Pass replay**: the request register replays the request once per level:
   level 0, then, under mip-linear, the next level for the lanes with a nonzero
   weight. The two passes share a **pair id** (`VX_CFG_TEX_TRI_PAIRS` in flight),
@@ -418,7 +426,7 @@ The single-level datapath run twice per mip-linear sample is a decision of
 | structure | FPGA | why |
 |---|---|---|
 | ③ DCR shadow's level offsets | 4 LUTRAM banks (level mod 4) | the refresh reads one group of 4 levels per cycle |
-| ③ state store's level offsets | per-lane LUTRAM banks (level mod 4), read in the compare cycle | both levels a lane reads come from one read per bank, with no 16:1 multiplexer per bit |
+| ③ state store's level offsets | per-lane LUTRAM banks (level mod 4), addressed by the compare, read in the entry cycle | both levels a lane reads come from one read per bank, with no 16:1 multiplexer per bit |
 | ⑤ scheduler queue | LUTRAM, no write payload | the queue is control only |
 | ⑦a lerps | DSP48E2, one per lerp | §4.5 |
 | ⑦a hold RAM | BRAM, or LUTRAM with `TEX_XCUTS` bit 16 | 64 × 128 b at NT = 16 |
@@ -433,6 +441,8 @@ The single-level datapath run twice per mip-linear sample is a decision of
 |---|---|---|
 | ⑥ decoder, ⑦b wide filter | `VX_CFG_TEX_DEC_STAGES` = 7 and `VX_CFG_TEX_WIDE_STAGES` = 10 registers: every path at most 32 Beacon levels for ASAP7 at 1 GHz; at 3 and 7 stages the BC6H and BC7 decoders and the wide filter's steps are 44–61 levels deep | latency: decode `1 + DEC_STAGES`, wide filter `2 + WIDE_STAGES` cycles after a pass's last lane group |
 | ⑤ duplicate test | compares the pre-adder operands (offset and level base), not the full address | none |
+| ⑤ scheduler's lane walk | `VX_mem_scheduler` `BATCH_REG`: each queue entry's last batch is stored beside it, and the walk's degenerate and last-batch tests come from registers, so the queue's dequeue (which loads its whole output register) waits on neither the batch mask multiplexer nor the last-batch search | a side queue of `2 + log2(4 × NUM_SFU_LANES)` bits per entry |
+| ④ stage-1 hold | the group's lane pairs that share a pass are formed in stage F and registered: another pass is needed exactly when two pending lanes of a group are not peers, so the hold takes neither the leader encode nor the layer/level compares; the stall enable has one copy per register group | 6 flops per lane group |
 | ⑦a hold RAM | read address issued a cycle ahead; a bypass register covers a read right behind its write | none |
 | FPGA only | `VX_CFG_TEX_XCUTS` register cuts for U55C 300 MHz (table below) | up to 1 cycle per cut |
 
@@ -489,9 +499,9 @@ pipelines.
 
 - area, depth, Fmax: key `tex` in
   `ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`; the
-  whole graphics cluster in keys `gfx` and `gfxvm`;
-- cycles: `graphics:perf_gate-tex-nt4:rtlsim` and
-  `graphics:perf_gate-tex-nt16:rtlsim` in `ci/baselines/perf/graphics.json`.
+  whole graphics cluster in keys `gfx` and `gfxvm` (`xilinx` and `yosys` only);
+- cycles: `sim_graphics:tex:rtlsim` in `ci/baselines/sim_gate/sim_graphics.json`
+  (`ci/testcases/sim_graphics.yaml`).
 
 ---
 
@@ -537,7 +547,8 @@ per register: a pass enters the filter when its taps are in, holds it
   [`tests/graphics/gfx_tex`](../../tests/graphics/gfx_tex) (formats, filters,
   gather, compare, layouts, descriptor mode, FPGA cuts), against reference
   images;
-- SimX/RTL timing: `model_parity-tex` and `perf_gate-tex` (cycle tolerance), and
+- SimX/RTL timing: the `tex` case of the `sim_graphics` gate suite
+  ([`ci/testcases/sim_graphics.yaml`](../../ci/testcases/sim_graphics.yaml)), and
   the cross-unit [`graphics_parity.yaml`](../../ci/testcases/graphics_parity.yaml)
   matrix (image match on both drivers).
 

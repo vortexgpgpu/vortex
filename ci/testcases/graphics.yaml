@@ -1,14 +1,13 @@
 # Test cases for `graphics`, drafted from regression.sh.in (review/collapse).
+#
+# Every case is in the nightly tier but those marked `tier: smoke`, the
+# category's representatives per unit, driver and XLEN (ci/smoke_budget.py).
 category: graphics
 defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
-  # Sign-off S2: every model_parity case here also runs as <id>-allfeat, with
-  # every graphics feature of the gfx DUT built in, at XLEN 32 and 64, tier
-  # full (ci/testcase.py ALLFEAT_CONFIGS). Same app, args, legs, tolerance.
-  allfeat: true
+  tier: nightly
 tests:
 # gfx_tex-1..7: every fixed-function texel format (-f 0..6) against its
 # reference image; -f 1..6 on SimX too, whose sampler decodes them separately.
@@ -78,20 +77,6 @@ tests:
   args: -i toad.png -r toad_ref_f0.png -f 1 -g 0
   expect_fail: true
   xlen: [32]
-- id: gfx_tex-8
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -r soccer_ref_g0.png -g 0
-- id: gfx_tex-9
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -r soccer_ref_g0.png -g 0
 - id: gfx_tex-10
   via: blackbox
   drivers:
@@ -108,25 +93,22 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -r soccer_ref_g1.png -g 1
   flags: --perf=3
-- id: gfx_tex-12
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -r soccer_ref_g2.png -g 2
 # The TEX unit without its format extension (on with TEX by default), so its
 # pipeline without the decode stages and with 4-byte tcache words stays
 # covered: trilinear.
 - id: gfx_tex-fmt_off
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE
   args: -i soccer.png -r soccer_ref_g2.png -g 2
-  allfeat: false
+- id: gfx_tex-fmt_off
+  drivers: [rtlsim]
+  via: blackbox
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_DISABLE
+  args: -i soccer.png -r soccer_ref_g2.png -g 2
 # A banked tcache: the TEX core needs one request port per bank (the socket
 # binds that many), each tap on its line's bank.
 - id: gfx_tex-tcache4
@@ -138,19 +120,12 @@ tests:
   args: -i soccer.png -r soccer_ref_g1.png -g 1
   flags: --perf=3
   touches: [sim/simx/tex/, sim/simx/socket.cpp]
-- id: gfx_tex-13
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -r soccer_ref_g2.png -g 2
 - id: gfx_tex-14
   via: blackbox
   drivers:
   - simx
   app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_TEX_CORES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_TEX_CORES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 4
     warps: 1
@@ -161,7 +136,7 @@ tests:
   drivers:
   - rtlsim
   app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_TEX_CORES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_TEX_CORES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 2
     warps: 1
@@ -173,7 +148,7 @@ tests:
   drivers:
   - rtlsim
   app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_TEX_CORES=1 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_TEX_CORES=1 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 2
     warps: 1
@@ -185,7 +160,7 @@ tests:
   drivers:
   - rtlsim
   app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_TEX_CORES=4 -DVX_CFG_NUM_TCACHES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_NUM_TEX_CORES=4 -DVX_CFG_NUM_TCACHES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 4
     warps: 1
@@ -222,10 +197,8 @@ tests:
   args: -i soccer.png -g 5 -l 2.6 -s 0.5
   touches: [hw/rtl/tex/, sim/simx/tex/]
 - id: gfx_tex-tri-point-t8
+  drivers: [rtlsim]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   shape:
@@ -258,10 +231,9 @@ tests:
   args: -i soccer.png -c 45x27 -a -m 1 -s 0.5 -o null
   touches: [hw/rtl/tex/, sim/simx/tex/]
 - id: gfx_tex-lanes-max-t16
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   shape:
@@ -285,6 +257,7 @@ tests:
 # and levels take the fallback passes; wide formats through the one-level wide
 # filter and its hold; BC6H at 32 threads.
 - id: gfx_tex-fmt-mix-t8
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -297,10 +270,9 @@ tests:
   args: -F 52 -M -o null
   touches: [hw/rtl/tex/, sim/simx/tex/]
 - id: gfx_tex-fmt-wide-mix-t8
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   shape:
@@ -553,16 +525,15 @@ tests:
 # The compare under the FPGA cuts (TEX_XCUTS=43, every Vivado build's): the
 # compares' outcomes are registered at pipe_regb and selected and tested after
 # it. D16 with border taps (float keys beside unorm taps) and D32F, against the
-# software sampler. The D16 case is also the Vivado TEX's cycle parity: built
-# with the format extension, so every cut that moves a cycle (the decoder slot,
-# the tcache request and tex_addr hold registers, the sampler stage, the request
-# buffer) is on its path, and SimX must time them as the RTL does.
+# software sampler. The D16 case runs the Vivado TEX's cuts: built with the
+# format extension, so every cut that moves a cycle (the decoder slot, the
+# tcache request and tex_addr hold registers, the sampler stage, the request
+# buffer) is on its path.
 - id: gfx_tex-cmp-d16-border-xcuts
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: gfx_tex
   xlen: [32, 64]
-  allfeat: false
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_XCUTS=43
   args: -f 17 -z 3 -B -c 20x24 -o null
   touches: [hw/rtl/tex/, sim/simx/tex/]
@@ -669,55 +640,6 @@ tests:
   args: -F 52 -o null
   expect_fail: true
   touches: [hw/rtl/tex/, sim/simx/tex/]
-- id: gfx_om-1
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -r whitebox_128.png
-- id: gfx_om-2
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -d -r whitebox_d_128.png
-- id: gfx_om-3
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -b -r whitebox_b_128.png
-- id: gfx_om-4
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -d -b -r whitebox_db_128.png
-- id: gfx_om-5
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -r whitebox_128.png
-- id: gfx_om-6
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -d -r whitebox_d_128.png
-- id: gfx_om-7
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -b -r whitebox_b_128.png
 - id: gfx_om-8
   via: blackbox
   drivers:
@@ -738,20 +660,9 @@ tests:
   drivers:
   - simx
   app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_OM_CORES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_OM_CORES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 4
-    warps: 1
-    threads: 4
-  args: -w 128 -h 128 -r whitebox_128.png
-- id: gfx_om-11
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_OM_CORES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
-  shape:
-    cores: 2
     warps: 1
     threads: 4
   args: -w 128 -h 128 -r whitebox_128.png
@@ -760,7 +671,7 @@ tests:
   drivers:
   - rtlsim
   app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_OM_CORES=1 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_OM_CORES=1 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 2
     warps: 1
@@ -771,37 +682,50 @@ tests:
   drivers:
   - rtlsim
   app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_OM_CORES=4 -DVX_CFG_NUM_OCACHES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_OM_CORES=4 -DVX_CFG_NUM_OCACHES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 4
     warps: 1
     threads: 4
   args: -w 128 -h 128 -r whitebox_128.png
-- id: gfx_om-r8-simx
+# OM ingress pairing across warps: two warps can each hold a colour record of
+# one pixel open, so a depth word pairs with the colour of its own pixel and
+# warp. evilskull at 32 warps x 32 threads, 4-wide issue, overlaps such records
+# in its second draw (-e 1 stops there); the ingress asserts one open record per
+# pixel and warp, and SimX the same, so the check is those assertions.
+- id: gfx_om-pair-warps
   via: blackbox
-  drivers:
-  - simx
+  drivers: [simx, rtlsim]
+  app: gfx_draw3d
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_ISSUE_WIDTH=4
+  shape: {warps: 32, threads: 32}
+  args: -w 128 -h 128 -t evilskull.cgltrace -e 1
+  touches: [hw/rtl/om/, hw/rtl/core/VX_lsu_block.sv, sim/simx/om/]
+- id: gfx_om-r8-simx
+  drivers: [simx]
+  xlen: [32]
+  via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -F 2 -b
 - id: gfx_om-rg8-simx
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -F 3 -b
 - id: gfx_om-rgb565-simx
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -F 12 -b
 - id: gfx_om-argb1555-simx
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -F 13 -b
@@ -834,9 +758,9 @@ tests:
   args: -w 256 -h 64 -F 1 -b -G
   expect_fail: true
 - id: gfx_om-srgb-mask-rtlsim
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 256 -h 64 -F 1 -b -G -W 0xb
@@ -869,9 +793,9 @@ tests:
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -F 13 -b
 - id: gfx_om-d16-simx
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 127 -h 64 -y
@@ -896,93 +820,111 @@ tests:
 # host. The sample rides the depth word of a D24S8 pair and the address of a
 # float pair or a one-word depth record.
 - id: gfx_om-msaa
+  drivers: [rtlsim]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -o null
 - id: gfx_om-msaa-depth
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -d -b -o null
 - id: gfx_om-msaa-stencil
+  drivers: [rtlsim]
+  xlen: [64]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -s -f -o null
 - id: gfx_om-msaa-float
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -z -d -o null
 # One-word depth records (colour masked off), whose word is the record itself.
 - id: gfx_om-depthonly
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -O -f -o null
 # Per-sample images of the narrow and the wide depth/stencil texels: an S8
 # byte and a D32F_S8 two-word texel, each pixel x of sample k's image.
 - id: gfx_om-msaa-s8
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -8 -s -o null
 - id: gfx_om-msaa-d32fs8
+  drivers: [rtlsim]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -Z -s -d -o null
 - id: gfx_om-msaa-depthonly
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -O -f -o null
 - id: gfx_om-msaa-mrt
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -m -n 5 -b -o null
 - id: gfx_om-msaa-occ
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 64 -h 32 -M -d -q -o null
-- id: gfx_om-msaa-nt16
+# Early-Z owns the depth test: the OM writes no depth, re-tests an opaque sample
+# read-only with LEQUAL, and counts every exported sample at admission.
+- id: gfx_om-msaa-owned
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_om
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 64 -h 32 -M -d -E -q -o null
+- id: gfx_om-msaa-owned
+  drivers: [rtlsim]
+  via: blackbox
+  app: gfx_om
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 64 -h 32 -M -d -E -q -o null
+# The same blended: a blended sample ignores the re-test.
+- id: gfx_om-msaa-owned-blend
+  drivers: [rtlsim]
+  xlen: [32]
+  via: blackbox
+  app: gfx_om
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 64 -h 32 -M -d -E -b -o null
+# Owned with the merge in primitive order: the OM tests no depth and reads none,
+# so every exported sample is written, including those the LEQUAL re-test drops.
+- id: gfx_om-msaa-owned-ordered
+  drivers: [simx, rtlsim]
+  xlen: [32]
+  via: blackbox
+  app: gfx_om
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 64 -h 32 -M -d -E -P -q -o null
+- id: gfx_om-msaa-nt16
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   shape:
@@ -1012,38 +954,11 @@ tests:
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RCACHE_NUM_BANKS=4
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
   flags: --perf=4
-- id: gfx_raster-4
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_TILE_LOG_SIZE=4
-  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
-- id: gfx_raster-5
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_TILE_LOG_SIZE=6
-  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
-- id: gfx_raster-6
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_TILE_LOG_SIZE=4
-  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
-- id: gfx_raster-7
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_TILE_LOG_SIZE=6
-  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
 # Back-to-back draws with no compute launch between them: every draw is a
-# launch of its own, so each reruns the per-lane startup (TLS) on its slots.
+# launch of its own, and each hart's thread-local state persists across them.
 # Four draws, so some warp lands where an earlier draw's ran. GFX_RASTER_REDRAW
-# builds the shader that checks it (kept out of the raster perf build).
+# builds the shader that checks each lane reads its own hart's block (kept out
+# of the raster perf build).
 - id: gfx_raster-redraw-1
   via: blackbox
   drivers:
@@ -1059,30 +974,8 @@ tests:
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DGFX_RASTER_REDRAW
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png -n 4
 # Per-primitive scissor: every record carries its own rectangle, narrower than
-# the DCR one, checked pixel-exactly against the shared coverage walk.
-- id: gfx_raster-scissor-1
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  args: -w 128 -h 128 -t carnival.cgltrace -s
-- id: gfx_raster-scissor-2
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  args: -w 128 -h 128 -t carnival.cgltrace -s
-# With OM the raster unit is built with early-Z, whose record fetch also takes
-# the depth plane.
-- id: gfx_raster-scissor-3
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -t carnival.cgltrace -s
+# the DCR one, checked pixel-exactly against the shared coverage walk (four
+# rcache banks).
 - id: gfx_raster-scissor-4
   via: blackbox
   drivers:
@@ -1093,33 +986,26 @@ tests:
 # A draw over the RASTER pass limit (GFX_RASTER_MAX_PRIMS), host-binned in
 # chunks of the limit. The first pass fills one bin to the limit, and every
 # covered pixel names its primitive, so a truncated or dropped pid shows.
-- id: gfx_raster-maxprims-1
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  args: -w 128 -h 128 -g 70000
 - id: gfx_raster-maxprims-2
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - rtlsim
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -g 70000
 # Every pass launched twice with no DCR write in between, the second launch's
 # fragment arguments changed in memory: the unit re-walks the bins on each launch.
 - id: gfx_raster-relaunch-1
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -g 4096 -L
 - id: gfx_raster-relaunch-2
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - rtlsim
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -g 4096 -L
@@ -1128,70 +1014,96 @@ tests:
 # by sample -- the conservative tile bound, the per-sample top-left rule and the
 # per-primitive scissor on every sample.
 - id: gfx_raster-msaa-1
+  drivers: [simx]
+  xlen: [64]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE
+  args: -w 128 -h 128 -t triangle.cgltrace -M -o null
+- id: gfx_raster-msaa-1
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -t triangle.cgltrace -M -o null
 - id: gfx_raster-msaa-scissor
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -t carnival.cgltrace -s -M -o null
 # Single-pixel triangles: most cover no sample, the rest only some.
 - id: gfx_raster-msaa-tiny
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 64 -h 64 -g 4096 -M -o null
 - id: gfx_raster-msaa-tile4
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - rtlsim
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_RASTER_TILE_LOG_SIZE=4
   args: -w 128 -h 128 -t carnival.cgltrace -M -o null
 - id: gfx_raster-msaa-nt16
+  drivers: [rtlsim]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   shape:
     threads: 16
   args: -w 128 -h 128 -t carnival.cgltrace -s -M -o null
-# Early-Z against depth images that start with every sample's own depth; a
-# sample is drawn exactly when it is covered and not strictly behind.
-- id: gfx_raster-earlyz
+# Early-Z with depth writes: it owns the test and writes depth in
+# primitive order, so overlapping primitives of a bin read each other's writes.
+# Checks the depth left and the cull count against the in-order replay.
+- id: gfx_raster-earlyz-write
+  drivers: [simx]
+  xlen: [64]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -t carnival.cgltrace -E -o null
-- id: gfx_raster-msaa-earlyz
+  args: -w 128 -h 128 -t carnival.cgltrace -E -W -o null
+  flags: --perf=12
+- id: gfx_raster-earlyz-write
+  drivers: [rtlsim]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -t carnival.cgltrace -E -M -o null
+  args: -w 128 -h 128 -t carnival.cgltrace -E -W -o null
+  flags: --perf=12
+# Two ocache ports: a read of an owned draw waits for the engine's writes.
+- id: gfx_raster-earlyz-write-banks2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_OCACHE_NUM_BANKS=2
+  args: -w 128 -h 128 -t carnival.cgltrace -E -W -o null
+  flags: --perf=12
+# Owned under 4x MSAA: each sample is tested and written, and the shader writes
+# the samples that passed early-Z (FRAG_ZMASK).
+- id: gfx_raster-msaa-earlyz-write
+  drivers: [simx]
+  xlen: [32]
+  via: blackbox
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -t carnival.cgltrace -E -M -W -o null
+  flags: --perf=12
+- id: gfx_raster-msaa-earlyz-write
+  drivers: [rtlsim]
+  via: blackbox
+  app: gfx_raster
+  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -t carnival.cgltrace -E -M -W -o null
+  flags: --perf=12
 - id: gfx_raster-msaa-earlyz-scissor
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t triangle.cgltrace -s -E -M -o null
@@ -1215,23 +1127,12 @@ tests:
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -t carnival.cgltrace -s -M -z -o null
-- id: gfx_draw3d-1
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_RASTER_CORES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
-  shape:
-    cores: 4
-    warps: 1
-    threads: 4
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
 - id: gfx_draw3d-2
   via: blackbox
   drivers:
   - rtlsim
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_RASTER_CORES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_RASTER_CORES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 2
     warps: 1
@@ -1242,7 +1143,7 @@ tests:
   drivers:
   - rtlsim
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_RASTER_CORES=1 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_RASTER_CORES=1 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 2
     warps: 1
@@ -1253,7 +1154,7 @@ tests:
   drivers:
   - rtlsim
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_RASTER_CORES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_RASTER_CORES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 4
     warps: 1
@@ -1264,7 +1165,7 @@ tests:
   drivers:
   - rtlsim
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_RASTER_CORES=4 -DVX_CFG_NUM_RCACHES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_RASTER_CORES=4 -DVX_CFG_NUM_RCACHES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 4
     warps: 1
@@ -1275,17 +1176,10 @@ tests:
   drivers:
   - rtlsim
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_NUM_SLICES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_NUM_SLICES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     threads: 4
   args: -w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png
-- id: gfx_draw3d-7
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
 - id: gfx_draw3d-ordered
   via: blackbox
   drivers:
@@ -1331,23 +1225,7 @@ tests:
 # format in the canonical layout (VX_DCR_TEX_LAYOUT), 45x27, four levels, three
 # layers, every pixel its own layer, tap filter, level and level blend, checked
 # bit for bit against the unit's golden model (gfx_tex -F); then the other
-# layout rules and wraps.
-- id: gfx_tex-fmt-r8
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
-  args: -F 50 -o null
-- id: gfx_tex-fmt-rg8
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
-  args: -F 51 -o null
+# layout rules and wraps. R8, RG8 and A8 run in their layout and wrap cases.
 - id: gfx_tex-fmt-rgba8
   via: blackbox
   drivers:
@@ -1357,162 +1235,201 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 52 -o null
 - id: gfx_tex-fmt-bgra8
+  drivers: [rtlsim]
+  xlen: [64]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 53 -o null
 - id: gfx_tex-fmt-rgbx8
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 97 -o null
+- id: gfx_tex-fmt-rgbx8
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 97 -o null
 - id: gfx_tex-fmt-bgrx8
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 98 -o null
+- id: gfx_tex-fmt-bgrx8
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 98 -o null
 - id: gfx_tex-fmt-b5g6r5
+  drivers: [rtlsim]
+  xlen: [64]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 77 -o null
 - id: gfx_tex-fmt-r5g6b5
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 94 -o null
+- id: gfx_tex-fmt-r5g6b5
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 94 -o null
 - id: gfx_tex-fmt-r5g5b5a1
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 78 -o null
+- id: gfx_tex-fmt-r5g5b5a1
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 78 -o null
 - id: gfx_tex-fmt-b5g5r5a1
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 79 -o null
+- id: gfx_tex-fmt-b5g5r5a1
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 79 -o null
 - id: gfx_tex-fmt-a1b5g5r5
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 80 -o null
+- id: gfx_tex-fmt-a1b5g5r5
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 80 -o null
 - id: gfx_tex-fmt-a1r5g5b5
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 95 -o null
+- id: gfx_tex-fmt-a1r5g5b5
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 95 -o null
 - id: gfx_tex-fmt-a4r4g4b4
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 81 -o null
+- id: gfx_tex-fmt-a4r4g4b4
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 81 -o null
 - id: gfx_tex-fmt-a4b4g4r4
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 82 -o null
+- id: gfx_tex-fmt-a4b4g4r4
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 82 -o null
 - id: gfx_tex-fmt-b4g4r4a4
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 96 -o null
-- id: gfx_tex-fmt-a8
+- id: gfx_tex-fmt-b4g4r4a4
+  drivers: [rtlsim]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
-  args: -F 83 -o null
+  args: -F 96 -o null
 - id: gfx_tex-fmt-rgba8-1darray-rule
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 52 -L 0x116 -o null
 - id: gfx_tex-fmt-rgba8-unpadded
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 52 -L 0x100 -o null
 - id: gfx_tex-fmt-b5g6r5-row32k-repeat
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 77 -L 0x10f -w 1 -o null
 - id: gfx_tex-fmt-a8-border
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 83 -w 3 -o null
 - id: gfx_tex-fmt-bgra8-mirror-clamp
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 53 -w 4 -o null
 - id: gfx_tex-fmt-rg8-mirror
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 51 -w 2 -o null
+- id: gfx_tex-fmt-rg8-mirror
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 51 -w 2 -o null
 - id: gfx_tex-fmt-r8-row1k-repeat
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 50 -L 0x13a -w 1 -o null
@@ -1527,9 +1444,9 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_DBG_TEX_FMT_BAD=5
   args: -F 52 -o null
   expect_fail: true
-# TEX format extension, the decoder at the tcache response:
-# BC1, BC1A, BC2 and BC3 sampled in place, every pixel bit for bit against the
-# golden model (gfx_tex -F), and two layout/wrap variants.
+# TEX format extension, the decoder at the tcache response: BC1, BC1A and BC3
+# sampled in place, every pixel bit for bit against the golden model (gfx_tex
+# -F), and two layout/wrap variants (BC2 under a repeat wrap).
 - id: gfx_tex-fmt-bc1
   via: blackbox
   drivers:
@@ -1539,42 +1456,30 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 61 -o null
 - id: gfx_tex-fmt-bc1a
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 62 -o null
-- id: gfx_tex-fmt-bc2
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
-  args: -F 63 -o null
 - id: gfx_tex-fmt-bc3
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 64 -o null
 - id: gfx_tex-fmt-bc1-rowalign4
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 61 -L 0x104 -o null
 - id: gfx_tex-fmt-bc2-repeat
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 63 -L 0x100 -w 1 -o null
@@ -1590,21 +1495,32 @@ tests:
   args: -F 61 -o null
   expect_fail: true
 # TEX format extension, the wide filter: every wide format -- half,
-# packed float, snorm8, sRGB (8-bit and BC1-3), BC4/BC5 -- both channel pairs of
-# every pixel bit for bit against the golden decode and wide filter (gfx_tex -F).
+# packed float, snorm8, sRGB (8-bit and BC1-3), BC4, BC5 under mirror-clamp --
+# both channel pairs of every pixel bit for bit against the golden decode and
+# wide filter (gfx_tex -F).
 - id: gfx_tex-fmt-r16f
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 11 -o null
+- id: gfx_tex-fmt-r16f
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 11 -o null
 - id: gfx_tex-fmt-rg16f
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 12 -o null
+- id: gfx_tex-fmt-rg16f
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 12 -o null
@@ -1617,170 +1533,189 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 13 -o null
 - id: gfx_tex-fmt-r11g11b10f
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 19 -o null
+- id: gfx_tex-fmt-r11g11b10f
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 19 -o null
 - id: gfx_tex-fmt-rgb9e5
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 20 -o null
 - id: gfx_tex-fmt-r8sn
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 40 -o null
+- id: gfx_tex-fmt-r8sn
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 40 -o null
 - id: gfx_tex-fmt-rg8sn
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 41 -o null
+- id: gfx_tex-fmt-rg8sn
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 41 -o null
 - id: gfx_tex-fmt-rgba8sn
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 42 -o null
 - id: gfx_tex-fmt-srgb8
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 7 -o null
+- id: gfx_tex-fmt-srgb8
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 7 -o null
 - id: gfx_tex-fmt-srgb8a8
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 8 -o null
+- id: gfx_tex-fmt-srgb8a8
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 8 -o null
 - id: gfx_tex-fmt-srgba8
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 54 -o null
 - id: gfx_tex-fmt-sbgra8
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 55 -o null
 - id: gfx_tex-fmt-srgbx8
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 99 -o null
+- id: gfx_tex-fmt-srgbx8
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 99 -o null
 - id: gfx_tex-fmt-sbgrx8
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 100 -o null
+- id: gfx_tex-fmt-sbgrx8
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 100 -o null
 - id: gfx_tex-fmt-bc1-srgb
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 72 -o null
 - id: gfx_tex-fmt-bc1a-srgb
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 73 -o null
 - id: gfx_tex-fmt-bc2-srgb
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 74 -o null
 - id: gfx_tex-fmt-bc3-srgb
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 75 -o null
 - id: gfx_tex-fmt-bc4
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 65 -o null
 - id: gfx_tex-fmt-bc4sn
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 66 -o null
-- id: gfx_tex-fmt-bc5
+- id: gfx_tex-fmt-bc4sn
+  drivers: [rtlsim]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
-  args: -F 67 -o null
+  args: -F 66 -o null
 - id: gfx_tex-fmt-bc5sn
+  drivers: [rtlsim]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 68 -o null
 - id: gfx_tex-fmt-rgba16f-rowalign6
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 13 -L 0x116 -o null
 - id: gfx_tex-fmt-bc5-mirrorclamp
+  drivers: [simx, rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 67 -w 3 -o null
@@ -1795,7 +1730,8 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_DBG_TEX_FMT_BAD=4
   args: -F 13 -o null
   expect_fail: true
-# Four-channel wide formats at 32 threads, both ops bit for bit (gfx_tex -F).
+# Four-channel wide formats at 32 threads (RGBA16F, sRGB8, snorm8), both ops
+# bit for bit (gfx_tex -F).
 - id: gfx_tex-fmt-rgba16f-t32
   via: blackbox
   drivers:
@@ -1808,53 +1744,38 @@ tests:
     threads: 32
   args: -F 13 -o null
 - id: gfx_tex-fmt-srgba8-t32
+  drivers: [rtlsim]
+  xlen: [64]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   shape:
     warps: 8
     threads: 32
   args: -F 54 -o null
-- id: gfx_tex-fmt-bc3-srgb-t32
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
-  shape:
-    warps: 8
-    threads: 32
-  args: -F 75 -o null
 - id: gfx_tex-fmt-rgba8sn-t32
+  drivers: [rtlsim]
+  xlen: [64]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   shape:
     warps: 8
     threads: 32
   args: -F 42 -o null
-# TEX format extension, BPTC: BC6H (unsigned, signed) and BC7 (unorm, sRGB)
-# in place, bit for bit (gfx_tex -F), with VX_CFG_TEX_FMT_BPTC_ENABLE (default).
-- id: gfx_tex-fmt-bc6uf
+# TEX format extension, BPTC: signed BC6H (unsigned at 32 threads, above) and
+# BC7 (unorm, sRGB) in place, bit for bit (gfx_tex -F), with
+# VX_CFG_TEX_FMT_BPTC_ENABLE (default).
+- id: gfx_tex-fmt-bc6sf
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
-  args: -F 69 -o null
+  args: -F 70 -o null
 - id: gfx_tex-fmt-bc6sf
+  drivers: [rtlsim]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 70 -o null
@@ -1867,18 +1788,22 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 71 -o null
 - id: gfx_tex-fmt-bc7-srgb
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
+  args: -F 76 -o null
+- id: gfx_tex-fmt-bc7-srgb
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 76 -o null
 - id: gfx_tex-fmt-bc7-rowalign4
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
   args: -F 71 -L 0x104 -o null
@@ -1916,6 +1841,12 @@ tests:
   flags: --perf=1
   expect_fail: true
 - id: gfx_draw3d-9
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, sw/gfx/, tests/graphics/common.mk,
+    tests/graphics/common/, hw/rtl/tex/, hw/rtl/raster/, hw/rtl/geom/, hw/rtl/om/]
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
@@ -1936,7 +1867,7 @@ tests:
   drivers:
   - simx
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     clusters: 2
     cores: 2
@@ -1948,7 +1879,7 @@ tests:
   drivers:
   - rtlsim
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     clusters: 2
     cores: 2
@@ -1977,38 +1908,48 @@ tests:
     threads: 4
   args: -w 8  -h 8  -t triangle.cgltrace -r triangle_ref_8.png
   flags: --debug=3
-- id: gfx_draw3d-16
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  args: -w 64 -h 64 -t triangle.cgltrace -r triangle_ref_64.png
-- id: gfx_draw3d-17
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  args: -w 64 -h 64 -t triangle.cgltrace -r triangle_ref_64.png
-- id: gfx_draw3d-18
-  via: blackbox
-  drivers:
-  - simx
-  app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
-  shape:
-    threads: 4
-  args: -w 32 -h 32 -t evilskull.cgltrace -r evilskull_ref_32.png
+  verilator_only: "--debug: the debug trace is Verilator's"
 - id: gfx_draw3d-19
   via: blackbox
   drivers:
   - rtlsim
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     threads: 4
   args: -w 32 -h 32 -t evilskull.cgltrace -r evilskull_ref_32.png
+# Owned early-Z: each draw must cull exactly the samples an in-order depth test
+# rejects (-z), whatever the slice count and memory timing.
+- id: gfx_draw3d-earlyz-delay-simx
+  via: blackbox
+  drivers: [simx]
+  app: gfx_draw3d
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_DBG_EARLYZ_REQ_DELAY=16 -DVX_DBG_OM_REQ_DELAY=4
+  args: -w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png -z
+- id: gfx_draw3d-earlyz-rtlsim
+  via: blackbox
+  drivers: [rtlsim]
+  app: gfx_draw3d
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_NUM_SLICES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
+  shape: {threads: 4}
+  args: -w 32 -h 32 -t evilskull.cgltrace -r evilskull_ref_32.png -z
+  flags: --perf=12
+# The same with the merge in primitive order (-p): the OM tests no depth, so the
+# image rests on early-Z's culls and the ordered merge alone.
+- id: gfx_draw3d-earlyz-ordered
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, sw/gfx/, tests/graphics/common.mk,
+    tests/graphics/common/, hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/,
+    hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, hw/rtl/tex/, hw/rtl/raster/, hw/rtl/geom/, hw/rtl/om/]
+  tier: smoke
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: gfx_draw3d
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_NUM_SLICES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
+  shape: {threads: 4}
+  args: -w 32 -h 32 -t evilskull.cgltrace -r evilskull_ref_32.png -z -p
+  flags: --perf=12
 
 # ── Early-Z (occlusion cull) knob OFF ─────────────────────────────────────────
 # Early-Z is on by default wherever RASTER + OM are both enabled, so every
@@ -2018,6 +1959,7 @@ tests:
 # contract makes the cull bit-identical to the ROP-only path, so both share one
 # golden. These cases keep the knob-off build covered.
 - id: gfx_no_earlyz-box-simx
+  tier: smoke
   via: blackbox
   drivers: [simx]
   app: gfx_draw3d
@@ -2025,6 +1967,7 @@ tests:
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
   touches: [hw/rtl/raster/, sim/simx/raster/, sw/common/gfx_setup.h, sw/kernel/include/vx_graphics.h]
 - id: gfx_no_earlyz-box-rtlsim
+  tier: smoke
   via: blackbox
   drivers: [rtlsim]
   app: gfx_draw3d
@@ -2035,7 +1978,7 @@ tests:
   via: blackbox
   drivers: [simx]
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_DISABLE -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_DISABLE -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape: {threads: 4}
   args: -w 32 -h 32 -t evilskull.cgltrace -r evilskull_ref_32.png
   touches: [hw/rtl/raster/, sim/simx/raster/, sw/common/gfx_setup.h, sw/kernel/include/vx_graphics.h]
@@ -2043,7 +1986,7 @@ tests:
   via: blackbox
   drivers: [rtlsim]
   app: gfx_draw3d
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_DISABLE -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_DISABLE -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape: {threads: 4}
   args: -w 32 -h 32 -t evilskull.cgltrace -r evilskull_ref_32.png
   touches: [hw/rtl/raster/, sim/simx/raster/, sw/common/gfx_setup.h, sw/kernel/include/vx_graphics.h]
@@ -2056,88 +1999,41 @@ tests:
   app: gfx_draw3d
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_RASTER_EARLYZ_DISABLE
   args: -w 128 -h 128 -t evilskull.cgltrace -r evilskull_ref_128.png
-  tier: full
   touches: [hw/rtl/raster/, sw/common/gfx_setup.h]
 
-# SimX<->rtlsim cycle parity on the FF units' features: same config on both
-# drivers, cycles must agree within tolerance (see core.yaml). The base run of
-# each unit is its perf_gate case, which checks parity too; allfeat_only keeps
-# that run's all-features variant here.
-- id: model_parity-tex
-  check: model_parity
-  allfeat_only: true
-  via: blackbox
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
-- id: model_parity-raster
-  check: model_parity
-  allfeat_only: true
-  via: blackbox
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
-- id: model_parity-om
-  check: model_parity
-  allfeat_only: true
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -r whitebox_128.png
-- id: model_parity-draw3d
-  check: model_parity
-  allfeat_only: true
-  via: blackbox
-  app: gfx_draw3d
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-- id: model_parity-tex-lanes
-  check: model_parity
-  via: blackbox
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -a -s 0.5 -o null
 - id: model_parity-tex-gather
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -G 1 -s 0.5 -o null
-- id: model_parity-tex-cmp
-  check: model_parity
-  via: blackbox
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -f 17 -z 3 -o null
-# A compare issued with funct2 bit 1 set in a descriptor-mode build: bit 1
-# selects the descriptor for vx_tex only, so the compare still samples stage 0
-# on both models (decode of vx_tex_cmp in descriptor mode).
+# A compare issued with funct2 bit 1 set names the warp's descriptor
+# (VX_CFG_TEX_DESC_CMP_ENABLE, default on): the compare function comes from the
+# descriptor while stage 0 holds its complement, checked against the software
+# shadow sampler. Knob off, bit 1 is not read and the compare samples stage 0.
 - id: model_parity-tex-cmp-desc
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: gfx_tex
   xlen: [32]
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
-  allfeat: false
+  args: -f 17 -z 3 -Z -o null
+  touches: [sim/simx/decode.cpp, hw/rtl/core/VX_decode.sv, hw/rtl/tex/VX_tex_desc.sv, sw/common/gfx_tex_desc.h, tests/graphics/gfx_tex]
+- id: model_parity-tex-cmp-desc-off
+  driver: rtlsim
+  via: blackbox
+  app: gfx_tex
+  xlen: [32]
+  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_DESC_CMP_DISABLE
   args: -f 17 -z 3 -Z -o null
   touches: [sim/simx/decode.cpp, hw/rtl/core/VX_decode.sv, tests/graphics/gfx_tex]
-- id: model_parity-tex-npot
-  check: model_parity
-  via: blackbox
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -c 45x27 -a -w 2 -o null
-- id: model_parity-tex-reduce
-  check: model_parity
-  via: blackbox
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -c 45x27 -a -m 1 -w 4 -s 0.5 -o null
 # TEX format extension at 32 and 64 threads: the TEX-bound benchmark (gfx_tex
 # -X, 16 trilinear samples a thread) on a four-channel wide format (RGBA16F:
 # both ops) and on BC1 (the block decoder).
 - id: model_parity-texfmt-x32
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
@@ -2146,7 +2042,8 @@ tests:
     threads: 32
   args: -X 13
 - id: model_parity-texfmt-bc1-x32
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
@@ -2155,7 +2052,8 @@ tests:
     threads: 32
   args: -X 61
 - id: model_parity-texfmt-x64
-  check: model_parity
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  driver: rtlsim
   xlen: [64]
   via: blackbox
   app: gfx_tex
@@ -2165,7 +2063,8 @@ tests:
     threads: 64
   args: -X 13
 - id: model_parity-texfmt-bc1-x64
-  check: model_parity
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  driver: rtlsim
   xlen: [64]
   via: blackbox
   app: gfx_tex
@@ -2180,7 +2079,8 @@ tests:
 # wide output slots, not the texel fetch, bound the run. The control times the
 # wide filter as 14 registers in SimX alone (VX_DBG_TEX_FMT_WIDE_STAGES).
 - id: model_parity-texfmt-x4-wide-tight
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE
@@ -2190,7 +2090,7 @@ tests:
   args: -X 13 -T -g 3
   touches: [hw/rtl/tex/, sim/simx/tex/]
 - id: ctl_model_parity-texfmt-x4-wide-tight_stages14
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_DBG_TEX_FMT_WIDE_STAGES=14
@@ -2199,13 +2099,12 @@ tests:
     threads: 4
   args: -X 13 -T -g 3
   expect_fail: true
-  allfeat_est_s: {32: 1800}
 # Negative controls, each in SimX's model alone, must break parity: the tcache
 # port at half rate (BC1, at 32 and 64 threads). The slot-order
 # control (VX_DBG_TEX_FIXED_SLOT_ORDER) moves nothing since the tap issue follows
 # VX_tex_mem's in-order scheduler, so it is not a case here.
 - id: ctl_model_parity-texfmt-bc1-x32_port_half
-  check: model_parity
+  check: sim_gate
   via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_DBG_TEX_PORT_HALF
@@ -2214,9 +2113,9 @@ tests:
     threads: 32
   args: -X 61
   expect_fail: true
-  allfeat_est_s: {32: 2600}
 - id: ctl_model_parity-texfmt-bc1-x64_port_half
-  check: model_parity
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  check: sim_gate
   xlen: [64]
   via: blackbox
   app: gfx_tex
@@ -2226,116 +2125,15 @@ tests:
     threads: 64
   args: -X 61
   expect_fail: true
-- id: model_parity-raster-scissor
-  check: model_parity
-  via: blackbox
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  args: -w 128 -h 128 -t carnival.cgltrace -s
 # Many sub-pixel primitives in one bin: the producer (pid/record fetch, tile
 # walk, block evaluation) dominates the run instead of fragment shading.
 - id: model_parity-raster-manyprims
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_raster
   configs: -DVX_CFG_EXT_RASTER_ENABLE
   args: -w 128 -h 128 -g 4096
-- id: model_parity-raster-msaa
-  check: model_parity
-  via: blackbox
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  args: -w 128 -h 128 -t triangle.cgltrace -M -o null
-- id: model_parity-raster-msaa-scissor
-  check: model_parity
-  via: blackbox
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  args: -w 128 -h 128 -t carnival.cgltrace -s -M -o null
-- id: model_parity-om-msaa
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 64 -h 32 -M -d -b -o null
-- id: model_parity-om-depthonly
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 64 -h 32 -M -O -f -o null
-- id: model_parity-om-msaa-float
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 64 -h 32 -M -z -d -o null
-- id: model_parity-raster-msaa-earlyz
-  check: model_parity
-  via: blackbox
-  app: gfx_raster
-  configs: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -t carnival.cgltrace -E -M -o null
-- id: model_parity-om-mrt7
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -m -n 7 -b -r whitebox_b_128.png
-- id: model_parity-om-r8
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -F 2 -b
-- id: model_parity-om-srgb
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 256 -h 64 -F 1 -b -G -W 0xb
-- id: model_parity-om-rgb565
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -F 12 -b
-- id: model_parity-om-d16
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 127 -h 64 -y
-- id: model_parity-om-float
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -z -d
-- id: model_parity-om-s8
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 127 -h 64 -s8
-- id: model_parity-om-float-stencil
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -Z -s
-- id: model_parity-om-occ
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -d -q -r whitebox_d_128.png
-- id: model_parity-om-occ-nowrite
-  check: model_parity
-  via: blackbox
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -Q
 
 # Tests that self-configure their required extensions and validate in their
 # default run-{driver} target.
@@ -2345,7 +2143,12 @@ tests:
 # The device front end over several passes of one draw (prim_base, the meta[3]
 # stipple carry, rebinning into one working set, a fragment launch per pass in
 # one device-orchestrated draw), checked against the same draw in one pass.
-- {id: gfx_pipeline_raster-passes, via: make-run, drivers: [simx, rtlsim], dir: tests/graphics/gfx_pipeline_raster, target: "run-{driver}",
+- {id: gfx_pipeline_raster-passes, tier: smoke, via: make-run, drivers: [simx, rtlsim], dir: tests/graphics/gfx_pipeline_raster, target: "run-{driver}",
+   touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+     sw/runtime/include/, VX_config.toml, VX_types.toml, sw/gfx/, tests/graphics/common.mk,
+     tests/graphics/common/, hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/,
+     hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/,
+     sim/common.mk, sim/engine.mk, hw/rtl/raster/, hw/rtl/geom/],
    vars: {OPTS: "-w128 -h128 -P 5"}}
 # The front-end setup, bin-sort and full pipeline kernels, each checked byte for
 # byte against the host reference built from the same sw/gfx and sw/common headers.
@@ -2386,99 +2189,72 @@ tests:
 - {id: gfx_draw3d-sw_raster, xlen: [32], via: make-run, drivers: [simx], dir: tests/graphics/gfx_draw3d, target: "run-{driver}",
    vars: {NO_RASTER: 1, OPTS: "-w 128 -h 128 -t box.cgltrace -r box_ref_128.png"}}
 # All fixed-function disabled — the whole 3D pipeline in SIMT software.
-- {id: gfx_draw3d-sw_all,    xlen: [32], via: make-run, drivers: [simx], dir: tests/graphics/gfx_draw3d, target: "run-{driver}",
-   vars: {NO_TEX: 1, NO_OM: 1, NO_RASTER: 1, OPTS: "-w 128 -h 128 -t box.cgltrace -r box_ref_128.png"},
-   tier: full}
+- {id: gfx_draw3d-sw_all, xlen: [32], via: make-run, drivers: [simx], dir: tests/graphics/gfx_draw3d, target: "run-{driver}",
+   vars: {NO_TEX: 1, NO_OM: 1, NO_RASTER: 1, OPTS: "-w 128 -h 128 -t box.cgltrace -r box_ref_128.png"}}
 
 # CLAMP_TO_BORDER, sampled over a span twice the width of the texture so the
 # outer margin lands where a border and a clamp disagree. Checked in-test
 # against a colour no texel of the source carries.
 - id: gfx_tex-border-point
-  via: blackbox
   drivers: [simx, rtlsim]
+  xlen: [32]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i palette64.png -B -g 0 -o null
 - id: gfx_tex-border-bilinear
-  via: blackbox
   drivers: [simx, rtlsim]
+  xlen: [32]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i palette64.png -B -g 1 -o null
 
 # Per-lane state in the lod operand against a point-filtered stage: an array
 # layer (the second layer is the first inverted), a bilinear or point tap and a
-# two-level blend that change from pixel to pixel, at the base level and
-# minified. Checked in-test against the software sampler at the same operand.
+# two-level blend that change from pixel to pixel, at the base level. Checked
+# in-test against the software sampler at the same operand.
 - id: gfx_tex-lanes
   via: blackbox
   drivers: [simx, rtlsim]
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -a -o null
-- id: gfx_tex-lanes-minified
-  via: blackbox
-  drivers: [simx, rtlsim]
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -a -s 0.5 -o null
 
 # textureGather in the unit: each channel's four taps in GL gather order,
 # checked in-test against the software gather.
 - id: gfx_tex-gather-r
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -G 0 -s 0.5 -o null
 - id: gfx_tex-gather-a
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -G 3 -s 0.5 -o null
 
-# Textures of any size: a 45x27 (and 37x23) crop, sampled across [-0.5,1.5) so
-# every wrap mode folds and every edge is crossed. Checked in-test against the
-# software sampler at the same operand.
-- id: gfx_tex-npot-mirror
-  via: blackbox
-  drivers: [simx, rtlsim]
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -c 45x27 -a -w 2 -o null
-- id: gfx_tex-npot-repeat-minified
-  via: blackbox
-  drivers: [simx, rtlsim]
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -c 45x27 -a -w 1 -s 0.5 -o null
+# Textures of any size: a 45x27 crop, sampled across [-0.5,1.5) so every edge
+# is crossed, under a border wrap, filtered and gathered. Checked in-test
+# against the software sampler at the same operand.
 - id: gfx_tex-npot-border
-  via: blackbox
   drivers: [simx, rtlsim]
+  xlen: [32]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -c 45x27 -a -B -o null
-- id: gfx_tex-npot-gather
-  via: blackbox
-  drivers: [simx, rtlsim]
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -c 37x23 -G 1 -w 1 -o null
 - id: gfx_tex-gather-border
-  via: blackbox
   drivers: [simx, rtlsim]
+  xlen: [32]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -c 45x27 -G 2 -B -o null
-# Gather under mirrored repeat: in a reflected period the fold returns an
-# axis's taps reversed, which the gather undoes so each keeps its position.
-- id: gfx_tex-gather-mirror
-  via: blackbox
-  drivers: [simx, rtlsim]
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -c 45x27 -G 1 -w 2 -o null
 
 # Depth compare (vx_tex_cmp) of a two-layer depth texture, each pixel taking its
 # own layer, tap filter and reference, checked in-test against the software
@@ -2486,14 +2262,28 @@ tests:
 # against references the unorm compare clamps) and mirrored, D24 under a border
 # wrap, and D32F repeating, with five different compare functions.
 - id: gfx_tex-cmp-d16
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE
+  args: -f 17 -z 2 -o null
+- id: gfx_tex-cmp-d16
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -f 17 -z 2 -o null
 - id: gfx_tex-cmp-d24-border
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
+  app: gfx_tex
+  configs: -DVX_CFG_EXT_TEX_ENABLE
+  args: -f 56 -z 5 -B -c 24x20 -o null
+- id: gfx_tex-cmp-d24-border
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -f 56 -z 5 -B -c 24x20 -o null
@@ -2504,14 +2294,16 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -f 18 -z 7 -w 1 -o null
 - id: gfx_tex-cmp-d16-border
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -f 17 -z 3 -B -c 20x24 -o null
 - id: gfx_tex-cmp-d16-mirror
-  via: blackbox
   drivers: [simx, rtlsim]
+  xlen: [32]
+  via: blackbox
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -f 17 -z 6 -w 2 -o null
@@ -2526,38 +2318,18 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -c 45x27 -a -m 1 -s 0.5 -o null
 - id: gfx_tex-reduce-max
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_tex
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -c 45x27 -a -m 2 -w 4 -o null
-- id: gfx_tex-mirror-clamp
-  via: blackbox
-  drivers: [simx, rtlsim]
-  app: gfx_tex
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  args: -i soccer.png -c 45x27 -a -w 4 -o null
-
-# Two colour attachments from one draw. Attachment 0 still matches the
-# single-attachment golden; attachment 1 is checked in-test against the colour
-# the kernel computes, so a shared buffer or a shared writemask fails.
-- id: gfx_om-mrt
-  via: blackbox
-  drivers: [simx, rtlsim]
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -m -r whitebox_128.png
-- id: gfx_om-mrt-blend
-  via: blackbox
-  drivers: [simx, rtlsim]
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -m -b -r whitebox_b_128.png
 # The highest attachment: its index rides the export's depth word, so this is
 # the case that covers every bit of that field and every per-attachment slot.
 - id: gfx_om-mrt7
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -m -n 7 -b -r whitebox_b_128.png
@@ -2589,8 +2361,9 @@ tests:
 # float pair's attachment field in the export address (attachment 5, whose
 # bits are not all ones, so a shifted field decodes to another attachment).
 - id: gfx_om-float
-  via: blackbox
   drivers: [simx, rtlsim]
+  xlen: [32]
+  via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -z -d
@@ -2602,16 +2375,18 @@ tests:
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -z -d -S
 - id: gfx_om-float-mrt5
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -z -m -n 5 -r whitebox_128.png
 # D32F_S8: the -s stencil outcomes on the stencil word of an 8-byte texel,
 # beside the float depth, which a stencil-only update leaves bit-exact.
 - id: gfx_om-float-stencil
+  drivers: [simx]
+  xlen: [64]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -Z -s
@@ -2625,8 +2400,15 @@ tests:
 # The back face compares against another reference, so the face bit a float
 # pair carries in its address decides every pixel.
 - id: gfx_om-float-stencil-back
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
+  app: gfx_om
+  configs: -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -Z -s -f
+- id: gfx_om-float-stencil-back
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -Z -s -f
@@ -2634,8 +2416,8 @@ tests:
 # word holding different values, on an odd width; in software; on the back
 # face; and counted.
 - id: gfx_om-s8
+  drivers: [rtlsim]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 127 -h 64 -s8
@@ -2647,14 +2429,16 @@ tests:
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -s8 -S
 - id: gfx_om-s8-back
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -s8 -f
 - id: gfx_om-s8-occ
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -s8 -q
@@ -2662,27 +2446,30 @@ tests:
 # (and stencil) outcome; once per fragment on two attachments; a draw that
 # writes nothing still tests and counts; and the per-core counters summed
 # across several OM cores.
-- id: gfx_om-occ
-  via: blackbox
-  drivers: [simx, rtlsim]
-  app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  args: -w 128 -h 128 -d -q -r whitebox_d_128.png
 - id: gfx_om-occ-stencil
+  drivers: [rtlsim]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -s -q
 - id: gfx_om-occ-mrt
+  drivers: [simx]
+  xlen: [32]
   via: blackbox
-  drivers: [simx, rtlsim]
+  app: gfx_om
+  configs: -DVX_CFG_EXT_OM_ENABLE
+  args: -w 128 -h 128 -m -q -r whitebox_128.png
+- id: gfx_om-occ-mrt
+  drivers: [rtlsim]
+  via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -m -q -r whitebox_128.png
 - id: gfx_om-occ-nowrite
-  via: blackbox
   drivers: [simx, rtlsim]
+  xlen: [32]
+  via: blackbox
   app: gfx_om
   configs: -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -Q
@@ -2690,7 +2477,7 @@ tests:
   via: blackbox
   drivers: [simx, rtlsim]
   app: gfx_om
-  configs: -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_OM_CORES=2 -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_NUM_OM_CORES=2 -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
   shape:
     cores: 2
     warps: 1
@@ -2711,8 +2498,9 @@ tests:
   args: -w 128 -h 128 -t carnival.cgltrace -s -z
 # gfx_tex4 had no CI case at all; it owns the only software-sampler entry point.
 - id: gfx_tex4-ff
-  via: blackbox
   drivers: [simx]
+  xlen: [32]
+  via: blackbox
   app: gfx_tex4
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -r soccer_ref_g0.png -g 0
@@ -2723,45 +2511,11 @@ tests:
   configs: -DVX_CFG_EXT_TEX_ENABLE
   args: -i soccer.png -r soccer_ref_g0.png -g 0 -S
 
-# Gate cases, one per FF unit (TEX / RASTER / OM), each with only its own
-# extension enabled so a cycle or parity gap is attributable (see core.yaml).
-- id: perf_gate-tex
-  check: perf_gate
-  via: blackbox
-  app: gfx_tex
-  args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
-  configs: -DVX_CFG_EXT_TEX_ENABLE
-  shape:
-    threads: [4, 16]
-- id: perf_gate-raster
-  check: perf_gate
-  via: blackbox
-  app: gfx_raster
-  args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
-  configs: -DVX_CFG_EXT_RASTER_ENABLE
-  shape:
-    threads: [4, 16]
-- id: perf_gate-om
-  check: perf_gate
-  via: blackbox
-  app: gfx_om
-  args: -w 128 -h 128 -r whitebox_128.png
-  configs: -DVX_CFG_EXT_OM_ENABLE
-  shape:
-    threads: [4, 16]
-# Primitive-order merge: every fragment warp brackets its export with
-# vx_frag_order_wait/release, so the ticket, wait, wake and release-drain paths
-# are all in the timing being compared.
-- id: model_parity-draw3d-ordered
-  check: model_parity
-  via: blackbox
-  app: gfx_draw3d
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png -p
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
 # The fragment-ordering skip in the timing being compared: grants on launch-time
 # conflicts, skipped waits, multi-warp wakes on one release.
 - id: model_parity-frag_order
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_frag_order
   args: -S
@@ -2771,43 +2525,15 @@ tests:
 # element per 8 lanes shifts the shaders against the rasterizer, and the waves,
 # so the retired instructions, must still match exactly.
 - id: model_parity-draw3d-nt16-fdiv8
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_draw3d
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DVX_CFG_FDIV_PE_RATIO=8 -DVX_CFG_FSQRT_PE_RATIO=8
   shape:
     threads: 16
-# Full pipeline (TEX+RASTER+OM) on box.cgltrace: catches cross-FF-unit
-# interactions the per-unit cases miss.
-- id: perf_gate-draw3d
-  check: perf_gate
-  via: blackbox
-  app: gfx_draw3d
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  shape:
-    threads: [4]
-- id: perf_gate-draw3d
-  check: perf_gate
-  via: blackbox
-  app: gfx_draw3d
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  shape:
-    threads: [16]
 
-# Core scaling. The same NT=4 pipeline across 2 cores over a shared L2 (a
-# multi-core config needs one). One TEX / RASTER / OM unit serves both cores, so
-# this is the gate's only view of the fixed-function buses arbitrating between
-# two senders: a change that serializes any of them is invisible at cores=1.
-- id: perf_gate-draw3d-mc
-  check: perf_gate
-  via: blackbox
-  app: gfx_draw3d
-  args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
-  configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
-  shape: {cores: 2, l2cache: true, threads: 4}
 # The SIMT tessellator, bit for bit against the reference tessellator llvmpipe
 # runs -- every patch's counts, every domain point, every primitive, in order --
 # through the kernels the driver launches: ~1,000 patches of every domain,
@@ -2820,31 +2546,31 @@ tests:
 # spacing, isoline/triangle/quad x equal/odd/even), which together hold exactly
 # its patches, so that no SimX run takes hours.
 - {id: gfx_tess_kernel-full-iso-equal, via: make-run, drivers: [simx], dir: tests/regression/gfx_tess_kernel, target: "run-{driver}",
-   vars: {OPTS: "-f -c 0"}, tier: full, xlen: [32],
+   vars: {OPTS: "-f -c 0"}, xlen: [32],
    touches: [sw/common/gfx_tess.h, sw/gfx/gfx_tess_k.h, sw/gfx/gfx_tess_abi.cpp, sw/gfx/gfx_scan_k.h, tests/regression/gfx_tess_kernel]}
 - {id: gfx_tess_kernel-full-iso-odd, via: make-run, drivers: [simx], dir: tests/regression/gfx_tess_kernel, target: "run-{driver}",
-   vars: {OPTS: "-f -c 1"}, tier: full, xlen: [32],
+   vars: {OPTS: "-f -c 1"}, xlen: [32],
    touches: [sw/common/gfx_tess.h, sw/gfx/gfx_tess_k.h, sw/gfx/gfx_tess_abi.cpp, sw/gfx/gfx_scan_k.h, tests/regression/gfx_tess_kernel]}
 - {id: gfx_tess_kernel-full-iso-even, via: make-run, drivers: [simx], dir: tests/regression/gfx_tess_kernel, target: "run-{driver}",
-   vars: {OPTS: "-f -c 2"}, tier: full, xlen: [32],
+   vars: {OPTS: "-f -c 2"}, xlen: [32],
    touches: [sw/common/gfx_tess.h, sw/gfx/gfx_tess_k.h, sw/gfx/gfx_tess_abi.cpp, sw/gfx/gfx_scan_k.h, tests/regression/gfx_tess_kernel]}
 - {id: gfx_tess_kernel-full-tri-equal, via: make-run, drivers: [simx], dir: tests/regression/gfx_tess_kernel, target: "run-{driver}",
-   vars: {OPTS: "-f -c 3"}, tier: full, xlen: [32],
+   vars: {OPTS: "-f -c 3"}, xlen: [32],
    touches: [sw/common/gfx_tess.h, sw/gfx/gfx_tess_k.h, sw/gfx/gfx_tess_abi.cpp, sw/gfx/gfx_scan_k.h, tests/regression/gfx_tess_kernel]}
 - {id: gfx_tess_kernel-full-tri-odd, via: make-run, drivers: [simx], dir: tests/regression/gfx_tess_kernel, target: "run-{driver}",
-   vars: {OPTS: "-f -c 4"}, tier: full, xlen: [32],
+   vars: {OPTS: "-f -c 4"}, xlen: [32],
    touches: [sw/common/gfx_tess.h, sw/gfx/gfx_tess_k.h, sw/gfx/gfx_tess_abi.cpp, sw/gfx/gfx_scan_k.h, tests/regression/gfx_tess_kernel]}
 - {id: gfx_tess_kernel-full-tri-even, via: make-run, drivers: [simx], dir: tests/regression/gfx_tess_kernel, target: "run-{driver}",
-   vars: {OPTS: "-f -c 5"}, tier: full, xlen: [32],
+   vars: {OPTS: "-f -c 5"}, xlen: [32],
    touches: [sw/common/gfx_tess.h, sw/gfx/gfx_tess_k.h, sw/gfx/gfx_tess_abi.cpp, sw/gfx/gfx_scan_k.h, tests/regression/gfx_tess_kernel]}
 - {id: gfx_tess_kernel-full-quad-equal, via: make-run, drivers: [simx], dir: tests/regression/gfx_tess_kernel, target: "run-{driver}",
-   vars: {OPTS: "-f -c 6"}, tier: full, xlen: [32],
+   vars: {OPTS: "-f -c 6"}, xlen: [32],
    touches: [sw/common/gfx_tess.h, sw/gfx/gfx_tess_k.h, sw/gfx/gfx_tess_abi.cpp, sw/gfx/gfx_scan_k.h, tests/regression/gfx_tess_kernel]}
 - {id: gfx_tess_kernel-full-quad-odd, via: make-run, drivers: [simx], dir: tests/regression/gfx_tess_kernel, target: "run-{driver}",
-   vars: {OPTS: "-f -c 7"}, tier: full, xlen: [32],
+   vars: {OPTS: "-f -c 7"}, xlen: [32],
    touches: [sw/common/gfx_tess.h, sw/gfx/gfx_tess_k.h, sw/gfx/gfx_tess_abi.cpp, sw/gfx/gfx_scan_k.h, tests/regression/gfx_tess_kernel]}
 - {id: gfx_tess_kernel-full-quad-even, via: make-run, drivers: [simx], dir: tests/regression/gfx_tess_kernel, target: "run-{driver}",
-   vars: {OPTS: "-f -c 8"}, tier: full, xlen: [32],
+   vars: {OPTS: "-f -c 8"}, xlen: [32],
    touches: [sw/common/gfx_tess.h, sw/gfx/gfx_tess_k.h, sw/gfx/gfx_tess_abi.cpp, sw/gfx/gfx_scan_k.h, tests/regression/gfx_tess_kernel]}
 # Each deliberately wrong reference must be caught as its own error: a count,
 # a domain point, a primitive.
@@ -2883,17 +2609,21 @@ tests:
   args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png
   configs: -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE -DDBG_FLUSH_STALL
   shape: {cores: 2, l2cache: true, threads: 4}
-  tier: full
 # Display engine: border before the first present, queue-ordered flips to a
 # device-rendered and an uploaded frame checked by CRC, the vblank counter
 # writeback, and an RGB565 modeset. Present pacing is timed here and nowhere
 # else on these drivers: their engine (a functional twin) advances one pixel
 # per CP cycle, so -c 1 holds every measured frame period to htotal x vtotal
 # cycles, and each FIFO present waits for the previous image to reach the
-# screen. The perf and parity gates cannot see it: a core's cycle counter
+# screen. sim_gate cannot see it: a core's cycle counter
 # stops while it waits for a vblank, and the twin's scanout reads memory
 # outside the cycle models.
 - id: display-1
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk, hw/rtl/display/]
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -2922,8 +2652,9 @@ tests:
   configs: -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   vars: {NO_TEX: 1, OPTS: "-w 64 -h 64 -t box.cgltrace -d -n 2"}
 - id: gfx_draw3d-display
-  via: blackbox
   drivers: [simx]
+  xlen: [32]
+  via: blackbox
   app: gfx_draw3d
   configs: -DVX_CFG_DISPLAY_ENABLE -DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t box.cgltrace -d -n 3

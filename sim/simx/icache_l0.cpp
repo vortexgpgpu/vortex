@@ -40,6 +40,7 @@ void IcacheL0::on_reset() {
   }
   std::fill(lru_.begin(), lru_.end(), 0);
   fill_valid_ = false;
+  held_valid_ = false;
   seq_left_ = 0;
 }
 
@@ -82,14 +83,17 @@ void IcacheL0::on_tick() {
 
   // the fetch: a hit answers it; a miss asks the L1 for its line, the fetch's
   // beat first, into its set's lru way, or the other while that one has beats
-  // in flight; with both in flight it waits
+  // in flight; with both in flight it waits. The fetch is the held one, else
+  // the request port's; one the lookup does not take is held off the port, and
+  // the port waits while a held one leaves.
   bool miss_fire = false;
   uint32_t r_set = 0;
   uint32_t r_vidx = 0;
   uint32_t r_beat = 0;
   uint64_t r_line = 0;
-  if (!CoreReqIn.empty()) {
-    auto &req = CoreReqIn.peek();
+  if (held_valid_ || !CoreReqIn.empty()) {
+    const MemReq req = held_valid_ ? held_ : CoreReqIn.peek();
+    bool r_take = false;
     r_line = req.addr / VX_CFG_L1_LINE_SIZE;
     r_set = r_line & (nsets - 1);
     r_beat = (req.addr % VX_CFG_L1_LINE_SIZE) / (VX_CFG_L1_LINE_SIZE >> beat_bits_);
@@ -120,7 +124,7 @@ void IcacheL0::on_tick() {
         MemRsp rsp(req.tag, req.hart_id, req.uuid, data);
         CoreRspOut.send(rsp, 1);
         DT(3, this->name() << " hit: addr=0x" << std::hex << req.addr << ", tag=0x" << req.tag << std::dec);
-        CoreReqIn.pop();
+        r_take = true;
       }
     } else if (!line_hit && !this->pend(lines_.at(r_vidx)) && !seq_busy && !MemReqOut.full()) {
       this->send_beat(req, r_line, r_beat, r_vidx, true);
@@ -134,7 +138,15 @@ void IcacheL0::on_tick() {
       }
       lru_.at(r_set) = r_vway ^ 1;
       miss_fire = true;
+      r_take = true;
+    }
+    if (held_valid_) {
+      held_valid_ = !r_take;
+    } else if (r_take) {
       CoreReqIn.pop();
+    } else {
+      held_ = CoreReqIn.pop();
+      held_valid_ = true;
     }
   }
 

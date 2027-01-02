@@ -50,7 +50,7 @@ For each hunk ask:
   `ci/regression.sh` allow, at XLEN 32 and 64?
 - What else consumes what it changed (an interface, a struct, a CSR, a DCR, a
   header, a testcase, a baseline)? Did those consumers change with it?
-- Can it move cycles? Then where is the SimX side, and which `model_parity`
+- Can it move cycles? Then where is the SimX side, and which `sim_gate`
   case shows it?
 - Does it fix a root cause, or move a symptom (`docs/bug_fixes.md` §2)?
 - Does a user see it? Then where is its `CHANGELOG.md` entry, within 3 lines of

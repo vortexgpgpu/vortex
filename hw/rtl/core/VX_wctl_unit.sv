@@ -167,11 +167,11 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     // an expect_tx with rs2[30] also arrives, after adding its transactions;
     // rs2[29:16] is the barrier's arrival count (arrive.expect_tx)
     localparam ARRIVE_TX_SHIFT = 16;
-    `STATIC_ASSERT(BAR_SIZE_W <= ARRIVE_TX_SHIFT && NW_WIDTH <= 14, ("arrive.expect_tx fields overlap"))
+    `STATIC_ASSERT(BAR_SIZE_W <= ARRIVE_TX_SHIFT && BAR_LOCAL_W <= 14, ("arrive.expect_tx fields overlap"))
     wire is_tx_arrive   = is_tx_expect && rs2_data[30];
     assign bar.is_arrive= (execute_if.data.op_args.wctl.is_bar_arrive && ~rs2_data[31]) || execute_if.data.op_args.wctl.is_sync_bar
                        || is_tx_arrive;
-    assign bar.arrive_m1= rs2_data[ARRIVE_TX_SHIFT +: NW_WIDTH] - NW_WIDTH'(1);
+    assign bar.arrive_m1 = rs2_data[ARRIVE_TX_SHIFT +: BAR_LOCAL_W] - BAR_LOCAL_W'(1);
 `else
     // expect_tx is not a normal arrival (it does not advance arrive_count)
     assign bar.is_arrive= (execute_if.data.op_args.wctl.is_bar_arrive && ~rs2_data[31]) || execute_if.data.op_args.wctl.is_sync_bar;
@@ -204,16 +204,47 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
     // BAR (vx_barrier or vx_barrier_arrive) is a workgroup-scope memory barrier
     // too: the warp's earlier instructions must have reached the LSU, and every
     // request ahead of the barrier must have left the LSU blocks for the L1,
-    // and been taken by the local memory's engines, which keep a line's
-    // requests in order (lsu_store_empty covers both). Otherwise a store still
-    // in one LSU block's path, or waiting at its local-memory input, can lose
-    // arbitration to a load another block issues after the barrier.
+    // or reached LMEM. TCU reads and DXA writes reach LMEM around the LSU
+    // queue, so with them (or row engines) lsu_store_empty also waits for the
+    // last pass of each earlier local write.
     // FRAG_RELEASE hands the pixel to the next fragment, so the merge it closes
-    // must have drained the same way.
+    // must have drained the same way, local writes included: the next
+    // fragment's warp is another warp, and the TCU or DXA could read them.
+    // Only the LSU blocks that serve the warp hold its requests: the block of
+    // its issue slot, and block 0 when the TCU blocks share that block's port.
+    // Another block's requests are other warps' and order nothing of this
+    // warp's; waiting on them would hold this SFU block's queue, and the warps
+    // of the issue slot behind it, while other slots keep their blocks busy.
+    // The warp's own blocks release the hold: their requests wait only on
+    // memory, never on an SFU op queued behind the barrier.
+    localparam LSU_BLOCK_BITS = `CLOG2(`VX_CFG_NUM_LSU_BLOCKS);
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] warp_lsu_blocks;
+    if (LSU_BLOCK_BITS != 0) begin : g_warp_lsu_blocks
+        wire [LSU_BLOCK_BITS-1:0] lsu_block = execute_if.data.header.wid[LSU_BLOCK_BITS-1:0];
+        for (genvar i = 0; i < `VX_CFG_NUM_LSU_BLOCKS; ++i) begin : g_block
+        `ifdef TCU_META_ENABLE
+            localparam TCU_SHARED = (i == 0) && (`VX_CFG_NUM_LSU_BLOCKS != `VX_CFG_NUM_TCU_BLOCKS);
+        `else
+            localparam TCU_SHARED = 0;
+        `endif
+            assign warp_lsu_blocks[i] = (lsu_block == LSU_BLOCK_BITS'(i)) || TCU_SHARED;
+        end
+    end else begin : g_warp_lsu_block
+        assign warp_lsu_blocks = 1'b1;
+    end
+    // Arrive does not stall its warp. Only a blocking barrier can leave
+    // other warps' reads in flight once all requests have been accepted.
+    wire scoped_bar = (`VX_CFG_BAR_DRAIN_SCOPE != 0) && is_bar && !execute_if.data.op_args.wctl.is_bar_arrive;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] sched_drained = scoped_bar ? warp_ctl_if.lsu_sched_sent
+                                                               : warp_ctl_if.lsu_sched_empty;
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] mmu_drained;
+    for (genvar i = 0; i < `VX_CFG_NUM_LSU_BLOCKS; ++i) begin : g_mmu_drained
+        assign mmu_drained[i] = (& warp_ctl_if.mmu_empty[2 * i +: 2]);
+    end
     wire mem_drained = pending_alm_empty
-                    && (& warp_ctl_if.lsu_sched_empty)
-                    && (& warp_ctl_if.lsu_store_empty)
-                    && (& warp_ctl_if.mmu_empty);
+                    && (& (sched_drained | ~warp_lsu_blocks))
+                    && (& (warp_ctl_if.lsu_store_empty | ~warp_lsu_blocks))
+                    && (& (mmu_drained | ~warp_lsu_blocks));
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
     // WG_WAIT orders nothing of its own warp's, so the warp's WGMMAs stay in flight.
     wire is_bar_drain = is_bar && ~execute_if.data.op_args.wctl.no_drain;
@@ -306,6 +337,31 @@ module VX_wctl_unit import VX_gpu_pkg::*; #(
 
     wire execute_fire = execute_if.valid && execute_if.ready;
     assign wctl_valid = execute_fire && execute_if.data.header.eop;
+
+`ifdef SIMULATION
+    // A local arrival count - 1 is kept in BAR_SIZE_W bits, an arrive.expect_tx's
+    // in BAR_LOCAL_W bits: a larger count would complete the generation early
+    // here and never in SimX. The count is of arrivals, not warps: a warp may
+    // arrive more than once. A global barrier's participants are the device's
+    // cores, each arriving once, so a larger count never completes.
+    wire bar_arrive_fire = wctl_valid && is_bar && bar.is_arrive;
+    wire [31:0] bar_count = rs2_data[31:0];
+`ifdef VX_BAR_ARRIVE_TX_ENABLE
+    wire [31:0] tx_arrivals = 32'(rs2_data[ARRIVE_TX_SHIFT +: 14]);
+    `RUNTIME_ASSERT (~(bar_arrive_fire && is_tx_arrive)
+                  || (tx_arrivals >= 32'd1 && tx_arrivals <= (32'd1 << BAR_LOCAL_W)),
+        ("%t: %s: arrive.expect_tx arrival count %0d out of range", $time, INSTANCE_ID, tx_arrivals))
+    wire bar_plain_arrive = bar_arrive_fire && ~is_tx_arrive;
+`else
+    wire bar_plain_arrive = bar_arrive_fire;
+`endif
+    `RUNTIME_ASSERT (~(bar_plain_arrive && ~bar.is_global)
+                  || (bar_count >= 32'd1 && bar_count <= (32'd1 << BAR_SIZE_W)),
+        ("%t: %s: barrier arrival count %0d out of range", $time, INSTANCE_ID, bar_count))
+    `RUNTIME_ASSERT (~(bar_plain_arrive && bar.is_global)
+                  || (bar_count >= 32'd1 && bar_count <= 32'(`VX_CFG_NUM_CORES * `VX_CFG_NUM_CLUSTERS)),
+        ("%t: %s: global barrier arrival count %0d out of range", $time, INSTANCE_ID, bar_count))
+`endif
 
     always @(posedge clk) begin
         if (reset) begin

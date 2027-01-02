@@ -11,13 +11,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <VX_types.h>
 #include "cta_dispatcher.h"
-#include <lmem_slot.h>
 #include "core.h"
 #include <VX_config.h>
+#include <VX_types.h>
+#include <algorithm>
 #include <cassert>
 #include <iostream>
+#include <lmem_slot.h>
 
 using namespace vortex;
 
@@ -30,12 +31,13 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     : SimObject<CtaDispatcher>(ctx, name)
     , bus_in(core, 1)
     , credit_out(core)
-    , core_(core)
     , num_threads_(VX_CFG_NUM_THREADS)
     , num_warps_(VX_CFG_NUM_WARPS)
     , lmem_base_(VX_MEM_LMEM_BASE_ADDR)
     , lmem_capacity_(VX_CFG_LMEM_SIZE)
     , lmem_overrun_reported_(false)
+    , usable_warps_(num_warps_)
+    , cur_num_regs_(0)
     , slot_rem_warps_(num_warps_, 0)
     , wid_to_slot_(num_warps_, num_warps_) // num_warps_ = invalid/unassigned
     , tail_slot_(0)
@@ -44,6 +46,7 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     , admitted_(false)
     , idle_ready_(true)
     , idle_ready_sent_(true)
+    , idle_warps_r_(true)
     , has_cta_(false)
     , cta_done_(false)
     , cur_slot_(0)
@@ -55,16 +58,11 @@ CtaDispatcher::CtaDispatcher(const SimContext &ctx, const char *name, Core *core
     , cta_slice_(0)
     , init_wait_(0)
     , payload_wait_(false)
-    , payload_free_at_(0)
-    , cur_ctx_id_(0)
-    , warp_init_lanes_(num_warps_) {
+    , payload_free_at_(0) {
   thread_idx_[0] = thread_idx_[1] = thread_idx_[2] = 0;
   for (uint32_t i = 0; i < 3; ++i) {
     shape_step_[i] = 0;
     shape_dim_[i]  = 0;
-  }
-  for (auto& lanes : warp_init_lanes_) {
-    lanes.resize(num_threads_);
   }
 }
 
@@ -81,10 +79,14 @@ void CtaDispatcher::on_reset() {
   }
   payload_wait_ = false;
   payload_free_at_ = 0;
+  // every slot fits until a launch names its register count
+  usable_warps_ = num_warps_;
+  cur_num_regs_ = 0;
   // Idle with every slot free, as the KMU assumes after its own reset.
   admitted_ = false;
   idle_ready_ = true;
   idle_ready_sent_ = true;
+  idle_warps_r_ = true;
   // slice_rr_ and the cluster window pointer are device state: a device reset
   // clears them, as the RTL reset clears its tail and window registers, and a
   // launch keeps them.
@@ -94,13 +96,7 @@ void CtaDispatcher::on_reset() {
     slice_rr_ = 0;
     idle_usable_ = num_warps_;
   }
-  // The cached block shape is device state, like warp_init_lanes_.
-  // warp_init_lanes_ and cur_ctx_id_ are excluded:
-  // which lanes of a slot have already run the startup is keyed on the context,
-  // and a launch is not a device reset. Clearing them here would make the
-  // context check dead and re-run the startup on every launch, including one
-  // that dispatches no CTAs of its own. A context change in step() remains the
-  // only invalidator, and all are initialized at construction.
+  // The cached block shape is device state.
 }
 
 uint32_t CtaDispatcher::usable_slots(uint32_t stride) const {
@@ -127,6 +123,30 @@ uint32_t CtaDispatcher::usable_slots(uint32_t stride) const {
   return fit;
 }
 
+// rows of a warp that runs with every register
+static constexpr uint32_t GPR_SET_REGS = MAX_NUM_REGS;
+
+// A warp's set is allocated in units of GPR_ALIGN registers: a whole row of
+// every register bank, and at least a register group of 4 (VX_gpu_pkg).
+static constexpr uint32_t GPR_ALIGN = (VX_CFG_NUM_GPR_BANKS > 4) ? VX_CFG_NUM_GPR_BANKS : 4;
+
+static_assert(VX_CFG_GPR_ROWS >= GPR_SET_REGS && VX_CFG_GPR_ROWS % GPR_ALIGN == 0 && GPR_SET_REGS % GPR_ALIGN == 0, "invalid VX_CFG_GPR_ROWS");
+
+uint32_t CtaDispatcher::set_regs(uint32_t num_regs) {
+  if (num_regs == 0 || num_regs > GPR_SET_REGS) {
+    return GPR_SET_REGS;
+  }
+  return (num_regs + GPR_ALIGN - 1) / GPR_ALIGN * GPR_ALIGN;
+}
+
+uint32_t CtaDispatcher::fitting_warps(uint32_t num_regs) const {
+  uint32_t fit = (VX_CFG_GPR_ROWS / set_regs(num_regs)) * (VX_CFG_ISSUE_WIDTH * VX_CFG_NUM_OPCS);
+  if (fit > num_warps_) {
+    fit = num_warps_;
+  }
+  return fit;
+}
+
 uint32_t CtaDispatcher::step(const WarpMask& active_warps, uint32_t* wids, cta_warp_record_t* recs) {
   admitted_ = false;
   uint32_t count = this->launch(active_warps, wids, recs);
@@ -146,7 +166,16 @@ bool CtaDispatcher::settled() const {
   // registers every cycle: a core that stopped stepping while a retirement
   // write or the TID pipe drain held its last report low would leave the KMU
   // waiting on that stale low, and the tail CTA would never launch.
-  return this->idle_slot_free() == idle_ready_sent_;
+  // The registered warp count settles a cycle after the last warp exits.
+  return idle_warps_r_ && (this->idle_slot_free() == idle_ready_sent_);
+}
+
+uint32_t CtaDispatcher::free_warps(const WarpMask& active_warps) const {
+  uint32_t count = 0;
+  for (uint32_t wid = 0; wid < usable_warps_; ++wid) {
+    count += active_warps.test(wid) ? 0 : 1;
+  }
+  return count;
 }
 
 bool CtaDispatcher::idle_slot_free() const {
@@ -176,8 +205,13 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
   }
 
   // The ready the launch routers sample while no launch is presented: a CTA
-  // alone in its cluster would be admitted now.
-  idle_ready_ = !cta_done_ && !has_cta_ && !retire_write && now >= payload_free_at_ && bus_in.empty() && this->idle_slot_free();
+  // alone in its cluster would be admitted now, and started: a free slot and a
+  // free fitting warp for each warp of a CTA sized as the last admitted one.
+  // The RTL registers the warp count, so it reads last cycle's active set
+  // (which holds the warps picked the cycle before) against last cycle's size.
+  idle_ready_ = !cta_done_ && !has_cta_ && !retire_write && now >= payload_free_at_ && bus_in.empty() && this->idle_slot_free()
+             && idle_warps_r_;
+  idle_warps_r_ = this->free_warps(active_warps) >= cta_size_;
 
   if (cta_done_) {
     cta_done_ = false;
@@ -204,10 +238,39 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     // same way to stay consistent.
     uint32_t stride = lmem_slot_pitch(next.lmem_size);
     uint32_t max_slots = usable_slots(stride);
-
+    if (next.slot_limit != 0) {
+      max_slots = std::min(max_slots, next.slot_limit);
+    }
     uint32_t k = next.cluster_dim[0]
                * next.cluster_dim[1]
                * next.cluster_dim[2];
+
+    // A CTA's warps, and its cluster's CTAs' together, are resident at once, so
+    // they must fit the register file: the runtime refuses a larger launch, and
+    // the dispatcher never places a warp past the fit, where its registers
+    // would overlap another warp's (the RTL asserts the same).
+    // A new register layout (the set, and with it the fit) takes effect only
+    // on a drained core (the command processor drains the GPU between
+    // launches): a warp of the previous kernel still running would keep
+    // registers the new layout gives away. The core checks that no
+    // instruction is in flight when the set changes.
+    VX_ASSERT(set_regs(next.num_regs) == set_regs(cur_num_regs_) || active_warps.none(),
+              "the register set changed from " << set_regs(cur_num_regs_) << " to " << set_regs(next.num_regs)
+                                               << " registers with a warp active");
+    cur_num_regs_ = next.num_regs;
+    usable_warps_ = fitting_warps(next.num_regs);
+    {
+      uint32_t cta_warps = (next.block_size + num_threads_ - 1) / num_threads_;
+      uint64_t launch_warps = uint64_t(cta_warps) * std::max<uint32_t>(k, 1);
+      if (launch_warps > usable_warps_) {
+        std::cerr << "Error: a launch of " << launch_warps << " warps (CTA of "
+                  << cta_warps << ", cluster of " << k << ") at "
+                  << set_regs(next.num_regs)
+                  << " registers exceeds the " << usable_warps_
+                  << " warps the register file holds" << std::endl;
+        std::abort();
+      }
+    }
     uint32_t k_full = k;
     bool is_single = (k <= 1);
     uint32_t base = 0;
@@ -256,10 +319,6 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
              "cluster window at slot " << base << " is not aligned to its size " << k);
     VX_ASSERT(base == 0 || stride == 0 || (uint64_t(base) + 1) * stride <= lmem_capacity_,
              "slot " << base << " is outside the capacity for a " << stride << "-byte CTA");
-
-    // A new launch is a new context: every slot owes the startup again. Keyed on
-    // the launch id, not the PC, so relaunching the same kernel still re-inits.
-    enter_ctx(next.ctx_id);
 
     // Accept the CTA into its slot; the pop frees the lane and the admission
     // is reported back to the launch source's accounting.
@@ -340,7 +399,7 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
   // last cycle, so none is offered twice, and a slot freed by an earlier warp
   // of this CTA is free for its later ranks.
   auto slice_free_wid = [&](uint32_t slice) -> int {
-    for (uint32_t wid = slice; wid < num_warps_; wid += VX_CFG_ISSUE_WIDTH) {
+    for (uint32_t wid = slice; wid < usable_warps_; wid += VX_CFG_ISSUE_WIDTH) {
       if (!active_warps.test(wid)) {
         return int(wid);
       }
@@ -368,21 +427,8 @@ uint32_t CtaDispatcher::launch(const WarpMask &active_warps, uint32_t *wids, cta
     if (free_wid < 0) {
       break;
     }
-    // Skip the startup only if every lane this launch activates has already run it.
-    uint32_t active = (block_size_rem_ >= num_threads_) ? num_threads_ : block_size_rem_;
-    auto& inited = warp_init_lanes_[free_wid];
-    bool needs_init = false;
-    for (uint32_t t = 0; t < active; ++t) {
-      if (!inited.test(t)) {
-        needs_init = true;
-        break;
-      }
-    }
-    if (!next_warp(needs_init, &recs[count])) {
+    if (!next_warp(&recs[count])) {
       break;
-    }
-    for (uint32_t t = 0; t < active; ++t) {
-      inited.set(t);
     }
     wid_to_slot_[free_wid] = cur_slot_;
     wids[count] = uint32_t(free_wid);
@@ -408,21 +454,9 @@ void CtaDispatcher::warp_done(uint32_t wid) {
   retiring_.emplace_back(slot, SimPlatform::instance().cycles() + 3);
 }
 
-void CtaDispatcher::enter_ctx(uint8_t ctx_id) {
-  // Each accepted launch's context is compared with the last one; a change
-  // clears every slot's startup record.
-  if (ctx_id != cur_ctx_id_) {
-    cur_ctx_id_ = ctx_id;
-    for (uint32_t i = 0; i < num_warps_; ++i) {
-      warp_init_lanes_[i].reset();
-    }
-  }
-}
-
-bool CtaDispatcher::next_warp(bool do_init, cta_warp_record_t* out) {
+bool CtaDispatcher::next_warp(cta_warp_record_t *out) {
   if (!has_cta_ || cta_done_) return false;
 
-  out->do_init  = do_init;
   out->PC       = Word(cta_.PC);
   out->entry    = Word(cta_.entry);
   out->mscratch = Word(cta_.param);

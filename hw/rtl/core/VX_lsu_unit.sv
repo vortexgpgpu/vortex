@@ -41,10 +41,12 @@ module VX_lsu_unit import VX_gpu_pkg::*; #(
 `endif
 
     output wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] sched_empty,
+    output wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] sched_sent,
     output wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] store_empty,
     output wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] busy,
 
 `ifdef VX_CFG_LMEM_ENABLE
+    input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lmem_store_empty,
     VX_lsu_mem_if.master    lmem_if [`VX_CFG_NUM_LSU_BLOCKS],
 `endif
     VX_mem_bus_if.master    dcache_bus_if [DCACHE_NUM_REQS]
@@ -105,9 +107,11 @@ module VX_lsu_unit import VX_gpu_pkg::*; #(
             .tcu_mem_if       (tcu_mem_if[block_idx]),
         `endif
             .sched_empty      (sched_empty[block_idx]),
+            .sched_sent       (sched_sent[block_idx]),
             .store_empty      (store_empty[block_idx]),
             .busy             (busy[block_idx]),
         `ifdef VX_CFG_LMEM_ENABLE
+            .lmem_store_empty (lmem_store_empty[block_idx]),
             .lmem_if          (lmem_if[block_idx]),
         `endif
             .dcache_bus_if    (block_dcache_bus_if)

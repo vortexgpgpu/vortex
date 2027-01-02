@@ -31,6 +31,7 @@ import VX_tcu_pkg::*;
 
     input wire              clk,
     input wire              reset,
+    input gpr_layout_t     gpr_layout,
 
     input wire [CORE_ID_WIDTH-1:0] core_id,
     input wire [ISSUE_ISW_W-1:0]   slice_id,
@@ -56,16 +57,16 @@ import VX_tcu_pkg::*;
     input wire [PERF_CTR_BITS-1:0] cycles,
     input wire [PERF_CTR_BITS-1:0] instret,
     input wire [`VX_CFG_NUM_WARPS-1:0] active_warps,
+    input wire [NW_WIDTH:0]        resident_warps,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] all_lsu_sched_empty,
+    input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] all_lsu_sched_sent,
     input wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] all_lsu_store_empty,
     input wire [MMU_EMPTY_W-1:0] mmu_empty,
     input cta_bcast_t       cta_bcast,
 `ifdef VX_CFG_VM_ENABLE
     input wire [`VX_CFG_XLEN-1:0] satp,
-    output wire             satp_wr_valid,
-    output wire [INST_SFU_BITS-1:0] satp_wr_op,
-    output wire [`VX_CFG_XLEN-1:0] satp_wr_src,
 `endif
+    input wire [`VX_CFG_XLEN-1:0] tls,
     input wire [`VX_CFG_XLEN-1:0] mtvec,
     output wire             mtvec_wr_valid,
     output wire [`VX_CFG_XLEN-1:0] mtvec_wr_data,
@@ -78,9 +79,11 @@ import VX_tcu_pkg::*;
     output wire [PERF_CTR_BITS-1:0] lsu_coalescer_misses,
 `endif
     output wire             lsu_sched_empty,
+    output wire             lsu_sched_sent,
     output wire             lsu_store_empty,
     output wire             lsu_busy,
 `ifdef VX_CFG_LMEM_ENABLE
+    input wire              lmem_store_empty,
     VX_lsu_mem_if.master    lmem_if,
 `endif
     VX_mem_bus_if.master    dcache_bus_if [DCACHE_CHANNELS],
@@ -103,11 +106,16 @@ import VX_tcu_pkg::*;
     input wire              tcu_bbuf_ready,
     input wire              tcu_cta_conflict,
     VX_mem_bus_if.master    tcu_abuf_lmem_if,
+`ifdef TCU_WARP_WGMMA_ENABLE
     VX_txbar_bus_if.master  tcu_txbar_bus_if,
+`endif
 `ifdef PERF_ENABLE
     output wire [PERF_CTR_BITS-1:0] tcu_abuf_stalls,
     output wire [PERF_CTR_BITS-1:0] tcu_abuf_lmem_reads,
 `endif
+`endif
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    VX_tcu_job_if.block     tcu_job_if,
 `endif
 
     // core-wide warp control
@@ -159,7 +167,6 @@ import VX_tcu_pkg::*;
     assign fs_sched_if.cta_PC           = slice_sched_if.cta_PC;
     assign fs_sched_if.cta_tmask        = slice_sched_if.cta_tmask;
     assign fs_sched_if.cta_param        = slice_sched_if.cta_param;
-    assign fs_sched_if.cta_init         = slice_sched_if.cta_init;
     assign fs_sched_if.warp_write       = slice_sched_if.warp_write;
     assign fs_sched_if.warp_waddr       = slice_sched_if.warp_waddr;
     assign fs_sched_if.warp_wdata       = slice_sched_if.warp_wdata;
@@ -265,6 +272,7 @@ import VX_tcu_pkg::*;
     assign warp_ctl_if.mscratch    = dvstack_mscratch[0];
     assign warp_ctl_if.warp_pending_alm_empty = pending_alm_empty;
     assign warp_ctl_if.lsu_sched_empty        = all_lsu_sched_empty;
+    assign warp_ctl_if.lsu_sched_sent         = all_lsu_sched_sent;
     assign warp_ctl_if.lsu_store_empty        = all_lsu_store_empty;
     assign warp_ctl_if.mmu_empty              = mmu_empty;
 
@@ -274,11 +282,11 @@ import VX_tcu_pkg::*;
     assign csr_wr[0].data       = sched_csr_if.csr_wr_data;
     assign csr_wr[0].trap_valid = sched_csr_if.trap_csr_wr_valid;
     assign csr_wr[0].trap_data  = sched_csr_if.trap_csr_wr_data;
-    assign csr_wr[0].unlock     = sched_csr_if.csr_unlock;
 
     assign sched_csr_if.cycles       = cycles;
     assign sched_csr_if.instret      = instret;
     assign sched_csr_if.active_warps = active_warps;
+    assign sched_csr_if.resident_warps = resident_warps;
     assign sched_csr_if.thread_mask  = csr_rd[0].thread_mask;
     assign sched_csr_if.mscratch     = csr_rd[0].mscratch;
     assign sched_csr_if.csr_mstatus  = csr_rd[0].mstatus;
@@ -288,10 +296,8 @@ import VX_tcu_pkg::*;
     assign sched_csr_if.cta_lane     = csr_rd[0].cta_lane;
 `ifdef VX_CFG_VM_ENABLE
     assign sched_csr_if.csr_satp     = satp;
-    assign satp_wr_valid             = sched_csr_if.satp_wr_valid;
-    assign satp_wr_op                = sched_csr_if.satp_wr_op;
-    assign satp_wr_src               = sched_csr_if.satp_wr_src;
 `endif
+    assign sched_csr_if.csr_tls      = tls;
     assign sched_csr_if.csr_mtvec    = mtvec;
     assign mtvec_wr_valid            = sched_csr_if.mtvec_wr_valid;
     assign mtvec_wr_data             = sched_csr_if.mtvec_wr_data;
@@ -308,6 +314,7 @@ import VX_tcu_pkg::*;
         `SCOPE_IO_BIND (1)
         .clk                  (clk),
         .reset                (reset),
+        .gpr_layout (gpr_layout),
         .core_id              (core_id),
         .slice_id             (slice_id),
     `ifdef PERF_ENABLE
@@ -330,9 +337,11 @@ import VX_tcu_pkg::*;
         .lsu_coalescer_misses (lsu_coalescer_misses),
     `endif
         .lsu_sched_empty      (lsu_sched_empty),
+        .lsu_sched_sent       (lsu_sched_sent),
         .lsu_store_empty      (lsu_store_empty),
         .lsu_busy             (lsu_busy),
     `ifdef VX_CFG_LMEM_ENABLE
+        .lmem_store_empty     (lmem_store_empty),
         .lmem_if              (lmem_if),
     `endif
         .dcache_bus_if        (dcache_bus_if),
@@ -351,11 +360,16 @@ import VX_tcu_pkg::*;
         .tcu_bbuf_ready       (tcu_bbuf_ready),
         .tcu_cta_conflict     (tcu_cta_conflict),
         .tcu_abuf_lmem_if     (tcu_abuf_lmem_if),
+    `ifdef TCU_WARP_WGMMA_ENABLE
         .tcu_txbar_bus_if     (tcu_txbar_bus_if),
+    `endif
     `ifdef PERF_ENABLE
         .tcu_abuf_stalls      (tcu_abuf_stalls),
         .tcu_abuf_lmem_reads  (tcu_abuf_lmem_reads),
     `endif
+    `endif
+    `ifdef VX_CFG_TCU_UMMA_ENABLE
+        .tcu_job_if           (tcu_job_if),
     `endif
         .warp_shared_if       (warp_shared_if),
         .cta_bcast            (cta_bcast)

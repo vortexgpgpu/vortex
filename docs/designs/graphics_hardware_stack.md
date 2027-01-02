@@ -31,8 +31,8 @@ set-up (GEOM, optional), texture filtering (TEX), and depth/stencil/blend
 driver reads which ones the device has and runs the rest as on-device SIMT
 software, never on the host.
 
-Placement: RASTER (with GEOM inside it) and OM are shared by a **cluster** and
-live in `VX_graphics`; TEX and the RTU are shared by a **socket** (a group of
+Placement: RASTER, GEOM (one unit feeding all the cluster's raster engines)
+and OM are shared by a **cluster** and live in `VX_graphics`; TEX and the RTU are shared by a **socket** (a group of
 `SOCKET_SIZE` cores). Each unit has its own cache: rcache (RASTER buffers),
 ocache (framebuffer), tcache (textures), rtcache (BVH).
 
@@ -82,7 +82,7 @@ All graphics instructions are `custom1` (opcode 0x2B), selected by funct3
 | 6, 7 | hit-window reads; `vx_rt_*` trace and wait | [RTU](ray_tracing_architecture.md) | SFU |
 
 RASTER has no fetch instruction: it pushes work to the cores (§3.4). A fragment
-reads its stamp from the `FRAG_POS`, `FRAG_PID` and `FRAG_MASK` CSRs.
+reads its stamp from the `FRAG_POS`, `FRAG_PID`, `FRAG_MASK` and `FRAG_ZMASK` CSRs.
 
 ### 2.3 DCR map
 
@@ -96,7 +96,8 @@ reads its stamp from the `FRAG_POS`, `FRAG_PID` and `FRAG_MASK` CSRs.
 
 DCRs are broadcast to every instance of a unit. Each raster engine selects its
 own bins by its instance index (bin mod N). One DCR crosses units: the raster engines
-read `OM_EARLYZ_SAFE` (0x092) and the OM depth state to run early-Z.
+read `OM_EARLYZ_SAFE` (0x092, the early-Z mode) and the OM depth state to run
+early-Z.
 
 ### 2.4 FF↔SIMT handoff rule
 
@@ -121,7 +122,7 @@ declared class, or a scoreboarded one without a destination, aborts.
 
 - [`vx_graphics.h`](../../sw/kernel/include/vx_graphics.h): the kernel
   intrinsics of every unit and the fragment stamp readers (`vx_frag_load`,
-  `vx_frag_pos`, `vx_frag_pid`, `vx_frag_mask`).
+  `vx_frag_pos`, `vx_frag_pid`, `vx_frag_mask`, `vx_frag_zmask`).
 - [`vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h): the in-memory layouts
   shared by the runtime, device kernels, SimX and RTL.
 - Performance counters: MPM classes RASTER 12, TEX 13, OM 14, RTU 15.
@@ -147,10 +148,11 @@ needs no host round-trip.
 Without GEOM, SIMT kernels (`setup_k`, `binning_k`; one fused `frontend_k` launch when the pass fits one CTA) write primitive records
 and per-tile bins to memory, which the raster engines read through the rcache
 ([software stack](graphics_software_stack.md),
-[rasterizer](rasterizer_architecture.md)). With GEOM armed, each raster engine
-fetches vertices, clips and sets up primitives itself in IEEE binary32, as the
-SIMT set-up does except that triangle setup divides on the TFU's table
-reciprocal, and walks them in primitive order
+[rasterizer](rasterizer_architecture.md)). With GEOM armed, the cluster's
+geometry front end fetches vertices, clips and sets up primitives in IEEE
+binary32, as the SIMT set-up does except that triangle setup divides on the
+TFU's table reciprocal, and hands them to every raster engine of the cluster,
+which walks them in primitive order
 ([geometry](geometry_pipeline_architecture.md)).
 
 ### 3.3 ③ Rasterize
@@ -159,22 +161,44 @@ Each raster engine walks the bins it owns (bin mod N) to covered 2×2 quads unde
 top-left fill rule (4 samples per pixel under 4× MSAA), runs early-Z, and packs
 quads into waves ([rasterizer](rasterizer_architecture.md)).
 
-**Early-Z contract.** Early-Z reads committed depth through the OM's ocache, so
-it sees the same data the OM writes, with no snoop or copy. It is read-only: the
-OM remains the depth test of record. The depth it reads is not tied to the
-fragment: it may already hold the fragment's own later write, an equal-depth
-write, or a nearer write from a later primitive, because fragments do not reach
-the OM in submission order. So early-Z drops a pixel only when it is
-**strictly behind** the stored depth: `LESS`/`LEQUAL` test as `LEQUAL` (cull
-iff candidate > stored), `GREATER`/`GEQUAL` as `GEQUAL` (cull iff candidate <
-stored), other functions never cull. A visible fragment's depth equals the final
-buffer value, which is ≤ any value early-Z can read, so it is never culled:
-enabling early-Z changes no pixel, whatever the read's age. Testing with the
-exact function would drop own, co-planar and final writes. The RTL
-([`VX_raster_earlyz.sv`](../../hw/rtl/raster/VX_raster_earlyz.sv), through
-`VX_om_compare`) and SimX (`earlyz_occluded`) implement the same compare. Early-Z
-runs only when `OM_EARLYZ_SAFE` is set for the draw (the driver sets it only
-when the fragment shader writes no depth) and the depth attachment is D24S8.
+**Early-Z contract.** Early-Z reads and writes depth through the OM's ocache,
+so it sees the same data the OM does, with no snoop or copy. The driver picks
+the draw's mode in `OM_EARLYZ_SAFE` (`VX_OM_EARLYZ_*`):
+
+- **owned** (the fragment shader cannot change depth: no depth export, discard
+  or sample-mask write), no stencil test, D24S8, monotone
+  function, depth writes on: early-Z is the depth test of record. It tests with
+  the exact function and writes the surviving samples' depth before shading.
+  A pixel belongs to one slice, which takes its waves in primitive order, so
+  each test reads exactly the earlier primitives' depth: the culled set is a
+  function of the draw stream, not of timing. The OM writes no depth; an opaque
+  attachment re-tests read-only with the strictly-behind function below (a later
+  primitive's nearer write may already be there), a blended one ignores the
+  re-test.
+  Blending is allowed, since a fragment reaches the shader only once it is the
+  nearest so far, as in an in-order depth test.
+  **Owned ordered** (`VX_OM_EARLYZ_OWNED_ORDERED`) is owned with the shader
+  merging in primitive order (`vx_frag_order_wait`/`release`). No fragment
+  reaches the OM out of order, so there is nothing for the re-test to settle:
+  the OM runs no depth test and an opaque attachment writes its colour without
+  reading depth. A build without early-Z runs the full test, as for OFF.
+- **owned or test, depth writes off:** the exact test, read-only. Depth does not
+  change during the draw, so the result is again a function of the stream.
+- **test, depth writes on** (a shader that discards or writes the sample mask):
+  read-only, and the OM stays the test of record. The depth early-Z reads may
+  already hold the fragment's own later write or a nearer write from a later
+  primitive, because fragments reach the OM out of submission order, so it drops
+  a pixel only when **strictly behind**: `LESS`/`LEQUAL` test as `LEQUAL` (cull
+  iff candidate > stored), `GREATER`/`GEQUAL` as `GEQUAL`, other functions never
+  cull. A visible fragment's depth equals the final value, which is ≤ anything
+  early-Z can read, so it is never culled. How much it culls follows timing.
+
+Any other draw is late-Z only. The RTL
+([`VX_raster_earlyz.sv`](../../hw/rtl/raster/VX_raster_earlyz.sv),
+[`VX_om_core.sv`](../../hw/rtl/om/VX_om_core.sv)) and SimX decode the mode with
+one rule (`earlyz_mode` in
+[`gfx_ff_model.h`](../../sw/common/gfx_ff_model.h)). The early-Z write leg keeps
+the raster engine busy and holds the OM flush until its writes reach the ocache.
 
 ### 3.4 ④ Launch fragments
 
@@ -211,7 +235,8 @@ or a hold-until-done:
 4. `vx_om_export` stores leave the core in issue order on one trunk (a fixed
    path from a pixel's aperture address).
 5. Each trunk maps to one OM core, so a pixel has one OM core.
-6. The OM core holds a pixel from its read until its write
+6. The OM core holds a pixel from its read until its write, and issues a
+   write bypass, which has no read, in arrival order
    ([output merger](output_merger_architecture.md)).
 
 ### 3.7 ⑦ Merge
@@ -289,11 +314,13 @@ The sections below are the ones that span units.
 
 - **Problem:** an early depth test needs depth the OM is writing; a private
   copy would need snooping or flushing.
-- **Mechanism:** RASTER's early-Z reads committed depth through the OM's ocache
-  (§3.3).
+- **Mechanism:** RASTER's early-Z reads depth through the OM's ocache and, in
+  an owned draw, writes it there in primitive order (§3.3).
 - **Gain:** no snoop, no copy and no extra depth storage; a culled quad costs
-  no shader lanes ([rasterizer §4.5](rasterizer_architecture.md#45-early-z)).
-- **Cost:** a second ocache read port; culls only strictly-behind pixels.
+  no shader lanes ([rasterizer §4.5](rasterizer_architecture.md#45-early-z)),
+  and in an owned draw the OM's depth write disappears.
+- **Cost:** a second ocache port; a draw that discards culls only
+  strictly-behind pixels.
 
 ### 4.5 Performance model
 
@@ -308,11 +335,12 @@ The sections below are the ones that span units.
 
 - area, depth, Fmax of the whole graphics configuration: keys `gfx` and
   `gfxvm` (with VM) in
-  `ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`;
-  per-unit keys `geom`, `raster`, `tex`, `om`, `rtu` in the same files;
-- cycles of a full draw: `graphics:perf_gate-draw3d-nt4:rtlsim`,
-  `graphics:perf_gate-draw3d-nt16:rtlsim` and
-  `graphics:perf_gate-draw3d-mc:rtlsim` in `ci/baselines/perf/graphics.json`.
+  `ci/baselines/synthesis/{xilinx,yosys}/graphics.json` (the logic gate measures
+  it in its `gpu` group);
+  per-unit keys `geom`, `raster`, `tex`, `om`, `rtu` in those and in
+  `ci/baselines/synthesis/{beacon,beacon_asic}/graphics.json`;
+- cycles of a full draw: `sim_graphics:draw3d-evilskull:rtlsim` in
+  `ci/baselines/sim_gate/sim_graphics.json` (`ci/testcases/sim_graphics.yaml`).
 
 ---
 
@@ -323,8 +351,10 @@ The sections below are the ones that span units.
   and blend factors the OM does not handle, the MSAA resolve
   (`msaa_resolve_k`). Each unit's doc lists its cases in §5.
 - **Samples:** 1 or 4 per pixel.
-- **Early-Z:** D24S8 only, and only for draws whose fragment shader writes no
-  depth.
+- **Early-Z:** D24S8 only; never for draws that export depth or write
+  stencil. Early-Z owns the test of draws whose shader cannot change depth; a
+  draw that discards keeps the read-only test. Under MSAA an owned draw's
+  shader exports the samples that passed early-Z (`FRAG_ZMASK`).
 - **Ordering:** guaranteed per pixel by the chain of §3.6; nothing orders
   fragments of different pixels.
 - **Virtual memory:** under `VX_CFG_VM_ENABLE` every graphics master translates
@@ -347,7 +377,8 @@ says what its model approximates.
 - [`graphics_parity.yaml`](../../ci/testcases/graphics_parity.yaml): a
   2-draw scene over multi-core × multi-cluster configurations, on SimX and
   rtlsim, each matching one reference image with tolerance 0;
-- `model_parity-draw3d*`, `perf_gate-draw3d` and the `gfx_draw3d`,
+- the `draw3d-evilskull` case of the `sim_graphics` gate suite
+  ([`sim_graphics.yaml`](../../ci/testcases/sim_graphics.yaml)) and the `gfx_draw3d`,
   `gfx_frag_order` cases of
   [`graphics.yaml`](../../ci/testcases/graphics.yaml) (all units together).
 
@@ -375,8 +406,7 @@ Bits 23 and up are unassigned. Unit sizing knobs are in each unit's doc, §6.
 - `VX_graphics.sv` is a module of its own rather than code inside
   `VX_cluster.sv`: it instantiates the raster and OM arbiters and cores, the
   rcache and ocache, the steers on the socket→L2 trunks, the ocache read port
-  early-Z uses, and the merge of the geometry front ends' memory ports onto
-  their L2 port. `VX_cluster.sv` keeps the per-socket buses, the busy OR and the
+  early-Z uses, and the geometry front end with its L2 port. `VX_cluster.sv` keeps the per-socket buses, the busy OR and the
   performance-counter sums.
 
 ### A.2 Rejected alternatives

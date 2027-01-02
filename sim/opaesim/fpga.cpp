@@ -184,6 +184,30 @@ extern fpga_result fpgaReadMMIO64(fpga_handle handle, uint32_t mmio_num, uint64_
   return FPGA_OK;
 }
 
+// A 32-bit access is the same MMIO request: a write carries its value in the
+// low half, and a read returns the register in the low half.
+extern fpga_result fpgaWriteMMIO32(fpga_handle handle, uint32_t mmio_num, uint64_t offset, uint32_t value) {
+  if (NULL == handle || mmio_num != 0)
+    return FPGA_INVALID_PARAM;
+
+  auto sim = reinterpret_cast<opae_sim *>(handle);
+  sim->write_mmio64(mmio_num, offset, value);
+
+  return FPGA_OK;
+}
+
+extern fpga_result fpgaReadMMIO32(fpga_handle handle, uint32_t mmio_num, uint64_t offset, uint32_t *value) {
+  if (NULL == handle || mmio_num != 0 || value == NULL)
+    return FPGA_INVALID_PARAM;
+
+  auto sim = reinterpret_cast<opae_sim *>(handle);
+  uint64_t v = 0;
+  sim->read_mmio64(mmio_num, offset, &v);
+  *value = uint32_t(v);
+
+  return FPGA_OK;
+}
+
 extern fpga_result fpgaGetUserClock(fpga_handle handle, uint64_t *high_clk, uint64_t *low_clk, int flags) {
   __unused (handle, flags);
   if (high_clk) *high_clk = 0;

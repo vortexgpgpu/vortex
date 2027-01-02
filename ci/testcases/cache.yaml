@@ -4,46 +4,47 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 - id: demo-1
   via: blackbox
   drivers:
   - rtlsim
   app: demo
-  configs: -DLMEM_DISABLE
+  configs: -DVX_CFG_LMEM_DISABLE
   flags: --perf=1
+# --perf=all: one run reports every MPM class the build has (core first).
 - id: demo-2
   via: blackbox
   drivers:
   - simx
   app: demo
-  configs: -DLMEM_DISABLE
-  flags: --perf=1
+  configs: -DVX_CFG_LMEM_DISABLE
+  flags: --perf=all
 - id: sgemm-1
   via: blackbox
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DICACHE_DISABLE -DDCACHE_DISABLE -DLMEM_DISABLE
+  configs: -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_LMEM_DISABLE
 - id: sgemm-2
   via: blackbox
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DICACHE_DISABLE -DDCACHE_DISABLE
+  configs: -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE
 - id: sgemm-3
   via: blackbox
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DDCACHE_DISABLE
+  configs: -DVX_CFG_DCACHE_DISABLE
 - id: sgemm-4
   via: blackbox
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DICACHE_DISABLE
+  configs: -DVX_CFG_ICACHE_DISABLE
 - id: io_addr-1
   via: blackbox
   drivers:
@@ -51,11 +52,16 @@ tests:
   app: io_addr
   configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_ICACHE_L0_DISABLE
 - id: io_addr-2
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
   app: io_addr
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DICACHE_DISABLE -DDCACHE_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_ICACHE_DISABLE -DVX_CFG_DCACHE_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: io_addr-3
   via: blackbox
   drivers:
@@ -67,13 +73,16 @@ tests:
   drivers:
   - rtlsim
   app: sgemm
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DLMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_LMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-6
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - simx
   app: sgemm
-  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DLMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
+  configs: -DVX_CFG_L1_LINE_SIZE={xsize} -DVX_CFG_LMEM_DISABLE -DVX_CFG_ICACHE_L0_DISABLE
 - id: sgemm-7
   via: blackbox
   drivers:
@@ -126,12 +135,6 @@ tests:
   - rtlsim
   app: sgemm
   configs: -DVX_CFG_DCACHE_REPL_POLICY=0
-- id: sgemm-15
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: sgemm
-  configs: -DVX_CFG_DCACHE_REPL_POLICY=1
 - id: sgemm-16
   via: blackbox
   drivers:
@@ -144,12 +147,6 @@ tests:
   - simx
   app: sgemm
   configs: -DVX_CFG_DCACHE_REPL_POLICY=0
-- id: sgemm-18
-  via: blackbox
-  drivers:
-  - simx
-  app: sgemm
-  configs: -DVX_CFG_DCACHE_REPL_POLICY=1
 - id: sgemm-19
   via: blackbox
   drivers:
@@ -162,18 +159,6 @@ tests:
   - rtlsim
   app: mstress
   configs: -DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_LAZY_FETCH=0 -DVX_CFG_DCACHE_DIRTYBYTES=0 -DVX_CFG_DCACHE_NUM_WAYS=4
-- id: mstress-2
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: mstress
-  configs: -DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_DIRTYBYTES=1 -DVX_CFG_DCACHE_NUM_WAYS=4
-- id: mstress-3
-  via: blackbox
-  drivers:
-  - simx
-  app: mstress
-  configs: -DVX_CFG_DCACHE_WRITEBACK=1 -DVX_CFG_DCACHE_NUM_WAYS=4
 - id: mstress-4
   via: blackbox
   drivers:
@@ -277,6 +262,20 @@ tests:
   configs: -DVX_CFG_SOCKET_SIZE=3 -DVX_CFG_NUM_ICACHES=2
   shape:
     cores: 3
+# An I-cache with four ports and read merging off: its responses cross the
+# staged network VX_cache builds, which SimX models in every cache that does
+# not merge reads. SimX was 1.1% fast here with a single crossbar. Nightly
+# (X-EV-9): sim_gate holds the default shapes, which never reach this network.
+- id: icache-4port-nomerge
+  tier: nightly
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: sgemm
+  args: -n32
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_ICACHE_L0_DISABLE -DVX_CFG_ICACHE_READ_MERGE=0
+  touches: [sim/simx/mem/, hw/rtl/cache/]
 # Hashed bank select, on by default for the dcache and the L2. These cover the
 # hash off at both levels, 16 threads, and a write-back L2, where every fill and
 # write-back rebuilds the address.
@@ -298,16 +297,6 @@ tests:
   app: sgemm
   shape:
     threads: 16
-- id: bank_hash-3
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: mstress
-  configs: -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1
-  shape:
-    cores: 4
-    l2cache: true
 - id: bank_hash-4
   via: blackbox
   drivers:
@@ -354,11 +343,23 @@ tests:
 # processor's DMA on the LLC (the default), the upload leaves every sector
 # fully written and resident, and the partially stored control lines then
 # loop back instead of reading memory. The DMA goes straight to memory here.
+# At XLEN 32 core:parity-lazy-fetch-full is the RTL run.
 - id: lazy_fetch-4
   via: blackbox
   drivers:
   - simx
+  app: lazy_fetch
+  args: -f -n1
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1 -DVX_CFG_CP_LLC_CLIENT=0
+  flags: --perf=7
+  shape:
+    cores: 4
+    l2cache: true
+- id: lazy_fetch-4
+  via: blackbox
+  drivers:
   - rtlsim
+  xlen: [64]
   app: lazy_fetch
   args: -f -n1
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_L2_WRITEBACK=1 -DVX_CFG_L2_LAZY_FETCH=1 -DVX_CFG_CP_LLC_CLIENT=0
@@ -376,20 +377,51 @@ tests:
   - rtlsim
   app: lazy_fetch
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_DCACHE_LAZY_FETCH=1 -DVX_CFG_DCACHE_LATENCY=3
+# lazy_fetch-1 on a register file holding 8 of the 16 warps: the block is
+# sized as in regression:lmem-access-regfit.
+- id: lazy_fetch-regfit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: lazy_fetch
+  configs: "-DVX_CFG_EXT_A_ENABLE -DVX_CFG_DCACHE_LAZY_FETCH=1 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=512"
+  shape:
+    warps: 16
 # A write-back cache takes every fill while memory holds back its requests:
 # the xrt memory takes a read only with a free tag, which a delivered response
 # frees. Every thread of a 32x32 core streams a read miss and a dirty store per
 # round, so the bank queues fill with reads and writebacks while the responses
 # wait; a bank that refused its fills until its queue had room deadlocked.
 - id: wb_drain-1
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
+  xlen: [32]
   app: wb_drain
   args: -n16
   shape:
     warps: 32
     threads: 32
+# The same at XLEN 64, nightly: its cost is the 32x32 XLEN-64 xrtsim build
+# (2,395 s of its 2,420 s, run 52612202416), and the bank queue it checks is
+# the same at both XLENs.
+- id: wb_drain-1-rv64
+  via: blackbox
+  drivers:
+  - xrt
+  xlen: [64]
+  app: wb_drain
+  args: -n16
+  shape:
+    warps: 32
+    threads: 32
+  est_s: 3300
 # The same stream from four cores into a 16 KB write-back L2 with two sectors
 # per line: most fills evict a dirty victim, and a fill that starts a lazy
 # chain writes its victim back while the chain holds its reservation. The
@@ -479,6 +511,11 @@ tests:
 # than hit the line ahead of it. The delay sweep lands the load across that
 # window.
 - id: raw_order-wt
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - simx

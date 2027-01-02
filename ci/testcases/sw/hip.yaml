@@ -4,20 +4,49 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
+# The suite cases run make with -k: a failing app does not stop the apps after
+# it, and the case still fails.
 - id: hip-1
+  touches: [sim/simx/, sim/common/, sw/kernel/, sw/common/, VX_config.toml, VX_types.toml,
+    tests/hip/common.mk, sw/runtime/]
+  tier: smoke
   via: make-run
   drivers:
   - simx
   dir: tests/hip
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: hip-4
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, VX_config.toml,
+    VX_types.toml, tests/hip/common.mk, sw/runtime/]
+  tier: smoke
   via: make-run
   drivers:
   - xrt
   dir: tests/hip
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
+# The atomics apps: atomicAdd compiles to AMOs, which the default build leaves
+# out (no A extension), so the run-simx sweep skips them and these cases build
+# them with it.
+- id: hip-histogram
+  via: make-run
+  drivers: [simx]
+  dir: tests/hip/histogram
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_A_ENABLE"
+  est_s: 30
+- id: hip-atomicreduce
+  via: make-run
+  drivers: [simx]
+  dir: tests/hip/atomicreduce
+  target: run-{driver}
+  configs: "-DVX_CFG_EXT_A_ENABLE"
+  est_s: 30
 # f32 math: accuracy, and which instructions chipStar and pocl compile it to, on a
 # device without the TFU and with it at neither and both rates (as opencl's
 # fpmath). What runs in software takes the time and sets the split: every kernel
@@ -31,6 +60,7 @@ tests:
   est_s: 60
   touches: [VERSION, VX_config.toml, sim/simx/tfu_unit.cpp, sw/common/tfu.cpp, ci/check_tfu_use.py, tests/tfu_check.mk, tests/fp_accuracy.h, tests/hip/common.mk, tests/hip/fpmath]
 - id: hip-fpmath-intr
+  tier: smoke
   via: make-run
   drivers: [simx]
   dir: tests/hip/fpmath

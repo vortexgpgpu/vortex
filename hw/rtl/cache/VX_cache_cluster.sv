@@ -30,6 +30,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     parameter NUM_WAYS              = 4,      // Number of associative ways
     parameter WORD_SIZE             = 16,     // Size of a word in bytes
     parameter SECTOR_SIZE           = LINE_SIZE, // Size of a sector in bytes (mem-request granule); = LINE_SIZE => 1 sector
+    parameter MEM_DATA_SIZE         = SECTOR_SIZE, // Memory bus word in bytes; a narrower sector rides its slot of the word
 
     parameter CRSQ_SIZE             = 0,      // Core Response Queue Size
     parameter MSHR_SIZE             = 16,     // Miss Reserv Queue Knob
@@ -65,6 +66,8 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     parameter READ_MERGE            = 0,      // Merge same-word reads within groups of this many adjacent ports (0: off).
     parameter READ_MERGE_LINE       = 0,      // Merge any reads of the same line instead, each port keeping its own tag and word.
     parameter PORT_STAGES           = 1,      // A request stage at the ports over more than four, and with read merging a response stage over more than two.
+    parameter STORE_GROUPS          = 1,      // Groups of adjacent ports whose stores core_staged_empty reports apart.
+    parameter ARB_STORE_GROUPS      = 1,      // Groups of adjacent ports whose stores core_store_empty reports apart, each count from registers.
 
     parameter AMO_ENABLE            = 0       // Enable atomic memory operations.
  ) (
@@ -77,6 +80,13 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     VX_mem_bus_if.slave     core_bus_if [NUM_INPUTS * NUM_REQS],
     VX_mem_bus_if.master    mem_bus_if [MEM_PORTS],
 
+    // per input and port group: none of that input's own stores from the
+    // group's ports is waiting in the input arbiters (req_empty below covers
+    // every input's requests)
+    output wire [NUM_INPUTS-1:0][ARB_STORE_GROUPS-1:0] core_store_empty,
+    // per input and port group: none of that input's own stores from the
+    // group's ports is past a cache port's request stage short of its bank
+    output wire [NUM_INPUTS-1:0][STORE_GROUPS-1:0] core_staged_empty,
     // no uncached or outgoing request waiting in the arbiters or bypass paths
     output wire             req_empty
 );
@@ -87,6 +97,13 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     localparam BYPASS_TAG_WIDTH = cache_bypass_tag_width(NUM_REQS, MEM_PORTS, SECTOR_SIZE, WORD_SIZE, ARB_TAG_WIDTH);
     localparam NC_TAG_WIDTH = `MAX(CACHE_MEM_TAG_WIDTH, BYPASS_TAG_WIDTH) + 1;
     localparam MEM_TAG_WIDTH = PASSTHRU ? BYPASS_TAG_WIDTH : (NC_ENABLE ? NC_TAG_WIDTH : CACHE_MEM_TAG_WIDTH);
+    // A sector narrower than the memory word is widened (VX_mem_bus_widen)
+    // ahead of the memory-request output register, so the cluster's memory
+    // arbiter holds that register and the cache's own output is left
+    // unbuffered: the same latency, with the widening inside the owner.
+    localparam MEM_SLOT_BITS = `CLOG2(MEM_DATA_SIZE / SECTOR_SIZE);
+    localparam MEM_WIDEN     = (MEM_DATA_SIZE != SECTOR_SIZE);
+    localparam MEM_ARB_BUF   = (NUM_CACHES > 1) || MEM_WIDEN;
     `STATIC_ASSERT(NUM_INPUTS >= NUM_CACHES, ("invalid parameter"))
 `ifdef PERF_ENABLE
     cache_perf_t perf_cache_unit[NUM_CACHES];
@@ -199,6 +216,47 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
     end else begin : g_no_pair_arb
         assign core_req_allow = '1;
     end
+    // A barrier must not wait for other cores to stop issuing requests.
+    // The owner decode below, like the response return, reads the input row
+    // from the arbiter's select, which its fan-in slices build in
+    // power-of-two steps.
+    `STATIC_ASSERT(`IS_POW2(`MAX_FANOUT), ("invalid parameter: MAX_FANOUT=%0d is not a power of two", `MAX_FANOUT))
+    // A cache counts each input's stores past its request stage apart, told by
+    // the same select bits.
+    localparam STORE_OWNERS = 1 << arb_sel_bits(NUM_INPUTS, NUM_CACHES);
+    wire [NUM_CACHES-1:0][STORE_OWNERS-1:0][STORE_GROUPS-1:0] cache_store_staged_empty;
+    wire [NUM_INPUTS-1:0][NUM_REQS-1:0] store_in, store_out;
+    for (genvar j = 0; j < NUM_INPUTS; ++j) begin : g_core_store
+        assign core_staged_empty[j] = cache_store_staged_empty[j % NUM_CACHES][j / NUM_CACHES];
+        if (NUM_INPUTS != NUM_CACHES && WRITE_ENABLE) begin : g_shared
+            // A port's arbiter keeps each input's requests in order, so a
+            // group's count covers its own ports' arbiters.
+            localparam GROUP_PORTS = NUM_REQS / ARB_STORE_GROUPS;
+            `STATIC_ASSERT(GROUP_PORTS * ARB_STORE_GROUPS == NUM_REQS, ("invalid parameter: ARB_STORE_GROUPS=%0d", ARB_STORE_GROUPS))
+            for (genvar g = 0; g < ARB_STORE_GROUPS; ++g) begin : g_group
+                VX_mem_req_pending #(
+                    .NUM_INPUTS  (GROUP_PORTS),
+                    .NUM_OUTPUTS (GROUP_PORTS),
+                    .LAG_EMPTY   (1)
+                ) pending (
+                    .clk      (clk),
+                    .reset    (reset),
+                    .in_fire  (store_in[j][g * GROUP_PORTS +: GROUP_PORTS]),
+                    .out_fire (store_out[j][g * GROUP_PORTS +: GROUP_PORTS]),
+                    .empty    (core_store_empty[j][g])
+                );
+            end
+        end else begin : g_direct
+            assign store_in[j]  = '0;
+            assign store_out[j] = '0;
+            assign core_store_empty[j] = '1;
+            `UNUSED_VAR ({store_in[j], store_out[j]})
+        end
+    end
+    // Over two or more caches, with up to 12 cores per cache, a request waits at most
+    // 2 * CORE_ARB_EPOCH cycles and then rows - 1 of its cache's transfers; SimX:
+    // CLUSTER_ARB_EPOCH in sim/simx/constants.h.
+    localparam CORE_ARB_EPOCH = 1024;
     for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_arb
         VX_mem_bus_if #(
             .DATA_SIZE (WORD_SIZE),
@@ -225,7 +283,8 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .TAG_SEL_IDX  (TAG_SEL_IDX),
             .ARBITER      (PAIR_ARB ? "P" : "R"),
             .REQ_OUT_BUF  ((NUM_INPUTS != NUM_CACHES) ? 3 : 0),
-            .RSP_OUT_BUF  ((NUM_INPUTS != NUM_CACHES) ? CORE_OUT_BUF : 0)
+            .RSP_OUT_BUF  ((NUM_INPUTS != NUM_CACHES) ? CORE_OUT_BUF : 0),
+            .REQ_FAIR_EPOCH (CORE_ARB_EPOCH)
         ) core_arb (
             .clk        (clk),
             .reset      (reset),
@@ -237,6 +296,16 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             wire [NUM_CACHES-1:0] out_fire;
             for (genvar j = 0; j < NUM_INPUTS; ++j) begin : g_in_fire
                 assign in_fire[j] = core_bus_tmp_if[j].req_valid && core_bus_tmp_if[j].req_ready;
+                if (WRITE_ENABLE) begin : g_store
+                    // VX_stream_arb interleaves inputs across outputs and puts
+                    // the selected input's row in the returning tag.
+                    localparam K = j % NUM_CACHES;
+                    localparam SEL_BITS = ARB_TAG_WIDTH - TAG_WIDTH;
+                    wire [SEL_BITS-1:0] owner = arb_core_bus_tmp_if[K].req_data.tag[TAG_SEL_IDX +: SEL_BITS];
+                    assign store_in[j][i] = in_fire[j] && core_bus_tmp_if[j].req_data.rw;
+                    assign store_out[j][i] = out_fire[K] && arb_core_bus_tmp_if[K].req_data.rw
+                                           && (owner == SEL_BITS'(j / NUM_CACHES));
+                end
             end
             for (genvar k = 0; k < NUM_CACHES; ++k) begin : g_out_fire
                 assign out_fire[k] = arb_core_bus_tmp_if[k].req_valid && arb_core_bus_tmp_if[k].req_ready;
@@ -285,7 +354,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .TAG_WIDTH    (ARB_TAG_WIDTH),
             .TAG_SEL_IDX  (TAG_SEL_IDX),
             .CORE_OUT_BUF ((NUM_INPUTS != NUM_CACHES) ? 2 : CORE_OUT_BUF),
-            .MEM_OUT_BUF  ((NUM_CACHES > 1) ? 2 : MEM_OUT_BUF),
+            .MEM_OUT_BUF  ((NUM_CACHES > 1) ? 2 : (MEM_WIDEN ? 0 : MEM_OUT_BUF)),
             .NC_ENABLE (NC_ENABLE),
             .PASSTHRU     (PASSTHRU),
             .IS_LLC       (IS_LLC),
@@ -297,7 +366,9 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .READ_MERGE   (READ_MERGE),
             .READ_MERGE_LINE (READ_MERGE_LINE),
             .PORT_STAGES     (PORT_STAGES),
-            .AMO_ENABLE   (AMO_ENABLE)
+            .AMO_ENABLE   (AMO_ENABLE),
+            .STORE_OWNERS (STORE_OWNERS),
+            .STORE_GROUPS (STORE_GROUPS)
         ) cache_wrap (
         `ifdef PERF_ENABLE
             .cache_perf  (perf_cache_unit[i]),
@@ -306,20 +377,21 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .reset       (reset),
             .core_bus_if (arb_core_bus_if[i * NUM_REQS +: NUM_REQS]),
             .mem_bus_if  (cache_mem_bus_if[i * MEM_PORTS +: MEM_PORTS]),
-            .req_empty   (cache_req_empty[i])
+            .req_empty   (cache_req_empty[i]),
+            .store_staged_empty (cache_store_staged_empty[i])
         );
     end
     for (genvar i = 0; i < MEM_PORTS; ++i) begin : g_mem_bus_if
         VX_mem_bus_if #(
-            .DATA_SIZE (SECTOR_SIZE),
-            .TAG_WIDTH (MEM_TAG_WIDTH)
+            .DATA_SIZE (MEM_DATA_SIZE),
+            .TAG_WIDTH (MEM_TAG_WIDTH + MEM_SLOT_BITS)
         ) arb_core_bus_tmp_if[NUM_CACHES]();
         VX_mem_bus_if #(
-            .DATA_SIZE (SECTOR_SIZE),
-            .TAG_WIDTH (MEM_TAG_WIDTH + arb_sel_bits(NUM_CACHES, 1))
+            .DATA_SIZE (MEM_DATA_SIZE),
+            .TAG_WIDTH (MEM_TAG_WIDTH + MEM_SLOT_BITS + arb_sel_bits(NUM_CACHES, 1))
         ) mem_bus_tmp_if[1]();
         for (genvar j = 0; j < NUM_CACHES; ++j) begin : g_arb_core_bus_tmp_if
-            VX_mem_bus_connect arb_core_bus_tmp_connect (
+            VX_mem_bus_widen cache_mem_widen (
                 .bus_in_if  (cache_mem_bus_if[j * MEM_PORTS + i]),
                 .bus_out_if (arb_core_bus_tmp_if[j])
             );
@@ -327,11 +399,11 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
         VX_mem_bus_arb #(
             .NUM_INPUTS  (NUM_CACHES),
             .NUM_OUTPUTS (1),
-            .DATA_SIZE   (SECTOR_SIZE),
-            .TAG_WIDTH   (MEM_TAG_WIDTH),
+            .DATA_SIZE   (MEM_DATA_SIZE),
+            .TAG_WIDTH   (MEM_TAG_WIDTH + MEM_SLOT_BITS),
             .TAG_SEL_IDX (TAG_SEL_IDX),
             .ARBITER     ("R"),
-            .REQ_OUT_BUF ((NUM_CACHES > 1) ? MEM_OUT_BUF : 0),
+            .REQ_OUT_BUF (MEM_ARB_BUF ? MEM_OUT_BUF : 0),
             .RSP_OUT_BUF ((NUM_CACHES > 1) ? 3 : 0)
         ) mem_arb (
             .clk        (clk),
@@ -339,7 +411,7 @@ module VX_cache_cluster import VX_gpu_pkg::*; #(
             .bus_in_if  (arb_core_bus_tmp_if),
             .bus_out_if (mem_bus_tmp_if)
         );
-        if (NUM_CACHES > 1) begin : g_mem_arb_pending
+        if (MEM_ARB_BUF) begin : g_mem_arb_pending
             wire [NUM_CACHES-1:0] in_fire;
             for (genvar j = 0; j < NUM_CACHES; ++j) begin : g_in_fire
                 assign in_fire[j] = arb_core_bus_tmp_if[j].req_valid && arb_core_bus_tmp_if[j].req_ready;

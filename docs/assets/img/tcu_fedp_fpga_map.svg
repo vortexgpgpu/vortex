@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1130 640" font-family="Helvetica, Arial, sans-serif">
+  <style>
+    .dsp { fill:#e8f0f7; stroke:#2e5e82; stroke-width:1.4; }
+    .lut { fill:#eef7ee; stroke:#3a7d44; stroke-width:1.4; }
+    .ff  { fill:#fdf6e3; stroke:#b58900; stroke-width:1.4; }
+    .srl { fill:#f7eef5; stroke:#8e4a7e; stroke-width:1.4; }
+    .bram{ fill:#ffffff; stroke:#8a96a3; stroke-width:1.2; stroke-dasharray:4 3; }
+    .tb  { fill:#1b2733; font-size:16px; font-weight:bold; }
+    .th  { fill:#1b2733; font-size:13px; font-weight:bold; }
+    .ts  { fill:#44525f; font-size:11.5px; }
+    .tc  { fill:#1b2733; font-size:12px; }
+    .ar  { stroke:#44525f; stroke-width:1.3; fill:none; marker-end:url(#a); }
+  </style>
+  <defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#44525f"/></marker></defs>
+  <rect x="0" y="0" width="1130" height="640" fill="#ffffff"/>
+  <text x="24" y="32" class="tb" font-size="18">TFR FEDP on the U55C: the primitive each block maps to</text>
+  <text x="24" y="54" class="ts">One PE of the tcu_fedp gate entry (FEDP_K = 8, 16 lanes, every format, sparsity, zero gate, latency 10); Vivado 2024.2 report_utilization -hierarchical after synthesis.</text>
+  <rect x="24" y="90" width="150" height="72" rx="5" class="ff"/>
+  <text x="99" y="108" class="th" text-anchor="middle">PE operand copy</text>
+  <text x="99" y="125" class="ts" text-anchor="middle">latency ≥ 10</text>
+  <text x="99" y="140" class="ts" text-anchor="middle">874 FF, 856 LUT</text>
+  <rect x="24" y="190" width="150" height="96" rx="5" class="lut"/>
+  <text x="99" y="208" class="th" text-anchor="middle">operand register</text>
+  <text x="99" y="225" class="ts" text-anchor="middle">sparse 2:4 select,</text>
+  <text x="99" y="240" class="ts" text-anchor="middle">zero gate</text>
+  <text x="99" y="255" class="ts" text-anchor="middle">2,875 LUT, 511 FF</text>
+  <path d="M99,162 L99,190" class="ar"/>
+  <rect x="214" y="82" width="200" height="58" rx="5" class="dsp"/>
+  <text x="314" y="100" class="th" text-anchor="middle">mul_f16</text>
+  <text x="314" y="117" class="ts" text-anchor="middle">16 DSP (one 11×11 per lane)</text>
+  <text x="314" y="132" class="ts" text-anchor="middle">60 LUT, 9 FF</text>
+  <rect x="214" y="150" width="200" height="58" rx="5" class="dsp"/>
+  <text x="314" y="168" class="th" text-anchor="middle">mul_f8</text>
+  <text x="314" y="185" class="ts" text-anchor="middle">16 DSP (two 4×4 per lane)</text>
+  <text x="314" y="200" class="ts" text-anchor="middle">1,286 LUT, 80 FF</text>
+  <rect x="214" y="218" width="200" height="72" rx="5" class="dsp"/>
+  <text x="314" y="236" class="th" text-anchor="middle">mul_f4</text>
+  <text x="314" y="253" class="ts" text-anchor="middle">40 DSP: mxfp4 pairs 16, scales 24</text>
+  <text x="314" y="268" class="ts" text-anchor="middle">LUT: E2M1 table, slot sums</text>
+  <text x="314" y="283" class="ts" text-anchor="middle">2,784 LUT, 180 FF</text>
+  <rect x="214" y="300" width="200" height="58" rx="5" class="dsp"/>
+  <text x="314" y="318" class="th" text-anchor="middle">mul_int</text>
+  <text x="314" y="335" class="ts" text-anchor="middle">32 DSP (one per byte)</text>
+  <text x="314" y="350" class="ts" text-anchor="middle">1,454 LUT, 100 FF</text>
+  <path d="M174,238 L214,111" class="ar"/>
+  <path d="M174,238 L214,179" class="ar"/>
+  <path d="M174,238 L214,254" class="ar"/>
+  <path d="M174,238 L214,329" class="ar"/>
+  <rect x="454" y="170" width="170" height="110" rx="5" class="lut"/>
+  <text x="539" y="188" class="th" text-anchor="middle">format join</text>
+  <text x="539" y="205" class="ts" text-anchor="middle">max exponent,</text>
+  <text x="539" y="220" class="ts" text-anchor="middle">exception merge;</text>
+  <text x="539" y="235" class="ts" text-anchor="middle">seam + join registers</text>
+  <text x="539" y="250" class="ts" text-anchor="middle">1,538 LUT, 2,699 FF</text>
+  <path d="M414,111 L454,225" class="ar"/>
+  <path d="M414,179 L454,225" class="ar"/>
+  <path d="M414,254 L454,225" class="ar"/>
+  <path d="M414,329 L454,225" class="ar"/>
+  <rect x="664" y="180" width="130" height="90" rx="5" class="lut"/>
+  <text x="729" y="198" class="th" text-anchor="middle">align ④</text>
+  <text x="729" y="215" class="ts" text-anchor="middle">shifters, sticky</text>
+  <text x="729" y="230" class="ts" text-anchor="middle">2,904 LUT</text>
+  <text x="729" y="245" class="ts" text-anchor="middle">1,146 FF</text>
+  <rect x="824" y="180" width="130" height="90" rx="5" class="lut"/>
+  <text x="889" y="198" class="th" text-anchor="middle">accumulate ⑤</text>
+  <text x="889" y="215" class="ts" text-anchor="middle">carry-save tree,</text>
+  <text x="889" y="230" class="ts" text-anchor="middle">two adders</text>
+  <text x="889" y="245" class="ts" text-anchor="middle">631 LUT, 193 FF</text>
+  <rect x="984" y="180" width="122" height="90" rx="5" class="lut"/>
+  <text x="1045" y="198" class="th" text-anchor="middle">normalize ⑥</text>
+  <text x="1045" y="215" class="ts" text-anchor="middle">LZC, shift,</text>
+  <text x="1045" y="230" class="ts" text-anchor="middle">round, pack</text>
+  <text x="1045" y="245" class="ts" text-anchor="middle">126 LUT, 125 FF</text>
+  <path d="M624,225 L664,225" class="ar"/>
+  <path d="M794,225 L824,225" class="ar"/>
+  <path d="M954,225 L984,225" class="ar"/>
+  <rect x="454" y="300" width="652" height="64" rx="5" class="ff"/>
+  <text x="780" y="318" class="th" text-anchor="middle">stage registers (every cut of the configured latency)</text>
+  <text x="780" y="335" class="ts" text-anchor="middle">pipe_mul, pipe_aln, pipe_acc, pipe_norm_round and the side pipes: 5,285 FF in the FEDP;</text>
+  <text x="780" y="350" class="ts" text-anchor="middle">synthesis retiming moves logic into them, counted above with the stage it serves</text>
+  <rect x="454" y="374" width="320" height="44" rx="5" class="srl"/>
+  <text x="614" y="392" class="th" text-anchor="middle">SRL16 delay lines</text>
+  <text x="614" y="409" class="ts" text-anchor="middle">11 per PE, in pipe_acc</text>
+  <rect x="786" y="374" width="320" height="44" rx="5" class="bram"/>
+  <text x="946" y="392" class="th" text-anchor="middle">block RAM</text>
+  <text x="946" y="409" class="ts" text-anchor="middle">none: the FEDP holds no array state</text>
+  <text x="24" y="448" class="th">per PE: 104 DSP48E2, 14,767 LUT, 6,545 FF, 11 SRL, 0 LUTRAM, 0 BRAM; ×8 PEs in the entry: 832 DSP</text>
+  <text x="24" y="468" class="ts">The tcu_core around the PEs adds the landing queue, the only LUTRAM of the entry (4,844 cells, a 16-deep queue of 1,024-bit results).</text>
+  <text x="24" y="500" class="th">mapping rule</text>
+  <rect x="24" y="512" width="110" height="24" rx="4" class="dsp"/>
+  <text x="79" y="528" class="tc" text-anchor="middle">DSP48E2</text>
+  <text x="146" y="528" class="ts">every multiplier: one 11×11 per DSP; one byte per DSP for int8 (or two int4 magnitudes); two 4×4 per DSP for fp8 and mxfp4; the fp4 scale multiplies</text>
+  <rect x="24" y="542" width="110" height="24" rx="4" class="lut"/>
+  <text x="79" y="558" class="tc" text-anchor="middle">LUT</text>
+  <text x="146" y="558" class="ts">classify, the E2M1 product table, in-lane sums, join, max exponent, shifters, adders, normalize</text>
+  <rect x="24" y="572" width="110" height="24" rx="4" class="ff"/>
+  <text x="79" y="588" class="tc" text-anchor="middle">FF</text>
+  <text x="146" y="588" class="ts">the PE copy, the operand register and every stage register</text>
+  <rect x="24" y="602" width="110" height="24" rx="4" class="srl"/>
+  <text x="79" y="618" class="tc" text-anchor="middle">SRL / LUTRAM</text>
+  <text x="146" y="618" class="ts">short delay lines of side signals (SRL16); no LUTRAM inside the FEDP</text>
+</svg>

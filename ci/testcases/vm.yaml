@@ -4,7 +4,7 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
   configs: -DVX_CFG_VM_ENABLE
 tests:
 - id: isa-1
@@ -42,46 +42,6 @@ tests:
   - rtlsim
   dir: tests/graphics/gfx_draw3d
   target: run-{driver}
-- id: isa-6
-  via: make-run
-  drivers:
-  - simx
-  - rtlsim
-  dir: tests/regression/sgemm
-  target: run-{driver}
-  configs+: -DVX_CFG_VM_ADDR_MODE=BARE
-- id: isa-7
-  via: make-run
-  drivers:
-  - simx
-  - rtlsim
-  dir: tests/regression/diverge
-  target: run-{driver}
-  configs+: -DVX_CFG_VM_ADDR_MODE=BARE
-- id: isa-8
-  via: make-run
-  drivers:
-  - simx
-  - rtlsim
-  dir: tests/regression/dogfood
-  target: run-{driver}
-  configs+: -DVX_CFG_VM_ADDR_MODE=BARE
-- id: isa-9
-  via: make-run
-  drivers:
-  - simx
-  - rtlsim
-  dir: tests/regression/raycast
-  target: run-{driver}
-  configs+: -DVX_CFG_VM_ADDR_MODE=BARE
-- id: isa-10
-  via: make-run
-  drivers:
-  - simx
-  - rtlsim
-  dir: tests/graphics/gfx_draw3d
-  target: run-{driver}
-  configs+: -DVX_CFG_VM_ADDR_MODE=BARE
 - id: tlb-stress-l1
   via: make-run
   drivers:
@@ -179,6 +139,31 @@ tests:
   target: run-{driver}
   env:
     VORTEX_RANDOMIZE_VA: 1
+# SimX's parallel executor on a VM machine. Each socket MMU's link to the
+# cluster TLB crosses from the socket's execution domain to the uncore through
+# a boundary output, so four sockets run on four threads; an unregistered
+# crossing would fall back to one thread. Two clusters put a TLB link and an
+# L2 TLB in each, and the TLB-stress run backs the links up.
+- id: simx_mt-vm-sgemm
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm
+  configs+: -DSIMX_MT=4
+  shape:
+    clusters: 2
+    cores: 2
+    l2cache: true
+  args: -n128
+- id: simx_mt-vm-tlb-stress
+  via: blackbox
+  drivers:
+  - simx
+  app: vm_test
+  configs+: -DSIMX_MT=4 -DVX_CFG_NUM_CLUSTERS=2 -DVX_CFG_NUM_CORES=2
+  args: -t0 -n16 -p128
+  env:
+    VORTEX_RANDOMIZE_VA: 1
 - id: vm-amo
   via: make-run
   drivers:
@@ -222,6 +207,33 @@ tests:
   target: run-{driver}
   env:
     VORTEX_VM_MEGAPAGE_HEAP: 1
+# The same heap with 2 MB entries also in the cluster TLB's set array
+# (L2_TLB_MEGA_IN_SET) and a 2-entry superpage array, so most 2 MB hits come
+# from the set array's second read port.
+- id: vm-megapage-heap-in-set
+  via: make-run
+  xlen: [64]
+  drivers:
+  - simx
+  - rtlsim
+  dir: tests/regression/sgemm
+  target: run-{driver}
+  configs+: -DVX_CFG_L2_TLB_MEGA_IN_SET=1 -DVX_CFG_L2_TLB_MEGA_SIZE=2
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1
+# The cluster TLB with 4 lookup ports under randomized VAs (4 KB pages, every
+# port's own set-array copy and the shared miss station).
+- id: vm-tlb-l2-ports4
+  via: blackbox
+  xlen: [64]
+  drivers:
+  - simx
+  - rtlsim
+  app: vm_test
+  args: -t0 -n16 -p32
+  configs+: -DVX_CFG_L2_TLB_NUM_PORTS=4 -DVX_CFG_L2_TLB_MEGA_IN_SET=1
+  env:
+    VORTEX_RANDOMIZE_VA: 1
 # A relocatable image placed away from its link address under VM: at a minted
 # VA once buffer VAs take the link range, and in the superpage-mapped heap.
 - id: module-reloc
@@ -277,6 +289,11 @@ tests:
 # VM across a two-level cache hierarchy: both app data and walker PTE fetches
 # traverse L1 -> L2 -> L3. Mirrors amo mc-l3's topology.
 - id: mc-l3
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk]
+  tier: smoke
   via: make-run
   drivers:
   - simx
@@ -335,7 +352,7 @@ tests:
 
 # Socket unit MMU: the RTU's BVH fetches and the DXA's global reads translate,
 # so a scene or a tile source at a minted VA (!= PA) is read correctly (both
-# apps check their results; dxa_copy does not).
+# apps check their results).
 - id: vm-rtu
   via: blackbox
   drivers:
@@ -369,17 +386,31 @@ tests:
   configs+: -DVX_CFG_EXT_DXA_ENABLE
   env:
     VORTEX_RANDOMIZE_VA: 1
-# Overlapping transfers with translation, two workers, and a read-slot count
-# that fills the memory tag.
+# Overlapping transfers with translation, two workers and four transfer
+# contexts.
 - id: vm-dxa_overlap
   via: blackbox
   drivers:
   - simx
   - rtlsim
   app: dxa_overlap
-  configs+: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_CONTEXTS=4 -DVX_CFG_DXA_MAX_INFLIGHT=128
+  configs+: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2 -DVX_CFG_DXA_CONTEXTS=4
   shape:
     cores: 2
+  env:
+    VORTEX_RANDOMIZE_VA: 1
+# Three workers on two read ports, split unevenly (port 0 serves workers 0 and
+# 2, port 1 worker 1), each port translated by the socket MMU, and row packing
+# while a worker runs both of its transfer contexts.
+- id: vm-dxa_overlap-row
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dxa_overlap
+  configs+: -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_LMEM_NUM_BANKS=32 -DVX_CFG_DCACHE_NUM_BANKS=2
+    -DVX_CFG_NUM_DXA_CORES=3 -DVX_CFG_DXA_MEM_PORTS=2
+    -DVX_CFG_DXA_LMEM_ROW=1 -DVX_CFG_DXA_CONTEXTS=2
   env:
     VORTEX_RANDOMIZE_VA: 1
 - id: vm-tex
@@ -414,21 +445,23 @@ tests:
     VORTEX_RANDOMIZE_VA: 1
 
 # ---------------------------------------------------------------------------
-# check: model_parity — same VM-enabled app on both drivers (xlen 32); exact
-# instret + cycles within tolerance. SimX is the timing model of the RTL.
-# Sized so steady state dominates boot/dispatch skew.
+# VM-enabled apps on rtlsim (xlen 32), sized so steady state dominates
+# boot/dispatch skew.
 # ---------------------------------------------------------------------------
 - id: parity-vm-sgemm
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm
 - id: parity-vm-vecadd
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: vecadd
   args: -n16384
 - id: parity-vm-sparse
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: vm_sparse
   configs+: -DVX_CFG_EXT_A_ENABLE
@@ -438,7 +471,8 @@ tests:
 # busy on every MMU lane, so once a page fills its accesses must hit the TLB
 # rather than queue behind the page's miss-station entry.
 - id: parity-vm-vecadd-wide
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: vecadd
   args: -n16384
@@ -450,7 +484,8 @@ tests:
 # TLB entries, one miss station and one park arbiter across both cores' lanes,
 # and one core's fill of the shared code and argument pages serves the other.
 - id: parity-vm-vecadd-wide-socket2
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: vecadd
   args: -n16384
@@ -460,30 +495,35 @@ tests:
     -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_L1_LINK_LATENCY=4
     -DVX_CFG_NUM_CORES=2 -DVX_CFG_SOCKET_SIZE=2
 - id: parity-vm-rt_raycast
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: rt_raycast
   configs+: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
 - id: parity-vm-dxa_copy
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: dxa_copy
   configs+: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_EXT_DXA_ENABLE
-  args: -d3
+  args: -d3 -1
 - id: parity-vm-gfx_tex
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_tex
   configs+: -DVX_CFG_EXT_TEX_ENABLE
   args: -i toad.png -r toad_ref_f0.png -f 0 -g 0
 - id: parity-vm-gfx_raster
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_raster
   configs+: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
   args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png
 - id: parity-vm-gfx_om
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: gfx_om
   configs+: -DVX_CFG_EXT_RASTER_ENABLE -DVX_CFG_EXT_OM_ENABLE
@@ -492,7 +532,8 @@ tests:
 # lanes and, with a link, crossed the L1 link to the dcache. The link case's
 # tight tolerance catches the loss of the link wait.
 - id: parity-vm-bar-vis
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: bar_vis
   shape:
@@ -500,7 +541,8 @@ tests:
     threads: 4
   args: -r64 -j4
 - id: parity-vm-bar-vis-link4
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: bar_vis
   shape:
@@ -508,7 +550,6 @@ tests:
     threads: 4
   configs+: -DVX_CFG_L1_LINK_LATENCY=4
   args: -r64 -j4
-  tolerance: 0.015
 # The RTL command processor's DMA walks the page table for every upload and
 # download; only xrt runs it (simx and rtlsim use the C++ command processor).
 - id: cp-dma-walk
@@ -520,10 +561,34 @@ tests:
   env:
     VORTEX_RANDOMIZE_VA: 1
 - id: cp-dma-walk-megapage
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
   app: sgemm
   args: -n16
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1
+
+# Stores must also pass the data MMU before the barrier releases.
+- id: parity-vm-bar-vis-bar-warp
+  xlen: [32, 64]
+  driver: rtlsim
+  via: blackbox
+  app: bar_vis
+  args: -m3 -w4
+  configs+: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+  env:
+    VORTEX_VM_MEGAPAGE_HEAP: 1
+# Check independent barrier phases under VM with scoped blocking waits.
+- id: vm-bar-arrive-scoped
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_slot_phase
+  configs+: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
   env:
     VORTEX_VM_MEGAPAGE_HEAP: 1

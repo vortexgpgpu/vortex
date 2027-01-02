@@ -2,7 +2,7 @@
 """synth_report — render synthesis-gate reports as one Markdown summary.
 
 Every gate ends a run with `--report` JSON: asic_gate.yml one per DUT job,
-fpga_gate.yml and logic_gate.yml one for the whole sweep. This joins them
+logic_gate.yml one for the whole sweep. This joins them
 into a single Markdown document for the workflow summary -- every build's
 metrics against its baseline, why each build that did not pass did not, and
 where each design is tight -- so a run is diagnosed from its GitHub page
@@ -28,6 +28,9 @@ import traceback
 # pass are reported, not failed.
 PASSING = ("PASS", "RECORDED", "KNOWN-ISSUE", "XPASS", "ACCEPTED",
            "NO-REFERENCE")
+# A build its job never started because the run's budget expired while the
+# job queued. Neither a pass nor a regression.
+NOT_RUN = "NOT-RUN"
 
 # Every metric any tool records, shown in this order when a build reports it.
 COLUMNS = (("Fmax (MHz)", "fmax_mhz", "%.1f"),
@@ -38,6 +41,8 @@ COLUMNS = (("Fmax (MHz)", "fmax_mhz", "%.1f"),
            ("SRAM (um^2)", "sram_area_um2", "%.0f"),
            ("Cells", "cell_count", "%d"),
            ("Power (mW)", "power_mw", "%.1f"),
+           ("Yosys peak (MB)", "yosys_peak_mb", "%d"),
+           ("STA peak (MB)", "sta_peak_mb", "%d"),
            ("LUT", "lut", "%d"),
            ("FF", "ff", "%d"),
            ("LUTRAM", "lutram", "%d"),
@@ -200,7 +205,8 @@ def annotate(builds, tool, level):
         title = "%s gate: %s %s" % (tool or "synthesis", bid, verdict)
         for reason in reasons(b) or [verdict]:
             print("::%s title=%s::%s"
-                  % (level, escape(title, prop=True), escape(reason)),
+                  % ("warning" if verdict == NOT_RUN else level,
+                     escape(title, prop=True), escape(reason)),
                   file=sys.stderr)
 
 
@@ -254,17 +260,23 @@ def main(argv=None):
                    for b in builds.values())]
     print_table(builds, cols)
 
+    not_run = sorted(bid for bid, b in builds.items() if b.get("verdict") == NOT_RUN)
     failed = [b for b in builds.values()
-              if (b.get("verdict") or "?") not in PASSING]
+              if (b.get("verdict") or "?") not in PASSING + (NOT_RUN,)]
     if failed:
         print("\n%d of %d builds did not pass." % (len(failed), len(builds)))
+    if not_run:
+        print("\n%d of %d builds did not run, for lack of time, not for "
+              "their RTL: %s." % (len(not_run), len(builds), ", ".join(not_run)))
     print_findings(builds)
     print_configs(builds)
     print_diagnostics(builds)
     if args.annotate:
         annotate(builds, tool, args.annotate)
 
-    if any(b.get("verdict") == "BUILD-FAIL" for b in failed):
+    # A build that did not run has no verdict yet: like a build error it
+    # leaves the commit ungated (2), so the nightly retries it.
+    if not_run or any(b.get("verdict") == "BUILD-FAIL" for b in failed):
         return 2
     return 1 if failed else 0
 

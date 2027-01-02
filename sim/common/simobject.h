@@ -52,10 +52,13 @@
 //                  set_registered_ready(true) for a port whose freed slot is
 //                  reusable next cycle only, push(pkt, latency) to stage into
 //                  the owner's own port, bypass_to(out[, conv]) to make the
-//                  port a wire to out's reader, pop_callback(fn) for a credit
-//                  return.
+//                  port a wire to out's reader, bypass_to_if(out, keep) for a
+//                  wire that drops what keep refuses, pop_callback(fn) for a
+//                  credit return.
 //   SimPortOut<T>  a port of the unit that WRITES it: bind(&in, latency),
-//                  full(), send(pkt[, latency]), try_send(), size(), capacity()
+//                  full(), send(pkt[, latency]), try_send(), size(), capacity(),
+//                  set_boundary() for an already registered output that
+//                  crosses execution domains (credit-gated, no added cycle)
 //   SimPortInArray<T>, SimPortOutArray<T>
 //                  port arrays; ready_mask() for arbitration
 //
@@ -116,11 +119,19 @@ inline constexpr bool kSimFunctional = true;
 inline constexpr bool kSimFunctional = false;
 #endif
 
+// The cycles a send of `latency` takes: the functional kernel makes every
+// latency above one cycle a single cycle.
+inline constexpr uint64_t sim_latency(uint64_t latency) {
+  return kSimFunctional ? std::min<uint64_t>(latency, 1) : latency;
+}
+
 class SimPlatform;
 
 class SimObjectBase;
 class SimPortInBase;
 class SimPortOutBase;
+// Tag of the port constructors whose owner is not yet of its handler's class.
+struct UntypedOwner {};
 template <typename T> class SimPortIn;
 template <typename T> class SimPortOut;
 
@@ -287,6 +298,16 @@ public:
   // workers, neighbor synchronization replaces the barrier (sync_loop).
   template <typename Stop, typename Obj, typename Busy>
   void run_until(Stop&& stop, const std::vector<Obj*>& voters, Busy&& busy);
+
+  // End the simulation of this elaboration: a run_until() in progress, on any
+  // thread, returns after the cycle it is in, busy or not, and every later one
+  // after its first cycle, until finalize(). For a host that is going away
+  // with a launch still running (a process exiting while a kernel hangs, or
+  // closing the device after it stopped waiting on one), as a driver tears
+  // down a context: nothing reads the launch's results. A device elaborated
+  // after finalize() runs normally.
+  void shutdown() { shutdown_.store(true, std::memory_order_release); }
+  bool is_shutdown() const { return shutdown_.load(std::memory_order_acquire); }
 
   // Run `fn` in `domain`'s context at the start of its next cycle.
   template <typename F>
@@ -574,6 +595,7 @@ private:
   std::vector<std::vector<Domain*>> stripe_domains_;
   std::atomic<uint64_t> barrier_epoch_{0};
   std::atomic<bool> workers_exit_{false};
+  std::atomic<bool> shutdown_{false};
 
   // Each worker announces its arrival on its own cache line.
   struct alignas(64) ArriveFlag {
@@ -638,15 +660,30 @@ private:
           cycles_ = c;
           tl_exec_domain_ = HOST_DOMAIN;
           tl_exec_task_ = nullptr;
-          if (sync_stop_fn_(sync_stop_arg_, busy)) {
-            VX_ASSERT(!busy, "run_until: stop() returned true on a busy cycle");
+          const bool shut = this->is_shutdown();
+          if (shut || sync_stop_fn_(sync_stop_arg_, busy)) {
+            VX_ASSERT(shut || !busy, "run_until: stop() returned true on a busy cycle");
             sync_stop_.store(true, std::memory_order_release);
             return;
           }
           sync_decided_.store(c, std::memory_order_release);
         }
+        // A busy thread runs ahead until a neighbor holds it back. Once a
+        // shutdown stops the run, the uncore domain, which every domain
+        // reaches through its neighbors, advances no more: the thread ends
+        // in this wait.
+        bool stopped = false;
         for (auto n : sync_deps_[dom->id]) {
-          spin_until([&]() { return (sync_progress_[n].word.load(std::memory_order_acquire) >> 1) >= c; });
+          spin_until([&]() {
+            if ((sync_progress_[n].word.load(std::memory_order_acquire) >> 1) >= c) {
+              return true;
+            }
+            stopped = sync_stop_.load(std::memory_order_acquire);
+            return stopped;
+          });
+          if (stopped) {
+            return;
+          }
         }
         this->run_domain(*dom, c);
         bool vote = sync_vote_fn_(sync_vote_arg_, dom->id);
@@ -715,7 +752,7 @@ private:
   // run_until() loop, evaluate the stop check.
   void cycle_end() {
     cycles_ += quantum_;
-    if (run_active_ && run_stop_(run_stop_arg_)) {
+    if (run_active_ && (this->is_shutdown() || run_stop_(run_stop_arg_))) {
       run_active_ = false;
     }
   }
@@ -919,6 +956,17 @@ public:
 
   T& front() { return *slots_[head_].pkt(); }
   const T& front() const { return *slots_[head_].pkt(); }
+
+  // Whether `pred` holds for any packet in the ring, visible or not.
+  template <typename P>
+  bool any_of(P &&pred) const {
+    for (uint32_t i = 0; i < size_; ++i) {
+      if (pred(*slots_[this->wrap(head_ + i)].pkt())) {
+        return true;
+      }
+    }
+    return false;
+  }
 
   void pop() {
     slots_[head_].pkt()->~T();
@@ -1176,8 +1224,13 @@ protected:
     SimPlatform::instance().outs_.push_back(this);
   }
 
+  // A credit-gated output (SimPortOut::set_boundary) refills its credits at
+  // a platform reset, from quiescence.
+  virtual void reset_credits() {}
+
   SimObjectBase* owner_;
   bool boundary_ = false;
+  bool credited_ = false;
 
   friend class vortex::SimPlatform;
 };
@@ -1204,11 +1257,17 @@ public:
 
   /// Port `index` of a handler array: `handler(index, pkt)`.
   template <typename U>
-  SimPortIn(U* owner, uint32_t capacity, bool (U::*handler)(uint32_t, T&), uint32_t index)
-    : SimPortInBase(owner, &SimPortIn::serve_indexed)
-    , ring_(capacity)
-    , indexed_(static_cast<IndexedHandler>(handler))
-    , index_(index) {
+  SimPortIn(U *owner, uint32_t capacity, bool (U::*handler)(uint32_t, T &), uint32_t index)
+      : SimPortIn(static_cast<SimObjectBase *>(owner), capacity, handler, index, UntypedOwner{}) {}
+
+  /// The same for a base class of U building U's ports in its constructor,
+  /// before U exists: `owner` must be part of a U.
+  template <typename U>
+  SimPortIn(SimObjectBase *owner, uint32_t capacity, bool (U::*handler)(uint32_t, T &), uint32_t index, UntypedOwner)
+      : SimPortInBase(owner, &SimPortIn::serve_indexed)
+      , ring_(capacity)
+      , indexed_(static_cast<IndexedHandler>(handler))
+      , index_(index) {
     this->bind_domain();
   }
 
@@ -1261,6 +1320,21 @@ public:
   }
   void track_taken() override { track_taken_ = true; }
 
+  /// Also count, among the packets taken each cycle, those `mark` selects
+  /// (taken_marked()).
+  void track_taken(bool (*mark)(const T &)) {
+    track_taken_ = true;
+    mark_ = mark;
+  }
+  uint32_t taken_marked() const {
+    auto &platform = SimPlatform::instance();
+    return (freed_cycle_ == platform.cycles() && freed_gen_ == platform.reset_gen()) ? freed_marked_ : 0;
+  }
+
+  /// Whether a packet held here, visible or not, satisfies `pred`.
+  template <typename P>
+  bool holds(P &&pred) const { return ring_.any_of(pred); }
+
   /// Make this port a wire to whatever `out` is bound to: producers bound
   /// here reach that reader directly, with no added latency.
   void bypass_to(SimPortOut<T>& out) {
@@ -1274,6 +1348,19 @@ public:
     conv_.reset(new Converted{&out, [&out, c = std::forward<Conv>(conv)](T&& pkt, uint64_t latency) {
       out.send(c(std::move(pkt)), latency);
     }});
+    this->unlist();
+  }
+
+  /// As bypass_to, passing on only the packets `keep(pkt, latency)` accepts:
+  /// a dropped packet ends here, in the producer's context and send cycle,
+  /// and takes no slot. The producer runs in the owner's execution domain.
+  template <typename Keep>
+  void bypass_to_if(SimPortOut<T> &out, Keep &&keep) {
+    conv_.reset(new Converted{&out, [&out, k = std::forward<Keep>(keep)](T &&pkt, uint64_t latency) {
+                                if (k(pkt, latency)) {
+                                  out.send(std::move(pkt), latency);
+                                }
+                              }});
     this->unlist();
   }
 
@@ -1301,8 +1388,12 @@ private:
         freed_cycle_ = platform.cycles();
         freed_gen_ = platform.reset_gen();
         freed_count_ = 0;
+        freed_marked_ = 0;
       }
       ++freed_count_;
+      if (mark_ != nullptr && mark_(ring_.front())) {
+        ++freed_marked_;
+      }
     }
     ring_.pop();
     --*inflight_;
@@ -1358,9 +1449,7 @@ private:
   // is touched only by its own domain. Cross-domain producers are credit-
   // gated at a boundary stage, so a deferred packet always finds room.
   void arrive(T&& pkt, uint64_t latency) {
-    if constexpr (kSimFunctional) {
-      latency = std::min<uint64_t>(latency, 1);
-    }
+    latency = sim_latency(latency);
     auto& platform = SimPlatform::instance();
     uint32_t domain = reader_->domain();
     if (platform.is_cross_exec(domain)) {
@@ -1423,6 +1512,8 @@ private:
   bool reg_ready_ = false;
   bool track_taken_ = false;
   uint32_t freed_count_ = 0;
+  uint32_t freed_marked_ = 0;
+  bool (*mark_)(const T &) = nullptr;
   uint64_t freed_cycle_ = ~uint64_t(0);
   uint64_t freed_gen_ = 0;
   uint32_t num_waiters_ = 0;
@@ -1448,10 +1539,29 @@ public:
     latency_ = latency;
   }
 
+  /// The bound latency, the one send(pkt) uses.
+  uint32_t latency() const { return latency_; }
+
+  /// Make this output an execution-domain boundary in place. Its own send
+  /// latency, at least one cycle, is the registered stage, so the crossing
+  /// adds no cycle; back-pressure is credit-based, as at a RegSlice: full()
+  /// reads a local count of the reader's free slots, never the reader's
+  /// port, and each pop there returns its credit one cycle later (a
+  /// registered ready). For an output that already leaves through a pipeline
+  /// register; call it once bound, to a reader with no other pop callback.
+  void set_boundary() {
+    VX_ASSERT(sink_ != nullptr, "a boundary output must be bound first");
+    this->mark_boundary();
+    credited_ = true;
+  }
+
   /// The reader has no room now. The running unit or handler is then woken
   /// when it has.
   __attribute__((always_inline)) bool full() {
     this->resolve();
+    if (__builtin_expect(credited_, 0)) {
+      return this->credit_full();
+    }
     if (__builtin_expect(direct_ != nullptr ? direct_->has_room() : ep_->has_room(), 1)) {
       return false;
     }
@@ -1465,6 +1575,10 @@ public:
   /// Send with an explicit latency. Requires !full().
   void send(T pkt, uint32_t latency) {
     this->resolve();
+    if (__builtin_expect(credited_, 0)) {
+      VX_ASSERT(credits_ > 0, "send on a boundary output without a credit");
+      --credits_;
+    }
     if (direct_ != nullptr) {
       direct_->arrive(std::move(pkt), latency);
     } else {
@@ -1510,6 +1624,37 @@ public:
     return ep_->size() != 0 || ep_->taken() != 0;
   }
 
+  /// Count the packets `mark` selects among those the reader takes, for
+  /// held_marked(). A reader of another type counts them all.
+  void track_taken(bool (*mark)(const T &)) {
+    this->resolve();
+    if (auto *in = dynamic_cast<SimPortIn<T> *>(ep_)) {
+      in->track_taken(mark);
+    } else {
+      ep_->track_taken();
+    }
+  }
+
+  /// held() for the packets `mark` selects: one sent and not yet taken, or
+  /// one the reader took this cycle. A reader of another type: held().
+  bool held_marked(bool (*mark)(const T &)) const {
+    this->resolve();
+    if (auto *in = dynamic_cast<const SimPortIn<T> *>(ep_)) {
+      return in->holds(mark) || in->taken_marked() != 0;
+    }
+    return this->held();
+  }
+
+  /// A packet `mark` selects is sent and not yet taken. A reader of another
+  /// type: any packet.
+  bool pending_marked(bool (*mark)(const T &)) const {
+    this->resolve();
+    if (auto *in = dynamic_cast<const SimPortIn<T> *>(ep_)) {
+      return in->holds(mark);
+    }
+    return ep_->size() != 0;
+  }
+
   SimPortInBase* endpoint() override {
     if (sink_ == nullptr) {
       return nullptr;
@@ -1533,6 +1678,48 @@ private:
     detail::tl_blocked = true;
   }
 
+  // A boundary output is full when it holds no credit; the running unit or
+  // handler is woken by the next credit return.
+  __attribute__((noinline)) bool credit_full() {
+    if (credits_ > 0) {
+      return false;
+    }
+    SimTask *waiter = SimPlatform::instance().running_task();
+    bool listed = false;
+    for (uint32_t i = 0; i < num_credit_waiters_; ++i) {
+      listed |= (credit_waiters_[i] == waiter);
+    }
+    if (!listed) {
+      VX_ASSERT(num_credit_waiters_ < kMaxCreditWaiters, "too many producers waiting on one boundary output");
+      credit_waiters_[num_credit_waiters_++] = waiter;
+    }
+    detail::tl_blocked = true;
+    return true;
+  }
+
+  // Runs single-threaded, from quiescence: the reader's port is empty, and
+  // the platform reset dropped the credit returns in flight. A pop returns
+  // its credit to this output's domain, which takes it at the start of its
+  // next cycle.
+  void reset_credits() override {
+    this->resolve();
+    VX_ASSERT(direct_ != nullptr, "a boundary output needs a direct reader");
+    VX_ASSERT(ep_->size() == 0, "boundary refill with stale downstream packets");
+    credits_ = int32_t(std::min<uint32_t>(ep_->capacity(), uint32_t(std::numeric_limits<int32_t>::max())));
+    num_credit_waiters_ = 0;
+    ep_->pop_callback([this]() {
+      SimPlatform::instance().run_in_domain(owner_->domain(), [this]() { this->return_credit(); });
+    });
+  }
+
+  void return_credit() {
+    ++credits_;
+    for (uint32_t i = 0; i < num_credit_waiters_; ++i) {
+      SimPlatform::instance().wake(credit_waiters_[i]);
+    }
+    num_credit_waiters_ = 0;
+  }
+
   __attribute__((noinline, cold)) void resolve_first() const {
     VX_ASSERT(sink_ != nullptr, "send on an unbound output");
     SimPortIn<T>* in = sink_;
@@ -1554,6 +1741,11 @@ private:
   mutable SimPortIn<T>* conv_in_ = nullptr;   // otherwise, the converting wire
   mutable SimPortInBase* ep_ = nullptr;
   uint32_t latency_ = 1;
+  // Boundary outputs only (set_boundary).
+  static constexpr uint32_t kMaxCreditWaiters = 4;
+  int32_t credits_ = 0;
+  uint32_t num_credit_waiters_ = 0;
+  SimTask *credit_waiters_[kMaxCreditWaiters] = {};
 };
 
 namespace detail {
@@ -1589,17 +1781,23 @@ private:
 template <typename T>
 class SimPortInArray {
 public:
-  SimPortInArray(SimObjectBase* owner, uint32_t count, uint32_t capacity = 2) {
+  SimPortInArray(SimObjectBase* owner, uint32_t count, uint32_t capacity = 2, uint32_t first_capacity = 0) {
     for (uint32_t i = 0; i < count; ++i) {
-      ports_.emplace_back(new SimPortIn<T>(owner, capacity));
+      ports_.emplace_back(new SimPortIn<T>(owner, (i == 0 && first_capacity) ? first_capacity : capacity));
     }
   }
 
   /// N handler ports: `handler(i, pkt)` serves port i.
   template <typename U>
-  SimPortInArray(U* owner, uint32_t count, uint32_t capacity, bool (U::*handler)(uint32_t, T&)) {
+  SimPortInArray(U *owner, uint32_t count, uint32_t capacity, bool (U::*handler)(uint32_t, T &))
+      : SimPortInArray(static_cast<SimObjectBase *>(owner), count, capacity, handler, UntypedOwner{}) {}
+
+  /// The same for a base class of U building U's ports in its constructor,
+  /// before U exists: `owner` must be part of a U.
+  template <typename U>
+  SimPortInArray(SimObjectBase *owner, uint32_t count, uint32_t capacity, bool (U::*handler)(uint32_t, T &), UntypedOwner) {
     for (uint32_t i = 0; i < count; ++i) {
-      ports_.emplace_back(new SimPortIn<T>(owner, capacity, handler, i));
+      ports_.emplace_back(new SimPortIn<T>(owner, capacity, handler, i, UntypedOwner{}));
     }
   }
 
@@ -1774,6 +1972,11 @@ inline void SimPlatform::reset() {
   for (auto* unit : resets_) {
     unit->do_reset();
   }
+  for (auto *out : outs_) {
+    if (out->credited_) {
+      out->reset_credits();
+    }
+  }
   this->wake_all();
   // The lanes themselves are kept: workers index them once started.
   this->clear_cross_lanes();
@@ -1819,7 +2022,7 @@ void SimPlatform::run_until(Stop&& stop) {
   if (!workers_started_) {
     do {
       this->tick();
-    } while (!stop());
+    } while (!stop() && !this->is_shutdown());
     return;
   }
   VX_ASSERT(!run_active_, "run_until() is not reentrant");
@@ -1846,7 +2049,7 @@ void SimPlatform::run_until(Stop&& stop, const std::vector<Obj*>& voters, Busy&&
   if (!workers_started_) {
     do {
       this->tick();
-    } while (!stop(false));
+    } while (!stop(false) && !this->is_shutdown());
     return;
   }
   VX_ASSERT(!run_active_ && !sync_active_, "run_until() is not reentrant");
@@ -1942,7 +2145,9 @@ inline void SimPlatform::cleanup() {
   sync_edge_.clear();
   num_domains_ = 1;
   cycles_ = 0;
-  // A later initialize() elaborates and parallelizes afresh.
+  // A shutdown ended the runs of the elaboration just destroyed; a later
+  // initialize() elaborates, parallelizes and runs afresh.
+  shutdown_.store(false, std::memory_order_release);
   mt_init_done_ = false;
   mt_max_threads_ = std::numeric_limits<uint32_t>::max();
   topo_validated_ = false;

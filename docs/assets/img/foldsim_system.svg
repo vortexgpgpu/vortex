@@ -32,7 +32,7 @@
   <rect x="24" y="60" width="370" height="310" class="grp"/>
   <text x="36" y="82" class="tt">Vortex repository</text>
   <rect x="40" y="96" width="338" height="56" rx="6" class="core"/>
-  <text x="52" y="138" class="ts">foldsim_target: AXI4, DCR, start, busy as ports</text>
+  <text x="52" y="138" class="ts">Vortex_gpu: CP, Vortex, AXI4-Lite, host port</text>
   <rect x="40" y="162" width="338" height="56" rx="6" class="unit"/>
   <text x="52" y="204" class="ts">classes, lift, flags; V80 image (slashkit)</text>
   <rect x="40" y="228" width="338" height="56" rx="6" class="unit"/>
@@ -71,7 +71,7 @@
   <line x1="452" y1="220" x2="382" y2="320" class="flowb"/>
   <line x1="804" y1="314" x2="862" y2="140" class="flow"/>
   <text x="826" y="236" class="lbl">image</text>
-  <text x="52" y="118" class="tb">target — <tspan class="ts">hw/rtl/afu/foldsim/target</tspan></text>
+  <text x="52" y="118" class="tb">target — <tspan class="ts">hw/rtl/afu/xrt/vortex_afu.v</tspan></text>
   <text x="52" y="184" class="tb">build — <tspan class="ts">hw/syn/foldsim</tspan></text>
   <text x="468" y="118" class="tb">lift and compile</text>
   <text x="468" y="294" class="tb">kernel — <tspan class="ts">foldsim_flow.py</tspan></text>

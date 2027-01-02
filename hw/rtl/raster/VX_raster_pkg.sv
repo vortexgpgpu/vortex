@@ -37,13 +37,17 @@ typedef struct packed {
     logic                           msaa;          // 4 samples per pixel
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     // Early-Z: shared depth-buffer config snooped from the OM depth DCRs. The
-    // raster unit reads committed depth and culls occluded fragments before the
-    // packer when earlyz_safe is set (monotonic func, no FS depth-export).
+    // raster unit tests covered samples against the depth buffer before the
+    // packer, in the draw's early-Z mode (VX_OM_EARLYZ_*).
     logic [`RASTER_ADDR_BITS-1:0]   zbuf_addr;     // Depth buffer base address (block)
     logic [OM_PITCH_BITS-1:0]   zbuf_pitch;    // Depth buffer row pitch (bytes)
     logic [OM_SAMPLE_STRIDE_BITS-1:0] zbuf_sample_stride; // words between its sample images
     logic [OM_DEPTH_FUNC_BITS-1:0] depth_func; // Depth compare function
-    logic                           earlyz_safe;   // 1 = early-Z cull permitted
+    logic                           depth_writemask;
+    logic [1:0]                     stencil_func_always; // per face {back, front}
+    logic [1:0]                     stencil_zpass_keep;
+    logic [1:0]                     stencil_zfail_keep;
+    logic [OM_EARLYZ_MODE_BITS-1:0] earlyz_mode;
     logic                           depth_d24;     // D24S8 target: the only plane early-Z tests
 `endif
 } raster_dcrs_t;
@@ -62,15 +66,40 @@ localparam RASTER_RECT_BITS = $bits(raster_rect_t);
 // one sample. The sample positions below are the 4x pattern's.
 localparam RASTER_SAMPLES = 4;
 
+// A covered quad as the walk emits it.
 typedef struct packed {
     logic [`VX_RASTER_DIM_BITS-2:0] pos_x;     // quad x position
     logic [`VX_RASTER_DIM_BITS-2:0] pos_y;     // quad y position
     logic [3:0][RASTER_SAMPLES-1:0] mask;      // pixel p's sample coverage
     logic [`VX_RASTER_PID_BITS-1:0] pid;       // primitive index
+} raster_quad_t;
+// The quad as it launches: with early-Z built, also each pixel's samples that
+// passed it (its coverage where early-Z did not test). The coverage itself stays
+// the rasterized one, which the shader sees as its input sample mask.
+typedef struct packed {
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    logic [3:0][RASTER_SAMPLES-1:0] zmask;     // pixel p's samples past early-Z
+`endif
+    logic [`VX_RASTER_DIM_BITS-2:0] pos_x;
+    logic [`VX_RASTER_DIM_BITS-2:0] pos_y;
+    logic [3:0][RASTER_SAMPLES-1:0] mask;
+    logic [`VX_RASTER_PID_BITS-1:0] pid;
 } raster_stamp_t;
 // Per-corner edge values (bcoords) are not carried: the fragment shader
 // recomputes them from the primitive edges and its own pixel. A pixel is covered
 // when any of its samples is.
+
+function automatic raster_stamp_t raster_stamp_of(raster_quad_t q);
+    raster_stamp_t s;
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    s.zmask = q.mask;
+`endif
+    s.pos_x = q.pos_x;
+    s.pos_y = q.pos_y;
+    s.mask  = q.mask;
+    s.pid   = q.pid;
+    return s;
+endfunction
 
 // The standard 4x positions as offsets from the pixel centre in 1/16 px:
 // (-2,-6), (6,-2), (-6,2), (2,6). Sample k moves a plane with gradients (a, b)

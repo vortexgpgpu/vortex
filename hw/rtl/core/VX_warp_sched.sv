@@ -83,6 +83,29 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         `UNUSED_VAR (wid_to_fsw(branch[q].wid))
     end
 
+    // A trap restarts an instruction that ran under a vx_rpfx at its prefix,
+    // the word before, so that mret re-executes it in the prefix's windows.
+    // One restart PC per ALU port, shared by the port's warps; each warp
+    // reports whether its last decoded instruction, the trapping one, ran
+    // under a prefix (carry-select, as the warps' PC increments).
+    localparam PC_LO = (PC_BITS > 32) ? 32 : PC_BITS;
+    localparam PC_HI = PC_BITS - PC_LO;
+    wire [SW-1:0] warp_pfx;
+    wire [NPA-1:0][PC_BITS-1:0] trap_epc;
+    for (genvar q = 0; q < NPA; ++q) begin : g_trap_epc
+        wire br_pfx = warp_pfx[br_lid[q]];
+        wire [PC_LO:0] epc_lo = {1'b0, branch[q].dest[PC_LO-1:0]}
+                              - (PC_LO+1)'(br_pfx ? from_fullPC(`VX_CFG_XLEN'(4)) : '0);
+        if (PC_HI != 0) begin : g_hi
+            wire [PC_HI-1:0] br_hi = branch[q].dest[PC_BITS-1:PC_LO];
+            wire [PC_HI-1:0] br_hi_m1 = br_hi - PC_HI'(1);
+            assign trap_epc[q] = {(epc_lo[PC_LO] ? br_hi_m1 : br_hi), epc_lo[PC_LO-1:0]};
+        end else begin : g_lo
+            `UNUSED_VAR (epc_lo[PC_LO])
+            assign trap_epc[q] = epc_lo[PC_LO-1:0];
+        end
+    end
+
     wire [NPS-1:0][LW-1:0] ctl_lid, csr_rd_lid, csr_wr_lid;
 `ifdef VX_SCHED_UNLOCK_ENABLE
     wire [NPS-1:0][LW-1:0] unlock_lid;
@@ -157,7 +180,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .lid               (LID),
             .slice_id          (slice_id),
             .cta_hit           (sched_if.cta_fire && (sched_if.cta_lid == LID)),
-            .cta_init          (sched_if.cta_init),
             .cta_PC            (sched_if.cta_PC),
             .cta_tmask         (sched_if.cta_tmask),
             .cta_param         (sched_if.cta_param),
@@ -172,13 +194,16 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .mtvec             (sched_if.mtvec),
             .dec_hit           (decode_sched_if.valid && (dec_lid == LID)),
             .dec_unlock        (decode_sched_if.unlock),
-            .dec_group_next    (decode_sched_if.group_next),
-            .dec_fs_dirty      (decode_sched_if.fs_dirty),
+            .dec_fused         (decode_sched_if.fused),
+            .dec_drop          (decode_sched_if.drop),
+            .dec_pfx           (decode_sched_if.pfx),
         `ifdef VX_CFG_EXT_C_ENABLE
             .dec_is_rvc        (decode_sched_if.is_rvc),
         `endif
             .branch            (branch[QA]),
             .br_hit            (branch[QA].valid && (br_lid[QA] == LID)),
+            .trap_epc          (trap_epc[QA]),
+            .dec_pfx_o         (warp_pfx[l]),
             .wctl              (wctl[QS]),
             .ctl_hit           (ctl_lid[QS] == LID),
             .csr_wr            (csr_wr[QS]),
@@ -206,10 +231,47 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
             .mscratch          (mscratch[l]),
             .mstatus           (mstatus[l]),
             .mepc              (mepc[l]),
-            .mcause            (mcause[l]),
-            .fs_off            (decode_sched_if.fs_off[l]),
-            .ibuf_room         (decode_sched_if.ibuf_room[l])
+            .mcause            (mcause[l])
         );
+    end
+
+    // A warp starts each life (CTA launch, wspawn) in register window 0, as
+    // the scheduler sets its PC; a trap entry saves its windows and enters the
+    // handler in window 0, and mret restores them, as the scheduler redirects
+    // its PC to mtvec or mepc. Each of these stalls the warp, so registering
+    // the events is safe: the warp's next instruction reaches decode at least
+    // a schedule and an icache access later.
+    // Without register windows (32 registers) there are no window events.
+    if (RWIN_EN) begin : g_rwin_events
+        reg [SW-1:0] rwin_clr_r, rwin_trap_r, rwin_mret_r;
+        wire [SW-1:0] rwin_clr, rwin_trap, rwin_mret;
+        for (genvar l = 0; l < SW; ++l) begin : g_rwin_ev
+            localparam QA = l % NPA;
+            wire br_hit = branch[QA].valid && (br_lid[QA] == LW'(l));
+            assign rwin_clr[l]  = (sched_if.cta_fire && (sched_if.cta_lid == LW'(l)))
+                               || (sched_if.wspawn_apply && sched_if.wspawn_wmask[l]
+                                && ~(sched_if.wspawn_src && (sched_if.wspawn_src_lid == LW'(l))));
+            assign rwin_trap[l] = br_hit && branch[QA].is_trap;
+            assign rwin_mret[l] = br_hit && branch[QA].is_mret;
+        end
+        always @(posedge clk) begin
+            if (reset) begin
+                rwin_clr_r  <= '0;
+                rwin_trap_r <= '0;
+                rwin_mret_r <= '0;
+            end else begin
+                rwin_clr_r  <= rwin_clr;
+                rwin_trap_r <= rwin_trap;
+                rwin_mret_r <= rwin_mret;
+            end
+        end
+        assign decode_sched_if.rwin_clr  = rwin_clr_r;
+        assign decode_sched_if.rwin_trap = rwin_trap_r;
+        assign decode_sched_if.rwin_mret = rwin_mret_r;
+    end else begin : g_no_rwin_events
+        assign decode_sched_if.rwin_clr  = '0;
+        assign decode_sched_if.rwin_trap = '0;
+        assign decode_sched_if.rwin_mret = '0;
     end
 
     // the slice's lowest ready warp
@@ -287,8 +349,6 @@ module VX_warp_sched import VX_gpu_pkg::*; #(
         .core_id (core_id),
         .incr    (sched_fire),
         .wid     (wfs_to_wid(cand_lid, slice_id)),
-        .extra   (decode_sched_if.valid && decode_sched_if.group_next),
-        .extra_lid (dec_lid),
         .uuid    (sched_uuid)
     );
 `else

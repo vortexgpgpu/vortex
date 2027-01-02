@@ -49,7 +49,7 @@ module VX_graphics import VX_gpu_pkg::*
     // Delegated draw launch (device KMU → raster engines)
     VX_raster_launch_if.slave raster_launch_if[1],
 `ifdef VX_CFG_EXT_GEOM_ENABLE
-    // The geometry front ends' line port to the L2 (merged over the raster engines)
+    // The geometry front end's line port to the L2
     VX_mem_bus_if.master    geom_mem_bus_if,
 `endif
 `endif
@@ -107,7 +107,8 @@ module VX_graphics import VX_gpu_pkg::*
     // VX_graphics doesn't drive them itself. The OM takes one slot per core and
     // one more for the cluster's occlusion count.
     localparam NUM_DCR_REQS = `VX_CFG_EXT_RASTER_ENABLED * `VX_CFG_NUM_RASTER_CORES
-                            + `VX_CFG_EXT_OM_ENABLED * (`VX_CFG_NUM_OM_CORES + 1);
+                            + `VX_CFG_EXT_OM_ENABLED * (`VX_CFG_NUM_OM_CORES + 1)
+                            + `VX_CFG_EXT_GEOM_ENABLED;
 
     VX_dcr_bus_if per_unit_dcr_bus_if [`UP(NUM_DCR_REQS)] ();
 
@@ -127,6 +128,9 @@ module VX_graphics import VX_gpu_pkg::*
 `ifdef VX_CFG_EXT_OM_ENABLE
     localparam DCR_OM_BASE     = `VX_CFG_EXT_RASTER_ENABLED * `VX_CFG_NUM_RASTER_CORES;
     localparam DCR_OM_OCC_IDX  = DCR_OM_BASE + `VX_CFG_NUM_OM_CORES;
+`endif
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    localparam DCR_GEOM_IDX    = NUM_DCR_REQS - 1;
 `endif
 
     /////////////////////////////////////////////////////////////////////////////
@@ -156,9 +160,11 @@ module VX_graphics import VX_gpu_pkg::*
     VX_raster_perf_if per_core_raster_perf_if [`VX_CFG_NUM_RASTER_CORES] ();
 `endif
 
-    VX_raster_launch_if per_core_raster_launch_if[`VX_CFG_NUM_RASTER_CORES]();
+    // The kick goes to every raster engine and, last, to the geometry front end.
+    localparam NUM_KICKS = `VX_CFG_NUM_RASTER_CORES + `VX_CFG_EXT_GEOM_ENABLED;
+    VX_raster_launch_if per_core_raster_launch_if[NUM_KICKS]();
     VX_raster_launch_fork #(
-        .NUM_OUTPUTS (`VX_CFG_NUM_RASTER_CORES)
+        .NUM_OUTPUTS (NUM_KICKS)
     ) raster_launch_fork (
         .clk        (clk),
         .reset      (reset),
@@ -169,35 +175,37 @@ module VX_graphics import VX_gpu_pkg::*
     wire [`VX_CFG_NUM_RASTER_CORES-1:0] raster_busy_w;
 
 `ifdef VX_CFG_EXT_GEOM_ENABLE
+    // ── geometry front end: one per cluster, records to every raster engine ──
     localparam GEOM_TAG_WIDTH = UUID_WIDTH + 8;
     VX_mem_bus_if #(
         .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
         .TAG_WIDTH (GEOM_TAG_WIDTH)
-    ) geom_core_bus_if [`VX_CFG_NUM_RASTER_CORES] ();
-    localparam GEOM_ARB_TAG_WIDTH = GEOM_TAG_WIDTH + arb_sel_bits(`VX_CFG_NUM_RASTER_CORES, 1);
-    VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
-        .TAG_WIDTH (GEOM_ARB_TAG_WIDTH)
-    ) geom_arb_bus_if [1] ();
-    VX_mem_bus_arb #(
-        .NUM_INPUTS  (`VX_CFG_NUM_RASTER_CORES),
-        .NUM_OUTPUTS (1),
-        .DATA_SIZE   (`VX_CFG_L2_WORD_SIZE),
-        .TAG_WIDTH   (GEOM_TAG_WIDTH),
-        .TAG_SEL_IDX (0),
-        .ARBITER     ("R"),
-        .REQ_OUT_BUF (3),
-        .RSP_OUT_BUF (3)
-    ) geom_arb (
+    ) geom_core_bus_if ();
+    VX_geom_rec_if geom_rec_if [`VX_CFG_NUM_RASTER_CORES] ();
+    wire geom_busy;
+
+    VX_geom_core #(
+        .INSTANCE_ID (`SFORMATF(("%s-geom", INSTANCE_ID))),
+        .NUM_OUTPUTS (`VX_CFG_NUM_RASTER_CORES)
+    ) geom_core (
         .clk        (clk),
         .reset      (reset),
-        .bus_in_if  (geom_core_bus_if),
-        .bus_out_if (geom_arb_bus_if)
+        .dcr_bus_if (per_unit_dcr_bus_if[DCR_GEOM_IDX]),
+        .launch_if  (per_core_raster_launch_if[`VX_CFG_NUM_RASTER_CORES]),
+        .mem_bus_if (geom_core_bus_if),
+        .rec_if     (geom_rec_if),
+        .busy       (geom_busy)
     );
+
+    // the unit registers its request; the L2 registers its response
     VX_mem_bus_connect geom_mem_bus_connect (
-        .bus_in_if  (geom_arb_bus_if[0]),
+        .bus_in_if  (geom_core_bus_if),
         .bus_out_if (geom_mem_bus_if)
     );
+`endif
+
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    wire [`VX_CFG_NUM_RASTER_CORES-1:0] earlyz_wr_busy_w;
 `endif
 
     for (genvar i = 0; i < `VX_CFG_NUM_RASTER_CORES; ++i) begin : g_raster_core
@@ -229,21 +237,23 @@ module VX_graphics import VX_gpu_pkg::*
             .kmu_bus_if      (raster_core_kmu_if[i]),
             .cache_bus_if    (rcache_bus_if[i * RCACHE_NUM_REQS +: RCACHE_NUM_REQS]),
         `ifdef VX_CFG_EXT_GEOM_ENABLE
-            .geom_bus_if     (geom_core_bus_if[i]),
+            .geom_rec_if     (geom_rec_if[i]),
         `endif
         `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
             .earlyz_cache_bus_if (earlyz_ocache_bus_if[i * OCACHE_NUM_REQS +: OCACHE_NUM_REQS]),
+            .earlyz_wr_busy  (earlyz_wr_busy_w[i]),
         `endif
             .busy            (raster_busy_w[i])
         );
     end
 
 `ifdef PERF_ENABLE
-    wire [`VX_CFG_NUM_RASTER_CORES-1:0][PERF_CTR_BITS-1:0] ras_mr_w, ras_ml_w, ras_sc_w;
+    wire [`VX_CFG_NUM_RASTER_CORES-1:0][PERF_CTR_BITS-1:0] ras_mr_w, ras_ml_w, ras_sc_w, ras_ez_w;
     for (genvar i = 0; i < `VX_CFG_NUM_RASTER_CORES; ++i) begin : g_ras_perf_pack
         assign ras_mr_w[i] = per_core_raster_perf_if[i].mem_reads;
         assign ras_ml_w[i] = per_core_raster_perf_if[i].mem_latency;
         assign ras_sc_w[i] = per_core_raster_perf_if[i].stall_cycles;
+        assign ras_ez_w[i] = per_core_raster_perf_if[i].earlyz_culled;
     end
     raster_perf_t raster_perf_sum;
     always @(*) begin
@@ -252,6 +262,7 @@ module VX_graphics import VX_gpu_pkg::*
             raster_perf_sum.mem_reads    = raster_perf_sum.mem_reads    + ras_mr_w[i];
             raster_perf_sum.mem_latency  = raster_perf_sum.mem_latency  + ras_ml_w[i];
             raster_perf_sum.stall_cycles = raster_perf_sum.stall_cycles + ras_sc_w[i];
+            raster_perf_sum.earlyz_culled = raster_perf_sum.earlyz_culled + ras_ez_w[i];
         end
     end
     assign raster_perf = raster_perf_sum;
@@ -357,6 +368,8 @@ module VX_graphics import VX_gpu_pkg::*
     `endif
         .core_bus_if    (rcache_flushable_bus_if),
         .mem_bus_if     (rcache_mem_bus_tmp_if),
+        `UNUSED_PIN (core_store_empty),
+        `UNUSED_PIN (core_staged_empty),
         .req_empty      (rcache_req_empty)
     );
 
@@ -634,7 +647,16 @@ module VX_graphics import VX_gpu_pkg::*
         assign steer_flush_sys[i] = steer_flush_op[i].sys || steer_flush_op[i].io;
         `UNUSED_VAR ({steer_flush_op[i].rel, steer_flush_op[i].acq})
     end
-    wire omf_drained = ~(| om_busy_w) && ~(| om_ingress_pending) && ~(| steer_om_pending);
+    // Early-Z writes depth into the ocache on inputs of its own, which carry no
+    // flush token: the round waits until none is left on its way there. The
+    // writes release it: they wait only for ocache input space, never on the
+    // flush. Stress case: an owned draw's tail (gfx_raster-earlyz-write).
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    wire earlyz_wr_drained = ~(| earlyz_wr_busy_w);
+`else
+    wire earlyz_wr_drained = 1'b1;
+`endif
+    wire omf_drained = ~(| om_busy_w) && ~(| om_ingress_pending) && ~(| steer_om_pending) && earlyz_wr_drained;
 
 `ifndef SYNTHESIS
     // Each cluster flush round must find the latch written for it, strictly
@@ -809,6 +831,8 @@ module VX_graphics import VX_gpu_pkg::*
     `endif
         .core_bus_if    (ocache_flushable_bus_if),
         .mem_bus_if     (ocache_mem_bus_tmp_if),
+        `UNUSED_PIN (core_store_empty),
+        `UNUSED_PIN (core_staged_empty),
         .req_empty      (ocache_req_empty)
     );
 
@@ -851,7 +875,11 @@ module VX_graphics import VX_gpu_pkg::*
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     // ... plus any launch descriptor still sitting in the raster launch merge's
     // output register (see raster_kmu_merge).
+`ifdef VX_CFG_EXT_GEOM_ENABLE
+    wire raster_busy_any = (| raster_busy_w) || raster_kmu_busy || geom_busy;
+`else
     wire raster_busy_any = (| raster_busy_w) || raster_kmu_busy;
+`endif
 `else
     wire raster_busy_any = 1'b0;
 `endif

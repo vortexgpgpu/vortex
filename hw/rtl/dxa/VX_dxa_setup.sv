@@ -114,6 +114,13 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [1:0] dec_dest_mode =
         desc_data.meta[DXA_DESC_META_LAYOUT_LSB +: DXA_DESC_META_LAYOUT_BITS];
     wire dec_dest_kmajor = (dec_dest_mode == DXA_DEST_KMAJOR);
+    // SWIZZLE field: the WGMMA swizzled layout, row-major only. Without the
+    // swizzle, or where it permutes nothing, the layout is row-major itself.
+    wire [DXA_DESC_META_SWIZZLE_BITS-1:0] dec_swizzle_mode =
+        desc_data.meta[DXA_DESC_META_SWIZZLE_LSB +: DXA_DESC_META_SWIZZLE_BITS];
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    wire dec_swizzle = (TCU_SWZ_COLS > 1) && (dec_swizzle_mode == DXA_SWIZZLE_WGMMA);
+`endif
 
     // Tiled (Flat/BlockMajor) geometry — log shift amounts (computed below,
     // after dec_tile0). tcN rides ESTRIDE2[15:0] and the dense B block K
@@ -169,6 +176,10 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     `RUNTIME_ASSERT(!launch_accept || (dec_rank >= 1 && dec_rank <= 5), ("invalid DXA rank: %0d", dec_rank))
     `RUNTIME_ASSERT(!launch_accept || !dec_dest_kmajor || (dec_rank <= 2),
         ("DXA K-major (LAYOUT=1) requires rank ≤ 2, got rank=%0d", dec_rank))
+    `RUNTIME_ASSERT(!launch_accept || (dec_swizzle_mode == DXA_SWIZZLE_NONE)
+                 || (`VX_CFG_TCU_SWIZZLE_ENABLED && (dec_swizzle_mode == DXA_SWIZZLE_WGMMA)
+                  && (dec_dest_mode == DXA_DEST_ROWMAJOR)),
+        ("invalid DXA swizzle %0d: the WGMMA swizzle needs VX_CFG_TCU_SWIZZLE_ENABLE and a row-major destination", dec_swizzle_mode))
 
     // K-major per-lane SMEM stride = tile1 * elem_bytes. Since elem_bytes is
     // always a power of 2 (encoded as esize_enc), this collapses to a shift.
@@ -207,6 +218,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0]       r_initial_gmem_base;
     reg [DXA_SMEM_ADDR_W-1:0]              r_initial_smem_base;
     reg [31:0]                             r_row_len_bytes;
+    reg [DXA_ROW_BYTES_W-1:0]              r_row_read_bytes;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     r_delta;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     r_dim_tiles;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     r_oob_limit;
@@ -235,10 +247,15 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     reg [`VX_CFG_MEM_ADDR_WIDTH-1:0]       s_initial_gmem_base;
     reg [DXA_SMEM_ADDR_W-1:0]              s_initial_smem_base;
     reg [31:0]                             s_row_len_bytes;
+    reg [31:0]                             s_available;
+    reg [1:0]                              s_esize;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     s_delta;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     s_dim_tiles;
     reg [DXA_MAX_OUTER_DIMS-1:0][31:0]     s_oob_limit;
     reg [31:0]                             s_cfill;
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    reg                                    s_swizzle;
+`endif
     reg                                    s_dest_kmajor;
     reg [15:0]                             s_per_lane_stride_bytes;
     reg [3:0]                              s_elem_bytes;
@@ -264,9 +281,9 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // Phase 1 (ctr_r=2, rank≥3):  mul_off = coord2×stride1  (→ dim2 offset)
     //                             mul_dlt = (tile1-1)×stride0 (→ delta[1])
     // Phase 2 (ctr_r=4, rank≥4):  mul_off = coord3×stride2  (→ dim3 offset)
-    //                             mul_dlt = (tile2-1)×stride1 (→ delta[2])
+    //                             mul_dlt = (tile2-1)×stride1 (→ delta[2], with delta[1])
     // Phase 3 (ctr_r=6, rank≥5):  mul_off = coord4×stride3  (→ dim4 offset)
-    //                             mul_dlt = (tile3-1)×stride2 (→ delta[3])
+    //                             mul_dlt = (tile3-1)×stride2 (→ delta[3], with delta[2])
     //
     // Captures (posedge): ctr_r ∈ {3, 5, 7, 9} (operand reg adds +1 cycle).
 
@@ -378,6 +395,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     wire             can_start;
     wire [CTX_W-1:0] new_ctx;
+    wire             promote_now = (setup_state_r == SS_STAGED) && can_start;
 
     if (CTXS == 1) begin : g_ctx1
         assign can_start = ~ctx_active_r[0] || transfer_done;
@@ -430,8 +448,6 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             ("%t: transfer promoted before the address generator took the previous one", $time))
     end
 
-    wire promote_now = (setup_state_r == SS_STAGED) && can_start;
-
     reg pipeline_start_r;
     assign pipeline_start = pipeline_start_r;
 
@@ -439,6 +455,16 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     function automatic [31:0] oob_sub(input [31:0] sz, input [31:0] coord);
         oob_sub = (sz > coord) ? (sz - coord) : 32'd0;
     endfunction
+
+    // Clip after the descriptor lookup. An oversized array dimension
+    // can cover the entire tile even if its byte count would overflow.
+    wire [DXA_ROW_BYTES_W-1:0] read_bytes = DXA_ROW_BYTES_W'(s_available) << s_esize;
+    wire covers_row = (| s_available[31:16]) || (32'(read_bytes) >= s_row_len_bytes);
+
+    // A tile row narrower than a bank row shares its bank row with the next
+    // tile rows, which follow it in the local memory (VX_dxa_row_buf waits
+    // for them). A row as wide as a bank row or wider fills it alone.
+    wire row_wait = (s_row_len_bytes < 32'(DXA_LMEM_WORD_SIZE));
 
     // ════════════════════════════════════════════════════════════════════
     // Sequential update
@@ -454,6 +480,10 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 ctx_meta_r[c].uuid     <= '0;
                 ctx_meta_r[c].bar_addr <= '0;
                 ctx_meta_r[c].notify   <= 1'b0;
+                ctx_meta_r[c].row_wait <= 1'b0;
+            `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+                ctx_meta_r[c].swizzle  <= 1'b0;
+            `endif
             end
             r_wid              <= '0;
             // dest_kmajor / elem_bytes / per_lane_stride feed mux selectors
@@ -491,6 +521,10 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 ctx_meta_r[new_ctx].bar_addr <= s_bar_addr;
                 ctx_meta_r[new_ctx].notify   <= s_notify_smem_done;
                 ctx_meta_r[new_ctx].cfill    <= s_cfill;
+                ctx_meta_r[new_ctx].row_wait <= row_wait;
+            `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+                ctx_meta_r[new_ctx].swizzle  <= s_swizzle;
+            `endif
                 r_wid               <= s_wid;
                 r_is_multicast      <= s_is_multicast;
                 r_cta_mask          <= s_cta_mask;
@@ -498,6 +532,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                 r_initial_gmem_base <= s_initial_gmem_base;
                 r_initial_smem_base <= s_initial_smem_base;
                 r_row_len_bytes     <= s_row_len_bytes;
+                r_row_read_bytes    <= covers_row ? DXA_ROW_BYTES_W'(s_row_len_bytes) : read_bytes;
                 r_delta             <= s_delta;
                 r_dim_tiles         <= s_dim_tiles;
                 r_oob_limit         <= s_oob_limit;
@@ -532,6 +567,9 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                     s_smem_stride       <= desc_smem_pitch;
                     s_initial_smem_base <= req_data.smem_addr;
                     s_cfill             <= desc_data.cfill;
+                `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+                    s_swizzle           <= dec_swizzle;
+                `endif
                     s_dest_kmajor       <= dec_dest_kmajor;
                     s_per_lane_stride_bytes <= dec_per_lane_stride_bytes;
                     s_elem_bytes        <= 4'(dec_elem_bytes);
@@ -571,6 +609,8 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                     // row_len = tile0×elem and dim0 offset = coord0×elem are
                     // power-of-2 shifts, resolved here (no DSP, no phase).
                     s_row_len_bytes     <= dec_row_len_bytes;
+                    s_available         <= oob_sub(desc_data.size0, req_data.coords[0][31:0]);
+                    s_esize             <= esize_enc;
                     // Seed staged base = desc.base + dim0 offset; phases add the
                     // remaining coordN×stride(N-1) products.
                     s_initial_gmem_base <= desc_data.base_addr
@@ -598,20 +638,36 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                     s_delta[1] <= lat_stride1 - mul_dlt_result;
                 end
 
+                // A step of dim d also wraps every dim below it, each from its
+                // last index: delta[d] = stride[d] - sum_{j<d} (tile[j+1]-1)*stride[j]
+                //                      = (stride[d] - stride[d-1]) + delta[d-1]
+                //                        - (tile[d]-1)*stride[d-1],
+                // one two-operand add a cycle, the product last.
+                if (ctr_r == 4'd4 && lat_rank >= 4) begin
+                    s_delta[2] <= lat_stride2 - lat_stride1;
+                end
+                if (ctr_r == 4'd4 && lat_rank >= 5) begin
+                    s_delta[3] <= lat_stride3 - lat_stride2;
+                end
+                if (ctr_r == 4'd6 && lat_rank >= 4) begin
+                    s_delta[2] <= s_delta[2] + s_delta[1];
+                end
+                if (ctr_r == 4'd8 && lat_rank >= 5) begin
+                    s_delta[3] <= s_delta[3] + s_delta[2];
+                end
+
                 // ── Phase 2 capture at ctr=7 (rank≥4) ──
                 if (ctr_r == 4'd7 && lat_rank >= 4) begin
                     s_initial_gmem_base <= s_initial_gmem_base
                                          + `VX_CFG_MEM_ADDR_WIDTH'(mul_off_result);
-                    // delta[2] = stride2 - (tile2-1)*stride1
-                    s_delta[2] <= lat_stride2 - mul_dlt_result;
+                    s_delta[2] <= s_delta[2] - mul_dlt_result;
                 end
 
                 // ── Phase 3 capture at ctr=9 (rank=5) ──
                 if (ctr_r == 4'd9 && lat_rank >= 5) begin
                     s_initial_gmem_base <= s_initial_gmem_base
                                          + `VX_CFG_MEM_ADDR_WIDTH'(mul_off_result);
-                    // delta[3] = stride3 - (tile3-1)*stride2
-                    s_delta[3] <= lat_stride3 - mul_dlt_result;
+                    s_delta[3] <= s_delta[3] - mul_dlt_result;
                 end
 
                 // Transition to STAGED at the last capture cycle.
@@ -635,6 +691,7 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign setup_params.initial_gmem_base  = r_initial_gmem_base;
     assign setup_params.initial_smem_base  = r_initial_smem_base;
     assign setup_params.row_len_bytes      = r_row_len_bytes;
+    assign setup_params.row_read_bytes     = r_row_read_bytes;
     assign setup_params.delta              = r_delta;
     assign setup_params.dim_tiles          = r_dim_tiles;
     assign setup_params.oob_limit          = r_oob_limit;
@@ -648,7 +705,6 @@ module VX_dxa_setup import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign setup_params.lg_nsteps          = r_lg_nsteps;
     assign setup_params.lg_bkK             = r_lg_bkK;
 
-    `UNUSED_VAR (desc_data.size0)
     `UNUSED_VAR (req_data.meta)
 
 endmodule

@@ -55,9 +55,8 @@ public:
   WarpRegs&       warp(uint32_t wid)       { return regfile_.at(wid); }
   const WarpRegs& warp(uint32_t wid) const { return regfile_.at(wid); }
 
-
   // GETW / GETWF: windowed read — uop reads slot (start + uop) for each active
-  // lane into the uop's dst, FP (NaN-boxed) for GETWF, GP (raw) for GETW. The
+  // lane into the uop's dst, a single (sign-extended, Zfinx) for GETWF, raw for GETW. The
   // window streams as one fetched macro-op; the slot file is already staged by
   // the RTU's write of the record (a callback yield, or a WAIT terminal).
   instr_trace_t* process_getw_uop(instr_trace_t* trace, uint32_t uop,
@@ -71,7 +70,7 @@ public:
       if (!trace->tmask.test(t)) continue;
       uint32_t bits = wregs.at(t).at(slot);
       if (is_float)
-        trace->dst_data[t].u64 = uint64_t(bits) | 0xffffffff00000000ull;  // NaN-box
+        trace->dst_data[t].u64 = uint64_t(int64_t(int32_t(bits))); // Zfinx: sign-extend
       else
         trace->dst_data[t].u = bits;
     }

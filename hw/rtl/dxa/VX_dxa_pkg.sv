@@ -18,11 +18,23 @@
 
 package VX_dxa_pkg;
 
+`ifdef SIMULATION
+`ifdef SV_DPI
+    `include "dpi_trace.vh"
+`endif
+`endif
+
     import VX_gpu_pkg::*;
 
     // DXA local-memory path: dimensioned to cover all banks in one request.
     localparam DXA_LMEM_WORD_SIZE = `VX_CFG_LMEM_NUM_BANKS * (`VX_CFG_XLEN / 8);
     localparam DXA_LMEM_ADDR_W = LMEM_DMA_ADDR_WIDTH;
+
+    // Row writes (DXA_LMEM_ROW): each worker's row buffer entries, and the
+    // cycles a lone, partly filled row waits for the worker's next beats to
+    // fill it (VX_dxa_row_buf).
+    localparam DXA_ROW_DEPTH = 2;
+    localparam DXA_ROW_HOLD  = 64;
 
     // LMEM byte-address width: an LMEM-relative byte offset into the
     // (1 << `VX_CFG_LMEM_LOG_SIZE)-byte local memory.
@@ -88,6 +100,10 @@ package VX_dxa_pkg;
         logic [BAR_ADDR_W-1:0] bar_addr;
         logic                  notify;
         logic [31:0]           cfill;
+        logic                  row_wait;  // tile rows narrower than a bank row: a row shares its bank row
+    `ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+        logic                  swizzle;   // row-major, in the WGMMA swizzled layout
+    `endif
     } dxa_ctx_meta_t;
 
     // Destination SMEM layout (2-bit LAYOUT meta field). Mirrors dxa.h::Layout
@@ -97,10 +113,37 @@ package VX_dxa_pkg;
     localparam DXA_DEST_FLAT       = 2'd2;  // sparse B candidate-pair (b_sp_flat_idx)
     localparam DXA_DEST_BLOCKMAJOR = 2'd3;  // dense B block-major (b_blockmajor_idx)
 
+    // Destination swizzle (2-bit SWIZZLE meta field).
+    localparam DXA_SWIZZLE_NONE    = 2'd0;
+    localparam DXA_SWIZZLE_WGMMA   = 2'd1;  // the WGMMA swizzled layout (TCU_SWZ_COLS)
+
     // ── Line-granularity types ──────────────────────────────────────────
 
     // Maximum outer dimensions for tile iteration (dims 1..4 for up to 5D).
     localparam DXA_MAX_OUTER_DIMS = 4;
+
+    // GMEM line offset bits.
+    localparam DXA_LINE_OFF_W = `CLOG2(`VX_CFG_L2_WORD_SIZE);
+
+    // A tile row has up to 65535 elements of up to eight bytes; a larger
+    // array bound covers the whole row.
+    localparam DXA_ROW_BYTES_W = 16 + 3;
+
+    // Tags of a transfer: each writes at least one byte of the local memory.
+    localparam DXA_LINE_CNT_W = DXA_SMEM_ADDR_W + 1;
+
+    // A read's tag says where its line lands, so nothing is kept per read.
+    //   off:   byte offset of the span, including a fill starting within a line
+    //   len:   its bytes, a whole line encoded as zero
+    //   place: the LMEM byte address of its first byte; tiled scatter:
+    //          {K-row, N index of its first element} (the row is a power of
+    //          two of elements, lg_tcN + lg_nsteps bits)
+    // The context (or, with one context, the transfer's last line) sits above.
+    typedef struct packed {
+        logic [DXA_LINE_OFF_W-1:0]  off;
+        logic [DXA_LINE_OFF_W-1:0]  len;
+        logic [DXA_SMEM_ADDR_W-1:0] place;
+    } dxa_line_tag_t;
 
     // Setup parameters: precomputed constants for addr_gen, rd_ctrl, cl2smem, wr_ctrl.
     // All multiplies happen during setup; fast path uses additions only.
@@ -108,6 +151,7 @@ package VX_dxa_pkg;
         logic [`VX_CFG_MEM_ADDR_WIDTH-1:0]  initial_gmem_base;
         logic [DXA_SMEM_ADDR_W-1:0]         initial_smem_base;
         logic [31:0]                row_len_bytes;
+        logic [DXA_ROW_BYTES_W-1:0] row_read_bytes;
         // Rolling-cursor deltas applied at each outer-dim step:
         //   delta[0]: dim-0 step                = stride[0]
         //   delta[d>0]: dim (d-1)→d wrap event  = stride[d] - (tile[d-1]-1)*stride[d-1]

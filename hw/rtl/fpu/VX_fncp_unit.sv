@@ -14,18 +14,16 @@
 // Modified port of noncomp module from fpnew Libray
 // reference: https://github.com/pulp-platform/fpnew
 
-// Merged sign-inject / min-max / compare / classify / move unit.
+// Merged sign-inject / min-max / compare / classify unit.
 // FLEN=32 handles F32 only; FLEN=64 adds F64, selected per-op by fmt
-// (INST_FMT_S/D). F32 operands occupy the low 32 bits (NaN-boxed).
-// REGW is the width of the float registers the operands come from: an F32-only
-// unit (FLEN=32) of a FLEN 64 core takes them at 64 bits to check the NaN box.
+// (INST_FMT_S/D). Zfinx: an F32 operand is the low 32 bits of its x register,
+// the upper bits ignored, and an F32 result is sign-extended to XLEN.
 
 `include "VX_fpu_define.vh"
 
 module VX_fncp_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     parameter LATENCY  = 1,
     parameter FLEN     = 32,
-    parameter REGW     = FLEN,
     parameter OUT_REG  = 0
 ) (
     input wire clk,
@@ -38,8 +36,8 @@ module VX_fncp_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     input wire [INST_FMT_BITS-1:0] fmt,
     input wire [INST_FRM_BITS-1:0] frm,
 
-    input wire [REGW-1:0]   dataa,
-    input wire [REGW-1:0]   datab,
+    input wire [FLEN-1:0]   dataa,
+    input wire [FLEN-1:0]   datab,
     output wire [`VX_CFG_XLEN-1:0]  result,
 
     output wire [`FP_FLAGS_BITS-1:0] fflags
@@ -50,26 +48,8 @@ module VX_fncp_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
 
     `UNUSED_VAR (fmt)
     wire is_d = HAS_D && (fmt == INST_FMT_D);
-`ifdef VX_CFG_EXT_ZFHMIN_ENABLE
-    wire is_h = (fmt == INST_FMT_H) && (op_type != INST_FPU_CMP) && (frm[2:1] == 2'b10);
-`else
-    wire is_h = 1'b0;
-`endif
-
-    // F32 NaN-boxing (RISC-V spec): on a FLEN>32 register file a single-precision
-    // operand is valid only if the upper bits are all ones; otherwise the operand
-    // is treated as the canonical single-precision qNaN (0x7FC00000).
-    localparam [31:0] F32_CANON_QNAN = 32'h7FC00000;
-    wire a32_boxed, b32_boxed;
-    if (REGW > 32) begin : g_box_chk
-        assign a32_boxed = &dataa[REGW-1:32];
-        assign b32_boxed = &datab[REGW-1:32];
-    end else begin : g_no_box_chk
-        assign a32_boxed = 1'b1;
-        assign b32_boxed = 1'b1;
-    end
-    wire [31:0] a32_op = a32_boxed ? dataa[31:0] : F32_CANON_QNAN;
-    wire [31:0] b32_op = b32_boxed ? datab[31:0] : F32_CANON_QNAN;
+    wire [31:0] a32_op = dataa[31:0];
+    wire [31:0] b32_op = datab[31:0];
 
     reg [LATENCY-1:0] mask_pipe;
     always @(posedge clk) begin
@@ -94,10 +74,10 @@ module VX_fncp_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     // =========================================================================
     // Per-format field extraction, classification and ordering
     //   For each format produce: sign, classification, a<b, a==b.
-    //   F32 reads the low 32 bits of the (NaN-boxed) operand.
+    //   F32 reads the low 32 bits of the operand.
     // =========================================================================
 
-    // --- F32 (always present) --- operates on the NaN-box-checked operand
+    // --- F32 (always present) ---
     wire        a32_sign = a32_op[31];
     wire        b32_sign = b32_op[31];
     wire [F32_EXP-1:0] a32_exp = a32_op[30:23];
@@ -109,8 +89,7 @@ module VX_fncp_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     VX_fp_classifier #(.EXP_BITS(F32_EXP), .MAN_BITS(F32_MAN)) fp_class_b32 (
         .exp_i (b32_op[30:23]), .man_i (b32_op[22:0]), .clss_o (b32_class));
 
-    // The ordering reads the raw low words: it only matters when neither
-    // operand is a NaN, and an operand that is not NaN-boxed is one.
+    // The ordering only matters when neither operand is a NaN.
     wire a32_smaller = (dataa[31:0] < datab[31:0]) ^ (a32_sign || b32_sign);
     wire ab32_equal  = (dataa[31:0] == datab[31:0])
                     || (a32_class.is_zero && b32_class.is_zero);
@@ -164,29 +143,25 @@ module VX_fncp_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
     fclass_t        a_fclass_s0, b_fclass_s0;
     wire            a_smaller_s0, ab_equal_s0;
     wire            is_d_s0;
-    wire            is_h_s0;
-    wire            a32_boxed_s0;
 
     wire [3:0] op_mod = {(op_type == INST_FPU_CMP), frm};
 
-    // Raw operands flow to the result stage (FMV.X.W/FMV.X.D copy bits verbatim).
-    // a32_boxed is piped so FSGNJ.S can substitute the canonical qNaN payload for
-    // a non-NaN-boxed single-precision source. Sign/class/ordering are already
-    // derived above from the NaN-box-checked operands.
+    // Raw operands flow to the result stage; sign, class and ordering are
+    // already derived above.
     VX_pipe_register #(
-        .DATAW (4 + 2 * FLEN + 1 + 1 + 2 * $bits(fclass_t) + 1 + 1 + 1 + 1 + 1),
+        .DATAW (4 + 2 * FLEN + 1 + 1 + 2 * $bits(fclass_t) + 1 + 1 + 1),
         .DEPTH (LATENCY > 0)
     ) pipe_reg0 (
         .clk      (clk),
         .reset    (reset),
         .enable   (enable && mask),
-        .data_in  ({op_mod,    dataa[FLEN-1:0], datab[FLEN-1:0], a_sign_sel, b_sign_sel, a_class_sel, b_class_sel, a_smaller_sel, ab_equal_sel, is_d,    is_h,    a32_boxed}),
-        .data_out ({op_mod_s0, dataa_s0, datab_s0, a_sign_s0,  b_sign_s0,  a_fclass_s0, b_fclass_s0, a_smaller_s0,  ab_equal_s0,  is_d_s0, is_h_s0, a32_boxed_s0})
+        .data_in  ({op_mod,    dataa[FLEN-1:0], datab[FLEN-1:0], a_sign_sel, b_sign_sel, a_class_sel, b_class_sel, a_smaller_sel, ab_equal_sel, is_d}),
+        .data_out ({op_mod_s0, dataa_s0, datab_s0, a_sign_s0,  b_sign_s0,  a_fclass_s0, b_fclass_s0, a_smaller_s0,  ab_equal_s0, is_d_s0})
     );
 
     `UNUSED_VAR (b_fclass_s0)
 
-    // Canonical qNaN per format (NaN-boxed F32 in low 32 when FLEN=64)
+    // Canonical qNaN per format (F32 in the low 32 bits when FLEN=64)
     wire [FLEN-1:0] canon_qnan;
     if (HAS_D) begin : g_qnan_d
         assign canon_qnan = is_d_s0 ? {1'b0, {F64_EXP{1'b1}}, 1'b1, {(F64_MAN-1){1'b0}}}
@@ -219,7 +194,7 @@ module VX_fncp_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         end
     end
 
-    // Min/Max — returns the surviving operand (raw, format-boxed)
+    // Min/Max — returns the surviving operand (raw)
     reg [FLEN-1:0] fminmax_res_s0;
     always @(*) begin
         if (a_fclass_s0.is_nan && b_fclass_s0.is_nan)
@@ -244,10 +219,9 @@ module VX_fncp_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
         default:     sgnj_sign =  a_sign_s0 ^ b_sign_s0;
         endcase
     end
-    // F32 fp-out lands in the low 32 bits; the result stage boxes the upper
-    // half. F64 fills the full width. A non-NaN-boxed F32 source contributes the
-    // canonical qNaN payload (its sign is still taken from sgnj_sign above).
-    wire [30:0] sgnj_a_payload = a32_boxed_s0 ? dataa_s0[30:0] : F32_CANON_QNAN[30:0];
+    // F32 fp-out lands in the low 32 bits; the result stage extends it. F64
+    // fills the full width.
+    wire [30:0] sgnj_a_payload = dataa_s0[30:0];
     if (HAS_D) begin : g_sgnj_d
         assign fsgnj_res_s0 = is_d_s0 ? {sgnj_sign, dataa_s0[62:0]}
                                       : FLEN'({sgnj_sign, sgnj_a_payload});
@@ -309,46 +283,32 @@ module VX_fncp_unit import VX_gpu_pkg::*, VX_fpu_pkg::*; #(
                 result_s0 = FLEN'(fclass_mask_s0);
                 fflags_NV_s0 = 0;
             end
-            4,5: begin
-                // FMV
-                result_s0 = dataa_s0;
-                fflags_NV_s0 = 0;
-            end
             6,7: begin
                 // MIN/MAX
                 result_s0 = fminmax_res_s0;
                 fflags_NV_s0 = a_fclass_s0.is_signaling | b_fclass_s0.is_signaling;
             end
+            default: begin
+                // 4,5 (FMV) do not exist under Zfinx
+                result_s0 = 'x;
+                fflags_NV_s0 = 'x;
+            end
         endcase
     end
 
-    // Extend/box result to XLEN:
-    //   CMP/CLASS (integer output)  → zero-extend
-    //   MVXW      (float → int reg) → sign-extend (FMV.X.W); FMV.X.D passes 64b
-    //   SGNJ/MVWX/MIN/MAX (FP out)  → F64 passes 64b; F32 NaN-boxes upper bits
-    //                                 (F32 fp results already carry the box)
-    wire [`VX_CFG_XLEN-1:0] result_xlen_s0;
+    // Extend the result to XLEN:
+    //   CMP/CLASS (integer output) → zero-extend
+    //   SGNJ/MIN/MAX (FP out)      → F64 passes 64b; F32 sign-extends (Zfinx)
+    wire [`VX_CFG_XLEN-1:0] result_out_s0;
     if (`VX_CFG_XLEN > 32) begin : g_result_ext
         wire is_int_result = op_mod_s0[3]              // CMP
                           || (op_mod_s0[2:0] == 3'd3); // CLASS
-        wire is_mvxw      = (op_mod_s0[2:0] == 3'd4) && !op_mod_s0[3];
-        assign result_xlen_s0 = is_int_result ? `VX_CFG_XLEN'(result_s0[31:0])
-                              : is_d_s0       ? `VX_CFG_XLEN'(result_s0) // F64 fp / FMV.X.D
-                              : is_mvxw       ? {{(`VX_CFG_XLEN-32){result_s0[31]}}, result_s0[31:0]}
-                              :                 {{(`VX_CFG_XLEN-32){1'b1}}, result_s0[31:0]}; // F32 fp NaN-box
+        assign result_out_s0 = is_int_result ? `VX_CFG_XLEN'(result_s0[31:0])
+                             : is_d_s0       ? `VX_CFG_XLEN'(result_s0)
+                             :                 fp_sext_s(result_s0[31:0]);
     end else begin : g_no_result_ext
-        assign result_xlen_s0 = result_s0;
+        assign result_out_s0 = result_s0;
     end
-
-    wire [`VX_CFG_XLEN-1:0] result_out_s0;
-`ifdef VX_CFG_EXT_ZFHMIN_ENABLE
-    wire [`VX_CFG_XLEN-1:0] result_h_s0 = op_mod_s0[0] ? {{(`VX_CFG_XLEN-16){1'b1}}, dataa_s0[15:0]}
-                                                       : {{(`VX_CFG_XLEN-16){dataa_s0[15]}}, dataa_s0[15:0]};
-    assign result_out_s0 = is_h_s0 ? result_h_s0 : result_xlen_s0;
-`else
-    `UNUSED_VAR (is_h_s0)
-    assign result_out_s0 = result_xlen_s0;
-`endif
 
     wire fflags_NV;
 

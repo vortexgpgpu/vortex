@@ -17,44 +17,54 @@ interface VX_decode_sched_if import VX_gpu_pkg::*; ();
 
     wire                valid;
     wire                unlock;
-    // the second instruction of the warp's fetch group, which no schedule counted
-    wire                group_next;
+    // decode consumed a window write (vx_rwin, vx_rpfx) alone: it never enters
+    // the instruction buffer
+    wire                drop;
+    // decode took a window write and the instruction after it together: PC + 4 more
+    wire                fused;
+    // the instruction decoded under a vx_rpfx, fused or alone: a trap on it
+    // restarts at the prefix, the word before it
+    wire                pfx;
 `ifdef VX_CFG_EXT_C_ENABLE
     wire                is_rvc;
 `endif
     wire [NW_WIDTH-1:0] wid;
-    // the decoded instruction may write FP state: mstatus.FS becomes Dirty
-    wire                fs_dirty;
-    // per slice warp: mstatus.FS is Off
-    wire [PER_FETCH_WARPS-1:0] fs_off;
-    // per slice warp: the instruction buffer has room for one more than those
-    // fetched for it
-    wire [PER_FETCH_WARPS-1:0] ibuf_room;
+    // per slice warp: the warp starts a new life (CTA launch, wspawn), so its
+    // register windows go back to 0 and a pending prefix is dropped
+    wire [PER_FETCH_WARPS-1:0] rwin_clr;
+    // per slice warp: trap entry saves the windows and runs the handler in
+    // window 0; mret restores the saved windows
+    wire [PER_FETCH_WARPS-1:0] rwin_trap;
+    wire [PER_FETCH_WARPS-1:0] rwin_mret;
 
     modport master (
         output valid,
         output unlock,
-        output group_next,
+        output drop,
+        output fused,
+        output pfx,
     `ifdef VX_CFG_EXT_C_ENABLE
         output is_rvc,
     `endif
         output wid,
-        output fs_dirty,
-        input  fs_off,
-        input  ibuf_room
+        input  rwin_clr,
+        input  rwin_trap,
+        input  rwin_mret
     );
 
     modport slave (
         input valid,
         input unlock,
-        input group_next,
+        input drop,
+        input fused,
+        input pfx,
     `ifdef VX_CFG_EXT_C_ENABLE
         input is_rvc,
     `endif
         input wid,
-        input fs_dirty,
-        output fs_off,
-        output ibuf_room
+        output rwin_clr,
+        output rwin_trap,
+        output rwin_mret
     );
 
 endinterface

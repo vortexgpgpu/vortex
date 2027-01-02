@@ -21,10 +21,8 @@
 #include "func_unit.h"
 #include "tcu_tbuf.h"
 
-// The TCU metadata SRAM is present when the tensor core is and any
-// metadata-consuming mode (MX or sparse) is enabled. Internal derived macro —
-// not a VX_CFG_* knob; mirrors the hardware derivation.
-#if defined(VX_CFG_EXT_TCU_ENABLE) && (defined(VX_CFG_TCU_MX_ENABLE) || defined(VX_CFG_TCU_SPARSE_ENABLE))
+// Tensor jobs read metadata from TMEM instead of the per-warp SRAM.
+#if defined(VX_CFG_EXT_TCU_ENABLE) && defined(VX_CFG_TCU_WMMA_ENABLE) && (defined(VX_CFG_TCU_MX_ENABLE) || defined(VX_CFG_TCU_SPARSE_ENABLE))
 #define TCU_META_ENABLE
 #endif
 
@@ -71,15 +69,36 @@ public:
 		uint64_t tbuf_stalls = 0;      // cycles a WGMMA uop waits on its A stripe or the B row, summed over buffers
 		uint64_t tbuf_cache_hits = 0;  // cycles the resident B row serves the representative block
 		uint64_t lmem_reads = 0;       // bank-row reads issued by the A and B buffers
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+    uint64_t tj_mma_uops = 0; // tc.mma steps
+    uint64_t tmem_stalls = 0; // cycles a TMEM transfer waits on its CTA's ops
+    uint64_t tmem_xfers = 0;  // tmem.ld/st transfers
+    // Every cycle falls in one bucket: an MMA step fired (block-cycles, so
+    // utilization is busy / (cycles * blocks)), else operands, other op
+    // activity, or idle.
+    uint64_t mma_busy = 0;
+    uint64_t opnd_waits = 0;
+    uint64_t job_other = 0;
+    uint64_t idle = 0;
+#endif
 
-		PerfStats& operator+=(const PerfStats& rhs) {
-			this->latency          += rhs.latency;
-			this->tbuf_stalls      += rhs.tbuf_stalls;
-			this->tbuf_cache_hits  += rhs.tbuf_cache_hits;
-			this->lmem_reads       += rhs.lmem_reads;
-			return *this;
-		}
-	};
+    PerfStats &operator+=(const PerfStats &rhs) {
+      this->latency += rhs.latency;
+      this->tbuf_stalls += rhs.tbuf_stalls;
+      this->tbuf_cache_hits += rhs.tbuf_cache_hits;
+      this->lmem_reads += rhs.lmem_reads;
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      this->tj_mma_uops += rhs.tj_mma_uops;
+      this->tmem_stalls += rhs.tmem_stalls;
+      this->tmem_xfers += rhs.tmem_xfers;
+      this->mma_busy += rhs.mma_busy;
+      this->opnd_waits += rhs.opnd_waits;
+      this->job_other += rhs.job_other;
+      this->idle += rhs.idle;
+#endif
+      return *this;
+    }
+  };
 
   TcuUnit(const SimContext &ctx, const char *name, Core *core, const Scheduler &sched);
   virtual ~TcuUnit();
@@ -113,29 +132,29 @@ public:
 	          RegDataVec& rd_data,
 	          bool is_sparse);
 
-	void wgmma(uint32_t wid,
-	           uint32_t fmt_s,
-	           uint32_t fmt_d,
-	           uint32_t step_m,
-	           uint32_t step_n,
-	           uint32_t step_k,
-	           uint32_t a_desc,
-	           uint32_t b_desc,
-	           const RegDataVec& rs1_data,
-	           const RegDataVec& rs2_data,
-	           const RegDataVec& rs3_data,
-	           RegDataVec& rd_data,
-	           bool is_sparse,
-	           uint32_t cd_nregs,
-	           uint32_t is_a_smem,
-	           uint32_t is_setup_uop);
+  void wgmma(uint32_t wid,
+             uint32_t fmt_s,
+             uint32_t fmt_d,
+             uint32_t step_m,
+             uint32_t step_n,
+             uint32_t step_k,
+             uint32_t a_desc,
+             uint32_t b_desc,
+             const RegDataVec &rs1_data,
+             const RegDataVec &rs2_data,
+             const RegDataVec &rs3_data,
+             RegDataVec &rd_data,
+             bool is_sparse,
+             uint32_t cd_nregs,
+             uint32_t is_a_smem,
+             uint32_t is_setup_uop);
 
-	// Tile-buffer subsystem (owns abuf×Q + bbuf + LMEM arb); `Core` creates it
-	// and binds its LMEM ports.
-	void set_tbuf(TcuTbuf::Ptr tbuf);
-	const TcuTbuf::Ptr& tbuf() const;
+  // Tile-buffer subsystem (owns abuf×Q + bbuf + LMEM arb); `Core` creates it
+  // and binds its LMEM ports.
+  void set_tbuf(TcuTbuf::Ptr tbuf);
+  const TcuTbuf::Ptr &tbuf() const;
 
-	const PerfStats& perf_stats() const;
+  const PerfStats &perf_stats() const;
 
   void on_reset();
   void on_tick();

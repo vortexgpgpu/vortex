@@ -1141,14 +1141,14 @@ vx_result_t Device::cp_submit_present(uint64_t addr, uint32_t pitch, uint32_t fl
 }
 
 vx_result_t Device::ensure_mmu_satp() {
-    // Device MMU SATP (shared walker complex) — same value the kernel's
-    // own csrw satp derives at CTA entry. It cannot be written at open
-    // (the ring is not live yet), so it is queue-ordered ahead of the
-    // first launch that could translate, on every launch path.
-    if (!vm_enabled_ || mmu_satp_programmed_.load(std::memory_order_acquire)) {
-        return VX_SUCCESS;
-    }
-    return commit_mmu_satp();
+  // Device MMU SATP (shared walker complex), which the kernel's satp CSR
+  // reads back. It cannot be written at open (the ring is not live yet), so
+  // it is queue-ordered ahead of the first launch that could translate, on
+  // every launch path.
+  if (!vm_enabled_ || mmu_satp_programmed_.load(std::memory_order_acquire)) {
+    return VX_SUCCESS;
+  }
+  return commit_mmu_satp();
 }
 
 vx_result_t Device::commit_mmu_satp() {
@@ -1840,13 +1840,13 @@ vx_result_t Device::query_caps(uint32_t caps_id, uint64_t* out_value) {
             auto rd = [this](uint32_t off, uint32_t* v) -> int {
                 return platform_->cp_reg_read(off, v) == VX_SUCCESS ? 0 : -1;
             };
-            if (vortex::load_caps(rd, &dev_caps_, &dev_caps_ext_, &isa_caps_) != 0)
-                return VX_ERR_DEVICE_LOST;
+            if (vortex::load_caps(rd, &dev_caps_, &dev_caps_ext_, &isa_caps_, &rf_caps_) != 0)
+              return VX_ERR_DEVICE_LOST;
             caps_loaded_ = true;
         }
     }
-    if (vortex::decode_caps(dev_caps_, dev_caps_ext_, isa_caps_, caps_id, out_value))
-        return VX_SUCCESS;
+    if (vortex::decode_caps(dev_caps_, dev_caps_ext_, isa_caps_, rf_caps_, caps_id, out_value))
+      return VX_SUCCESS;
     // Caps not encoded in the CP words — platform/runtime constants.
     switch (caps_id) {
     case VX_CAPS_CACHE_LINE_SIZE: *out_value = CACHE_BLOCK_SIZE;             break;
@@ -2097,14 +2097,14 @@ Queue* Device::legacy_default_queue() {
         std::lock_guard<std::mutex> g(mu_);
         if (legacy_q_) return legacy_q_;
     }
-    // Slow path: create OUTSIDE the lock. Queue::create takes this same
-    // mutex via register_queue, so holding it here would block.
-    vx_queue_info_t info = {};
-    info.struct_size = sizeof(info);
-    info.priority    = VX_QUEUE_PRIORITY_NORMAL;
-    info.flags       = 0;
+    // Slow path: create OUTSIDE the lock. Queue creation takes this same
+    // mutex via register_queue, so holding it here would block. The device
+    // owns this queue and releases it in ~Device, so the queue holds no
+    // reference back: that cycle would keep the device alive forever.
     Queue* q = nullptr;
-    if (Queue::create(this, &info, &q) != VX_SUCCESS) return nullptr;
+    if (Queue::create_device_owned(this, &q) != VX_SUCCESS) {
+        return nullptr;
+    }
     // Publish (and handle race where two threads created queues
     // concurrently — keep one, release the other).
     {
@@ -2129,6 +2129,17 @@ void Device::legacy_remember_last_event(Event* ev) {
     std::lock_guard<std::mutex> g(mu_);
     if (legacy_last_) legacy_last_->release();
     legacy_last_ = ev;   // takes ownership
+    legacy_perf_dumped_ = false;
+}
+
+void Device::legacy_note_perf_dumped() {
+  std::lock_guard<std::mutex> g(mu_);
+  legacy_perf_dumped_ = (legacy_last_ == nullptr);
+}
+
+bool Device::legacy_perf_dumped() {
+  std::lock_guard<std::mutex> g(mu_);
+  return legacy_perf_dumped_;
 }
 
 } // namespace vx

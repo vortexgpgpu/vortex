@@ -51,9 +51,13 @@ runs:
         echo "toolchain=$rev" >> "$GITHUB_OUTPUT"
         echo "sha=${rev##*-}" >> "$GITHUB_OUTPUT"
 
-    - name: Cache toolchain
+    # Restore only. actions/cache would also save at the end of every job that
+    # missed, so a job that builds nothing (prepare=false) would publish its
+    # empty or source-only directory under the shared key, and every later job
+    # would restore that. Only the prepare job saves, after it built the tree.
+    - name: Restore toolchain
       id: cache-toolchain
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: tools
         key: ${{ runner.os }}-toolchain-${{ steps.vers.outputs.toolchain }}-${{ inputs.profile }}
@@ -65,9 +69,9 @@ runs:
         echo "::error::no toolchain cache for ${{ steps.vers.outputs.toolchain }}-${{ inputs.profile }}: the prepare job did not save it, or this job resolved a different toolchain identity"
         exit 1
 
-    - name: Cache third party
+    - name: Restore third party
       id: cache-thirdparty
-      uses: actions/cache@v4
+      uses: actions/cache/restore@v4
       with:
         path: third_party
         key: ${{ runner.os }}-thirdparty-${{ hashFiles('third_party/Makefile', '.gitmodules') }}
@@ -85,14 +89,68 @@ runs:
       shell: bash
       run: echo "TOOLDIR=$GITHUB_WORKSPACE/tools" >> "$GITHUB_ENV"
 
-    - name: Install dependencies
+    # The apt packages come from a cache of their .debs on a hosted runner
+    # (ci/apt_debs.sh), not from the Ubuntu mirror, whose fetches can stall a
+    # job for an hour. The key is the image's installed package set, so
+    # a hit installs exactly what an online install gives that image; a new
+    # image misses and installs online. Only the prepare job saves, and not
+    # on a pull request, whose entry no other ref could read.
+    - name: Key the apt packages
+      id: apt
+      if: runner.environment == 'github-hosted'
       shell: bash
       run: |
-        if [ "${{ inputs.profile }}" = "full" ]; then
-          sudo bash ./ci/install_dependencies.sh --all
-        else
-          sudo bash ./ci/install_dependencies.sh --vulkan
+        group=${{ inputs.profile == 'full' && 'all' || 'vulkan' }}
+        echo "key=apt-debs-$RUNNER_OS-$(bash ci/apt_debs.sh digest)-$group-${{ hashFiles('ci/install_dependencies.sh', 'ci/apt_debs.sh') }}-" >> "$GITHUB_OUTPUT"
+        echo "dir=$HOME/.apt_debs" >> "$GITHUB_OUTPUT"
+
+    - name: Restore the apt packages
+      id: apt-cache
+      if: steps.apt.outputs.key
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ steps.apt.outputs.dir }}
+        key: ${{ steps.apt.outputs.key }}
+        restore-keys: ${{ steps.apt.outputs.key }}
+
+    # The Vulkan group too: `make tests` builds unittest/gfx_tex_fmt, which
+    # takes Vulkan's format enums from tests/vulkan/tex_fmt. The self-hosted
+    # machine has them installed, and its runner's user has no sudo.
+    - name: Install dependencies
+      id: deps
+      if: runner.environment == 'github-hosted'
+      shell: bash
+      env:
+        DEBS: ${{ steps.apt.outputs.dir }}
+        MATCHED: ${{ steps.apt-cache.outputs.cache-matched-key }}
+        COLLECT: ${{ steps.apt.outputs.key && inputs.prepare == 'true' && github.event_name != 'pull_request' }}
+      run: |
+        bash ./ci/apt_debs.sh snapshot "$RUNNER_TEMP/dpkg_before"
+        if [ -n "$MATCHED" ]; then
+          sudo bash ./ci/apt_debs.sh install "$DEBS" && exit 0
+          echo "::warning::the cached apt packages did not install; installing from the mirror"
         fi
+        sudo bash ./ci/install_dependencies.sh ${{ inputs.profile == 'full' && '--all' || '--vulkan' }}
+        # A miss, or an entry that did not install, is collected again, and
+        # the newer entry is the one every job restores. Not without the
+        # LunarG packages: install_dependencies.sh takes them best-effort,
+        # and an entry without them would stand until the image changes.
+        if [ "$COLLECT" = true ]; then
+          if ! command -v glslc > /dev/null || ! grep -q VK_INDEX_TYPE_UINT8_KHR /usr/include/vulkan/vulkan_core.h; then
+            echo "::warning::the Vulkan group is incomplete; the apt packages are not cached"
+          elif sudo bash ./ci/apt_debs.sh collect "$RUNNER_TEMP/dpkg_before" "$DEBS"; then
+            echo "save=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::the apt packages could not be collected; nothing is cached"
+          fi
+        fi
+
+    - name: Save the apt packages
+      if: steps.deps.outputs.save
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ steps.apt.outputs.dir }}
+        key: ${{ steps.apt.outputs.key }}${{ github.run_id }}-${{ github.run_attempt }}
 
     # The self-hosted runner's Python is externally managed (PEP 668), so pip
     # needs leave to install; it falls back to the user site there.
@@ -129,8 +187,8 @@ runs:
           echo "$MPIHOME/bin"
         } >> "$GITHUB_PATH"
 
-    # prepare=true (setup job only): warm the shared caches on a miss. The
-    # actions/cache step above saves `tools`/`third_party` at job end, so
+    # prepare=true (setup job only): warm the shared caches on a miss. Each
+    # tree is saved right after it builds, so a failed build saves nothing and
     # downstream build/test jobs (prepare=false) restore them without rebuilding.
     # Installs from the commit the cache key names, not the tag, so a tag moved
     # after the key was resolved cannot save other binaries under that key.
@@ -149,7 +207,29 @@ runs:
           TOOLCHAIN_REV=$TOOLCHAIN_SHA ci/toolchain_install.sh
         fi
 
+    - name: Save toolchain
+      if: inputs.prepare == 'true' && steps.cache-toolchain.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: tools
+        key: ${{ steps.cache-toolchain.outputs.cache-primary-key }}
+
+    # Every job that misses builds third_party, not only the prepare job: a
+    # matrix job can start hours after the setup job saved the entry, and by
+    # then GitHub may have evicted it. Without its own build the job would run
+    # on the bare checkout, and every build that includes softfloat, cvfpu or
+    # ramulator would fail. The build is about four minutes; only the prepare
+    # job saves it.
     - name: Prepare third_party (on cache miss)
-      if: inputs.prepare == 'true' && steps.cache-thirdparty.outputs.cache-hit != 'true'
+      if: steps.cache-thirdparty.outputs.cache-hit != 'true'
       shell: bash
-      run: make -C third_party > /dev/null
+      run: |
+        git submodule update --init --recursive --depth 1 -- third_party
+        make -C third_party > /dev/null
+
+    - name: Save third party
+      if: inputs.prepare == 'true' && steps.cache-thirdparty.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: third_party
+        key: ${{ steps.cache-thirdparty.outputs.cache-primary-key }}

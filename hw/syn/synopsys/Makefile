@@ -149,9 +149,9 @@ ifdef PERF
 endif
 
 CFLAGS += -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN)
-# raw CONFIGS carries only an enum *value* (e.g. VX_CFG_TCU_TYPE=TFR); append the
+# raw CONFIGS carries only an enum *value* (e.g. VX_CFG_TCU_FEDP_TYPE=TFR); append the
 # resolved type selectors so an enum override selects its RTL implementation.
-CFLAGS += $(CONFIGS) $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
+CFLAGS += $(CONFIGS) $(filter -DVX_CFG_TCU_FEDP_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
 CFLAGS += $(RTL_INCLUDE)
 
 .PHONY: clean gen-sources synthesis-nosram synthesis-estsram synthesis images power-grid gds-render
@@ -160,7 +160,7 @@ all: synthesis
 
 gen-sources: $(BUILD_DIR)/sources.txt
 $(BUILD_DIR)/sources.txt:
-	$(SCRIPT_DIR)/gen_sources.sh -P -F -T$(TOP_LEVEL_ENTITY) $(CFLAGS) -C$(BUILD_DIR)/src -O$(BUILD_DIR)/sources.txt
+	$(SCRIPT_DIR)/gen_sources.sh -P -F -K -T$(TOP_LEVEL_ENTITY) $(CFLAGS) -C$(BUILD_DIR)/src -O$(BUILD_DIR)/sources.txt
 
 synthesis: $(BUILD_DIR)/sources.txt
 	cd $(BUILD_DIR); \

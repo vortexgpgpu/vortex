@@ -1,0 +1,58 @@
+# Copyright © 2019-2026
+#
+# Licensed under the Apache License, Version 2.0 (the "License").
+#
+# The scheduled CI runs: each cron dispatches ci.yml on the default branch with
+# the drivers and tiers of its leg (ci/schedules.py). Everything at once does
+# not fit one run's three hours on the 20 hosted slots, so the nightly and
+# weekly coverage runs as legs that each do (ci/wall_budget.py), staggered so
+# each rtlsim leg's tail meets only a lighter simx leg, clear of sim_parts
+# (05:00) and on the slots asic_gate (04:00) leaves.
+#
+# A leg delivered past its starting deadline (ci/schedules.py LEG_DEADLINE_S)
+# is not dispatched. GitHub delivers these crons hours late, so the legs are
+# dispatched on time by ci/schedule_dispatch.sh from orcas1's crontab; these
+# crons are the fallback, and a slot either path dispatched is not dispatched
+# again.
+#
+# A dispatch, not a schedule event of ci.yml: the dispatch inputs carry the
+# leg, and its concurrency group carries them, so legs never replace each other.
+#
+# The crons below and ci/schedules.py's LEGS name the same times
+# (ci/test_wall_budget.py).
+
+name: CI schedule
+
+on:
+  schedule:
+    - cron: '7 20 * * *'       # nightly-rtlsim-64
+    - cron: '7 22 * * *'       # nightly-simx-64
+    - cron: '7 0 * * *'        # nightly-rtlsim-32
+    - cron: '7 2 * * *'        # nightly-simx-32
+    - cron: '7 7 * * 0'        # weekly-integration (Sundays)
+    - cron: '7 10 * * 0'       # weekly-smoke (Sundays)
+
+jobs:
+  dispatch:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: write
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dispatch the leg
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CRON: ${{ github.event.schedule }}
+        run: |
+          set -euo pipefail
+          # GitHub can deliver a cron hours late; past the starting deadline
+          # the leg would run into the next one and the day's runs. The
+          # crontab dispatcher (ci/schedule_dispatch.sh) has usually dispatched
+          # the slot already, which --dispatch finds and leaves.
+          if ! python3 ci/schedules.py --cron "$CRON" --due; then
+            echo "::warning::leg past its starting deadline (ci/schedules.py LEG_DEADLINE_S): not dispatched"
+            exit 0
+          fi
+          python3 ci/schedules.py --dispatch --cron "$CRON"

@@ -129,8 +129,11 @@ module VX_raster_packer import VX_gpu_pkg::*, VX_raster_pkg::*; #(
     for (genvar l = 0; l < NUM_QUADS; ++l) begin : g_out
         raster_stamp_t pad;
         always @(*) begin
-            pad      = buf_r[l];
-            pad.mask = '0;                              // masked-off lane
+            pad       = buf_r[l];
+            pad.mask  = '0;                             // masked-off lane
+        `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+            pad.zmask = '0;
+        `endif
         end
         assign out_stamps[l] = (CNT_W'(l) < count_r) ? buf_r[l] : pad;
     end

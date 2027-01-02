@@ -8,7 +8,7 @@ path of the CIRCT netlist the Xilinx flow elaborates, as Vivado counts them on
 DEVICE's family, and beacon-estimate-area its LUTs, flip-flops, distributed
 and block RAM and DSPs, without running Vivado. A unit that gets one level
 deeper than its baseline fails, by name, and a resource more than 5% larger,
-in seconds -- where ci/fpga_gate.py finds the Fmax or area it costs the next
+in seconds -- where ci/asic_gate.py finds the Fmax or area it costs the next
 night. The
 gating machinery is shared with the synthesis gates and lives in
 ci/synth_gate.py; this entry point only pins the tool.
@@ -21,9 +21,11 @@ ci/synth_gate.py; this entry point only pins the tool.
               beacon_risk.txt: the learned calibration's slowest registers
               and its Fmax, reported, not gated
 
-With --tool beacon_asic it measures ci/testcases/asic_gate.yaml's builds on
-the ASIC flow instead (hw/syn/yosys/dut, ASAP7 cell stages, flip-flops and
-SRAM macros; baselines in ci/baselines/synthesis/beacon_asic/). With
+The spec's `platforms:` manifest names two platforms: fpga (this tool) and
+asic (--tool beacon_asic: hw/syn/yosys/dut, ASAP7 cell stages, flip-flops and
+SRAM macros; baselines in ci/baselines/synthesis/beacon_asic/), with each
+one's flow, device, clock, gated metrics and thresholds; a build runs on the
+platforms it lists. With
 --against-rev REV, each build is also compared register by register with the
 same build on REV's RTL, measured under this checkout's flow: CI passes a
 pull request's merge base (BEACON_AGAINST_REV).
@@ -36,7 +38,7 @@ Usage (from a source checkout):
   ci/logic_gate.py --list
   ci/logic_gate.py                       # all builds, gate against baselines
   ci/logic_gate.py -b cache -b tcu       # explicit builds
-  ci/logic_gate.py --tool beacon_asic    # asic_gate's builds, ASIC flow
+  ci/logic_gate.py --tool beacon_asic    # the asic platform's builds
   ci/logic_gate.py --against-rev $(git merge-base HEAD origin/master)
   ci/logic_gate.py --update-baseline     # re-record (human-reviewed, never in CI)
 

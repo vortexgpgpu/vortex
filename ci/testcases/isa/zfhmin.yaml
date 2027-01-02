@@ -1,17 +1,18 @@
-# Zfhmin: half-precision load/store, move and fp16<->fp32/fp64 conversion.
+# Zfhmin as Zhinxmin: fp16<->fp32/fp64 conversion on x registers.
 # The `zfhmin` app checks every conversion bit-exactly against softfloat, with
 # fflags, across all rounding modes, exhaustively for the widening direction,
-# plus flh/fsh/fmv NaN-boxing. The converter datapath is also covered by
+# plus the sign-extended half results. The converter datapath is also covered by
 # unittest:hw-fpu (fcvt_unit).
 category: isa
 defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
   touches: [hw/rtl/fpu, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_lsu_block.sv, hw/rtl/core/VX_csr_unit.sv, hw/dpi/dpi_float.cpp, sim/simx/fpu_unit.cpp, sim/simx/decode.cpp, sim/simx/lsu_unit.cpp, sim/simx/csr_unit.cpp, sw/common/rvfloats.cpp]
 tests:
 - id: zfhmin-1
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -28,6 +29,7 @@ tests:
   args: -n256
   configs: -DVX_CFG_EXT_ZFHMIN_ENABLE -DVX_CFG_FPU_TYPE_STD
 - id: zfhmin-dsp
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -58,10 +60,11 @@ tests:
   - 32
 
 # ---------------------------------------------------------------------------
-# check: model_parity — SimX vs rtlsim on the narrowing/widening/boxing phases.
+# The narrowing/widening/boxing phases on rtlsim.
 # ---------------------------------------------------------------------------
 - id: parity-zfhmin
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: zfhmin
   args: -n1024 -p0x23

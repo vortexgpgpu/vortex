@@ -52,7 +52,10 @@ protected:
   bool busy() const;
 
 private:
-  // Read for the issuing warp's thread mask.
+  void check_set(const instr_trace_t *trace, const RegOpd &reg, uint32_t count, const char *what) const;
+
+  // Read for the issuing warp's thread mask, and the running kernel's
+  // register set.
   const Scheduler &sched_;
   std::vector<std::unique_ptr<OpcUnit>> opc_units_;
   // With several collectors, their outputs ahead of the round-robin merge,

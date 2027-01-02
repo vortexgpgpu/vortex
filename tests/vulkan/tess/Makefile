@@ -8,7 +8,7 @@
 # as a list.
 #
 #   make            -- build the host binary + SPIR-V
-#   make run-simx   -- run every case but levels_max (OPTS="-c <case>" for one)
+#   make run-simx   -- run every case but levels_max (OPTS="-c <case>,..." for some)
 #
 # levels_max, 956 patches at level 64 with the widest evaluation records, is
 # run on its own, on the CTS device shape -- four cores, functional SimX:
@@ -47,7 +47,8 @@ EXPECT_LINES ?= vortexpipe-tess:_static=$(TESS_STATIC)_dynamic=$(TESS_DYNAMIC)
 TESS_STATIC := 23
 TESS_DYNAMIC := 38
 
-ifneq ($(filter levels_max,$(OPTS)),)
+comma := ,
+ifneq ($(filter levels_max,$(subst $(comma), ,$(OPTS))),)
 CONFIGS += -DVX_CFG_NUM_CORES=4 -DVX_CFG_L2_ENABLE -DSIMX_FUNCTIONAL
 endif
 
@@ -57,7 +58,6 @@ include ../common.mk
 # tess.tese: <domain>_<spacing>_<winding>, iso_<spacing>, <domain>_points
 # (fractional odd), quad_id (coloured by gl_PrimitiveID), *_xfb (capturing
 # the colour), and *_wide (outputs no later stage reads).
-comma := ,
 TESE_VARIANTS := $(foreach d,tri quad,$(foreach s,equal odd even,$(foreach w,cw ccw,$(d)_$(s)_$(w)))) \
                  iso_equal iso_odd iso_even tri_points quad_points iso_points quad_id \
                  quad_equal_ccw_xfb iso_even_xfb quad_odd_ccw_wide quad_odd_ccw_view

@@ -106,10 +106,12 @@ module VX_tcu_wg_bar import VX_gpu_pkg::*; #(
         wire [31:0] rs2 = execute_if.data.rs2_data[i][31:0];
         wire bar_ok  = ~rs1[31] && (32'(rs1[BAR_ID_SHIFT-1:0]) < `VX_CFG_NUM_WARPS)
                     && ((rs1 >> BAR_ID_SHIFT) < `VX_CFG_NUM_BARRIERS);
-        wire size_ok = (rs2[30:0] != 0) && (32'(rs2[30:0]) <= `VX_CFG_NUM_WARPS);
+        // The count is of arrivals, as for a local barrier: a warp may also
+        // arrive, or commit again, in the same generation.
+        wire size_ok = (rs2[30:0] != 0) && (32'(rs2[30:0]) <= (32'd1 << BAR_SIZE_W));
         `RUNTIME_ASSERT (~(commit_fire && execute_if.data.header.tmask[i]) || (bar_ok && size_ok),
             ("%t: *** %s WG_COMMIT needs a local barrier and 1 to %0d arrivals: wid=%0d, bar=0x%0h, arg=0x%0h",
-                $time, INSTANCE_ID, `VX_CFG_NUM_WARPS, execute_if.data.header.wid, rs1, rs2))
+                $time, INSTANCE_ID, 32'd1 << BAR_SIZE_W, execute_if.data.header.wid, rs1, rs2))
     end
 `endif
 

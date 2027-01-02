@@ -43,8 +43,8 @@
   <text x="376" y="103" class="tb">Set up and bin</text>
   <text x="352" y="126" class="ts">SIMT grids setup_k, binning_k write</text>
   <text x="352" y="144" class="ts">primitive records and tile bins;</text>
-  <text x="352" y="162" class="ts">with GEOM the raster engine sets</text>
-  <text x="352" y="180" class="ts">up and walks primitives itself</text>
+  <text x="352" y="162" class="ts">with GEOM the cluster's unit sets</text>
+  <text x="352" y="180" class="ts">them up for its raster engines</text>
 
   <!-- ③ -->
   <rect x="700" y="78" width="320" height="122" rx="6" class="unit"/>
@@ -137,6 +137,6 @@
   <text x="1146" y="580" class="lbl">read, write</text>
 
   <path d="M 1276 612 L 1290 612 L 1290 120 L 1020 120" class="flowb"/>
-  <text x="1284" y="300" class="lbl" text-anchor="end">early-Z reads</text>
-  <text x="1284" y="314" class="lbl" text-anchor="end">committed depth</text>
+  <text x="1284" y="300" class="lbl" text-anchor="end">early-Z reads and</text>
+  <text x="1284" y="314" class="lbl" text-anchor="end">writes depth</text>
 </svg>

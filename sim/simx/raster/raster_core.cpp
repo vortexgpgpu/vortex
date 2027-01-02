@@ -17,6 +17,7 @@
 #include "debug.h"
 #include "gfx_ff_model.h"
 #include "gfx_frag_rast.h"
+#include "mem_block_pool.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -32,9 +33,6 @@
 #include <util.h>
 #include <utility>
 #include <vector>
-#ifdef VX_CFG_EXT_GEOM_ENABLE
-#include "raster_geom.h"
-#endif
 
 using namespace vortex;
 
@@ -104,7 +102,11 @@ constexpr uint32_t kOcacheNumReqs = VX_CFG_OCACHE_NUM_BANKS;
 constexpr uint64_t kOcacheLineMask = ~uint64_t(VX_CFG_L2_WORD_SIZE - 1);
 // The request leaves through the scheduler's output register and the slice
 // merge's; a completed response through the merge's and the scheduler's.
-constexpr uint32_t kEzReqDelay = 2;
+// VX_DBG_EARLYZ_REQ_DELAY adds cycles, to show the culls do not follow timing.
+#ifndef VX_DBG_EARLYZ_REQ_DELAY
+#define VX_DBG_EARLYZ_REQ_DELAY 0
+#endif
+constexpr uint32_t kEzReqDelay = 2 + VX_DBG_EARLYZ_REQ_DELAY;
 constexpr uint32_t kEzRspLatency = 2;
 #endif
 
@@ -118,6 +120,16 @@ constexpr uint32_t kEzRspLatency = 2;
   std::abort();
 }
 
+// A scissor word packs {max[31:16], min[15:0]}; each field is VX_RASTER_DIM_BITS
+// wide, as the raster unit keeps it, so the bits above are dropped.
+constexpr uint32_t kScissorDimMask = (1u << VX_RASTER_DIM_BITS) - 1u;
+inline uint32_t scissor_lo(uint32_t w) {
+  return RAST_SCISSOR_LO(w) & kScissorDimMask;
+}
+inline uint32_t scissor_hi(uint32_t w) {
+  return RAST_SCISSOR_HI(w) & kScissorDimMask;
+}
+
 // RasterStamp::pos_mask: bits[3:0] = mask, then pos_x and pos_y
 // (VX_RASTER_DIM_BITS-1 bits each).
 constexpr uint32_t kPosBits = frag_stamp::kPosBits;
@@ -129,53 +141,8 @@ inline uint32_t encode_pos_mask(uint32_t pos_x, uint32_t pos_y, uint32_t mask) {
 
 #if VX_CFG_RASTER_EARLYZ_ENABLED
 
-// The plane's move from a pixel's centre to sample k of the 4x pattern, in
-// 64 bits as the FS late-Z computes it: (A'*DX16[k] + B'*DY16[k]) >> 4.
-inline int32_t earlyz_sample_offset(const graphics::rast_attrib_t &zp, uint32_t k) {
-  static constexpr int dx16[gfx_rast::RAST_MSAA_SAMPLES] = GFX_MSAA4_SAMPLE_DX16;
-  static constexpr int dy16[gfx_rast::RAST_MSAA_SAMPLES] = GFX_MSAA4_SAMPLE_DY16;
-  return int32_t(((int64_t)zp.x.data() * dx16[k] + (int64_t)zp.y.data() * dy16[k]) >> 4);
-}
-
-// Early-Z: evaluate the screen-space depth plane at pixel center (X,Y), moved by
-// `zoff` to a sample, and quantize to the 24-bit zbuf value. Bit-identical to the
-// FS late-Z path (kernel PLANE_Z Q7.24 plane MAC written SATURATED to
-// [0, OM_DEPTH_MASK]), so early-Z culls exactly the fragments late-Z would reject.
-inline uint32_t earlyz_plane_depth(const graphics::rast_attrib_t &zp, int X, int Y,
-                                   int32_t zoff = 0) {
-  int32_t zbits = (int32_t)((int64_t)zp.x.data() * X + (int64_t)zp.y.data() * Y + (int64_t)zp.z.data() + zoff);
-  if (zbits < 0) {
-    return 0;
-  }
-  uint32_t d = (uint32_t)zbits;
-  return d > OM_DEPTH_MASK ? (uint32_t)OM_DEPTH_MASK : d;
-}
-
-// Early-Z cull decision on 24-bit depth (cand = incoming candidate, stored =
-// committed depth read from the buffer). Returns true iff the fragment is
-// PROVABLY occluded and safe to drop.
-//
-// Read-only early-Z never writes depth; the ROP remains the authoritative late-Z.
-// The committed depth we read is not causally pinned to this fragment: it may
-// already contain this fragment's own eventual write, a co-planar (equal-depth)
-// fragment's write, or a causally-later nearer write (fragment processing is not
-// globally in submission order). So early-Z must use the REFLEXIVE RELAXATION of
-// the depth func — it may cull only a fragment that is STRICTLY behind stored.
-// A visible fragment has cand == final-buffer depth <= stored (the buffer only
-// moves toward the winner), so a strict-behind test can never cull it: image
-// identity holds regardless of read freshness or pipeline ordering. Culling on
-// equality (the exact func) is what wrongly drops own/co-planar/final writes.
-// Non-monotonic funcs (EQUAL/NOTEQUAL/NEVER/ALWAYS) are never early-culled; the
-// driver only arms earlyz_safe for the monotone LESS/LEQUAL/GREATER/GEQUAL case.
-inline bool earlyz_occluded(uint32_t func, uint32_t cand, uint32_t stored) {
-  switch (func) {
-  case VX_OM_DEPTH_FUNC_LESS:
-  case VX_OM_DEPTH_FUNC_LEQUAL:  return cand >  stored;   // keep on cand <= stored
-  case VX_OM_DEPTH_FUNC_GREATER:
-  case VX_OM_DEPTH_FUNC_GEQUAL:  return cand <  stored;   // keep on cand >= stored
-  default:                       return false;            // never early-cull
-  }
-}
+// Early-Z's per-sample candidate, compare and draw mode are shared with the host
+// oracle (gfx_ff_model.h: earlyz_depth, earlyz_pass, earlyz_mode).
 
 #endif
 
@@ -430,10 +397,6 @@ public:
     for (uint32_t s = 0; s < kNumSlices; ++s) {
       slices_.emplace_back();
     }
-#ifdef VX_CFG_EXT_GEOM_ENABLE
-    geom_ = std::make_unique<GeomFrontEnd>(simobject->name().c_str(), simobject->geom_req_out,
-                                           simobject->geom_rsp_in, cluster_id);
-#endif
   }
 
   void reset() {
@@ -446,6 +409,9 @@ public:
     frag_armed_  = false;
     arm_pending_ = false;
     reset_pack_state();
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    geom_busy_ = false;
+#endif
   }
 
   void set_frag_descriptor(uint64_t frag_entry, uint64_t frag_param) {
@@ -453,7 +419,7 @@ public:
     frag_param_ = frag_param;
   }
 
-  void frame_kick(uint8_t ctx_id, uint64_t startup_pc) {
+  void frame_kick(uint8_t ctx_id, uint64_t startup_pc, uint32_t num_regs) {
     // Delegated draw launch from the device KMU: the launch follows the draw's
     // whole DCR sequence, so the producer config and FS descriptor are
     // complete. Prime the one-shot kick; tick() starts the producer exactly
@@ -463,6 +429,7 @@ public:
     arm_pending_ = true;
     kick_ctx_id_ = ctx_id;
     startup_pc_ = startup_pc;
+    num_regs_ = num_regs;
   }
 
   // The draw's fragment launches are still being produced, packed or sent.
@@ -490,9 +457,13 @@ public:
       zbuf_sample_stride_ = value;
       break;
     case VX_DCR_OM_DEPTH_FUNC:   depth_func_ = value; break;
-    case VX_DCR_OM_EARLYZ_SAFE:  earlyz_safe_ = value; break;
+    case VX_DCR_OM_DEPTH_WRITEMASK: depth_writemask_ = (value & 1) != 0; break;
+    case VX_DCR_OM_EARLYZ_SAFE:  earlyz_mode_ = value; break;
+    case VX_DCR_OM_STENCIL_FUNC:  stencil_func_ = value; break;
+    case VX_DCR_OM_STENCIL_ZPASS: stencil_zpass_ = value; break;
+    case VX_DCR_OM_STENCIL_ZFAIL: stencil_zfail_ = value; break;
     case VX_DCR_OM_DEPTH_FORMAT:
-      depth_d24_ = (value & 0x7) == VX_OM_DEPTH_FORMAT_D24S8;
+      depth_d24_ = earlyz_depth_d24(value);
       break;
     default: break;
     }
@@ -505,20 +476,25 @@ public:
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
   // VX_DCR_GEOM_ARG: the next frame takes its primitives from the geometry
-  // front end when non-zero. Not producer state: the kick reads it.
+  // front end when non-zero. Not producer state: the kick reads it. The
+  // engine keeps only whether each half is non-zero.
   void geom_dcr_write(uint32_t addr, uint32_t value) {
     if (addr == VX_DCR_GEOM_ARG_LO) {
-      geom_arg_ = (geom_arg_ & ~uint64_t(0xffffffff)) | value;
+      geom_arg_set_[0] = (value != 0);
     } else if (addr == VX_DCR_GEOM_ARG_HI) {
-      geom_arg_ = (geom_arg_ & uint64_t(0xffffffff)) | (uint64_t(value) << 32);
+      geom_arg_set_[1] = (value != 0);
     }
   }
-
-  const GeomFrontEnd::PerfStats &geom_perf_stats() const { return geom_->perf_stats(); }
 #endif
 
   void tick() {
     ++cycle_;
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+    // The geometry front end's busy level (sent on change, this cycle).
+    while (!simobject_->geom_busy_in.empty()) {
+      geom_busy_ = simobject_->geom_busy_in.pop();
+    }
+#endif
 
     // 0) A frame kick starts the producer on the next cycle, once per draw.
     //    Decoupled from the TILE_COUNT poll: a zero-tile or fully culled draw
@@ -570,7 +546,17 @@ public:
 
     // The draw's fragment phase ends once its last warp has launched; the warps
     // then run on their cores like any CTA.
-    if (frag_armed_ && started_ && producer_idle() && !pk_wave_valid_ && pack_count_ == 0 && !flush_pending_ && !launch_valid_) {
+    bool ez_writing = false;
+#if VX_CFG_RASTER_EARLYZ_ENABLED
+    // The early-Z write leg holds the draw, and the OM-side ocache flush.
+    ez_writing = ez_wr_busy();
+    if (ez_writing != ez_wr_busy_sent_) {
+      ez_wr_busy_sent_ = ez_writing;
+      simobject_->earlyz_wr_busy_out.send(ez_writing, 0);
+    }
+#endif
+    if (frag_armed_ && started_ && producer_idle() && !pk_wave_valid_ && pack_count_ == 0 && !flush_pending_ && !launch_valid_
+        && !ez_writing) {
       frag_armed_ = false;
     }
 
@@ -690,6 +676,7 @@ private:
                                  EVAL1B,
                                  EVAL2,
                                  RUN,
+                                 WRITE,
                                  SEND };
 
   // A scheduler request: one sample's reads for the wave's covering pixels.
@@ -701,6 +688,17 @@ private:
     std::array<uint64_t, kEzPixels> addr{};
     std::array<uint32_t, kEzPixels> data{};
   };
+
+  // A queued write request: one sample's surviving pixels and their depth. A
+  // write takes no read slot (it has no response); it holds an entry until its
+  // last word leaves.
+  struct EzWrite {
+    bool busy = false;
+    EzLanes lanes;
+    std::array<uint64_t, kEzPixels> addr{};
+    std::array<uint32_t, kEzPixels> data{};
+  };
+  static constexpr uint32_t kEzWriteEntry = 1u << 31;
 
   struct EarlyZ {
     EzState state = EzState::IDLE;
@@ -716,6 +714,8 @@ private:
     StageQueue<uint32_t> req_queue{kEzQueueSize, 1};
     std::array<EzSlot, kEzQueueSize> slots;
     uint32_t slots_busy = 0;
+    std::array<EzWrite, kEzQueueSize> writes;
+    uint32_t writes_busy = 0;
     bool slots_full = false;
     uint32_t batch_idx = 0;
     StageQueue<uint32_t> rsp_buf{2, kEzRspLatency};
@@ -734,6 +734,8 @@ private:
       req_queue.clear();
       slots = {};
       slots_busy = 0;
+      writes = {};
+      writes_busy = 0;
       slots_full = false;
       batch_idx = 0;
       rsp_buf.clear();
@@ -845,9 +847,6 @@ private:
     geom_active_ = false;
     geom_cur_.reset();
     geom_walk_busy_ = false;
-    if (geom_) {
-      geom_->reset();
-    }
 #endif
   }
 
@@ -868,7 +867,7 @@ private:
 
   bool producer_idle() const {
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-    if (geom_active_ && (!geom_->idle() || geom_cur_ || geom_->out_valid())) {
+    if (geom_active_ && (geom_busy_ || geom_cur_ || !simobject_->geom_rec_in.empty())) {
       return false;
     }
 #endif
@@ -970,16 +969,16 @@ private:
     // sorted_pids follows the dense bin-header block; pids_offset is an
     // absolute index into it, so every bin's pid run is one base + off.
     pids_base_ = tbuf_addr_ + uint64_t(tile_count_) * sizeof(graphics::rast_bin_header_t);
-    scissor_left_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_X) & 0xffff;
-    scissor_right_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_X) >> 16;
-    scissor_top_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_Y) & 0xffff;
-    scissor_bottom_ = dcrs_.read(VX_DCR_RASTER_SCISSOR_Y) >> 16;
+    scissor_left_ = scissor_lo(dcrs_.read(VX_DCR_RASTER_SCISSOR_X));
+    scissor_right_ = scissor_hi(dcrs_.read(VX_DCR_RASTER_SCISSOR_X));
+    scissor_top_ = scissor_lo(dcrs_.read(VX_DCR_RASTER_SCISSOR_Y));
+    scissor_bottom_ = scissor_hi(dcrs_.read(VX_DCR_RASTER_SCISSOR_Y));
     msaa_ = dcrs_.read(VX_DCR_RASTER_SAMPLES) == gfx_rast::RAST_MSAA_SAMPLES;
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-    if (geom_arg_ != 0) {
+    if (geom_arg_set_[0] || geom_arg_set_[1]) {
+      // The geometry front end got the same kick and runs the pass.
       geom_active_ = true;
-      geom_->start(geom_arg_, msaa_, scissor_left_, scissor_right_, scissor_top_, scissor_bottom_);
       return;
     }
 #endif
@@ -1046,10 +1045,10 @@ private:
                                      (ctx->edges[1].x + ctx->edges[1].y) >> 1,
                                      (ctx->edges[2].x + ctx->edges[2].y) >> 1};
     }
-    ctx->scissor_left = std::max(scissor_left_, RAST_SCISSOR_LO(w[0]));
-    ctx->scissor_right = std::min(scissor_right_, RAST_SCISSOR_HI(w[0]));
-    ctx->scissor_top = std::max(scissor_top_, RAST_SCISSOR_LO(w[1]));
-    ctx->scissor_bottom = std::min(scissor_bottom_, RAST_SCISSOR_HI(w[1]));
+    ctx->scissor_left = std::max(scissor_left_, scissor_lo(w[0]));
+    ctx->scissor_right = std::min(scissor_right_, scissor_hi(w[0]));
+    ctx->scissor_top = std::max(scissor_top_, scissor_lo(w[1]));
+    ctx->scissor_bottom = std::min(scissor_bottom_, scissor_hi(w[1]));
 #if VX_CFG_RASTER_EARLYZ_ENABLED
     uint32_t zbase = kPrimScissorWords + kPrimEdgeWords;
     ctx->zplane.x = graphics::FloatA::make(int32_t(w[zbase + 0]));
@@ -1242,14 +1241,14 @@ private:
   }
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-  // The geometry front end's producer step: step the front end, then take its
-  // next record into the bin walk, which accepts one only when it was idle at
-  // the start of the cycle.
+  // The geometry producer step: take the front end's next record into the bin
+  // walk, which accepts one only when it was idle at the start of the cycle.
   void geom_step() {
-    geom_->step(cycle_);
-    if (!geom_cur_ && !geom_walk_busy_ && geom_->out_valid()) {
-      geom_cur_ = geom_->out_front();
-      geom_->out_pop();
+    auto &rec_in = simobject_->geom_rec_in;
+    if (!geom_cur_ && !geom_walk_busy_ && !rec_in.empty()) {
+      GeomRec rec = rec_in.pop();
+      geom_cur_ = rec.prim;
+      geom_cols_ = rec.bin_cols;
       const GeomPrim &p = *geom_cur_;
       geom_bL_ = p.bbL >> kTileLogSize;
       geom_bR_ = (p.bbR - 1) >> kTileLogSize;
@@ -1268,7 +1267,7 @@ private:
     if (!geom_cur_) {
       return std::nullopt;
     }
-    const uint32_t cols = geom_->bin_cols();
+    const uint32_t cols = geom_cols_;
     // Skip the bins another cluster owns.
     while (geom_by_ <= geom_bB_ && !owns_bin(geom_by_ * cols + geom_bx_)) {
       geom_next_bin();
@@ -1594,6 +1593,7 @@ private:
             batch.stamps[q].pos_mask = encode_pos_mask(qe.qx_pix[idx] >> 1, qe.qy_pix[idx] >> 1, qe.mask[idx]);
             batch.stamps[q].pid = qe.prim->pid;
             batch.stamps[q].smask = qe.smask[idx];
+            batch.stamps[q].zmask = qe.smask[idx];
           }
           DT(4, simobject_->name() << " be-out: x=" << (qe.qx_pix[b * kOutputQuads] >> 1)
                                    << ", y=" << (qe.qy_pix[b * kOutputQuads] >> 1) << ", pid=" << qe.prim->pid);
@@ -1634,7 +1634,7 @@ private:
     for (uint32_t n = 0; n < kNumSlices; ++n) {
       uint32_t s = (out_slice_rr_ + n) % kNumSlices;
 #if VX_CFG_RASTER_EARLYZ_ENABLED
-      if (earlyz_active()) {
+      if (ez_mode().enabled) {
         auto &ez = slices_.at(s).ez;
         if (ez.state == EzState::SEND && !ez_wave_empty(ez)) {
           out_buf_.push(ez_narrowed_wave(ez), cycle_);
@@ -1657,25 +1657,49 @@ private:
 
 #if VX_CFG_RASTER_EARLYZ_ENABLED
 
-  // ── Early-Z: narrow each wave's coverage against committed depth ──
-  // Tests each covered sample's plane depth against the depth buffer and drops
-  // a pixel only when every sample it covers is STRICTLY behind
-  // (earlyz_occluded). The plane depth is bit-identical to the FS late-Z, and
-  // the strict-behind (reflexive-relaxed) test can never drop a visible
-  // fragment, so enabling early-Z is image-identical to the ROP-only path. A
-  // pixel that keeps any sample keeps its whole mask: the shader sees the
-  // rasterized coverage (gl_SampleMaskIn, the centroid), before the depth test.
+  // ── Early-Z: narrow each wave's coverage against the depth buffer ──
+  // Tests each covered sample's plane depth (bit-identical to the FS late-Z)
+  // against the depth buffer in the draw's mode (earlyz_mode): exact in an
+  // owned draw or one without depth writes, relaxed to strictly-behind in a
+  // test draw that writes depth. A pixel that keeps any sample keeps its whole
+  // mask: the shader sees the rasterized coverage (gl_SampleMaskIn, the
+  // centroid), before the depth test.
   //
   // The stage holds one wave: three cycles evaluate its plane, then
   // a request per sample goes to the memory scheduler while earlier samples'
-  // responses are compared, and the narrowed wave leaves (a fully culled one is
-  // dropped). A response is compared once its sample's candidates are
-  // registered: at once when they already are, else a cycle later. The committed
-  // depth is the ocache's word when the response arrives; it is not causally
-  // pinned to this fragment, which the strict-behind rule makes harmless.
+  // responses are compared, then, in an owned draw, a write request per sample
+  // stores the survivors' depth, and the narrowed wave leaves (a fully culled
+  // one is dropped). A response is compared once its sample's candidates are
+  // registered: at once when they already are, else a cycle later. Each pixel
+  // has one slice, which takes its waves in primitive order, and a wave's
+  // reads follow the earlier waves' writes through the scheduler queue, so an
+  // owned draw tests every sample against exactly the earlier fragments.
 
-  bool earlyz_active() const {
-    return earlyz_safe_ && depth_d24_;
+  // A stencil test or op on either face (each register is {back, front}).
+  bool stencil_on() const {
+    for (uint32_t sh : {0u, 16u}) {
+      if (((stencil_func_ >> sh) & 0xffff) != VX_OM_DEPTH_FUNC_ALWAYS
+       || ((stencil_zpass_ >> sh) & 0xffff) != VX_OM_STENCIL_OP_KEEP
+       || ((stencil_zfail_ >> sh) & 0xffff) != VX_OM_STENCIL_OP_KEEP) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  EarlyZMode ez_mode() const {
+    return earlyz_mode(earlyz_mode_, depth_d24_, depth_func_, depth_writemask_, stencil_on());
+  }
+
+  // A depth write is still on its way to the ocache: queued, or within the
+  // scheduler's and the slice merge's output registers or the ocache input.
+  bool ez_wr_busy() const {
+    for (const auto &slice : slices_) {
+      if (slice.ez.writes_busy != 0) {
+        return true;
+      }
+    }
+    return cycle_ < ez_write_done_;
   }
 
   static bool ez_wave_empty(const EarlyZ &ez) {
@@ -1687,12 +1711,15 @@ private:
     return true;
   }
 
-  // A pixel keeps its rasterized mask while any of its samples survives.
+  // A pixel keeps its rasterized mask while any of its samples survives; zmask
+  // names the survivors.
   static QuadBatch ez_narrowed_wave(const EarlyZ &ez) {
     QuadBatch out = ez.wave;
     for (uint32_t q = 0; q < kOutputQuads; ++q) {
       auto &st = out.stamps[q];
+      st.zmask = 0;
       for (uint32_t i = 0; i < 4; ++i) {
+        st.zmask |= (ez.mask[q * 4 + i] & 0xfu) << (4 * i);
         if (ez.mask[q * 4 + i] == 0) {
           st.pos_mask &= ~(1u << i);
           st.smask &= ~(0xfu << (4 * i));
@@ -1760,12 +1787,14 @@ private:
       if (!ez.req_queue.valid(cycle_)) {
         continue;
       }
-      uint32_t slot = ez.req_queue.front();
-      const auto &sl = ez.slots.at(slot);
+      const uint32_t entry = ez.req_queue.front();
+      const bool is_write = (entry & kEzWriteEntry) != 0;
+      const uint32_t slot = entry & ~kEzWriteEntry;
+      const EzLanes &lanes = is_write ? ez.writes.at(slot).lanes : ez.slots.at(slot).lanes;
       uint32_t base = ez.batch_idx * kOcacheNumReqs;
       uint32_t batch_mask = 0;
       for (uint32_t ch = 0; ch < kOcacheNumReqs && base + ch < kEzPixels; ++ch) {
-        batch_mask |= uint32_t(sl.lanes.test(base + ch)) << ch;
+        batch_mask |= uint32_t(lanes.test(base + ch)) << ch;
       }
       bool can_send = true;
       for (uint32_t ch = 0; ch < kOcacheNumReqs; ++ch) {
@@ -1782,23 +1811,42 @@ private:
         }
         uint32_t lane = base + ch;
         MemReq mreq;
-        mreq.addr = sl.addr[lane] & kOcacheLineMask;
-        mreq.op = MemOp::LD;
-        mreq.tag = uint32_t(ez_tag(s, slot, lane));
         mreq.hart_id = 0;
         mreq.uuid = 0;
+        if (is_write) {
+          // the depth bytes of the word; the stencil byte stays
+          const auto &wr = ez.writes.at(slot);
+          const uint32_t off = uint32_t(wr.addr[lane] & ~kOcacheLineMask);
+          mreq.addr = wr.addr[lane] & kOcacheLineMask;
+          mreq.op = MemOp::ST;
+          mreq.tag = 0;
+          mreq.byteen = uint64_t(0x7) << off;
+          auto blk = make_mem_block();
+          std::memcpy(blk->data() + off, &wr.data[lane], 3);
+          mreq.data = blk;
+          ez_write_done_ = cycle_ + kEzReqDelay + 1; // and past the ocache arbiter
+        } else {
+          const auto &sl = ez.slots.at(slot);
+          mreq.addr = sl.addr[lane] & kOcacheLineMask;
+          mreq.op = MemOp::LD;
+          mreq.tag = uint32_t(ez_tag(s, slot, lane));
+          ++perf_stats_.mem_reads;
+        }
         simobject_->earlyz_req_out.at(ch).send(mreq, kEzReqDelay);
-        ++perf_stats_.mem_reads;
       }
       ports_used |= batch_mask;
       uint32_t last_lane = kEzPixels - 1;
-      while (!sl.lanes.test(last_lane)) {
+      while (!lanes.test(last_lane)) {
         --last_lane;
       }
       uint32_t last_batch = last_lane / kOcacheNumReqs;
       if (ez.batch_idx == last_batch) {
         ez.batch_idx = 0;
         ez.req_queue.pop();
+        if (is_write) {
+          ez.writes.at(slot).busy = false;
+          --ez.writes_busy;
+        }
       } else {
         ++ez.batch_idx;
       }
@@ -1810,7 +1858,7 @@ private:
     auto &ez = slice.ez;
     switch (ez.state) {
     case EzState::IDLE:
-      if (earlyz_active() && slice.quads.valid(cycle_)) {
+      if (ez_mode().enabled && slice.quads.valid(cycle_)) {
         ez.wave = slice.quads.front();
         slice.quads.pop();
         for (uint32_t p = 0; p < kEzPixels; ++p) {
@@ -1839,6 +1887,9 @@ private:
     case EzState::RUN:
       ez_run(slice);
       break;
+    case EzState::WRITE:
+      ez_write(slice);
+      break;
     case EzState::SEND:
       if (ez.sent || ez_wave_empty(ez)) {
         ez.sent = false;
@@ -1850,8 +1901,12 @@ private:
 
   void ez_run(Slice &slice) {
     auto &ez = slice.ez;
+    const EarlyZMode mode = ez_mode();
     const uint32_t samples = msaa_ ? gfx_rast::RAST_MSAA_SAMPLES : 1u;
     const bool issue_last = (ez.issue_k == samples - 1);
+    // With several ocache ports a read could pass an earlier write on
+    // another port, so it waits for the engine's writes to reach the ocache.
+    const bool raw_hold = (kOcacheNumReqs > 1) && ez_mode().owns && ez_wr_busy();
 
     // Issue: the pixels covering the next sample, one request; a sample no
     // pixel covers is skipped without one.
@@ -1860,7 +1915,7 @@ private:
       issue_cov[p] = (ez.mask[p] >> ez.issue_k) & 1;
     }
     bool req_fire = false;
-    if (!ez.issue_done && issue_cov.any() && ez.req_queue.ready() && !ez.slots_full) {
+    if (!ez.issue_done && issue_cov.any() && ez.req_queue.ready() && !ez.slots_full && !raw_hold) {
       uint32_t slot = 0;
       while (ez.slots.at(slot).busy) {
         ++slot;
@@ -1897,10 +1952,10 @@ private:
           }
           int X, Y;
           ez_pixel_pos(ez, p, X, Y);
-          uint32_t cand = earlyz_plane_depth(zp, X, Y, ez.zoff[rsp_k]);
+          uint32_t cand = earlyz_depth(zp, X, Y, ez.zoff[rsp_k]);
           uint32_t stored = sl.data[p] & OM_DEPTH_MASK;
           ++perf_stats_.earlyz_tested;
-          if (earlyz_occluded(depth_func_, cand, stored)) {
+          if (!earlyz_pass(mode.func, cand, stored)) {
             ez.mask[p] &= ~(1u << rsp_k);
             ++perf_stats_.earlyz_culled;
           }
@@ -1924,7 +1979,50 @@ private:
     }
     ez.issue_done = ez.issue_done || (issue_step && issue_last);
     if (ez.issue_done && pending_n == 0) {
-      ez.state = EzState::SEND;
+      ez.issue_k = 0;
+      ez.issue_done = false;
+      ez.state = mode.owns ? EzState::WRITE : EzState::SEND;
+    }
+  }
+
+  // Owned draws: a write request per sample for the pixels that kept it,
+  // storing their candidate in the depth bytes; a sample no pixel kept is
+  // skipped without one. The writes are posted, and the next wave's reads
+  // follow them through the scheduler queue.
+  void ez_write(Slice &slice) {
+    auto &ez = slice.ez;
+    const uint32_t samples = msaa_ ? gfx_rast::RAST_MSAA_SAMPLES : 1u;
+    const bool issue_last = (ez.issue_k == samples - 1);
+    EzLanes issue_cov;
+    for (uint32_t p = 0; p < kEzPixels; ++p) {
+      issue_cov[p] = (ez.mask[p] >> ez.issue_k) & 1;
+    }
+    bool req_fire = false;
+    if (issue_cov.any() && ez.req_queue.ready()) {
+      uint32_t entry = 0;
+      while (ez.writes.at(entry).busy) {
+        ++entry;
+      }
+      auto &wr = ez.writes.at(entry);
+      const auto &zp = ez.wave.prim->zplane;
+      wr.busy = true;
+      wr.lanes = issue_cov;
+      for (uint32_t p = 0; p < kEzPixels; ++p) {
+        int X, Y;
+        ez_pixel_pos(ez, p, X, Y);
+        wr.addr[p] = zbuf_base_ + uint64_t(ez.issue_k) * zbuf_sample_stride_ + uint64_t(Y) * zbuf_pitch_ + uint64_t(X) * 4;
+        wr.data[p] = earlyz_depth(zp, X, Y, ez.zoff[ez.issue_k]);
+      }
+      ++ez.writes_busy;
+      ez.req_queue.push(kEzWriteEntry | entry, cycle_);
+      req_fire = true;
+    }
+    if (req_fire || issue_cov.none()) {
+      if (issue_last) {
+        ez.state = EzState::SEND;
+      } else {
+        ++ez.issue_k;
+      }
     }
   }
 
@@ -2017,12 +2115,13 @@ private:
       req.cluster_dim[d] = 1;
     }
     req.lmem_size = 0;
+    req.num_regs = num_regs_;
     req.block_size = lanes;
     req.is_first_of_cluster = true;
     req.ctx_id = kick_ctx_id_;
     req.has_lane_payload = true;
     for (uint32_t q = 0; q < pack_count_; ++q) {
-      uint64_t stamp = frag_stamp::pack(pack_buf_[q]);
+      const auto stamp = frag_stamp::pack(pack_buf_[q]);
       for (uint32_t sub = 0; sub < VX_FRAG_QUAD_LANES; ++sub) {
         req.lane_payload[q * VX_FRAG_QUAD_LANES + sub] = frag_stamp::lane_slice(stamp, sub);
       }
@@ -2074,11 +2173,14 @@ private:
 
 #if VX_CFG_RASTER_EARLYZ_ENABLED
   // Early-Z config snooped from the OM depth DCRs (the depth buffer is
-  // shared with the ROP). Gated by VX_DCR_OM_EARLYZ_SAFE, which the driver sets
-  // only when the FS has no depth-export and the func is monotonic (LESS/LEQUAL).
+  // shared with the ROP); VX_DCR_OM_EARLYZ_SAFE carries the draw's mode.
   // The whole stage follows the same knob the datapath does, so a configuration
   // without it does not model a cull it would never perform.
-  uint32_t                   earlyz_safe_ = 0;
+  uint32_t earlyz_mode_ = VX_OM_EARLYZ_OFF;
+  bool depth_writemask_ = false;
+  // the stencil state, {back, front} per register, which keeps early-Z from
+  // owning the draw
+  uint32_t stencil_func_ = 0, stencil_zpass_ = 0, stencil_zfail_ = 0;
   // The candidate is the 24-bit unorm plane, so any other depth target never culls.
   bool depth_d24_ = true;
   uint64_t                   zbuf_base_   = 0;   // byte address (ZBUF_ADDR << 6)
@@ -2086,6 +2188,10 @@ private:
   uint32_t zbuf_sample_stride_ = 0; // bytes between sample images
   uint32_t                   depth_func_  = VX_OM_DEPTH_FUNC_ALWAYS;
   uint32_t ez_issue_rr_ = 0;
+  // The write leg: the cycle the last depth write reaches the ocache, and the
+  // level last sent to the OM.
+  uint64_t ez_write_done_ = 0;
+  bool ez_wr_busy_sent_ = false;
 #endif
 
   // Fragment-shader dispatch descriptor (RASTER_FRAG_* DCRs). Persists across
@@ -2112,6 +2218,7 @@ private:
   // every fragment launch of the draw belongs to it and starts there.
   uint8_t                    kick_ctx_id_ = 0;
   uint64_t startup_pc_ = 0;
+  uint32_t num_regs_ = 0;
 
   // Static screen-space tile→core ownership. Each global bin index is owned
   // by exactly one core (bin % total_cores_); this cluster's RasterCore walks
@@ -2189,12 +2296,14 @@ private:
   RasterCore::PerfStats perf_stats_;
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-  // Geometry front end: the armed pipe_arg_t, whether this frame runs on it,
-  // and the record being handed to the walk bin by bin.
-  std::unique_ptr<GeomFrontEnd> geom_;
-  uint64_t geom_arg_ = 0;
+  // Geometry front end: whether VX_DCR_GEOM_ARG's halves are non-zero, whether
+  // this frame runs on it, its busy level, and the record being handed to the
+  // walk bin by bin with its pass's bin-grid width.
+  bool geom_arg_set_[2] = {false, false};
   bool geom_active_ = false;
+  bool geom_busy_ = false;
   std::optional<GeomPrim> geom_cur_;
+  uint32_t geom_cols_ = 0;
   bool geom_walk_busy_ = false;
   uint32_t geom_bL_ = 0, geom_bR_ = 0, geom_bT_ = 0, geom_bB_ = 0;
   uint32_t geom_bx_ = 0, geom_by_ = 0;
@@ -2211,12 +2320,13 @@ RasterCore::RasterCore(const SimContext &ctx, const char *name, Cluster *cluster
     , rcache_req_out(this, kRcacheNumReqs)
     , rcache_rsp_in(this, kRcacheNumReqs, 2)
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-    , geom_req_out(this, GEOM_MEM_PORTS)
-    , geom_rsp_in(this, GEOM_MEM_PORTS, 2)
+    , geom_rec_in(this, 2)
+    , geom_busy_in(this, 2)
 #endif
 #if VX_CFG_RASTER_EARLYZ_ENABLED
     , earlyz_req_out(this, kOcacheNumReqs)
     , earlyz_rsp_in(this, kOcacheNumReqs, 2)
+    , earlyz_wr_busy_out(this)
 #endif
     , kick_in(this) {
   impl_ = new Impl(this, cluster->id());
@@ -2229,7 +2339,7 @@ RasterCore::~RasterCore() {
 
 void RasterCore::on_reset() { impl_->reset(); }
 void RasterCore::on_tick()  { impl_->tick(); }
-void RasterCore::on_frame_kick(const FrameKick &msg) { impl_->frame_kick(msg.ctx_id, msg.startup_pc); }
+void RasterCore::on_frame_kick(const FrameKick &msg) { impl_->frame_kick(msg.ctx_id, msg.startup_pc, msg.num_regs); }
 
 bool RasterCore::running() const {
   return impl_->running();
@@ -2250,10 +2360,6 @@ void RasterCore::set_frag_descriptor(uint64_t frag_entry, uint64_t frag_param) {
 #ifdef VX_CFG_EXT_GEOM_ENABLE
 void RasterCore::geom_dcr_write(uint32_t addr, uint32_t value) {
   impl_->geom_dcr_write(addr, value);
-}
-
-const GeomFrontEnd::PerfStats &RasterCore::geom_perf_stats() const {
-  return impl_->geom_perf_stats();
 }
 #endif
 

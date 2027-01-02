@@ -59,6 +59,29 @@ public:
 #endif
   };
 
+#ifdef VX_CFG_EXT_DXA_ENABLE
+  static MemReqMerge::Ptr dxa_req_port(const char* name, bool noc);
+#endif
+
+  // Each memory port feeds an OM steer that sits in the socket's domain and
+  // crosses into the uncore on its own registered outputs: the ports need no
+  // boundary slice, and each binds straight to its last stage.
+#if defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE) || defined(VX_CFG_EXT_DXA_ENABLE)
+  static constexpr bool kMemPortsSteered = (VX_CFG_NOC_GROUP_SIZE == 0) && (VX_CFG_EXT_OM_ENABLED != 0);
+#else
+  static constexpr bool kMemPortsSteered = false;
+#endif
+
+  // Port zero leaves on the socket memory arbiter's own registers, with no
+  // boundary slice: into its steer, or behind an SM-group switch, whose
+  // return register covers the crossing back. The switch binding marks both
+  // crossings.
+#if defined(VX_CFG_EXT_TEX_ENABLE) || defined(VX_CFG_EXT_RTU_ENABLE) || defined(VX_CFG_EXT_DXA_ENABLE)
+  static constexpr bool kMemPort0Direct = kMemPortsSteered || ((VX_CFG_NOC_GROUP_SIZE != 0) && (VX_CFG_EXT_DXA_ENABLED != 0));
+#else
+  static constexpr bool kMemPort0Direct = false;
+#endif
+
   // The registered stages of the socket's memory ports.
   std::vector<SimPortOut<MemReq>*> mem_req_out;
   std::vector<SimPortIn<MemRsp>*>  mem_rsp_in;
@@ -73,6 +96,9 @@ public:
   ~Socket();
 
   uint32_t id() const { return socket_id_; }
+
+  // The socket's execution domain.
+  uint32_t domain_id() const;
 
   // The cluster-TLB client index of the dMMU; the iMMU's is the next one.
   uint32_t l1_tlb_client() const { return l1_tlb_client_; }
@@ -94,11 +120,11 @@ public:
 
   std::shared_ptr<Core>& core(uint32_t idx);
 
-  // Forwarded cache flush (write-back eviction walk). The walk is a no-op
-  // on write-through caches (`Cache::flush_begin` early-exits); forwarding
-  // ensures a future write-back config exercises the same code path.
+  // DCR cache flush: the cores' dcache flush tokens (Core::dcache_flush_begin);
+  // dcache_flush_done(core_id) is the given core's. The icache, tcache and
+  // rtcache forward no flush, so they are walked.
   void dcache_flush_begin(uint32_t fence_op);
-  bool dcache_flush_done() const;
+  bool dcache_flush_done(uint32_t core_id) const;
   void icache_flush_begin();
   bool icache_flush_done() const;
 #ifdef VX_CFG_EXT_TEX_ENABLE
@@ -125,7 +151,7 @@ public:
   SimPortIn<TlbRsp> &tlb_fill_in(uint32_t mmu);
 
   // The device satp (Cluster::set_mmu_satp): each socket MMU flushes its TLB
-  // on an actual change.
+  // on every commit.
   void set_satp(uint64_t satp);
 #endif
 

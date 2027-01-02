@@ -10,30 +10,77 @@
 name: CI
 
 on:
+  # Pushes run only on the default branch: a branch with a pull request gets
+  # the pull_request run, and a push run of the same commit beside it would
+  # take a second set of the org's 20 hosted job slots. A branch without one
+  # runs CI by dispatch.
   push:
+    branches: [master]
   pull_request:
-  schedule:
-    - cron: '0 6 * * 1'        # Mondays 06:00 UTC — full suite
+  # The nightly and weekly runs are dispatches, one per leg of
+  # ci/schedules.py, from ci_schedule.yml: no run fits three hours with
+  # everything in it (ci/wall_budget.py).
   workflow_dispatch:
     inputs:
       drivers:
-        description: "comma list: simx,rtlsim,xrtsim,opaesim (blank = all)"
+        description: "comma list: simx,rtlsim,xrtsim,opaesim,kriasim,host,rtl,profile (blank = all; host: the driverless cases; rtl: the logic gate alone; profile: every hardware profile on SimX)"
         default: ""
       tier:
-        description: "comma list: smoke,full,nightly (blank = all)"
+        description: "comma list: smoke,full,nightly (blank = all; every tier of every driver does not fit 3 h)"
+        default: ""
+      xlen:
+        description: "32 or 64 (blank = both)"
+        default: ""
+      sim_tool:
+        description: "RTL engine of the rtlsim, xrtsim and opaesim cases: fsim or verilator (blank = the repository variable VX_SIM_TOOL, else fsim)"
+        default: ""
+      weekly:
+        description: "true for a weekly leg (ci/schedules.py): a 7 h run budget rather than 3 h"
+        default: "false"
+      leg:
+        description: "the scheduled leg dispatching this run (ci/schedules.py), which names the run; blank for a hand dispatch"
         default: ""
 
-# ccache stays on: a hosted runner starts every job with an empty cache, so it
-# cannot serve an object built against other headers (the stale-object class
-# seen on persistent machines), and within a job it turns a cell's repeated sim
-# builds and its config-invariant objects (Verilator runtime, host driver) into
-# cache hits.
+# A scheduled leg's run is named after it, so a dispatcher finds the slot
+# already dispatched (ci/schedules.py dispatched); any other run keeps
+# GitHub's name (a blank run-name).
+run-name: ${{ github.event.inputs.leg && format('CI leg {0}', github.event.inputs.leg) || '' }}
+
+# A weekly leg's run budget is 7 h (ci/run_deadline.py); every other run
+# keeps 3 h. A budget counts from the run's first job start: the time the run
+# waits to start does not count.
+env:
+  VX_CI_WEEKLY: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.weekly == 'true' }}
+
+# ccache stays on, with one store the cells share across runs (the caches job
+# below): it keys an object on its compiler, its flags and the contents of
+# every header it read, so a hit is an object of the same inputs. Within a job
+# it turns a cell's repeated sim builds and its config-invariant objects
+# (Verilator runtime, host driver) into cache hits; across runs, the SimX
+# builds of every CONFIGS an earlier run compiled.
+
+# The RTL engine. Cases on rtlsim, xrtsim and opaesim run on fsim, Foldsim's
+# cycle-based engine (VX_SIM_TOOL, ci/testcase.py), which gives the same
+# instructions and cycles as Verilator from the same harness. Verilator stays
+# the engine of the cases that need it (verilator_only: debug traces, the scope
+# analyzer; `ci/testcase.py engines` lists them), and of the engine-parity cases
+# (ci/testcases/engine.yaml), which compare the two engines exactly. The
+# dispatch input sim_tool, else the repository variable VX_SIM_TOOL, can put a
+# whole run back on Verilator.
 
 # A new push supersedes the run of the previous one on the same pull request or
-# branch. The default branch keys each run by its commit, so none is cancelled.
+# branch, which is cancelled. The default branch's pushes share one group that
+# never cancels the run in flight: GitHub keeps that run and only the newest
+# push waiting, and cancels a waiting run a newer push replaces, so merges never
+# queue behind a backlog of master runs. Nothing escapes the skipped commits:
+# a push plans each cell from the last commit where it passed
+# (ci/last_green.py), so the newest run covers every change since. The default branch's other events keep a group
+# per commit, and a dispatch per commit and leg (its inputs), so two scheduled
+# legs on one commit never replace each other. The branch is named, as on.push
+# and the ASIC-gate arming name it.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && github.sha || github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.ref != 'refs/heads/master' && github.ref || (github.event_name == 'push' && 'default-branch' || github.sha) }}${{ github.event_name == 'workflow_dispatch' && format('-{0}-{1}-{2}', github.event.inputs.drivers, github.event.inputs.tier, github.event.inputs.xlen) || '' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/master' }}
 
 jobs:
   # ---------------------------------------------------------------------------
@@ -42,31 +89,49 @@ jobs:
   # ---------------------------------------------------------------------------
   plan:
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
     permissions:
       actions: write
       contents: read
     outputs:
       cells: ${{ steps.q.outputs.cells }}
+      cells_cold: ${{ steps.q.outputs.cells_cold }}
       run: ${{ steps.q.outputs.run }}
       profile: ${{ steps.q.outputs.profile }}
       toolchain: ${{ steps.vers.outputs.toolchain }}
-      runtimes: ${{ steps.runtimes.outputs.cache-matched-key }}
+      rtl_lint_matrix: ${{ steps.q.outputs.rtl_lint_matrix }}
+      baseline_design: ${{ steps.q.outputs.baseline_design }}
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
       # The ASIC gate's nightly stays disabled until a push gives it something
-      # to synthesize; it disables itself again when it starts. An
-      # indeterminate diff arms it. Arming never fails CI: a miss only delays
+      # to synthesize; it disables itself again when it starts. The diff runs
+      # from the newest earlier master push whose run reached this step, not
+      # from the previous push: a push whose run a newer one replaced while
+      # waiting (the concurrency group above) never armed, so its changes stay
+      # in the diff. Not from the last green commit either: a red master would
+      # then re-arm the same synthesis inputs on every push. No such run (an
+      # indeterminate diff) arms it. Arming never fails CI: a miss only delays
       # the gate to the next qualifying push.
       - name: Arm the ASIC gate
         if: github.event_name == 'push' && github.ref == 'refs/heads/master'
         env:
           GH_TOKEN: ${{ github.token }}
-          BASE: ${{ github.event.before }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -uo pipefail
-          INPUTS='^(hw/|VX_config\.toml$|VX_types\.toml$|VERSION$|ci/(asic_gate|synth_gate|synth_report)\.py$|ci/testcases/asic_gate\.yaml$|ci/baselines/synthesis/yosys/|\.github/workflows/asic_gate\.yml$)'
+          BASE=""
+          for c in $(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$REF_NAME&event=push&per_page=30" \
+                       --jq ".workflow_runs[] | select(.id < $GITHUB_RUN_ID) | \"\\(.id):\\(.head_sha)\"" || true); do
+            id=${c%%:*} sha=${c#*:}
+            git merge-base --is-ancestor "$sha" HEAD 2>/dev/null || continue
+            armed=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/jobs?per_page=100" \
+                      --jq '.jobs[] | select(.name == "plan") | .steps[] | select(.name == "Arm the ASIC gate") | .conclusion' || true)
+            if [ "$armed" = success ]; then BASE=$sha; break; fi
+          done
+          echo "last master push that ran this step: ${BASE:-none}"
+          INPUTS='^(hw/|VX_config\.toml$|VX_types\.toml$|VERSION$|profiles/|ci/(asic_gate|synth_gate|synth_report|gen_config)\.py$|ci/testcases/(asic_gate|logic_gate)\.yaml$|ci/baselines/synthesis/yosys/|\.github/workflows/asic_gate\.yml$)'
           if git cat-file -e "${BASE}^{commit}" 2>/dev/null \
              && ! git diff --name-only "$BASE" HEAD | grep -qE "$INPUTS"; then
             echo "no synthesis input changed; the ASIC gate stays as it is"
@@ -76,104 +141,133 @@ jobs:
             && echo "ASIC gate armed for tonight" \
             || echo "::warning::could not enable asic_gate.yml; the next qualifying push retries"
       - run: pip install --quiet pyyaml
-      # Resolve the toolchain identity once per run: probed below, and handed to
-      # every setup-vortex so all jobs key the cache `tools` is saved under
+      # Resolve the toolchain identity once per run, handed to every setup-vortex
+      # so all jobs key the cache `tools` is saved under
       # (`${{ runner.os }}-toolchain-<rev>-<sha>-<profile>`) on the same commit.
       - name: Read toolchain rev
         id: vers
         run: |
           rev=$(bash ci/toolchain_rev.sh)
           echo "toolchain=$rev" >> "$GITHUB_OUTPUT"
-      # Probe (lookup-only, no download) whether this toolchain has a cache. A
-      # MISS — deleted, expired (GitHub's 7-day eviction), the pinned tag moved to
-      # new prebuilts, or first run — means the build job will REBUILD the
-      # toolchain, which affects every driver. We force full coverage on that.
-      # Either profile counts as a hit: the toolchain is the same prebuilt commit,
-      # and a run forced to full coverage only ever saves the `full` cache, so
-      # requiring `lite` would force full coverage again on every later push.
-      - name: Probe toolchain cache
-        id: tc
-        uses: actions/cache/restore@v4
-        with:
-          path: tools
-          key: ${{ runner.os }}-toolchain-${{ steps.vers.outputs.toolchain }}-lite
-          restore-keys: ${{ runner.os }}-toolchain-${{ steps.vers.outputs.toolchain }}-
-          lookup-only: true
+      # The catalog's checks, on the committed runtimes: the smoke budget
+      # (X-EV-9) holds what a change chose, so the times a run measured (a cold
+      # class store's builds) never fail every plan after it.
+      - name: Lint the catalog
+        run: |
+          python3 ci/testcase.py lint
+          python3 ci/smoke_budget.py
       # The per-case times the shards are balanced on, as the newest master
-      # run recorded them (the runtimes job below); the committed table until
-      # one has. Every shard restores the same entry, so plan and pytest --shard
-      # split a cell identically.
+      # run recorded them (the caches job below); the committed table until
+      # one has. The entries are keyed on the committed table, so committing a
+      # new one starts their chain over from it.
+      - name: Key the recorded runtimes
+        id: runtimes_key
+        run: echo "prefix=runtimes-$(git hash-object ci/runtimes.json | cut -c1-12)-" >> "$GITHUB_OUTPUT"
       - name: Restore the recorded runtimes
         id: runtimes
         uses: actions/cache/restore@v4
         with:
           path: ci/runtimes.json
-          key: runtimes-${{ github.run_id }}
-          restore-keys: runtimes-
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+          restore-keys: ${{ steps.runtimes_key.outputs.prefix }}
+      # Every shard reads the table this plan split on from the run's
+      # artifact, so plan and pytest --shard split a cell identically. Not from
+      # the cache: GitHub can evict the entry while the shards wait in the
+      # queue, and a shard that fell back to another table would split its
+      # cell differently from its siblings.
+      - name: Hand the runtimes to the shards
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtimes
+          path: ci/runtimes.json
       - name: Plan matrix
         id: q
         env:
           EVENT: ${{ github.event_name }}
           IN_DRIVERS: ${{ github.event.inputs.drivers }}
           IN_TIER: ${{ github.event.inputs.tier }}
-          TOOLCHAIN_CACHE_HIT: ${{ steps.tc.outputs.cache-matched-key != '' }}
+          IN_XLEN: ${{ github.event.inputs.xlen }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
           GH_TOKEN: ${{ github.token }}
           REF_NAME: ${{ github.ref_name }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           set -euo pipefail
-          # Driver/tier policy by event (workflow_dispatch overrides).
+          # Driver/tier policy by event (workflow_dispatch overrides). A pull
+          # request and a push plan no driver of their own: the diff plans
+          # them, at the smoke tier, through testcase.py's path table
+          # (_PATH_ROWS: a docs-only diff runs no test cell; software runs
+          # simx and rtlsim on the cases it reaches; the RTL runs rtlsim, the
+          # logic gate and the sim_gate suites; a build file, this workflow
+          # among them, runs every smoke case of both; the harness or a file no
+          # row names runs every driver). The diff
+          # selects what of rtl-lint runs too: all of it for a change that
+          # reaches the RTL or this planner (or an indeterminate one); only the
+          # builds new since the base for a change to the test cases alone
+          # (testcase.py lint-scope); else none. A run of every tier lints all
+          # of it. A new toolchain (VERSION's TOOLCHAIN_REV since the base) is an
+          # indeterminate diff: every driver at the event's tiers and all of
+          # rtl-lint. A toolchain cache miss alone (evicted) only rebuilds the
+          # cache: the same prebuilt release tests the same.
           case "$EVENT" in
-            schedule)          DRIVERS=""; TIER="" ;;                        # everything
-            pull_request)      DRIVERS="simx,rtlsim"; TIER="smoke,full" ;;
-            push)              DRIVERS="simx"; TIER="smoke" ;;
+            pull_request)      DRIVERS=""; TIER="smoke" ;;
+            push)              DRIVERS=""; TIER="smoke" ;;
             workflow_dispatch) DRIVERS="$IN_DRIVERS"; TIER="$IN_TIER" ;;
             *)                 DRIVERS="simx"; TIER="smoke" ;;
           esac
-          # Toolchain (re)built -> 100% coverage. If the toolchain cache missed
-          # (deleted / out-of-date / evicted / key changed / first run) the build
-          # will rebuild the toolchain, which affects EVERY driver — so validate
-          # them all (drivers="" tier="" = everything) instead of the event
-          # default. schedule is already full; workflow_dispatch is an explicit
-          # manual choice, so leave those.
-          if [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; then
-            if [ "${TOOLCHAIN_CACHE_HIT:-}" != "true" ]; then
-              echo "toolchain cache miss -> rebuild -> forcing 100% full coverage"
-              DRIVERS=""; TIER=""
-            fi
+          #
+          # A push plans each cell (category x driver x xlen, and each rtl-lint
+          # shard) from the newest commit where that cell passed
+          # (ci/last_green.py), not from the previous push nor from the last
+          # commit the whole run passed: a failed or cancelled cell verified
+          # nothing, so its changes stay in its own diff, and one red cell
+          # re-runs itself instead of every driver. A cell with no such commit
+          # (or an API failure) has an indeterminate diff and is planned as
+          # one. A pull request plans from its base.
+          F=""; LINT=""
+          if [ "$EVENT" = "push" ]; then
+            python3 ci/testcase.py cell-keys --tier="$TIER" > "$RUNNER_TEMP/cell_keys.json"
+            python3 ci/last_green.py --repo "$GITHUB_REPOSITORY" --branch "$REF_NAME" \
+              --branch "$DEFAULT_BRANCH" --want "$RUNNER_TEMP/cell_keys.json" --red "$RUNNER_TEMP/cell_red.json" \
+              > "$RUNNER_TEMP/cell_bases.json" || echo '{}' > "$RUNNER_TEMP/cell_bases.json"
+            echo "cells with a passing run: $(jq length "$RUNNER_TEMP/cell_bases.json") of $(jq length "$RUNNER_TEMP/cell_keys.json")"
+            # A cell runs the cases its own diff reaches (path_selected), but
+            # a red one, which runs whole until it passes.
+            F="--cell-bases=$RUNNER_TEMP/cell_bases.json --cell-red=$RUNNER_TEMP/cell_red.json"
+            LINT="--cell-bases=$RUNNER_TEMP/cell_bases.json"
+          elif [ "$EVENT" = "pull_request" ]; then
+            echo "drivers from the diff: $(python3 ci/testcase.py drivers --changed-from="$PR_BASE" || echo ALL)"
+            # The drivers the diff plans, the cases whose touches it reaches
+            # and those without touches (testcase.py path_selected), the
+            # sim_gate suites it plans or touches, whole.
+            F="--changed-from=$PR_BASE --gate-changed-from=$PR_BASE --drivers-from-diff"
+            LINT="--changed-from=$PR_BASE"
           fi
-          # Change-aware driver escalation: simx is a separate C++ model and cannot
-          # exercise the RTL, so a change under hw/rtl, hw/dpi, sim/rtlsim|xrtsim|
-          # opaesim, or vendored RTL must force the matching sim driver in even on a
-          # push (which is otherwise simx-only). A push diffs from the last commit
-          # CI passed, not from the previous push: a failed or cancelled run
-          # verified nothing, so its changes must stay in the diff. An
-          # indeterminate diff (no such commit, no base) escalates to full coverage.
-          if { [ "$EVENT" = "push" ] || [ "$EVENT" = "pull_request" ]; } && [ -n "$DRIVERS" ]; then
-            BASE="$PR_BASE"
-            if [ "$EVENT" = "push" ]; then
-              BASE=$(python3 ci/last_green.py --repo "$GITHUB_REPOSITORY" \
-                       --branch "$REF_NAME" --branch "$DEFAULT_BRANCH" || true)
-              echo "last green commit: ${BASE:-none}"
-            fi
-            ESC=$(python3 ci/testcase.py drivers --changed-from="$BASE" || echo ALL)
-            if [ "$ESC" = "ALL" ]; then
-              echo "indeterminate diff -> full driver coverage"; DRIVERS=""
-            elif [ -n "$ESC" ]; then
-              DRIVERS=$(printf '%s\n' "$DRIVERS" "$ESC" | tr ',' '\n' | grep . | sort -u | paste -sd,)
-              echo "RTL-affecting change -> drivers=$DRIVERS"
-            fi
+          if [ -z "$TIER" ]; then
+            LINT="--full"
           fi
-          F=""
           [ -n "$DRIVERS" ] && F="$F --drivers=$DRIVERS"
           [ -n "$TIER" ] && F="$F --tier=$TIER"
+          [ "$EVENT" = "workflow_dispatch" ] && [ -n "$IN_XLEN" ] && F="$F --xlen=$IN_XLEN"
           cells=$(python3 ci/testcase.py matrix $F)
+          # The same plan on cold sim builds, for a run whose cells find no
+          # class store saved on their fsim tools (the setup job looks).
+          cells_cold=$(python3 ci/testcase.py matrix $F --builds=cold)
+          lint="[]"
+          [ -n "$LINT" ] && lint=$(python3 ci/testcase.py lint-plan $LINT)
           echo "cells=$cells" >> "$GITHUB_OUTPUT"
-          [ "$cells" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
+          echo "cells_cold=$cells_cold" >> "$GITHUB_OUTPUT"
+          echo "rtl_lint_matrix=$lint" >> "$GITHUB_OUTPUT"
+          echo "rtl-lint: $lint"
+          # The baseline-design job, on a pull request whose diff changes a
+          # synthesis baseline or its check (testcase.py baseline-design).
+          bd=false
+          [ "$EVENT" = "pull_request" ] && bd=$(python3 ci/testcase.py baseline-design --changed-from="$PR_BASE")
+          echo "baseline_design=$bd" >> "$GITHUB_OUTPUT"
+          # A red rtl-lint shard runs again even when no cell is planned.
+          [ "$cells" = "[]" ] && [ "$lint" = "[]" ] && echo "run=false" >> "$GITHUB_OUTPUT" || echo "run=true" >> "$GITHUB_OUTPUT"
           # full toolchain (SST build + gem5) only when a cell needs sst or gem5
           if echo "$cells" | grep -qE '"needs": \[[^]]*"(sst|gem5)"'; then echo "profile=full" >> "$GITHUB_OUTPUT"; else echo "profile=lite" >> "$GITHUB_OUTPUT"; fi
-          python3 ci/testcase.py lint
 
   # ---------------------------------------------------------------------------
   # boundaries — the source-layering guards, on every event. They are static
@@ -182,6 +276,7 @@ jobs:
   # ---------------------------------------------------------------------------
   boundaries:
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -202,6 +297,31 @@ jobs:
         run: bash ci/check_foldsim_discovery.sh
 
   # ---------------------------------------------------------------------------
+  # baseline-design — whether a synthesis baseline the pull request
+  # re-records was measured on the design it merges with
+  # (ci/check_baseline_design.py): the checkout is the merge commit, so a
+  # re-record measured before the base moved is reported, with the design
+  # commits it did not measure, as a warning and in the step summary. It does
+  # not fail: a long re-record is not redone for every commit that lands.
+  # Planned only for a diff that changes a baseline or the check.
+  # ---------------------------------------------------------------------------
+  baseline-design:
+    needs: plan
+    if: github.event_name == 'pull_request' && needs.plan.outputs.baseline_design == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Re-recorded synthesis baselines were measured on this design
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: python3 ci/check_baseline_design.py "origin/$BASE_REF"
+
+  # ---------------------------------------------------------------------------
   # style — the mechanical style rules (docs/guidelines/verilog/style.md,
   # cpp/style.md) and the mechanical part of X-CMT-1 (comments_naming.md), on
   # the lines a pull request adds. Report-only for findings: it lists them and
@@ -211,6 +331,7 @@ jobs:
   style:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-22.04
+    timeout-minutes: 15
     permissions:
       contents: read
     steps:
@@ -284,6 +405,13 @@ jobs:
     needs: plan
     if: needs.plan.outputs.run == 'true'
     runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      fsim_tools: ${{ steps.fsim.outputs.tools }}
+      builds: ${{ steps.builds.outputs.builds }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -294,6 +422,50 @@ jobs:
           profile: ${{ needs.plan.outputs.profile }}
           toolchain: ${{ needs.plan.outputs.toolchain }}
           prepare: true
+      # The fsim class store is keyed on fsim's own files, not on the
+      # toolchain release: a release that leaves them as they were keeps the
+      # store warm. fsim keys every entry on the digests of the tools it
+      # compiled with, so a store restored across releases only ever misses.
+      - name: Key the fsim class store
+        id: fsim
+        run: |
+          tools=$(python3 ci/cache_store.py tools-id tools/foldsim)
+          echo "fsim tools: $tools"
+          echo "tools=$tools" >> "$GITHUB_OUTPUT"
+      # Whether the cells will restore a class store saved on these tools, as
+      # the tests job's restore matches it, at a commit with HEAD's RTL:
+      # without one, or past an RTL change, sim builds compile their classes
+      # anew, and the tests job runs the plan weighed on cold builds
+      # (testcase.py matrix --builds=cold; ci/cache_store.py plan-builds).
+      - name: Look up the fsim class store (x32)
+        id: store32
+        uses: actions/cache/restore@v4
+        with:
+          path: .fsim_classes
+          key: fsim-store-${{ runner.os }}-${{ steps.fsim.outputs.tools }}-x86-64-v3-32-
+          restore-keys: fsim-store-${{ runner.os }}-${{ steps.fsim.outputs.tools }}-x86-64-v3-32-
+          lookup-only: true
+      - name: Look up the fsim class store (x64)
+        id: store64
+        uses: actions/cache/restore@v4
+        with:
+          path: .fsim_classes
+          key: fsim-store-${{ runner.os }}-${{ steps.fsim.outputs.tools }}-x86-64-v3-64-
+          restore-keys: fsim-store-${{ runner.os }}-${{ steps.fsim.outputs.tools }}-x86-64-v3-64-
+          lookup-only: true
+      - name: Weigh the sim builds
+        id: builds
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
+          STORE32: ${{ steps.store32.outputs.cache-matched-key }}
+          STORE64: ${{ steps.store64.outputs.cache-matched-key }}
+        run: |
+          builds=warm
+          if [ "$SIM_TOOL" = fsim ]; then
+            builds=$(python3 ci/cache_store.py plan-builds --head "$GITHUB_SHA" --key "$STORE32" --key "$STORE64" || echo cold)
+          fi
+          echo "builds=$builds" >> "$GITHUB_OUTPUT"
 
   # ---------------------------------------------------------------------------
   # build — one build tree per xlen, shared by all that xlen's test cells.
@@ -306,6 +478,7 @@ jobs:
       matrix:
         xlen: [32, 64]
     runs-on: ubuntu-22.04
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
         with:
@@ -326,33 +499,59 @@ jobs:
         with:
           name: build-${{ matrix.xlen }}
           path: build${{ matrix.xlen }}
+      # An object `make clean` leaves behind is linked into the next build
+      # unchanged, whatever third-party header it was compiled against.
+      - name: make clean leaves no object
+        run: |
+          make -C build${{ matrix.xlen }} clean -s
+          left=$(cd build${{ matrix.xlen }} && find . -name '*.o')
+          [ -z "$left" ] || { echo "make clean left:"; echo "$left"; exit 1; }
 
   # ---------------------------------------------------------------------------
-  # tests — one cell per (category, driver, xlen); pytest selects via markers.
-  # A cell whose recorded runtime exceeds ci/testcase.py's SHARD_BUDGET_S is
-  # planned as several shards (`shard` of `shards`), balanced on the per-case
-  # times in ci/runtimes.json, so every cell fits the 3 h timeout.
+  # rtl-lint — Verilator's lint of every RTL build the tests run on fsim. A
+  # Verilator build stops on any -Wall warning, which is how each configuration
+  # a case builds is linted; an fsim build does not lint, so the builds the
+  # cells run on fsim are linted here instead, once per distinct top, CONFIGS
+  # and case environment (`ci/testcase.py rtl-lint --list` prints them). A lint
+  # takes up to 12 GB (a wide tensor core): four run at a time, each under a
+  # quarter of the runner's memory, and one that needs more runs again alone.
+  # The sim_gate images (25-81 GB each) are too large for a hosted runner: they
+  # lint nightly on the self-hosted one (sim_parts.yml; testcase.py
+  # SELF_HOSTED_LINT), with any other case's build that lints over 12 GB
+  # (lint_self_hosted), so `--runner hosted` lints every other build. Each lint
+  # prints its line as it ends, so a runner that dies names what it was doing. Two shards per XLEN keep each job near half an hour, beside the tests. All
+  # of it runs on a full run and for a change that reaches the RTL or the
+  # planner (or an indeterminate diff); a change to the test cases alone lints
+  # the builds it adds (one job per XLEN); any other change pays nothing. A
+  # push plans each XLEN, and each shard, from its own last pass (testcase.py
+  # lint-plan), so a red shard runs again alone.
   # ---------------------------------------------------------------------------
-  tests:
+  rtl-lint:
     needs: [plan, build]
-    if: needs.plan.outputs.run == 'true'
-    name: tests (${{ matrix.category }}, ${{ matrix.driver }}, ${{ matrix.xlen }}${{ matrix.shards && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }})
+    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.rtl_lint_matrix != '[]'
+    name: rtl-lint (${{ matrix.xlen }}${{ matrix.from && ', new builds' || format(', {0}/{1}', matrix.shard, matrix.shards) }})
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.cells) }}
+        include: ${{ fromJSON(needs.plan.outputs.rtl_lint_matrix) }}
     runs-on: ubuntu-22.04
-    timeout-minutes: 180
+    timeout-minutes: 140
     env:
-      CELL: ${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}${{ matrix.shards && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}
+      VX_SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
+      LINT_FROM: ${{ matrix.from }}
+      LINT_SHARDS: ${{ matrix.shards }}
     steps:
       - uses: actions/checkout@v4
         with:
-          # logic_gate builds its pull request's merge base, so it needs history and
-          # the submodules' git data (the third_party cache holds only their working
-          # trees, whose .git files point into an uncached .git/modules).
-          fetch-depth: ${{ matrix.category == 'logic_gate' && github.event_name == 'pull_request' && '0' || '1' }}
-          submodules: ${{ matrix.category == 'logic_gate' && github.event_name == 'pull_request' && 'recursive' || 'false' }}
+          # --changed-from reads the base's test cases from history
+          fetch-depth: ${{ matrix.from && '0' || '1' }}
+      # The run's wall budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's wall budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 5 --need 10) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Setup Vortex
         uses: ./.github/actions/setup-vortex
         with:
@@ -362,29 +561,113 @@ jobs:
         with:
           name: build-${{ matrix.xlen }}
           path: build${{ matrix.xlen }}
-      - name: Restore the runtimes the plan used
-        if: matrix.shards && needs.plan.outputs.runtimes
-        uses: actions/cache/restore@v4
-        with:
-          path: ci/runtimes.json
-          key: ${{ needs.plan.outputs.runtimes }}
-          fail-on-cache-miss: true
-      - name: Use them in the build tree
-        if: matrix.shards && needs.plan.outputs.runtimes
-        run: cp ci/runtimes.json build${{ matrix.xlen }}/ci/runtimes.json
-      - name: Per-category deps
+      - name: Lint the fsim builds
         run: |
-          case "${{ matrix.category }}" in
-            vulkan) sudo bash ./ci/install_dependencies.sh --vulkan ;;
-          esac
+          cd build${{ matrix.xlen }}
+          chmod -R +x .
+          # The limit is what the run's budget leaves (the deadline step),
+          # at most 130 min of the job's 140.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
+          VX_XLEN=${{ matrix.xlen }} timeout -s INT -k 2m ${LIMIT}m python3 ci/testcase.py rtl-lint --runner hosted --shard ${{ matrix.shard }}/$LINT_SHARDS \
+            ${LINT_FROM:+--changed-from "$LINT_FROM"}
+
+  # ---------------------------------------------------------------------------
+  # tests — one cell per (category, driver, xlen) at the planned tiers; pytest
+  # selects via markers. A cell whose recorded runtime exceeds ci/testcase.py's
+  # SHARD_BUDGET_S is planned as several shards (`shard` of `shards`), balanced
+  # on the per-case times in ci/runtimes.json, so every cell fits the 3 h
+  # timeout; the small cells of one driver and xlen share a job (`a+b+c`).
+  # ---------------------------------------------------------------------------
+  tests:
+    needs: [plan, setup, build]
+    if: needs.plan.outputs.run == 'true' && needs.plan.outputs.cells != '[]'
+    # A cell planned without the smoke tier names its tiers, and one on another
+    # engine than fsim names it: ci/last_green.py counts a passing cell as one
+    # that ran the smoke cases at least, on fsim.
+    name: tests (${{ matrix.category }}, ${{ matrix.driver }}, ${{ matrix.xlen }}${{ matrix.shards && format(', {0}/{1}', matrix.shard, matrix.shards) || '' }}${{ (matrix.tier && !contains(format(',{0},', matrix.tier), ',smoke,')) && format(', {0}', matrix.tier) || '' }}${{ (github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim') != 'fsim' && format(', {0}', github.event.inputs.sim_tool || vars.VX_SIM_TOOL) || '' }})
+    # Any other run starts at most 16 cells of the org's 20 hosted job slots
+    # (ci/wall_budget.py CELL_SLOTS), so a pull request finds slots free; its
+    # cells start longest first, so no measured run waited longer for it. A
+    # pull request's run can be held to CI_PR_MAX_PARALLEL (repository
+    # variable), so one large pull request cannot hold the default branch's
+    # runs in the queue. Unset, no cap: a static cap also idles slots while no
+    # default-branch run waits.
+    strategy:
+      fail-fast: false
+      max-parallel: ${{ github.event_name == 'pull_request' && fromJSON(vars.CI_PR_MAX_PARALLEL || '256') || 16 }}
+      matrix:
+        include: ${{ fromJSON(needs.setup.outputs.builds == 'cold' && needs.plan.outputs.cells_cold || needs.plan.outputs.cells) }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 140
+    env:
+      CELL: ${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}${{ matrix.shards && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}
+      VX_SIM_TOOL: ${{ github.event.inputs.sim_tool || vars.VX_SIM_TOOL || 'fsim' }}
+      # fsim's simulation threads: a hosted runner's 4 vCPUs are 2 cores, and
+      # rtlsim's host thread takes one of them.
+      FSIM_THREADS: 2
+      # fsim's class store (restored below, merged by the caches job): every
+      # class compiled for x86-64-v3, which every hosted runner runs, so runners
+      # of different CPUs share its entries. The cap is over the stores'
+      # limits (3 GB, 4 GB) by one cell's classes (about 0.5 GB), so a cell
+      # never trims what it restored.
+      FOLDSIM_CPU_CACHE: ${{ github.workspace }}/.fsim_classes
+      FOLDSIM_CPU_CACHE_MAX: 4608M
+      FOLDSIM_CPU_MARCH: x86-64-v3
+      # The SimX (and harness) objects, through ccache: restored below, merged
+      # by the caches job.
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      # A hung case fails alone instead of running into the job's limit: each
+      # case is killed after 4x the wall time CI recorded for it (ci/runtimes.json,
+      # else its est_s; a case with neither runs to the job's interrupt), never
+      # under 30 min, and a device command the CP leaves
+      # unretired for half of that aborts with the driver's queue diagnostic
+      # (VORTEX_CP_POLL_TIMEOUT_S, set per case by ci/testcase.py).
+      VX_CI_CASE_TIMEOUT_FACTOR: 4
+      VX_CI_CASE_TIMEOUT_MIN: 1800
+      # one row per driver build: driver, engine, seconds, status, app, CONFIGS
+      VX_BUILD_TIMES: ${{ github.workspace }}/build-times-${{ matrix.category }}-${{ matrix.driver }}-${{ matrix.xlen }}${{ matrix.shards && format('-{0}of{1}', matrix.shard, matrix.shards) || '' }}.tsv
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          # logic_gate builds its pull request's merge base, so it needs history and
+          # the submodules' git data (the third_party cache holds only their working
+          # trees, whose .git files point into an uncached .git/modules).
+          fetch-depth: ${{ matrix.category == 'logic_gate' && github.event_name == 'pull_request' && '0' || '1' }}
+          submodules: ${{ matrix.category == 'logic_gate' && github.event_name == 'pull_request' && 'recursive' || 'false' }}
+      # The run's wall budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's wall budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 15 --need 10) && echo "left=$left" >> "$GITHUB_OUTPUT"
+      - name: Setup Vortex
+        uses: ./.github/actions/setup-vortex
+        with:
+          profile: ${{ needs.plan.outputs.profile }}
+          toolchain: ${{ needs.plan.outputs.toolchain }}
+      - uses: actions/download-artifact@v4
+        with:
+          name: build-${{ matrix.xlen }}
+          path: build${{ matrix.xlen }}
+      - name: Download the runtimes the plan used
+        if: matrix.shards
+        uses: actions/download-artifact@v4
+        with:
+          name: runtimes
+          path: ${{ runner.temp }}/runtimes
+      - name: Use them in the build tree
+        if: matrix.shards
+        run: cp "$RUNNER_TEMP/runtimes/runtimes.json" build${{ matrix.xlen }}/ci/runtimes.json
       # A check's cell gathers cases from every category, so per-case tools are
-      # keyed on the cell's needs, not its name.
+      # keyed on the cell's needs, not its name. The Vulkan group comes with
+      # setup-vortex in every profile.
       - name: Per-case deps
-        if: contains(matrix.needs, 'mpi') || contains(matrix.needs, 'gem5') || (contains(matrix.needs, 'vulkan') && matrix.category != 'vulkan')
+        if: contains(matrix.needs, 'mpi') || contains(matrix.needs, 'gem5')
         run: |
           ${{ contains(matrix.needs, 'mpi') && 'sudo bash ./ci/install_dependencies.sh --mpi' || 'true' }}
           ${{ contains(matrix.needs, 'gem5') && 'sudo bash ./ci/install_dependencies.sh --gem5' || 'true' }}
-          ${{ (contains(matrix.needs, 'vulkan') && matrix.category != 'vulkan') && 'sudo bash ./ci/install_dependencies.sh --vulkan' || 'true' }}
       # ASAP7's downloads are content-addressed by its manifest, so the
       # manifest's hash is the cache key. A hit skips the fetch from GitHub,
       # which can fail a whole cell on a transient 5xx.
@@ -394,11 +677,6 @@ jobs:
         with:
           path: build${{ matrix.xlen }}/hw/syn/libs/asap7/downloads
           key: asap7-downloads-${{ hashFiles('hw/syn/libs/asap7/manifest.txt') }}
-      - name: Per-case tools
-        if: contains(matrix.needs, 'foldsim')
-        run: |
-          (cd build${{ matrix.xlen }} && bash ci/toolchain_install.sh --foldsim)
-          pip install --quiet "pyslang>=11,<13"
       - name: Per-case tools (Beacon)
         if: contains(matrix.needs, 'beacon')
         run: |
@@ -449,29 +727,95 @@ jobs:
       - name: List the restored reference builds
         if: steps.mb.outputs.base
         run: python3 -c "import sys; sys.path.insert(0, 'ci'); import synth_gate; print('\n'.join(synth_gate.reference_cache_done('.beacon_ref')))" > "$RUNNER_TEMP/beacon_ref_done"
-      - name: Run cell
+      # One fsim store per XLEN on fsim's tools and one SimX ccache, the
+      # newest the caches job saved. fsim checks every entry against the tools
+      # that read it, and ccache every object against its compiler and inputs,
+      # so a restore decides only how much is reused, never what is built.
+      # Without a store on these tools, one keyed on this toolchain release
+      # serves.
+      - name: Restore the fsim class store
+        id: fsim_store
+        if: env.VX_SIM_TOOL == 'fsim'
+        uses: actions/cache/restore@v4
+        with:
+          path: .fsim_classes
+          key: fsim-store-${{ runner.os }}-${{ needs.setup.outputs.fsim_tools }}-x86-64-v3-${{ matrix.xlen }}-
+          restore-keys: |
+            fsim-store-${{ runner.os }}-${{ needs.setup.outputs.fsim_tools }}-x86-64-v3-${{ matrix.xlen }}-
+            fsim-store-${{ runner.os }}-${{ needs.plan.outputs.toolchain }}-x86-64-v3-${{ matrix.xlen }}-
+      - name: Restore the SimX ccache
+        uses: actions/cache/restore@v4
+        with:
+          path: .ccache
+          key: ccache-${{ runner.os }}-
+          restore-keys: ccache-${{ runner.os }}-
+      # What the cell writes into the stores after this stamp is what it packs
+      # for the caches job. (Nothing per run goes into an FSIM_* or FOLDSIM_*
+      # variable: fsim keys its models on those as build settings.)
+      - name: Stamp the restored stores
         run: |
+          mkdir -p .fsim_classes .ccache
+          touch "$RUNNER_TEMP/stores_restored"
+          sleep 1
+          echo "fsim class store: $(du -sh .fsim_classes | cut -f1) restored; ccache: $(du -sh .ccache | cut -f1)"
+      - name: Run cell
+        env:
+          CELL_CASES: ${{ matrix.cases }}
+          # A store saved on these fsim tools, at HEAD's RTL (setup's verdict):
+          # the cell's sim builds are warm, and ci/record_runtimes.py records
+          # them (conftest's store_warm). A store saved before an RTL change
+          # recompiles the changed classes, so its builds are cold ones.
+          # VX_PLAN_BUILDS: the sim builds the plan weighed, so --shard
+          # splits the cell as it did.
+          VX_PLAN_BUILDS: ${{ matrix.builds }}
+          VX_STORE_WARM: ${{ needs.setup.outputs.builds != 'cold' && startsWith(steps.fsim_store.outputs.cache-matched-key, format('fsim-store-{0}-{1}-', runner.os, needs.setup.outputs.fsim_tools)) && '1' || '0' }}
+        run: |
+          # The cell's memory every 10 s, kept for the artifact only when the
+          # step fails: what a runner OOM kill or a timeout ran beside.
+          MEM_LOG="$GITHUB_WORKSPACE/mem-$CELL.log"
+          bash ci/mem_sampler.sh start "$MEM_LOG" || true
+          trap 'bash "$GITHUB_WORKSPACE/ci/mem_sampler.sh" stop "$MEM_LOG" "$?" || true' EXIT
           cd build${{ matrix.xlen }}
           chmod -R +x .
           # The planner owns what a cell selects, so the cell runs exactly the
-          # cases it was planned (and, if sharded, split) from.
-          EXPR=$(python3 ci/testcase.py expr --cell="${{ matrix.category }}" --driver="${{ matrix.driver }}")
+          # cases it was planned (and, if sharded, split) from: its categories
+          # (several, '+'-joined, for a packed cell), driver and tiers, and of
+          # a path-scaled cell the cases its diff reaches (`cases`).
+          EXPR=$(python3 ci/testcase.py expr --cell="${{ matrix.category }}" --driver="${{ matrix.driver }}" --tier="${{ matrix.tier }}")
+          CASES=()
+          [ -n "$CELL_CASES" ] && CASES=(--cases="$CELL_CASES")
           SHARD=()
           [ -n "${{ matrix.shards }}" ] && SHARD=(--shard="${{ matrix.shard }}/${{ matrix.shards }}")
           # Interrupted before the job's timeout, pytest still writes the junit
-          # report, so the runtimes job records the cases a too-long shard did
+          # report, so the caches job records the cases a too-long shard did
           # finish and the next plan splits it; a cancelled job records nothing.
-          VX_XLEN=${{ matrix.xlen }} timeout -s INT -k 2m 170m python3 -m pytest ci -m "$EXPR" --strict-markers \
-            "${SHARD[@]}" -v \
+          # The limit is what the run's budget leaves (the deadline step),
+          # at most 130 min of the job's 140.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 135 ? LEFT - 5 : 130 ))
+          VX_XLEN=${{ matrix.xlen }} timeout -s INT -k 2m ${LIMIT}m python3 -m pytest ci -m "$EXPR" --strict-markers \
+            "${CASES[@]}" "${SHARD[@]}" -v \
             --junitxml="$GITHUB_WORKSPACE/junit-$CELL.xml"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: junit-${{ env.CELL }}
-          path: junit-*.xml
+          path: |
+            junit-*.xml
+            build-times-*.tsv
+            mem-*.log
+      # The cell's driver builds (count, time, engine) in the job summary: the
+      # share of a cell its sim builds take.
+      - name: Summarize the driver builds
+        if: always()
+        run: |
+          [ -f "$VX_BUILD_TIMES" ] || exit 0
+          awk -F'\t' '{ n[$2]++; t[$2] += $3; if ($3 >= 1) b[$2]++ }
+            END { print "| engine | driver builds | rebuilt (>= 1 s) | build time |"; print "|---|---|---|---|";
+                  for (e in n) printf "| %s | %d | %d | %.0f s |\n", e, n[e], b[e], t[e] }' "$VX_BUILD_TIMES" >> "$GITHUB_STEP_SUMMARY"
       # What the gate cases measured: every verdict in the job summary, and the
-      # values in the baseline format (gate_results/perf), which
-      # `ci/perf_baseline.py merge` folds into ci/baselines/perf.
+      # values in the baseline format (gate_results/sim_gate), which
+      # `ci/sim_baseline.py merge` folds into ci/baselines/sim_gate.
       - name: Summarize the gate verdicts
         if: always()
         run: |
@@ -489,7 +833,7 @@ jobs:
       - name: Summarize logic_gate
         if: always() && matrix.category == 'logic_gate'
         run: |
-          for r in build${{ matrix.xlen }}/logic_gate.json build${{ matrix.xlen }}/logic_gate_asic.json build${{ matrix.xlen }}/logic_gate_l1_sector.json; do
+          for r in build${{ matrix.xlen }}/logic_gate.json build${{ matrix.xlen }}/logic_gate_asic.json; do
             [ -f "$r" ] && python3 ci/synth_report.py "$r" >> "$GITHUB_STEP_SUMMARY" || true
           done
       - uses: actions/upload-artifact@v4
@@ -538,40 +882,176 @@ jobs:
           path: .beacon_ref
           key: beacon-ref-${{ steps.mb.outputs.base }}-${{ steps.mb.outputs.flow }}-${{ steps.refsave.outputs.id }}
 
+      # What the cell compiled into the stores, and the entries it used, for
+      # the caches job to merge: a 1-day artifact, which counts against no
+      # cache budget. A cell saves no cache entry. Only the default branch
+      # packs: a pull request restores the default branch's stores, and what
+      # it compiled serves that pull request alone.
+      - name: Pack the cell's store changes
+        if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        env:
+          FSIM_TOOLS: ${{ needs.setup.outputs.fsim_tools }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/stores"
+          if [ "$VX_SIM_TOOL" = fsim ]; then
+            python3 ci/cache_store.py pack --kind fsim --store .fsim_classes --since "$RUNNER_TEMP/stores_restored" \
+              --tools "$FSIM_TOOLS" --xlen ${{ matrix.xlen }} --out "$RUNNER_TEMP/stores/fsim.tar"
+          fi
+          python3 ci/cache_store.py pack --kind ccache --store .ccache --since "$RUNNER_TEMP/stores_restored" \
+            --out "$RUNNER_TEMP/stores/ccache.tar"
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          name: fsim-new-${{ matrix.xlen }}-${{ env.CELL }}
+          path: ${{ runner.temp }}/stores/fsim.tar
+          retention-days: 1
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+        with:
+          name: ccache-new-${{ env.CELL }}
+          path: ${{ runner.temp }}/stores/ccache.tar
+          retention-days: 1
+          if-no-files-found: ignore
+
   # ---------------------------------------------------------------------------
-  # runtimes — a default-branch push records the case times its cells measured,
-  # for the next plan to balance shards on. Cases the run did not report keep
-  # their time.
+  # caches — the run's cache writes in one job, after its cells, so they wait
+  # for one hosted slot, not one per store, behind other runs' cells:
+  # - the case times a default-branch push or scheduled leg measured, merged
+  #   into the newest recorded table, for the next plan to balance shards on
+  #   (cases the run did not report keep their time);
+  # - what a default-branch run's cells packed, merged into the fsim class
+  #   store of each XLEN and the SimX ccache one at a time, each trimmed to its
+  #   limit and saved as one cache entry; the entries they superseded and the
+  #   stale toolchain and Beacon entries are deleted (ci/cache_store.py).
+  #   Three entries in all (about 6 GB), so the toolchain, third_party and
+  #   runtimes keep their share of the repository's 10 GB cache budget.
+  # Advisory: a failed record or merge leaves the previous table or store in
+  # place, and no job needs this one.
   # ---------------------------------------------------------------------------
-  runtimes:
-    needs: [tests]
-    # A push measures the smoke cells and the weekly full run the gate cells;
-    # each run's times are merged into the newest recorded table.
-    if: always() && (github.event_name == 'push' || github.event_name == 'schedule') && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.tests.result == 'success' || needs.tests.result == 'failure')
+  caches:
+    needs: [plan, setup, tests]
+    # on the default branch only, and only with a record or stores to write
+    if: >-
+      always() && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) &&
+      (((github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.sim_tool == '')) &&
+        (needs.tests.result == 'success' || needs.tests.result == 'failure')) ||
+       (!cancelled() && needs.plan.outputs.run == 'true' && needs.plan.outputs.cells != '[]'))
     runs-on: ubuntu-22.04
+    # the record and the three merges took 6.5 min on a cold run's stores;
+    # each step has its own bound, so a slow one leaves time for the rest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      actions: write
+      contents: read
+      pull-requests: read
+    env:
+      # A push measures the smoke cells, the scheduled legs (dispatches) the
+      # others; each run's times are merged into the newest recorded table. A
+      # dispatch onto another engine (sim_tool) records nothing: the table holds
+      # the fsim times the planner shards on.
+      RECORD: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs.sim_tool == '')) && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) && (needs.tests.result == 'success' || needs.tests.result == 'failure') }}
+      STORES: ${{ needs.plan.outputs.run == 'true' && needs.plan.outputs.cells != '[]' && github.ref == format('refs/heads/{0}', github.event.repository.default_branch) }}
     steps:
       - uses: actions/checkout@v4
+        if: always() && (env.RECORD == 'true' || (!cancelled() && env.STORES == 'true'))
+      - name: Key the recorded runtimes
+        id: runtimes_key
+        if: always() && env.RECORD == 'true'
+        run: echo "prefix=runtimes-$(git hash-object ci/runtimes.json | cut -c1-12)-" >> "$GITHUB_OUTPUT"
       - uses: actions/cache/restore@v4
+        if: always() && env.RECORD == 'true'
         with:
           path: ci/runtimes.json
-          key: runtimes-${{ github.run_id }}
-          restore-keys: runtimes-
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+          restore-keys: ${{ steps.runtimes_key.outputs.prefix }}
       - uses: actions/download-artifact@v4
+        id: junit
+        if: always() && env.RECORD == 'true'
         with:
           pattern: junit-*
           path: junit
           merge-multiple: true
-      - run: pip install --quiet pyyaml
-      - name: Record
-        run: python3 ci/record_runtimes.py --junit-dir junit --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
+      - name: Record the runtimes
+        id: record
+        timeout-minutes: 2
+        if: always() && env.RECORD == 'true' && steps.junit.outcome == 'success'
+        run: |
+          pip install --quiet pyyaml
+          python3 ci/record_runtimes.py --junit-dir junit --run "$GITHUB_RUN_ID" --sha "$GITHUB_SHA"
       - uses: actions/cache/save@v4
+        if: always() && env.RECORD == 'true' && steps.record.outcome == 'success'
         with:
           path: ci/runtimes.json
-          key: runtimes-${{ github.run_id }}
+          key: ${{ steps.runtimes_key.outputs.prefix }}${{ github.run_id }}
+      # Once per run, and only by the run of the branch's head: the toolchain
+      # entries of another release, the copies other branches hold of this
+      # branch's entries, and the toolchain and Beacon reference entries of
+      # closed pull requests, whether or not a store merges.
+      - name: Delete the stale cache entries
+        if: ${{ !cancelled() && env.STORES == 'true' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REF: ${{ github.ref }}
+          TOOLCHAIN: ${{ needs.plan.outputs.toolchain }}
+        run: python3 ci/cache_store.py prune --ref "$REF" --head "$GITHUB_SHA" --toolchain "$RUNNER_OS-toolchain-$TOOLCHAIN-"
+      # fsim trims its stores; nothing else of the toolchain is used.
+      - name: Restore the toolchain
+        id: toolchain
+        if: ${{ !cancelled() && env.STORES == 'true' }}
+        uses: actions/cache/restore@v4
+        with:
+          path: tools
+          key: ${{ runner.os }}-toolchain-${{ needs.plan.outputs.toolchain }}-lite
+          restore-keys: ${{ runner.os }}-toolchain-${{ needs.plan.outputs.toolchain }}-
+          fail-on-cache-miss: true
+      # One run's classes: 2.5 GB (xlen 32), 3.7 GB (xlen 64). One store at a
+      # time: each frees its disk before the next restores.
+      - name: Merge the fsim store (32)
+        timeout-minutes: 3
+        if: ${{ !cancelled() && env.STORES == 'true' && steps.toolchain.outcome == 'success' }}
+        uses: ./.github/actions/merge-store
+        with:
+          store: fsim
+          xlen: '32'
+          path: .fsim_classes
+          max: 3072M
+          tools: ${{ needs.setup.outputs.fsim_tools }}
+          toolchain: ${{ needs.plan.outputs.toolchain }}
+          token: ${{ github.token }}
+      - name: Merge the fsim store (64)
+        timeout-minutes: 3
+        if: ${{ !cancelled() && env.STORES == 'true' && steps.toolchain.outcome == 'success' }}
+        uses: ./.github/actions/merge-store
+        with:
+          store: fsim
+          xlen: '64'
+          path: .fsim_classes
+          max: 4096M
+          tools: ${{ needs.setup.outputs.fsim_tools }}
+          toolchain: ${{ needs.plan.outputs.toolchain }}
+          token: ${{ github.token }}
+      # One run's SimX objects: up to 3 GB (2.1 GB new over a 0.9 GB restore).
+      - name: Install ccache
+        id: ccache
+        if: ${{ !cancelled() && env.STORES == 'true' }}
+        run: sudo apt-get install -y -qq ccache
+      - name: Merge the ccache
+        timeout-minutes: 4
+        if: ${{ !cancelled() && env.STORES == 'true' && steps.ccache.outcome == 'success' }}
+        uses: ./.github/actions/merge-store
+        with:
+          store: ccache
+          path: .ccache
+          max: 3G
+          toolchain: ${{ needs.plan.outputs.toolchain }}
+          token: ${{ github.token }}
 
   complete:
     runs-on: ubuntu-22.04
-    needs: [plan, boundaries, setup, build, tests]
+    timeout-minutes: 5
+    needs: [plan, boundaries, setup, build, rtl-lint, tests]
     if: always()
     steps:
       - name: Gate

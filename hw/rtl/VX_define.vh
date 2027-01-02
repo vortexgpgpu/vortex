@@ -192,8 +192,14 @@
 `endif
 
 `ifdef VX_CFG_TCU_ZERO_GATE_ENABLE
-    `ifndef VX_CFG_TCU_TYPE_TFR
-        `error "VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_TYPE_TFR"
+    `ifndef VX_CFG_TCU_FEDP_TYPE_TFR
+        `error "VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_FEDP_TYPE_TFR"
+    `endif
+`endif
+
+`ifdef VX_CFG_TCU_SWIZZLE_ENABLE
+    `ifndef VX_CFG_TCU_WGMMA_ENABLE
+        `error "VX_CFG_TCU_SWIZZLE_ENABLE requires VX_CFG_TCU_WGMMA_ENABLE"
     `endif
 `endif
 
@@ -220,7 +226,10 @@
 // WGMMA issues asynchronously: the scoreboard holds a slice's TCU for one
 // warp's unlocked WGMMA micro-ops, from the first to the last. Internal derived macro.
 `ifdef VX_CFG_TCU_WGMMA_ENABLE
+`ifndef VX_CFG_TCU_UMMA_ENABLE
+    `define TCU_WARP_WGMMA_ENABLE
     `define TCU_ISSUE_LOCK_ENABLE
+`endif
 `endif
 
 // A launch master supplies its warp's lane launch words: the raster engine's
@@ -228,7 +237,11 @@
 // macros.
 `ifdef VX_CFG_EXT_RASTER_ENABLE
     `define KMU_LANE_PAYLOAD_ENABLE
+`ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+    `define KMU_LANE_PAYLOAD_BITS ((4 * 4 + 2 * (`VX_RASTER_DIM_BITS - 1) + 4 * 4 + `VX_RASTER_PID_BITS) / 4)
+`else
     `define KMU_LANE_PAYLOAD_BITS ((2 * (`VX_RASTER_DIM_BITS - 1) + 4 * 4 + `VX_RASTER_PID_BITS) / 4)
+`endif
 `endif
 
 // The RTU and the primitive-order merge observe warp starts: a CTA fire or a
@@ -247,6 +260,17 @@
     `define LSU_WIDE_ENABLE
 `endif
 
+// Convenience flag: an instruction may write a register group, 2 or 4
+// consecutive registers aligned to their count, with one unit result. The
+// scoreboard reserves the group at issue and releases it at the result's last
+// packet, and the operand collector writes one register of it per GPR bank.
+// The executing unit returns the group's words in phases (VX_opc_unit gives
+// the layout). Built for every extension whose unit returns a group.
+// Internal derived macro.
+`ifdef LSU_WIDE_ENABLE
+    `define WB_GROUP_ENABLE
+`endif
+
 // Convenience flag: a register-pair atomic (AMO64) faults in the interleaved
 // stack window, which keeps a pair's two words a row of threads apart; the
 // AMO check and the LSU test the window. Internal derived macro.
@@ -261,10 +285,22 @@
 // not a VX_CFG_* knob. Without the tensor core nothing drives the LSU
 // scheduler's metadata client, so the format knobs alone must not add it.
 `ifdef VX_CFG_EXT_TCU_ENABLE
+`ifdef VX_CFG_TCU_WMMA_ENABLE
 `ifdef VX_CFG_TCU_MX_ENABLE
     `define TCU_META_ENABLE
 `elsif VX_CFG_TCU_SPARSE_ENABLE
     `define TCU_META_ENABLE
+`endif
+`endif
+`endif
+
+// A tensor op's sparse step fills the doubled-K FEDP with compressed A (both
+// half-K metadata banks of its m-step). Internal derived macro.
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+`ifdef VX_CFG_TCU_SPARSE_ENABLE
+`ifdef VX_CFG_TCU_FEDP2K
+    `define TCU_SP_FULLK
+`endif
 `endif
 `endif
 
@@ -309,16 +345,13 @@
 `define __used_reg_rv_rs2 RV_RS2
 `define __used_reg_rv_rs3 RV_RS3
 
+// x_i: the register a field names, with the field's register window applied
 `define USED_REG(t, x, v) \
-    reg_ids[`__used_reg_rv_``x]  = make_reg_num(REG_TYPE_BITS'(t), RV_REGS_BITS'(``x)); \
-    use_regs[`__used_reg_rv_``x] = v; \
-    named_regs[`__used_reg_rv_``x] = v
+    reg_ids[`__used_reg_rv_``x]  = make_reg_num(REG_TYPE_BITS'(t), ``x``_i); \
+    use_regs[`__used_reg_rv_``x] = v
 
 `define USED_IREG(x) \
     `USED_REG(REG_TYPE_I, ``x, 1'b1)
-
-`define USED_FREG(x) \
-    `USED_REG(REG_TYPE_F, ``x, 1'b1)
 
 ///////////////////////////////////////////////////////////////////////////////
 

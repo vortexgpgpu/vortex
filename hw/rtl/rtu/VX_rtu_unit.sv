@@ -273,6 +273,7 @@ module VX_rtu_unit import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // next, where result_if presents it.
     reg          s1_valid;
     reg          s1_from_ram;
+    reg          s1_is_float; // a GETWF word: a single, sign-extended on RV64 (Zfinx)
     reg [HB-1:0] s1_hnd;      // a CFG uop's result: the trace handle
     header_t     s1_header;
 
@@ -897,6 +898,7 @@ module VX_rtu_unit import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
         end
         if (s1_ready) begin
             s1_from_ram <= wake_fire || is_read;
+            s1_is_float <= ~wake_fire && (op == RTUW_OP_GETWF);
             s1_header   <= wake_fire ? wake_hdr : execute_if.data.header;
         end
         if (s1_grant) begin
@@ -1006,20 +1008,13 @@ module VX_rtu_unit import VX_gpu_pkg::*, VX_rtu_pkg::*; #(
     // posted stream ops write back zero.
     result_t rsp_data_out;
     assign rsp_data_out.header = s1_header;
-`ifdef VX_CFG_XLEN_64
-`ifdef VX_CFG_EXT_F_ENABLE
-    // A single-precision slot read into a 64-bit FP register must be NaN-boxed.
-    wire rsp_is_float = (get_reg_type(s1_header.rd) == REG_TYPE_F);
-`else
-    wire rsp_is_float = 1'b0;
-`endif
-`endif
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_rsp_data
         wire [31:0] rsp_word = s1_from_ram ? core_rdata[i] : 32'(s1_hnd);
     `ifdef VX_CFG_XLEN_64
-        assign rsp_data_out.data[i] = rsp_is_float ? {32'hffffffff, rsp_word} : 64'(rsp_word);
+        assign rsp_data_out.data[i] = s1_is_float ? 64'(signed'(rsp_word)) : 64'(rsp_word);
     `else
         assign rsp_data_out.data[i] = rsp_word;
+        `UNUSED_VAR (s1_is_float)
     `endif
     end
 

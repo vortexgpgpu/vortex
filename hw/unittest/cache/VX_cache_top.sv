@@ -82,8 +82,15 @@ module VX_cache_top import VX_gpu_pkg::*; #(
     parameter BANK_HASH             = (NUM_BANKS >= 4),
     // Hashed set index
     parameter SET_HASH              = `VX_CFG_DCACHE_SET_HASH,
+    parameter NC_ENABLE             = 0,
+    parameter bit SLICE_BIND            = 0,
+    parameter SLICE_GRANULE         = L2_SLICE_GRANULE,
 
-    parameter MEM_TAG_WIDTH         = cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH)
+    // The cache's memory tag; the uncached bypass widens it by a select bit
+    // over the wider of the fill and bypass tags (as in VX_cache_wrap)
+    parameter MEM_TAG_WIDTH         = NC_ENABLE ? (`MAX(cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH),
+                                                        cache_bypass_tag_width(NUM_REQS, (SLICE_BIND ? 1 : MEM_PORTS), SECTOR_SIZE, WORD_SIZE, TAG_WIDTH)) + 1)
+                                                : cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH)
  ) (
     input wire clk,
     input wire reset,
@@ -197,7 +204,10 @@ module VX_cache_top import VX_gpu_pkg::*; #(
         .AMO_ENABLE     (AMO_ENABLE),
         .IS_LLC         (IS_LLC),
         .BANK_HASH      (BANK_HASH),
-        .SET_HASH       (SET_HASH),
+        .SET_HASH       (SLICE_BIND ? 0 : SET_HASH),
+        .NC_ENABLE      (NC_ENABLE),
+        .SLICE_BIND     (SLICE_BIND),
+        .SLICE_GRANULE  (SLICE_GRANULE),
         .CORE_OUT_BUF   (CORE_OUT_BUF),
         .MEM_OUT_BUF    (MEM_OUT_BUF)
     ) cache (
@@ -208,7 +218,8 @@ module VX_cache_top import VX_gpu_pkg::*; #(
         .reset          (reset),
         .core_bus_if    (core_bus_if),
         .mem_bus_if     (mem_bus_if),
-        `UNUSED_PIN (req_empty)
+        `UNUSED_PIN (req_empty),
+        `UNUSED_PIN (store_staged_empty)
     );
 
 endmodule

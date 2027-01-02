@@ -64,7 +64,12 @@ it are easy to get wrong:
 **The L1s are socket-resident, not per-core.** [VX_mem_unit.sv](../../hw/rtl/core/VX_mem_unit.sv)
 instantiates no cache at all — it only exposes `dcache_bus_if`. Both L1s live in
 [VX_socket.sv](../../hw/rtl/VX_socket.sv) and are shared by up to `SOCKET_SIZE`
-cores through `VX_cache_cluster`'s per-request arbiter.
+cores through `VX_cache_cluster`'s per-request arbiter. With two or more caches
+in the cluster, core j uses cache j % caches, and the arbiter grants one row of
+cores (one core per cache) per cycle. With up to 12 cores per cache, every 1,024
+cycles the cores that held a request for a cache through all of them are served
+first, so a request waits at most 2 × 1,024 cycles and then rows − 1 of its
+cache's transfers.
 
 **The socket-to-L2 trunk runs through `VX_graphics`**, which peels the OM
 aperture off the stream and re-merges the remainder toward L2.
@@ -75,6 +80,8 @@ There is no conditional instantiation. A disabled L2/L3 is still elaborated;
 `PASSTHRU` routes every request through `VX_cache_bypass`, which forwards the
 upstream granule unchanged. For the L1s and gfx caches the same effect comes from
 `NUM_UNITS = 0`, since `VX_cache_cluster` derives `PASSTHRU = (NUM_UNITS == 0)`.
+A passthrough level serves memory port o from its inputs o, o + ports, o + 2 * ports
+and so on, round-robin; SimX's bypassed cache maps its inputs the same way.
 
 This matters when reading the geometry expressions: with L2 and L3 off — the
 stock default — their `LINE_SIZE`/`SECTOR_SIZE` expressions collapse to the
@@ -100,6 +107,67 @@ its stores do reach the next level — but two cores only become mutually visibl
 their first *shared* level. With `cores > 1` and no L2, each socket drains to
 memory independently and stores are lost. The same argument makes L3 mandatory
 across clusters. See [multicache_amo_coherence.md](multicache_amo_coherence.md).
+
+### 1.3 Grouped uplinks and bound L2 slices
+
+By default each socket port has its own link to the L2 and the L2 banks
+share memory ports. Two independent controls change where requests compete.
+
+![Four sockets in two groups reach four L2 slices, each paired with one channel](../assets/img/cache_noc_slices.svg)
+
+1. **Select an uplink.** `VX_CFG_NOC_GROUP_SIZE` sets the number of sockets
+   per switch. Zero keeps private links. Each switch XOR-folds the L2 word
+   address (64-byte words by default) to select one of
+   `VX_CFG_NOC_UPLINK_PORTS` lanes. This count defaults to the group's port
+   count rounded up to a power of two. The switch arbitrates each lane
+   independently. A response carries the originating port in its tag.
+2. **Cross the link.** Each uplink retains `VX_CFG_L2_LINK_LATENCY` cycles
+   in each direction, in addition to the switch registers. A flush must
+   wait until the L2 has accepted the port's earlier requests on **all**
+   lanes. The switch blocks later requests from that port until the L2
+   accepts the flush. The page-table walker has its own L2 input.
+3. **Select a slice.** With `VX_CFG_L2_SLICE_BIND=1`, a physical address
+   selects the same L2 bank and DRAM channel regardless of the uplink.
+   `VX_CFG_L2_SLICE_GRANULE` defaults to 256 bytes. Its size must be a power
+   of two covering at least one L2 line. For four channels at 256 bytes,
+   the first channel bit comes from address bit 8 and the second from bit
+   10. Bit 9 stays local. Higher bits fold into the selector to spread
+   strided accesses. The [address map](../../sim/common/addr_map.h)
+   reconstructs the physical address from the local address and channel.
+
+Grouping requires a whole number of groups and excludes cluster graphics
+clients. Binding requires a single cluster with L2 as the last-level cache,
+matching channel and port counts, and matching sector and transfer sizes.
+SimX and rtlsim support this mapping. XRT and OPAE reject it.
+
+**Measured gain and cost (2026-12-24).** The build is RV64 with four cores
+of eight warps by 32 threads, four D-cache banks, four L2 banks, four DRAM
+channels, a 20-cycle link and two DXA workers on two ports
+(`VX_CFG_DXA_PREFER_IDLE=0`). It groups two sockets per switch with four
+uplinks each (eight inputs) and binds the slices. Each row turns one control
+back to its default and keeps the rest. The DRAM front end follows binding
+alone, so the binding row also swaps it: with binding the channels sit
+behind the address adapter, without it the L2 ports reach them directly.
+Cycles are whole-kernel RTL (fsim) counts, built / not built; both sides
+retire the same instructions. Beacon builds the `Vortex` top (`vortex` DUT)
+with the same defines and `-DVX_CFG_NUM_CORES=4 -DVX_CFG_L2_ENABLE`.
+
+| Control | `vecadd -n16384` | `sgemm2_dxa -n64 -t8 -m2` | FPGA levels / LUTs / FFs, built vs not | ASIC stages / cells, built vs not |
+|---|---:|---:|---:|---:|
+| Groups of two (vs private links) | 6,233 / 6,277 (-0.7%) | 64,766 / 63,178 (+2.5%) | 22 / 2,168,071 / 2,221,614 vs 22 / 2,255,327 / 2,361,582 | 36 / 42,588,787 vs 42 / 43,071,728 |
+| Four uplinks (vs eight) | 6,233 / 6,336 (-1.6%) | 64,766 / 63,228 (+2.4%) | 22 / 2,168,071 / 2,221,614 vs 22 / 2,295,094 / 2,408,360 | 36 / 42,588,787 vs 42 / 43,304,467 |
+| Slice binding | 6,233 / 6,304 (-1.1%) | 64,766 / 61,729 (+4.9%) | 22 / 2,168,071 / 2,221,614 vs 17 / 2,168,351 / 2,220,084 | 36 / 42,588,787 vs 36 / 42,578,122 |
+
+Grouping and the narrower uplink save 3.9% and 5.5% of the LUTs and six
+ASIC stages each, at the same FPGA depth. Binding saves no area and adds
+five FPGA levels: the deepest path starts at an uplink's buffer (a private
+link's without grouping), passes the slice select and the bound L2 input
+crossbar's round-robin, and ends in the request buffer of the command
+processor's L2 port. On the DXA-fed GEMM each control costs cycles, binding
+4.9%; these are single runs at memory latency 0, and the full combination
+moves by 9% between latencies 0 and 4 (59,381 to 64,766 cycles). SimX counts
+57,811 cycles for that GEMM in the full combination, 10.7% fewer than the
+RTL.
 
 ---
 
@@ -228,8 +296,10 @@ which defaults to the line, at most one memory block
 (`min(L1_LINE_SIZE, MEM_BLOCK)`): unsectored at the default 64 B line. The geometry chains
 `L1_SECTOR <= L2_WORD <= L2_SECTOR <= MEM_BLOCK`: a bank serves one word per
 clock and a word never spans two sectors. An L1 sector narrower than the L2 word
-rides its slot of the word on the socket bus (`VX_mem_bus_widen`): one request
-per sector, its byte enables on that slot, the slot index in the tag.
+rides its slot of the word on the socket bus: one request per sector, its byte
+enables on that slot, the slot index in the tag. The cache cluster widens it
+(`VX_mem_bus_widen`) ahead of its memory-request output register, so the port
+leaves the cluster registered at the same latency.
 
 ### 3.1 Address decode
 
@@ -283,7 +353,31 @@ line-granular widths, which is why the unsectored L1 path costs nothing.
 
 ### 3.2 Dcache banking for memory-level parallelism
 
-Dcache banks come from the coalescer **word size**, not the line: a warp's
+By default the coalescer uses one channel per cache word in the lane
+payload. Set `VX_CFG_DCACHE_CHANNELS` to divide the LSU lanes into more
+or fewer equal groups without changing the word size. Each group can
+issue one word per round. For example, eight RV64 lanes and a 64-byte
+word normally use one channel. Two channels let lanes 0–3 access one
+word while lanes 4–7 access another in the same round.
+
+Measured (2026-12-24) on one `h200s` core (RV64, 64 warps of
+32 threads, four LSU blocks of eight lanes, 64-byte words), two channels
+against one change whole-kernel RTL (fsim) cycles by +7.1% for
+`vecadd -n16384` (13,850 against 12,934), -7.6% for `sgemm2 -n64 -t4`
+(61,430 against 66,493) and -0.8% for `sgemm2 -n64 -t8` (37,810 against
+38,116), with the same instructions. Beacon, on an earlier base of this
+change, builds the `logic_gate` core entry at profile `h200s` with `-DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_THREADS=32
+-DVX_CFG_NUM_WARPS=64`: the core grows from 2,728,691 to 2,735,292 LUTs and
+from 1,918,384 to 1,935,240 flip-flops at 26 levels (ASIC: 31,879,887 to
+31,920,767 cells, 45 stages). The data cache is `VX_cache_top` at the same
+profile with `NUM_REQS`, `MEM_PORTS`, `NUM_BANKS`, `CRSQ_SIZE` and
+`MSHR_SIZE` set to the socket's `DCACHE_NUM_REQS`, `L1_MEM_PORTS`,
+`DCACHE_NUM_BANKS`, `VX_CFG_DCACHE_CRSQ_SIZE` and `VX_CFG_DCACHE_MSHR_SIZE`
+instead of the wrapper's defaults; with eight request ports against four it
+grows from 1,169,497 to 1,180,418 LUTs and from 102,557 to 119,004
+flip-flops at 13 levels (ASIC: 44,515,617 to 44,586,633 cells, 23 stages).
+
+In the default configuration a warp's
 coalesced footprint (`lanes × XLEN/8`) is split into `footprint/WORD` requests,
 one per bank (`NUM_BANKS = NUM_REQS`, no over-provisioning). The word is reduced
 roughly `sqrt(lanes)` below the block so the bank count scales with thread count
@@ -567,6 +661,31 @@ no gap.
 
 ---
 
+The fill slot serves two queues in a cache with `LAZY_FETCH`: memory
+responses and the lazy queue of data-less fills (a write-miss root's
+allocation, or the refetch of a sector every store has covered). With
+`VX_CFG_CACHE_LAZY_FAIR=0` (default), a memory response always wins, so a
+data-less fill waits for a cycle with no response at the bank. That wait has
+no bound of its own. Core requests still enter in cycles when the fill slot is
+blocked, and once the bank's outstanding misses cover the memory latency, their
+responses arrive back to back for as long as new misses keep coming. With the
+stream of `tests/unittest/cache_lazy_fair/stream.h` (one bank, 16 MSHRs,
+8-cycle memory, one response per cycle) at 500 and 5,000 misses, a store and the load behind it wait for the
+whole stream on SimX and RTL: about 1,040 cycles behind 500 misses and 10,040
+behind 5,000. With 4 MSHRs, or a 32-cycle or longer memory, the responses leave
+gaps and the wait stays under 150 cycles.
+
+With the option set to 1, each accepted fill gives the other queue priority
+next time, so the head of the lazy queue takes the fill slot no later than the
+second slot after it arrives. What separates two fill slots does not depend on
+the traffic: the replays of the chain the last fill woke (at most `MSHR_SIZE`)
+and the refetch and AMO write-back holds. The lazy queue itself holds at most
+`2^clog2(2 × PIPELINE_STAGES)` entries. In the same stream case, the pair
+completes 14 cycles after the store in RTL and 17 cycles after it in SimX, for
+500 and for 5,000 misses. The hazard exists in every cache with `LAZY_FETCH`
+(a write-back LLC: the dcache of a single-core build, the L2 of a
+single-cluster build, the L3), and the option applies to all of them.
+
 ## 5. Parallelism and scaling
 
 The design scales along four axes, and they compose multiplicatively:
@@ -673,6 +792,12 @@ The dcache flush waits for the core's stores to leave the LSU:
 ```systemverilog
 assign dcr_flush_dcache_if.req = dcr_flush_if.req && store_drained;
 ```
+
+Under VM or with an L1 link, a store can still be parked in the core's dMMU
+lanes or crossing the link, where a token on another lane would overtake it, so
+the request also waits for those lanes (`dcache_path_drained`) and the dcache's
+input stages; the start is then latched until the request drops, since the
+token's own trip makes the lanes busy again.
 
 The icache is flushed at all because a kernel re-loaded to the same virtual
 address after a `CACHE_FLUSH` would otherwise execute stale lines from the
@@ -826,11 +951,19 @@ recognized by phase, with no extra tag bit. Non-cacheable requests are steered
 around the cache by `VX_cache_bypass` and never reach this interface.
 
 **IO ordering.** `VX_cache_bypass` merges the cache's memory requests with
-non-cacheable (IO) requests in a round-robin per-port arbiter, and the IO path
-is unbuffered up to it. An IO request waiting there holds its own input, so the
-token behind it on that input is not yet visible: a later walk answers it, and
-that walk's tokens follow the IO request. A private dcache's lanes 1+ carry no
-token, and `store_drained` waits for them before the core injects its token.
+non-cacheable (IO) requests in a round-robin per-port arbiter. Without slice
+binding the IO path is unbuffered up to that arbiter, so an IO request waiting
+there still holds its own input. With slice binding a crossbar with two-entry
+output buffers first steers each IO request to its address's channel: the input
+accepts the request before it reaches the arbiter, and the token behind it can
+become visible while the request is still buffered. The order therefore rests
+on a wait, not on the held input. In `STATE_FORWARD`, a token with the IO bit
+is sent only once `VX_cache_bypass` reports `req_empty`, which counts every
+request accepted at its inputs until it leaves on a memory port. Every IO
+request accepted before the token has then left on its port, so each port's
+token follows that port's IO requests. A token without the IO bit does not wait
+for the IO path. A private dcache's lanes 1+ carry no token, and
+`store_drained` waits for them before the core injects its token.
 
 **Passthrough levels** (a disabled cache) need nothing: `VX_mem_bus_arb` maps
 input *i* to output *i* mod `MEM_PORTS`, so each port's stream, token included,
@@ -985,6 +1118,10 @@ closely enough to be a parity oracle:
 | Bank pipeline | `PIPELINE_STAGES = LATENCY` register stages | the bank's own `SimPortIn` pipeline port (`pipe_req_`), each request pushed with latency `config.latency`; one request processed per tick |
 | Input priority | `init > replay > fill > flush > creq` | `replay > fill > flush > core_req` |
 | MSHR | linked chain, keyed `{line, sector}` | `class MSHR`, linear scan, keyed `(set_id, addr_tag, sector_id)` |
+| MSHR admission | a core request counts against `mshr_alm_full` from admission; a hit gives its slot back at S1, a miss keeps it | `pending_mshr_size_`; a request that will hit at its lookup, judged at admission from the bank state and the requests ahead of it, gives its slot back at the lookup, a miss at pipe exit when it takes its entry |
+| Write-back admission | `g_mreq_resv`: core requests, flushes and AMO write-backs wait while both the reservation and the push bound pass their limits, from registered flags | `mreqResvFull()`: the same two counts and limits, sampled at the start of the tick as the RTL's flags are registered (flushes check it per beat). The reservation includes the fill reservation a chain that may park keeps, from the cycle after its fill. The push bound counts what the RTL's registers hold when the flag is read: pushes and writes from their first commit, and pops, write releases and the dirty sectors after their register delays (`boundCount()`). Not modelled: the AMO write-back gate |
+| Lazy-queue admission | `lazyq_alm_full`, a registered flag: a root queued at stC holds core requests off from the next cycle | `lazyRoom()` on the queue's count at the start of the tick |
+| Core response network | `VX_stream_omega` (`NUM_BANKS → NUM_REQS`) unless reads merge; a single crossbar up to two ports a side | `CacheRspOmega` in every cache that does not merge reads, past two ports on a side; its links are pipe registers in front of the non-cacheable layer (D-cache, L2, L3) and two-entry stream buffers with a registered ready without it (I-cache without read merging, unit caches), as `VX_cache_wrap` sets `CORE_OUT_BUF`; without that layer its last stage drives the core-response ports |
 | Sectors | per-sector valid/dirty | `sector_t` with per-byte `dirty_mask` |
 | Fill forwarding | leading run of plain reads, closes on write/AMO | `processForward()`, identical closing rule |
 | AMOs | LLC commits, non-LLC probes and forwards | `amo_unit_` at LLC; `AmoProbe` above it |
@@ -994,11 +1131,22 @@ closely enough to be a parity oracle:
 mem_ports, write_back, write_reponse, mshr_size, latency, repl_policy, is_llc`
 (`write_reponse` is misspelled in the source). `bypass` mirrors RTL `PASSTHRU`.
 
-**SimX's flush is not a shortcut.** `flush_begin(fence_op)` only *arms* the
-walk, under the flush token's rule (`owes_walk`): every level above the point
-of coherence walks, and the shared last-level cache, the point of coherence of
-a device-scope flush, no-ops and keeps its lines. The real work is
-`processFlush()`, called every tick, which:
+**SimX's DCR flush takes the RTL's path.** The `CACHE_FLUSH` write arms a
+`DcrFlush` injector on each of a core's flush lanes
+([dcr_flush.h](../../sim/simx/mem/dcr_flush.h)), the twin of `VX_dcr_flush`:
+once the core's stores have drained (and, under VM or an L1 link, its dMMU
+lanes and links, [§6.1](#61-the-trigger-and-the-fan-out-tree)), it sends a flush token behind
+the core's requests, and takes the token's answer off the port's response wire.
+The dcache serves the token with its own round ([§6.4](#64-vx_cache_init--the-flush-sequencer))
+and forwards one token per memory port, so the L2 and L3 flush through their
+rounds and memory reads each port's first line, as in the RTL. A core's
+`CACHE_FLUSH` read returns once its tokens are answered. The caches that do not
+forward (`FLUSH_FORWARD=0`: icache, tcache, rtcache, rcache, ocache) are walked
+from the host instead, started by the write. `flush_begin(fence_op)` only
+*arms* such a walk, under the flush token's rule (`owes_walk`): every level
+above the point of coherence walks, and the shared last-level cache, the point
+of coherence of a device-scope flush, no-ops and keeps its lines. The real work
+is `processFlush()`, called every tick, which:
 
 1. refuses to start while `pending_fill_reqs_ != 0 || !pipe_req_.empty() ||
    !mshr_.empty()` — the same drain barrier as the RTL's `STATE_WAIT1`, and for the
@@ -1272,12 +1420,14 @@ With `PERF_ENABLE`, each cache exports a `cache_perf_t`
 `read_misses`, `write_misses`, `evictions`, `bank_stalls`, `mshr_stalls`,
 `mem_stalls`, `crsp_stalls`.
 
-Two of these are easy to misread:
+Three of these are easy to misread:
 
 - `bank_stalls` is the request crossbar's **collision** count, not a bank-internal
   stall.
 - `mshr_stalls` counts cycles where `mshr_alm_full` is asserted — the admission
   gate — not failed allocations.
+- `evictions` counts lines written back by a fill or a flush, once per line
+  however many of its sectors are dirty, not memory writes.
 
 `VX_cache_cluster` sums them across its units via `PERF_CACHE_ADD`. SimX exports
 the same set plus `mem_latency`, accumulated as `pending_fill_reqs_` per tick.

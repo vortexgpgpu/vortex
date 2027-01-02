@@ -13,6 +13,7 @@ tests:
   app: demo
   shape:
     scope: true
+  verilator_only: "the scope analyzer is Verilator's"
   args: -n1
 - id: demo-2
   via: blackbox
@@ -21,4 +22,5 @@ tests:
   app: demo
   shape:
     scope: true
+  verilator_only: "the scope analyzer is Verilator's"
   args: -n1

@@ -13,11 +13,10 @@
 
 #include "opc_unit.h"
 #include "core.h"
-#include <algorithm>
-#include <iostream>
-#include <iomanip>
 #include "types.h"
-#include <nan_box.h>
+#include <algorithm>
+#include <iomanip>
+#include <iostream>
 
 using namespace vortex;
 
@@ -99,12 +98,6 @@ void OpcUnit::read_src(RegDataVec& out,
       out[t].u = src[t];
     }
   } break;
-  case RegType::Float: {
-    const auto& src = slot.freg_file[reg.idx];
-    for (uint32_t t = 0; t < VX_CFG_NUM_THREADS; ++t) {
-      out[t].u64 = src[t];
-    }
-  } break;
   case RegType::None:
     break;
   default:
@@ -149,40 +142,21 @@ void OpcUnit::writeback(instr_trace_t* trace, uint32_t wid) {
       DPN(2, "0x" << std::hex << trace->dst_data[t].u << std::dec);
     }
     DPN(2, "} (#" << std::dec << trace->uuid << ")" << std::endl);
-  } break;
-  case RegType::Float: {
-    auto& bank = regs_.at(warp_slot).freg_file.at(rdest.idx);
-    DPH(2, "Dest Reg: " << rdest << "={");
-    for (uint32_t t = 0; t < num_threads; ++t) {
-      if (t) DPN(2, ", ");
-      if (!trace->tmask.test(t)) {
-        DPN(2, "-");
-        continue;
-      }
-      uint64_t cur = bank.at(t);
-      uint64_t incoming = trace->dst_data[t].u64;
-      bank.at(t) = (cur & ~mask) | (incoming & mask);
-      if ((bank.at(t) >> 32) == 0xffffffff) {
-        DPN(2, "0x" << std::hex << uint32_t(bank.at(t)) << std::dec);
-      } else {
-        DPN(2, "0x" << std::hex << bank.at(t) << std::dec);
-      }
-    }
-    DPN(2, "} (#" << std::dec << trace->uuid << ")" << std::endl);
-  #ifdef LSU_WIDE_ENABLE
-    static_assert(VX_CFG_NUM_GPR_BANKS >= 4, "a wide load's 4 registers need 4 GPR banks");
+#ifdef WB_GROUP_ENABLE
+    static_assert(VX_CFG_NUM_GPR_BANKS >= 4, "a register group's 4 registers need 4 GPR banks");
     if (trace->dst_cnt > 1) {
-      // A wide load writes its registers, one per GPR bank: word k of a
-      // thread, NaN-boxed, to register rd + k. (The phases' writebacks are
-      // modelled as beats; the last one carries the values.)
+      // A register group is written one register per GPR bank: word k of a
+      // thread, sign-extended as Zfinx holds a single in an x register, to
+      // register rd + k. (The phases' writebacks are modelled as beats; the
+      // last one carries the values.)
       for (uint32_t k = 0; k < trace->dst_cnt; ++k) {
-        auto& wbank = regs_.at(warp_slot).freg_file.at(rdest.idx + k);
+        auto &wbank = regs_.at(warp_slot).ireg_file.at(rdest.idx + k);
         for (uint32_t t = 0; t < num_threads; ++t) {
           if (!trace->tmask.test(t)) {
             continue;
           }
           uint64_t pair = (k < 2) ? trace->dst_data[t].u64 : trace->dst_data_hi.at(t);
-          wbank.at(t) = nanbox::box(uint32_t(pair >> (32 * (k % 2))), 32);
+          wbank.at(t) = Word(int32_t(pair >> (32 * (k % 2))));
         }
       }
     }

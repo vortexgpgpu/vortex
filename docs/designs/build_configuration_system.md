@@ -150,6 +150,21 @@ A default-true knob is turned off with `-DVX_CFG_X_DISABLE`. The generator
 rewrites it to `VX_CFG_X_ENABLE = false`; the unresolved header guards the
 default on `` `ifndef VX_CFG_X_DISABLE ``.
 
+The RTL and the unresolved header test a boolean with `` `ifdef ``, so a raw
+`-DX=0` (or `=false`) defines the macro and reads as on, while the generator
+resolves it as off. `--merge-configs` (§6) therefore rewrites an off boolean
+into the form `` `ifdef `` reads: `X_DISABLE` for an `X_ENABLE` knob, no flag
+for a knob that is off by default (`VX_CFG_TCU_FEDP2K` and the tool defines
+`SYNTHESIS`, `VIVADO`, `SV_DPI`, ...). A knob that is on, by default or in the
+profile the flags are merged under, and has no `_DISABLE` form cannot be
+turned off by a flag, and the merge refuses it: a dropped flag would come back
+from the profile at the next merge (`config.mk`, then
+`tests/regression/common.mk` and each sub-make, fold the profile in again).
+`VX_CFG_TCU_FEDP2K` under `fullgpu64`, `h100` and the `h200` profiles is one.
+The flows that take `CONFIGS` raw (`sim/rtlsim`, direct SimX, xrtsim and
+opaesim builds, the Altera, XRT and OPAE flows) do not rewrite it and need the
+`X_DISABLE` form.
+
 ### 4.2 Enum knobs and their companions
 
 A key listed under `[[enum]]` emits its value **and** a per-value companion:
@@ -170,13 +185,20 @@ a generator error rather than a silent fallback.
 Builtins and params are read-only: assigning one in a config table, or
 overriding one with `-D`, is a generator error.
 
-### 4.4 Unrecognized overrides are not an error
+### 4.4 Unrecognized overrides
 
-The generator does not reject a `-D` naming a key it does not know — the flag
-may be meant for the compiler, not the configuration. The consequence is that
-a **misspelled or un-prefixed knob is silently ignored**: `-DL2_ENABLE` or
-`-DICACHE_DISABLE` changes nothing, because the keys are `VX_CFG_L2_ENABLE`
-and `VX_CFG_ICACHE_ENABLE`. Always spell the full prefix.
+A `-DVX_CFG_*` flag that names no knob of `VX_config.toml` is a generator
+error: nothing would read a renamed or removed knob, and the build would get the
+default without a word. The flag is read as an override is (`X_DISABLE` sets
+`X_ENABLE`, `<ENUM>_<value>` sets `<ENUM>`); `VX_CFG_XLEN` is always accepted,
+since the build passes it. `ci/testcase.py lint` applies the same rule
+(`gen_config.unknown_knobs`) to every test case and gate entry before any build.
+
+A `-D` that is a knob without its `VX_CFG_` prefix is an error too, read the
+same way: `-DL2_ENABLE` or `-DICACHE_DISABLE` would change nothing, because the
+keys are `VX_CFG_L2_ENABLE` and `VX_CFG_ICACHE_ENABLE`
+(`gen_config.unprefixed_knobs`). Any other `-D` passes untouched: it may be an
+app's own macro (`-DUSE_DXA=1`).
 
 ### 4.5 Rules between knobs
 
@@ -191,9 +213,10 @@ configuration ends the build with the rule's message before anything compiles.
 `COND` may name only knobs the generator resolves: a rule that reaches an
 `[[extern]]` macro is an error. An unresolved header cannot evaluate a
 `[[check]]` under the `-D` flags it is compiled with, so the RTL that depends on
-the rule also asserts it. The one rule today rejects FPnew (`FPU_TYPE` FPNEW)
-with any `*_PE_RATIO` other than 1; `VX_fpu_fpnew` repeats it as a
-`STATIC_ASSERT`.
+the rule also asserts it. For example, one rule rejects FPnew (`FPU_TYPE`
+FPNEW) with any `*_PE_RATIO` other than 1, and `VX_fpu_fpnew` repeats it as a
+`STATIC_ASSERT`; another rejects an L2 slice binding without one bank and
+memory port per DRAM channel, which `Vortex.sv` repeats at elaboration.
 
 ---
 
@@ -256,9 +279,9 @@ Two details are load-bearing:
   the included header; putting the full resolved list on the command line
   would pin every derived key to a constant and fight the header's own
   derivations. Raw `CONFIGS` carries an enum override only as a value
-  (`VX_CFG_TCU_TYPE=DPI`), which leaves the RTL's `` `ifdef `` selectors
+  (`VX_CFG_TCU_FEDP_TYPE=DPI`), which leaves the RTL's `` `ifdef `` selectors
   unmatched — so the Makefile adds back exactly the enum companions
-  (`-DVX_CFG_TCU_TYPE_%`, `-DVX_CFG_FPU_TYPE_%`) the generator resolved.
+  (`-DVX_CFG_TCU_FEDP_TYPE_%`, `-DVX_CFG_FPU_TYPE_%`) the generator resolved.
 - **The application and the driver resolve independently.** `blackbox.sh`
   rebuilds only the driver. A kernel compiled with one `CONFIGS` and run
   against a driver built with another disagrees about the hardware shape with
@@ -279,7 +302,8 @@ override CONFIGS := $(shell python3 $(VORTEX_HOME)/ci/gen_config.py --config=...
 
 `--merge-configs` drops every profile entry for a knob the caller already sets
 (recognising `X_DISABLE`/`X_ENABLE` and `X_<v>`/`X=<v>` as one knob), so
-explicit flags win, then appends the caller's `CONFIGS` verbatim. The
+explicit flags win, then appends the caller's `CONFIGS`, verbatim except for an
+off boolean given with a value, which takes the form `` `ifdef `` reads (§4.1). The
 generator validates a profile against the TOML: every key must be a public
 knob, enum values must be declared, values are literals (expressions belong in
 the TOML), and `sources` is required.

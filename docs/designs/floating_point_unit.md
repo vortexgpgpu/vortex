@@ -1,6 +1,7 @@
 # Floating-Point Unit (FPU) and Transcendental Function Unit (TFU)
 
-**Scope:** the FPU that implements the RISC-V F and D extensions and Zfhmin
+**Scope:** the FPU that implements the RISC-V Zfinx and Zdinx extensions
+(F and D arithmetic on the x registers) and Zhinxmin
 (RTL [`hw/rtl/fpu/`](../../hw/rtl/fpu/), SimX
 [`sim/simx/fpu_unit.cpp`](../../sim/simx/fpu_unit.cpp)), and the TFU, the
 approximate special-function unit inside the SFU (RTL
@@ -16,10 +17,11 @@ datapath, `VX_fp_rcp` (§7.9,
 
 ## 1. What does it do
 
-The FPU executes every F, D and Zfhmin instruction with IEEE-754 results and
-`fflags`. It is four independent per-class cores (fused multiply-add,
-divide/square root, conversion, non-computational) behind one front end per
-issue slot; a long divide does not block an add, and results leave in
+The FPU executes every Zfinx, Zdinx and Zhinxmin instruction with IEEE-754
+results and `fflags`. FP operands and results live in the integer (x)
+registers: there are no f registers. It is four independent per-class cores
+(fused multiply-add, divide/square root, conversion, non-computational) behind
+one front end per issue slot; a long divide does not block an add, and results leave in
 completion order, identified by a tag. 
 
 The TFU computes `rcp`, `rsqrt`, `ex2`, `lg2`, `sinpi`, `cospi` and `tanh` in
@@ -40,16 +42,42 @@ rounded operations.
 
 | Extension | Knob | Needs |
 |---|---|---|
-| F | `VX_CFG_EXT_F_ENABLE` (on) | — |
-| D | `VX_CFG_EXT_D_ENABLE` (on when `XLEN = 64`) | `XLEN = 64`: operand lanes are `XLEN` wide |
-| Zfhmin (half loads, stores, moves, conversions) | `VX_CFG_EXT_ZFHMIN_ENABLE` | F |
+| Zfinx (F on x registers) | `VX_CFG_EXT_F_ENABLE` (on) | — |
+| Zdinx (D on x registers) | `VX_CFG_EXT_D_ENABLE` (on when `XLEN = 64`) | `XLEN = 64`: a double is one x register; the RV32 register pairs are not built, and a `VX_config.toml` check rejects D at `XLEN = 32` |
+| Zhinxmin (half conversions on x registers) | `VX_CFG_EXT_ZFHMIN_ENABLE` | F |
+
+Zfinx is the only FP model. FP instructions read and write the x registers;
+the FP loads and stores (`FLW`, `FSW`, `FLD`, `FSD`, `FLH`, `FSH`) and the
+FP-integer moves (`FMV.X.W`, `FMV.W.X` and their D and H forms) are illegal,
+as Zfinx defines: a plain `LW`/`SW` (`LD`/`SD`) moves an FP value, and an
+integer instruction reads its bits. On `XLEN = 64` a single-precision (or
+half) result is sign-extended into its x register (`fp_sext_s` in
+[`VX_fpu_pkg.sv`](../../hw/rtl/fpu/VX_fpu_pkg.sv)), not NaN-boxed, and a
+single-precision operand is the register's low 32 bits, its upper bits
+ignored. `misa.F` and `misa.D` are clear; the device reports the FPU as
+`VX_ISA_EXT_ZFINX` (caps bit 32 + 27,
+[`vortex2.h`](../../sw/runtime/include/vortex2.h)), and D on the x registers
+as `VX_ISA_EXT_ZDINX` (bit 32 + 28, set with `VX_CFG_EXT_D_ENABLE`). `mstatus.FS` reads 0 and
+gates nothing. Kernels build with `-march=rv32ima_zfinx -mabi=ilp32` or
+`-march=rv64ima_zdinx -mabi=lp64` (`_zhinxmin` appended with Zfhmin).
+
+Zfinx shares its encodings with F/D, so a Zfinx kernel on a device built with
+F/D registers decodes and computes wrong results without a trap, and an F/D
+kernel on a Zfinx device traps on its first f-register load. `vxbin.py`
+records the image's model from the ELF's `Tag_RISCV_arch` in the `VXLAYOUT`
+flags ([kernel_entry_and_dispatch.md](kernel_entry_and_dispatch.md)), and the
+loader refuses an image of the other model than the device's
+(`VX_ISA_EXT_ZFINX`, else `misa.F`) with `VX_ERR_KERNEL_ISA`. The simulators'
+own loader (`RAM::loadVxImage`, which simx, rtlsim, gem5 and SST use to run an
+image without the runtime) applies the same rule (`vx_fp_regs_compatible` in
+`sw/common/vxbin.h`) and stops with an error. An image without FP code, or
+written before the record, loads on either.
 
 `VX_CFG_FLEN` is 64 with D, else 32; an `FLEN = 32` build elaborates no
-64-bit datapath. `XLEN = 64` without D is supported (F32 values NaN-boxed in
-64-bit lanes). Half-precision arithmetic, including `FMADD.H`, is illegal even
-with Zfhmin. Decode issues an illegal FP encoding as a sign injection with no
-destination, which writes neither a register nor `fflags`, and asserts in
-simulation.
+64-bit datapath. `XLEN = 64` without D is supported. Half-precision
+arithmetic, including `FMADD.H`, is illegal even with Zhinxmin. Decode issues
+an illegal FP encoding as a sign injection with no destination, which writes
+neither a register nor `fflags`, and asserts in simulation.
 
 `fcsr` (`frm`, `fflags`) belongs to the warp slot, not to the CTA or the
 launch: a warp starts with whatever the slot's previous warp left (SimX clears
@@ -76,9 +104,14 @@ uninitialised register cannot invoke a model for an operation nobody issued.
 
 With `VX_CFG_EXT_TFU_ENABLE` (requires F; reported as `VX_ISA_EXT_TFU`, bit
 12 of `VX_CFG_MISA_EXT`), the TFU decodes custom-2 (`INST_EXT3`, opcode
-`0x5B`), R-type, `funct7 = 0`, `funct3 = 0`, `fd ← f(fs1)`, with the `rs2`
-field selecting the function. It is an FP instruction, so `mstatus.FS` gates
-it. Any other custom-2 encoding raises an illegal-instruction exception.
+`0x5B`), R-type, `funct7 = 0`, `funct3 = 0`, `rd ← f(rs1)` on x registers,
+with the `rs2` field selecting the function. Any other custom-2 encoding
+raises an illegal-instruction exception, except `funct7` 1 and 2, the
+register-window writes
+([register_windows.md](register_windows.md)). The LLVM `xvortextfu`
+extension needs F or Zfinx and implies neither, so kernels select it with
+`-march=rv32ima_zfinx` (`rv64ima_zdinx`), as every kernel flow does (toolchain
+v3.0.14 and later).
 
 | `rs2` | intrinsic | function | domain notes |
 |---|---|---|---|
@@ -258,14 +291,15 @@ cycles: rtlsim x32, on the 12 `perf_gate` cases whose kernels execute
 
 The default stays 1. Profiles that model a part whose divide runs on its
 special-function units set the ratio from that unit's rate (for example
-`a100_lite` 16, `h100` 8).
+`h100` 8).
 
 ![Format sharing](../assets/img/fpu_format_sharing.svg)
 
 **Formats.** The active format comes from `dst_fmt`, never the operand width. Every unit
-NaN-boxes F32 results and reads an unboxed F32 operand as the canonical quiet
-NaN (the STD and DSP FMA and div/sqrt inputs through `fp_unbox_s` /
-`fp_unbox_fmt` in `VX_fpu_pkg`; FPnew's div/sqrt does not, §5). Only the FMA
+reads an F32 operand from the low 32 bits of its x register, ignoring the
+upper bits, and on `XLEN = 64` sign-extends an F32 result to the register
+width (`fp_sext_s` in `VX_fpu_pkg`; FPnew pads a narrow result with ones, so
+its response path sign-extends it instead). Only the FMA
 keeps separate F32 and F64 datapaths (§4.3); DIV/SQRT,
 CVT and NCP each use one unit sized for the widest format (§4.5).
 
@@ -279,29 +313,36 @@ the result is selected on `dst_fmt`. Every operation is `a × b + c`: `ADD` is
 | stage | cycles | work |
 |---|---|---|
 | INI | 1 | unpack, classify, remap; flush subnormals when disabled |
-| MUL | `LATENCY` − the rest | significand product; exponent, addend and flags on a side pipe |
-| ALN | 1 (F32), 2 (F64) | align the addend; F64 is coarse shift, register, fine shift (exact) |
-| ACC | 1 | add or subtract; leading-zero count |
+| MUL | `LATENCY` − the rest | significand product (F64 without DSP: registered in carry-save form after the first cycle, then added; at one MUL cycle the add opens ALN); exponent, addend and flags on a side pipe |
+| ALN | 2 (F64), else 2 if MUL has a cycle to spare, else 1 | align the addend; at 2, coarse shift, register, fine shift (exact) |
+| ACC | 2 if MUL has a cycle to spare, else 1 | add or subtract; leading-zero count; at 2, the sum is registered between them |
 | NRM | 1 | normalize |
 | RND1, RND2 | 2 | normal round by select-add, subnormal shift; subnormal round, specials, pack, flags |
 
-The minimum latency is 7 (F32) and 8 (F64). Subnormal operands enter the
+MUL has a cycle to spare when it keeps the multiplier's own depth
+(`LATENCY_IMUL`, 3) after giving it up; ALN takes it first, then ACC, so
+`LATENCY` is unchanged. The minimum latency is 7 (F32) and 8 (F64). Subnormal operands enter the
 multiplier raw; the normalizer's count absorbs the leading zeros. The
-multiplier style follows `USE_DSP`, the width and the MUL depth (§4.7).
+multiplier style follows `USE_DSP`, the width and the MUL depth (§4.7, §4.15).
 `SUBNORM_ENABLE` (0 = flush to zero) and `EXCEPT_ENABLE` (0
 = finite operands, no flags) are 1 in the FPU; the RTU uses
 `SUBNORM_ENABLE = 0`.
 
 **DIV / SQRT.** [`VX_fdivsqrt_unit.sv`](../../hw/rtl/fpu/VX_fdivsqrt_unit.sv)
-is a carry-save non-restoring radix-2 recurrence sized for the widest format:
+is a carry-save radix-2 SRT recurrence sized for the widest format. Digits
+are {-1, 0, +1}, chosen from a 5-bit estimate of the doubled remainder (the
+top bits of its two carry-save components added), so no step resolves the
+remainder's sign. On-the-fly conversion keeps the result and the result minus
+one unit, each digit set by OR at a fixed place, and CONV picks one by the
+final remainder's sign:
 
 | stage | cycles | work |
 |---|---|---|
 | PRE | 1 | unpack at the active format, left-justify |
-| INI | 1 | initial remainder and divisor, or partial root |
-| SRT | 13 (`FLEN 32`), 28 (`FLEN 64`) | two steps per stage |
-| CONV | 1 | carry-save to binary |
-| NRM | 1 | normalize, round once at the active precision, pack, box |
+| INI | 1 | initial remainder and divisor, or partial root; result exponent |
+| SRT | 13 (`FLEN 32`), 28 (`FLEN 64`) | two digit steps per stage |
+| CONV | 1 | carry-save to binary; result or result minus one unit by the remainder's sign |
+| NRM | 1 | normalize, round once at the active precision, pack, extend to `XLEN` |
 
 Latency is 17 or 32 and asserted. In an `FLEN 64` build an F32 divide takes
 32 cycles, rounding once at 24 bits in the F32 exponent frame (no double
@@ -317,13 +358,15 @@ tree for every pair: I32, I64, U32, U64 ↔ float, and float ↔ float. Narrowin
 denormalizes with a correct guard/round/sticky split; underflow uses
 after-rounding tininess; overflow returns infinity or the largest finite
 value by rounding mode, and a rounding carry into the infinity exponent
-raises OF. With Zfhmin it adds F16 (an unboxed half source reads as NaN).
+raises OF. With Zhinxmin it adds F16: a half operand is the low 16 bits of
+its x register, and a half result is sign-extended.
 Latency is `FCVT_LATENCY`, plus one at `XLEN = 64`, where the 64-bit negate is
 split from the leading-zero count.
 
 **NCP.** [`VX_fncp_unit.sv`](../../hw/rtl/fpu/VX_fncp_unit.sv) does sign
-injection, min/max, compares, classify and moves in one `FLEN`-wide unit;
-its `XLEN`-wide result feeds integer registers for compare and classify.
+injection, min/max, compares and classify in one `FLEN`-wide unit (Zfinx has
+no FP moves); its `XLEN`-wide result is zero-extended for compare and
+classify and sign-extended for an F32 result.
 
 **Vendor operators.** `VX_fma_unit`, `VX_fdiv_unit` and `VX_fsqrt_unit` select
 the FPGA vendor operator when `USE_DSP ∧ SUBNORM_ENABLE = 0 ∧ (Vivado ∨
@@ -502,16 +545,21 @@ instructions interleave, so a per-block accumulator would mix warps.
 
 - **Problem:** the FMA aligner and rounder, and the 64-bit integer negate in
   the converter, are the deepest logic of their units.
-- **Mechanism:** the F64 aligner is split into a coarse and a fine shift (F32
-  keeps one stage); rounding is split into RND1 and RND2, taking the cycle
-  from the MUL stages so the FMA latency is unchanged; at `XLEN = 64` the
+- **Mechanism:** the F64 aligner is split into a coarse and a fine shift;
+  rounding is split into RND1 and RND2, taking the cycle from the MUL stages
+  so the FMA latency is unchanged; where MUL has cycles beyond the
+  multiplier's depth, the F32 aligner is split too and the accumulator
+  registers the sum before its leading-zero count, each taking one of them
+  (§3.4); at `XLEN = 64` the
   converter registers the negate before the leading-zero count
   ([`VX_fma_unit_rtl.sv`](../../hw/rtl/fpu/VX_fma_unit_rtl.sv),
   [`VX_fcvt_unit.sv`](../../hw/rtl/fpu/VX_fcvt_unit.sv)).
 - **Gain:** 300 MHz closure of the round path (source rationale); not
   measured as an A/B.
 - **Cost:** one cycle on F64 alignment (absorbed in `FMA_LATENCY`) and one
-  on CVT at `XLEN = 64` (`FCVT_LATENCY` + 1).
+  on CVT at `XLEN = 64` (`FCVT_LATENCY` + 1). The stages taken from MUL
+  cost no cycle; the split F32 aligner's register is wider than the MUL
+  register it replaces.
 
 ### 4.10 One table-and-quadratic PE for seven functions (TFU)
 
@@ -573,8 +621,9 @@ TFU: `VX_TFU_LATENCY` = 9 cycles in the PE; a request occupies the SFU for
 Area and timing gates: the FPU is measured inside the `core` entries of
 [`ci/testcases/fpga_gate.yaml`](../../ci/testcases/fpga_gate.yaml) and
 [`asic_gate.yaml`](../../ci/testcases/asic_gate.yaml). The TFU has its own
-`tfu` entries (FPGA 300 MHz at `NUM_THREADS = 16`; ASIC 1000 MHz), baselines
-`ci/baselines/synthesis/{xilinx,yosys,beacon_asic}/tfu.json`, and is part of
+`tfu` entries there and in [`logic_gate.yaml`](../../ci/testcases/logic_gate.yaml)
+(FPGA 300 MHz at `NUM_THREADS = 16`; ASIC 1000 MHz), baselines
+`ci/baselines/synthesis/{xilinx,yosys,beacon,beacon_asic}/tfu.json`, and is part of
 the Beacon all-features configuration.
 
 ### 4.13 A narrow FP64 datapath (`VX_CFG_NUM_FP64_LANES`)
@@ -612,6 +661,32 @@ the Beacon all-features configuration.
 - **Cost:** the split divide and square-root paths share one arbiter input in
   the RTL's priority order.
 
+### 4.15 A carry-save F64 product (ASIC timing)
+
+- **Problem:** without DSP blocks, an inferred 53 × 53 F64 multiply sits in
+  front of the MUL registers, which the ASIC flow does not retime: one cycle
+  holds the whole partial-product tree and the 106-bit carry-propagate add,
+  the worst path of the ASIC `fpu_block`.
+- **Mechanism:** in the FMA (④), a significand wider than 24 bits without
+  `USE_DSP` (`g_mul_csa` in
+  [`VX_fma_unit_rtl.sv`](../../hw/rtl/fpu/VX_fma_unit_rtl.sv)) reduces the
+  partial products with `VX_csa_tree` and registers the sum and carry once.
+  The carry-propagate add follows: with one MUL cycle (the F64 minimum
+  latency) it starts the first of the two F64 align stages, in parallel with
+  the exponent compare and ahead of the operand selects and the coarse shift;
+  otherwise it takes the second MUL cycle, and the rest of MUL delays the
+  binary product.
+- **Gain:** Beacon asic `fpu` (default latency): the F64 product register
+  28 → 19 stages, the add 11 stages in the next MUL cycle, the unit's deepest
+  path 28 → 26 stages. With the add in the first align stage, as at one MUL
+  cycle, that stage measured 19 → 21 on the same build.
+  asic_gate `fpu_block` (ASAP7 RVT TT): 950.5 → 1059.3 MHz, past the 1 GHz
+  target.
+- **Cost:** the first product register holds sum and carry (2 × 106 bits
+  instead of 106 per F64 FMA): Beacon asic `fpu` FF +0.8%. Cell area on
+  asic_gate `fpu_block` 442,814 → 443,664 µm² (+0.2%); Beacon, which prices
+  an inferred multiply per bit, reads +9.0% cells. No added latency.
+
 ## 5. What are its limits
 
 - **Vendor operators are not IEEE-conformant** (§3.4): an FPGA DSP build
@@ -621,8 +696,12 @@ the Beacon all-features configuration.
   (not fused); the device does not report that either.
 - **`fcsr` is not cleared when a warp starts** (§2.1): a kernel that changes
   `frm` restores it, and one that reads `fflags` clears them first.
-- **D needs `XLEN = 64`.**
-- **Half precision** is conversion and moves only (Zfhmin).
+- **D needs `XLEN = 64`** (Zdinx in one x register; no RV32 register pairs).
+- **Half precision** is conversion only (Zhinxmin).
+- **No f registers.** The upstream F and D ISA tests (`rv*uf`, `rv64ud`) run
+  with their operands moved to x registers (§6). Upstream's `ldst`,
+  `recoding` and `structural` tests check f-register loads, stores and
+  NaN-boxing, which Zfinx does not have, and are not built.
 - **FPNEW follows the pinned cvfpu**, whose bugs Vortex does not patch (DPI, STD
   and DSP are correct):
   - an infinite F2F source is treated as overflow, so `RTZ` and `RDN`/`RUP`
@@ -630,8 +709,7 @@ the Beacon all-features configuration.
     `FCVT.H.S`, `FCVT.H.D`), and `FCVT.H.S` of a signaling NaN does not raise NV;
   - F2F detects tininess at subnormal precision, not after rounding with an
     unbounded exponent, so UF differs at the smallest-normal boundary;
-  - div/sqrt uses an unboxed F32 operand as a number, not as the canonical
-    NaN (`XLEN = 64`), and 0/0 raises DZ as well as NV;
+  - div/sqrt raises DZ as well as NV for 0/0;
   - with `XLEN = 64` and no D, the 64-bit integer conversions (`FCVT.S.L`,
     `FCVT.L.S`) return wrong results.
 - **TFU:** FP32 only, subnormal inputs read as zero (subnormal results are
@@ -641,9 +719,9 @@ the Beacon all-features configuration.
 
 | knob | default | meaning |
 |---|---|---|
-| `VX_CFG_EXT_F_ENABLE` | true | F |
-| `VX_CFG_EXT_D_ENABLE` | `XLEN == 64` | D |
-| `VX_CFG_EXT_ZFHMIN_ENABLE` | false | Zfhmin |
+| `VX_CFG_EXT_F_ENABLE` | true | Zfinx |
+| `VX_CFG_EXT_D_ENABLE` | `XLEN == 64` | Zdinx; `XLEN` 64 only |
+| `VX_CFG_EXT_ZFHMIN_ENABLE` | false | Zhinxmin |
 | `VX_CFG_FLEN` | 64 with D, else 32 | FP data width |
 | `VX_CFG_FPU_TYPE` | §2.2 | backend |
 | `VX_CFG_FPU_USE_DSP` | 1 on FPGA synthesis | soft multipliers on DSP blocks |
@@ -665,15 +743,17 @@ the Beacon all-features configuration.
 
 | check | where | covers |
 |---|---|---|
-| leaf units | `hw-fpu` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `make -C hw/unittest run-fpu`) | `fma`, `fdiv`, `fsqrt`, `fcvt`, `fdivsqrt` bit-exact with flags against soft-float, all rounding modes, default and area-reduced configs, F32↔F16 |
-| backends end to end | `isa-32f-dsp`, `isa-64d-dsp-fma64`, `isa-32f-std`, `isa-64f-std`, `isa-64d-std` ([`isa/riscv.yaml`](../../ci/testcases/isa/riscv.yaml)) | rtlsim with the DSP or STD backend on `rv32uf`, `rv64uf`, `rv64ud` |
-| ISA conformance | other `riscv` lanes | decode, front end, writeback (arithmetic from DPI) |
+| leaf units | `hw-fpu` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `make -C hw/unittest run-fpu`) | `fma`, `fdiv`, `fsqrt`, `fcvt`, `fdivsqrt` bit-exact with flags against soft-float, all rounding modes, default and area-reduced configs, F32↔F16; `fdivsqrt` also fails unless every reachable SRT DIV digit-selection cell is hit, and its `sqrt-all` mode sweeps every F32 significand |
+| backends end to end | `fpu-dsp`, `fpu-std`, `fpu-dsp-split`, `dgemm-dsp`, `dgemm-dsp-fma64`, `dgemm-dsp-split`, `dgemm-std` ([`isa/riscv.yaml`](../../ci/testcases/isa/riscv.yaml)); `fpu-fp64l1-std`, `dgemm-fp64l1-std` ([`fp64.yaml`](../../ci/testcases/fp64.yaml)) | rtlsim with the DSP or STD backend: the dogfood FP tests (arithmetic, FMA, divide, square root, special divides, conversions, `fflags` per lane, clamp; `fp-nanbox` checks that an F32 operand's upper word is ignored) at `XLEN` 32 and 64 (`fpu-dsp-split` at 64), and the FP64 GEMM (`sgemm -DTYPE=double`) at `XLEN` 64, on the merged, split and narrow-FP64 datapaths |
+| FP model at load | `vxbin-regs` ([`unittest.yaml`](../../ci/testcases/unittest.yaml), `ci/test_vxbin_regs.py`); `runtime-1` ([`sw/runtime.yaml`](../../ci/testcases/sw/runtime.yaml), `tests/runtime/test_module_kernel.cpp`); `vxbin-load-fp-model` (`unittest.yaml`, `tests/unittest/vxbin_load`: the simulators' loader on a Zfinx and a no-FP device) | `vxbin.py` reads Zfinx, F/D or no FP from `Tag_RISCV_arch` (else the float ABI) into the `VXLAYOUT` flags; the runtime's loader refuses an image of the other model with `VX_ERR_KERNEL_ISA`, and the simulators' loader stops with an error; both load the device's own, no FP and no record |
+| Zfinx conformance | `riscv-1`, `riscv-2`, `zfinx-conformance` (SimX and rtlsim), `-dsp`, `-std`, `-dsp-fma64`, `-dsp-split` ([`isa/riscv.yaml`](../../ci/testcases/isa/riscv.yaml)); `zfinx-conformance-fp64l1-std` ([`fp64.yaml`](../../ci/testcases/fp64.yaml)) | the upstream F and D tests on x registers (`tests/riscv/isa/zfinx`, built by `tests/riscv/common.mk`): values, rounding modes and `fflags`; a single operand (RV64) or half operand arrives with upper bits the operation must ignore, and a narrower result must be sign-extended; the Zhinxmin conversions (`fcvt_h.S`) and `fsgnj.d` (`move_d.S`). D at `XLEN` 64 only |
+| ISA conformance | other `riscv` lanes | decode, front end, writeback |
 | NaN handling | `fp_flags-{1,std,dsp}` ([`isa/fp_flags.yaml`](../../ci/testcases/isa/fp_flags.yaml)) | sign injection, min/max, compare on NaNs, every backend |
-| Zfhmin | [`isa/zfhmin.yaml`](../../ci/testcases/isa/zfhmin.yaml) | half conversions bit-exact with flags, NaN-boxing; DPI, STD, DSP |
+| Zhinxmin | [`isa/zfhmin.yaml`](../../ci/testcases/isa/zfhmin.yaml) | half conversions bit-exact with flags; DPI, STD, DSP |
 | STD on FPGA | `dogfood-2` ([`config2.yaml`](../../ci/testcases/config2.yaml)) | xrt with `FPU_TYPE_STD` |
 | TFU PE | `hw-tfu` (`hw/unittest/tfu_unit`) | bit-exact against `tfu.cpp`: specials, all FP32 inputs at stride 65521, 200 000 random |
 | `VX_fp_rcp` | `hw-fp-rcp` (`hw/unittest/fp_rcp`) | bit-exact against `tfu.cpp` rcp: specials, every mantissa at biased exponents 127, 253, 254 (both signs), every exponent at mantissa stride 4099, 200 000 random |
-| TFU system | `tfu-1`, `tfu-nt16`, `tfu-full-lanes` (`NUM_TFU_LANES = 4`), `tfu-xrt`; `parity-tfu`, `-nt8`, `-nt16` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | results vs libm bounds and composites; SimX/rtlsim parity |
+| TFU system | `isa-1`, `isa-2` (the suite at the default build, [`regression.yaml`](../../ci/testcases/regression.yaml)), `tfu-nt16`, `tfu-full-lanes` (`NUM_TFU_LANES = 4`), `tfu-xrt`; `parity-tfu`, `-nt8`, `-nt16` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | results vs libm bounds and composites; SimX/rtlsim parity |
 | TFU compiler lowering | `tfu-fastmath` ([`isa/tfu.yaml`](../../ci/testcases/isa/tfu.yaml)) | each operation's own TFU instruction under fast math with `-mrecip`; `fdiv.s`/`fsqrt.s` without `-mrecip`; `fsqrt.s` for `sqrtf` in both; no TFU instruction without fast math; results vs the §7.8 bounds, subnormal and special inputs included |
 | area, timing | `fpga_gate`/`asic_gate` `core`, `tfu` | |
 
@@ -686,7 +766,7 @@ the Beacon all-features configuration.
 `NUM_SFU_LANES` lanes (default the SIMD width) through `NUM_TFU_LANES` PEs
 (default 1, must divide the SFU lanes), so a request takes
 `NUM_SFU_LANES / NUM_TFU_LANES` cycles per packet. On a 64-bit build it
-unboxes the input (unboxed → qNaN `0x7fc00000`) and boxes the result.
+reads the low 32 bits of the input register and sign-extends the result.
 
 Each [`VX_tfu_pe`](../../hw/rtl/tfu/VX_tfu_pe.sv) evaluates
 `P = A0 + A1·xl + A2·xl²` on a fraction `xl` of the reduced argument, with

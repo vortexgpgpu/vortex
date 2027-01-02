@@ -77,6 +77,13 @@ typedef struct vx_kernel* vx_kernel_h;
 #define VX_CAPS_CP_INDIRECT         0x12  // 1 if launches accept vx_launch_indirect_t, else 0
 #define VX_CAPS_RTU_TRACE_DEPTH 0x13      // ray traces a warp may hold open at once; 0 without an RTU
 #define VX_CAPS_DISPLAY             0x14  // 1 if the device has a display engine, else 0
+#define VX_CAPS_TMEM_COLS           0x15  // tensor memory columns per core, or 0
+#define VX_CAPS_TCU_BLOCKS          0x16  // tensor blocks per core, or 0
+#define VX_CAPS_NUM_RV_REGS 0x17          // x registers per thread: 32, or 64-256 with register windows
+#define VX_CAPS_REG_FILE_ROWS 0x18        // registers per register-file partition (one per warp-register); 0 if unknown
+#define VX_CAPS_REG_FILE_PARTS 0x19       // register-file partitions per core; warps are spread round-robin; 0 if unknown
+#define VX_CAPS_REG_FILE_ALIGN 0x1A       // a warp's register count is rounded up to a multiple of this (4 or the bank count)
+#define VX_CAPS_TEX_FEATURES 0x1B         // the TEX unit's optional decoder features (VX_TEX_FEATURE_*); 0 without TEX
 
 // ============================================================================
 // Device ISA flags  (decode a VX_CAPS_ISA_FLAGS query result)
@@ -155,6 +162,33 @@ typedef struct vx_kernel* vx_kernel_h;
 // TFU rsqrt keeps pace with the FP square root: lower fast-math inverse sqrt to
 // rsqrt. sqrt itself stays on the FPU.
 #define VX_ISA_TFU_RSQRT_FAST (1ull << (32 + 26))
+// The FPU computes on the x registers (Zfinx; Zdinx on RV64): there are no f
+// registers, FP loads/stores or FP<->integer moves, and misa.F/D stay clear.
+#define VX_ISA_EXT_ZFINX (1ull << (32 + 27))
+// With VX_ISA_EXT_ZFINX on RV64: D computes on the x registers too (Zdinx).
+#define VX_ISA_EXT_ZDINX (1ull << (32 + 28))
+// Descriptor-mode depth compare (VX_CFG_TEX_DESC_CMP_ENABLE, with TEX): a
+// vx_tex_cmp may name the warp's VX_CSR_TEX_DESC descriptor.
+#define VX_ISA_EXT_TEX_DESC_CMP (1ull << (32 + 29))
+// Bits 32+30..31: log2 of the x registers per thread over 32 (0 = 32 on a
+// device without register windows, and on devices built before the field
+// existed); VX_CAPS_NUM_RV_REGS decodes it.
+#define VX_ISA_RV_REGS(flags) (32ull << (((flags) >> (32 + 30)) & 0x3))
+
+// ============================================================================
+// TEX unit features  (decode a VX_CAPS_TEX_FEATURES query result)
+// ============================================================================
+
+// The TEX unit's optional features, beyond VX_ISA_EXT_TEX_FMT: bit i is
+// feature i. The query reads 0 without TEX and on devices built before it
+// existed, so a driver takes the software path there.
+// With VX_ISA_EXT_TEX_FMT: the unit decodes RGB10A2 and RGBA16 unorm too
+// (VX_CFG_TEX_FMT_UNORM_ENABLE), as wide four-channel formats.
+#define VX_TEX_FEATURE_FMT_UNORM (1ull << 0)
+// Reserved: the exact F32 filter. No device reports it yet.
+#define VX_TEX_FEATURE_FMT_F32 (1ull << 1)
+// Reserved: four-result (f4) sampling. No device reports it yet.
+#define VX_TEX_FEATURE_F4 (1ull << 2)
 
 // ============================================================================
 // Device memory access flags  (vx_buffer_create / vx_buffer_access)
@@ -191,17 +225,28 @@ typedef struct vx_kernel* vx_kernel_h;
 // ============================================================================
 
 typedef enum {
-    VX_SUCCESS                  = 0,
-    VX_ERR_INVALID_HANDLE       = 1,
-    VX_ERR_INVALID_INFO         = 2,
-    VX_ERR_INVALID_VALUE        = 3,
-    VX_ERR_OUT_OF_HOST_MEMORY   = 4,
-    VX_ERR_OUT_OF_DEVICE_MEMORY = 5,
-    VX_ERR_DEVICE_LOST          = 6,
-    VX_ERR_TIMEOUT              = 7,
-    VX_ERR_EVENT_FAILED         = 8,
-    VX_ERR_NOT_SUPPORTED        = 9,
-    VX_ERR_INTERNAL             = 10
+  VX_SUCCESS = 0,
+  VX_ERR_INVALID_HANDLE = 1,
+  VX_ERR_INVALID_INFO = 2,
+  VX_ERR_INVALID_VALUE = 3,
+  VX_ERR_OUT_OF_HOST_MEMORY = 4,
+  VX_ERR_OUT_OF_DEVICE_MEMORY = 5,
+  VX_ERR_DEVICE_LOST = 6,
+  VX_ERR_TIMEOUT = 7,
+  VX_ERR_EVENT_FAILED = 8,
+  VX_ERR_NOT_SUPPORTED = 9,
+  VX_ERR_INTERNAL = 10,
+  // The kernel names more x registers per thread than the device has
+  // (VX_CAPS_NUM_RV_REGS): it was built for a larger register file.
+  VX_ERR_KERNEL_REGS = 11,
+  // A launch whose CTA, or whose cluster's CTAs together, need more warps than
+  // the register file holds at the kernel's register count: they can never be
+  // resident at once (like CUDA's cudaErrorLaunchOutOfResources).
+  VX_ERR_OUT_OF_RESOURCES = 12,
+  // The kernel's FP code computes on other registers than the device's FPU:
+  // a Zfinx image on an F/D device or the reverse (VX_ISA_EXT_ZFINX). The two
+  // share encodings, so it would compute wrong results instead of trapping.
+  VX_ERR_KERNEL_ISA = 13
 } vx_result_t;
 
 const char* vx_result_string(vx_result_t r);
@@ -265,8 +310,23 @@ typedef struct {
 //
 // Each starts with {struct_size, next, type}; `type` names the struct.
 typedef enum {
-    VX_STRUCT_TYPE_LAUNCH_INDIRECT = 1
+    VX_STRUCT_TYPE_LAUNCH_INDIRECT = 1,
+    VX_STRUCT_TYPE_LAUNCH_TMEM = 2
 } vx_struct_type_e;
+
+// Chain once on vx_launch_info_t.next to reserve tensor memory per CTA.
+// Reservations round up to a power of two, at least 32 columns. Zero
+// reserves nothing. All members of a cluster must fit on the same core.
+// The launch returns VX_ERR_INVALID_VALUE when the rounded reservation
+// exceeds VX_CAPS_TMEM_COLS divided by the CTAs of a cluster (so any
+// nonzero reservation on a device without tensor memory), and for a
+// nonzero reservation with ndim 0.
+typedef struct {
+    size_t           struct_size;
+    const void*      next;
+    vx_struct_type_e type;          // VX_STRUCT_TYPE_LAUNCH_TMEM
+    uint32_t         tmem_cols;
+} vx_launch_tmem_t;
 
 // Indirect launch (chained on vx_launch_info_t.next; requires
 // VX_CAPS_CP_INDIRECT). The command processor evaluates it on the device when
@@ -363,13 +423,19 @@ vx_result_t vx_device_mpm_query   (vx_device_h dev, uint32_t mpm_class,
                                    uint64_t* value);
 
 // Dump the formatted MPM performance-counter report (per core / cluster /
-// cache) to `stream` (NULL -> stdout). Controlled by the VORTEX_PROFILING
-// environment variable, same as the legacy vx_dump_perf.
+// cache) to `stream` (NULL -> stdout). The VORTEX_PROFILING environment
+// variable selects the MPM class: a VX_DCR_MPM_CLASS_* number, or `all`; the
+// instrs/cycles/IPC summary is printed for every class. With VORTEX_PROFILING
+// set, the legacy vx_dev_close prints it too, unless the host already printed
+// the final report with vx_dump_perf (vortex.h).
 vx_result_t vx_device_dump_perf   (vx_device_h dev, FILE* stream);
 
 // Compute the maximum-occupancy block / grid for `global_dim` work
-// items on this device. block[i] = device's natural per-warp / per-
-// core dimension (num_threads, num_warps, 1); grid[i] = ceil(global / block).
+// items on this device, for any kernel: block[i] = (num_threads, W, 1), where
+// W is the warps a core's register file holds for a kernel that uses every
+// register (num_warps with the default register file); a 1D block folds W
+// onto axis 0. grid[i] = ceil(global / block). A kernel that uses fewer
+// registers fits more warps: vx_kernel_max_occupancy_grid sizes for it.
 // `block_out` and `grid_out` must both be at least `ndim` elements.
 vx_result_t vx_device_max_occupancy_grid (vx_device_h dev, uint32_t ndim,
                                           const uint32_t* global_dim,
@@ -434,6 +500,11 @@ vx_result_t vx_buffer_unmap   (vx_buffer_h buf, void* host_ptr);
 // A vx_kernel_h is the only handle accepted by vx_launch_info_t.kernel.
 // ============================================================================
 
+// Loading checks the image against the device before it allocates anything:
+// VX_ERR_KERNEL_REGS when it names more x registers per thread than the device
+// has (VX_CAPS_NUM_RV_REGS; one built for more but naming no more loads, with
+// a warning), VX_ERR_KERNEL_ISA when its FP register model is not the
+// device's, VX_ERR_INVALID_VALUE for a malformed image.
 vx_result_t vx_module_load_file  (vx_device_h dev, const char* path,
                                   vx_module_h* out);
 vx_result_t vx_module_load_bytes (vx_device_h dev, const void* bytes,
@@ -452,12 +523,25 @@ vx_result_t vx_kernel_release    (vx_kernel_h k);
 // fragment grid.
 vx_result_t vx_kernel_address    (vx_kernel_h k, uint64_t* out_addr);
 
-// Returns the device's natural block dims as a starting point.
-// Per-kernel compiler metadata in the .vxbin symbol footer will refine
-// this when available.
+// Largest block for this kernel: the warp width by the warps whose registers
+// fit in a core at once.
 vx_result_t vx_kernel_get_max_block_size (vx_kernel_h k,
                                           uint32_t* x, uint32_t* y,
                                           uint32_t* z);
+
+// CTAs of `block_size` threads using `lmem_size` bytes of local memory that can
+// be resident on one core at once (cudaOccupancyMaxActiveBlocksPerMultiprocessor).
+vx_result_t vx_kernel_max_active_ctas(vx_kernel_h k, uint32_t block_size,
+                                      uint32_t lmem_size, uint32_t *out);
+
+// The largest block, and its grid for `global_dim` work items, that keeps the most of this
+// kernel's warps resident, given its register count and `lmem_size` bytes of
+// local memory per CTA. Same shape as vx_device_max_occupancy_grid.
+vx_result_t vx_kernel_max_occupancy_grid(vx_kernel_h k, uint32_t ndim,
+                                         const uint32_t *global_dim,
+                                         uint32_t lmem_size,
+                                         uint32_t *grid_out,
+                                         uint32_t *block_out);
 
 // ============================================================================
 // Queue
@@ -478,6 +562,9 @@ vx_result_t vx_queue_finish   (vx_queue_h q, uint64_t timeout_ns);
 // completion of this particular command.
 // ============================================================================
 
+// Returns VX_ERR_OUT_OF_RESOURCES, before anything is enqueued, when a CTA,
+// or a cluster's CTAs together, need more warps than the register file holds
+// at the kernel's register count (vx_kernel_get_max_block_size).
 vx_result_t vx_enqueue_launch    (vx_queue_h q,
                                   const vx_launch_info_t* info,
                                   uint32_t          n_wait_events,
@@ -517,6 +604,8 @@ typedef struct {
 
 // Submit `count` commands as one CP ring batch (single doorbell, single
 // completion poll). Returns a single completion event for the whole batch.
+// A launch the register file cannot hold makes the whole batch return
+// VX_ERR_OUT_OF_RESOURCES, as vx_enqueue_launch does, with nothing submitted.
 vx_result_t vx_enqueue_commands  (vx_queue_h q,
                                   const vx_command_t* commands,
                                   uint32_t          count,
@@ -530,7 +619,8 @@ vx_result_t vx_enqueue_commands  (vx_queue_h q,
 // CMD_DRAW; the Command Processor expands it on-device, draining each launch
 // (the inter-stage barrier) with no host involvement between stages — the
 // "true GPU" draw invocation. Effect is identical to vx_enqueue_commands; the
-// difference is one ring command per draw and a reusable resident descriptor.
+// difference is one ring command per draw and a reusable resident descriptor;
+// VX_ERR_OUT_OF_RESOURCES as vx_enqueue_commands.
 vx_result_t vx_enqueue_draw      (vx_queue_h q,
                                   const vx_command_t* commands,
                                   uint32_t          count,

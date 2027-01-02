@@ -55,25 +55,23 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     output wire [RCACHE_NUM_REQS-1:0]       cache_rsp_ready
 `ifdef VX_CFG_EXT_GEOM_ENABLE
     ,
-    // Geometry front end line port (to the L2).
-    output wire                             geom_req_valid,
-    output wire                             geom_req_rw,
-    output wire [`VX_CFG_MEM_ADDR_WIDTH-`CLOG2(`VX_CFG_L2_WORD_SIZE)-1:0] geom_req_addr,
-    output wire [`VX_CFG_L2_WORD_SIZE*8-1:0] geom_req_data,
-    output wire [`VX_CFG_L2_WORD_SIZE-1:0]  geom_req_byteen,
-    output wire [MEM_ATTR_WIDTH-1:0]        geom_req_attr,
-    output wire [7:0]                       geom_req_tag,
-    input  wire                             geom_req_ready,
-    input  wire                             geom_rsp_valid,
-    input  wire [`VX_CFG_L2_WORD_SIZE*8-1:0] geom_rsp_data,
-    input  wire [7:0]                       geom_rsp_tag,
-    output wire                             geom_rsp_ready
+    // Records from the cluster's geometry front end.
+    input  wire                             geom_rec_valid,
+    input  wire [`VX_RASTER_PID_BITS-1:0]   geom_rec_pid,
+    input  wire [13:0][31:0]                geom_rec_head,
+    input  wire [3:0][15:0]                 geom_rec_bbox,
+    output wire                             geom_rec_ready,
+    input  wire [15:0]                      geom_rec_bin_cols,
+    input  wire                             geom_rec_busy
 `endif
 `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
     ,
-    // Early-Z committed-depth reads, on the OM's cache.
+    // Early-Z committed-depth reads and owned-draw depth writes, on the OM's cache.
     output wire [OCACHE_NUM_REQS-1:0]       ez_req_valid,
+    output wire [OCACHE_NUM_REQS-1:0]       ez_req_rw,
+    output wire [OCACHE_NUM_REQS-1:0][OCACHE_WORD_SIZE-1:0] ez_req_byteen,
     output wire [OCACHE_NUM_REQS-1:0][OCACHE_ADDR_WIDTH-1:0] ez_req_addr,
+    output wire [OCACHE_NUM_REQS-1:0][OCACHE_WORD_SIZE*8-1:0] ez_req_data,
     output wire [OCACHE_NUM_REQS-1:0][OCACHE_EARLYZ_TAG_WIDTH-1:0] ez_req_tag,
     input  wire [OCACHE_NUM_REQS-1:0]       ez_req_ready,
 
@@ -89,9 +87,11 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
     assign perf_raster_if.mem_reads    = '0;
     assign perf_raster_if.mem_latency  = '0;
     assign perf_raster_if.stall_cycles = '0;
+    assign perf_raster_if.earlyz_culled = '0;
     `UNUSED_VAR (perf_raster_if.mem_reads)
     `UNUSED_VAR (perf_raster_if.mem_latency)
     `UNUSED_VAR (perf_raster_if.stall_cycles)
+    `UNUSED_VAR (perf_raster_if.earlyz_culled)
 `endif
 
     VX_dcr_bus_if dcr_bus_if();
@@ -146,12 +146,12 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
 
     for (genvar i = 0; i < OCACHE_NUM_REQS; ++i) begin : g_ez
         assign ez_req_valid[i] = ez_bus_if[i].req_valid;
-        assign ez_req_addr[i]  = ez_bus_if[i].req_data.addr;
-        assign ez_req_tag[i]   = ez_bus_if[i].req_data.tag;
+        assign ez_req_rw[i]     = ez_bus_if[i].req_data.rw;
+        assign ez_req_byteen[i] = ez_bus_if[i].req_data.byteen;
+        assign ez_req_addr[i]   = ez_bus_if[i].req_data.addr;
+        assign ez_req_data[i]   = ez_bus_if[i].req_data.data;
+        assign ez_req_tag[i]    = ez_bus_if[i].req_data.tag;
         assign ez_bus_if[i].req_ready = ez_req_ready[i];
-        `UNUSED_VAR (ez_bus_if[i].req_data.rw)
-        `UNUSED_VAR (ez_bus_if[i].req_data.byteen)
-        `UNUSED_VAR (ez_bus_if[i].req_data.data)
         `UNUSED_VAR (ez_bus_if[i].req_data.attr)
 
         assign ez_bus_if[i].rsp_valid     = ez_rsp_valid[i];
@@ -159,27 +159,21 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         assign ez_bus_if[i].rsp_data.data = ez_rsp_data[i];
         assign ez_rsp_ready[i] = ez_bus_if[i].rsp_ready;
     end
+
+    // The bench never programs an owned draw, so early-Z never writes.
+    wire earlyz_wr_busy;
+    `UNUSED_VAR (earlyz_wr_busy)
 `endif
 
 `ifdef VX_CFG_EXT_GEOM_ENABLE
-    VX_mem_bus_if #(
-        .DATA_SIZE (`VX_CFG_L2_WORD_SIZE),
-        .TAG_WIDTH (UUID_WIDTH + 8)
-    ) geom_bus_if();
-    assign geom_req_valid  = geom_bus_if.req_valid;
-    assign geom_req_rw     = geom_bus_if.req_data.rw;
-    assign geom_req_addr   = geom_bus_if.req_data.addr;
-    assign geom_req_data   = geom_bus_if.req_data.data;
-    assign geom_req_byteen = geom_bus_if.req_data.byteen;
-    assign geom_req_attr   = geom_bus_if.req_data.attr;
-    assign geom_req_tag    = geom_bus_if.req_data.tag.value;
-    assign geom_bus_if.req_ready = geom_req_ready;
-    `UNUSED_VAR (geom_bus_if.req_data.tag.uuid)
-    assign geom_bus_if.rsp_valid = geom_rsp_valid;
-    assign geom_bus_if.rsp_data.data = geom_rsp_data;
-    assign geom_bus_if.rsp_data.tag.value = geom_rsp_tag;
-    assign geom_bus_if.rsp_data.tag.uuid = '0;
-    assign geom_rsp_ready = geom_bus_if.rsp_ready;
+    VX_geom_rec_if geom_rec_if();
+    assign geom_rec_if.valid     = geom_rec_valid;
+    assign geom_rec_if.data.pid  = geom_rec_pid;
+    assign geom_rec_if.data.head = geom_rec_head;
+    assign geom_rec_if.data.bbox = geom_rec_bbox;
+    assign geom_rec_ready        = geom_rec_if.ready;
+    assign geom_rec_if.bin_cols  = geom_rec_bin_cols;
+    assign geom_rec_if.busy      = geom_rec_busy;
 `endif
 
     VX_raster_core #(
@@ -204,10 +198,11 @@ module VX_raster_core_top import VX_gpu_pkg::*; import VX_raster_pkg::*; #(
         .kmu_bus_if    (kmu_bus_if),
         .cache_bus_if  (cache_bus_if),
     `ifdef VX_CFG_EXT_GEOM_ENABLE
-        .geom_bus_if   (geom_bus_if),
+        .geom_rec_if   (geom_rec_if),
     `endif
     `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
         .earlyz_cache_bus_if (ez_bus_if),
+        .earlyz_wr_busy (earlyz_wr_busy),
     `endif
         .busy          (raster_busy)
     );

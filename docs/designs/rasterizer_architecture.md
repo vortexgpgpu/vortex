@@ -3,8 +3,7 @@
 **Scope:** the rasterizer: the record and tile-buffer formats it reads, the
 software that builds them, its DCRs, the fetch, the coverage walk, early-Z,
 fragment packing and launch, and the fragment shader's side of the contract.
-Covers the RTL ([`hw/rtl/raster/`](../../hw/rtl/raster/) except
-`VX_raster_geom*`), the SimX model
+Covers the RTL ([`hw/rtl/raster/`](../../hw/rtl/raster/)), the SimX model
 ([`sim/simx/raster/raster_core.cpp`](../../sim/simx/raster/raster_core.cpp)),
 the record ABI ([`sw/common/vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h),
 [`gfx_frontend_abi.h`](../../sw/common/gfx_frontend_abi.h)) and the producers
@@ -69,7 +68,8 @@ the early-Z gate reset to one sample and off.
 Snooped from the same bus: `KMU_STARTUP_ADDR0/1` (the `__vx_cta_entry` PC a
 fragment warp starts at) and, with `VX_CFG_RASTER_EARLYZ_ENABLE`, the OM depth
 DCRs `OM_ZBUF_ADDR`, `OM_ZBUF_PITCH`, `OM_ZBUF_SAMPLE_STRIDE`, `OM_DEPTH_FUNC`,
-`OM_DEPTH_FORMAT` and `OM_EARLYZ_SAFE`, the per-draw early-Z gate.
+`OM_DEPTH_WRITEMASK`, `OM_DEPTH_FORMAT` and `OM_EARLYZ_SAFE`, the draw's
+early-Z mode (`VX_OM_EARLYZ_*`).
 
 ### 2.2 Frame kick and drain
 
@@ -79,10 +79,10 @@ KMU ([`VX_kmu.sv`](../../hw/rtl/VX_kmu.sv)) walks no CTA for it and sends a
 puts the kick after the draw's DCR writes.
 
 - The kick carries the draw's 8-bit launch context (`ctx_id`); every fragment
-  launch of the draw carries it, so the CTA dispatcher reruns the startup stub
-  on lanes that ran an earlier draw.
+  launch of the draw carries it.
 - `busy` rises at the kick and falls when the engine is drained: fetch idle,
-  nothing in the edge or slice pipelines, packer and launch empty, early-Z idle.
+  nothing in the edge or slice pipelines, packer and launch empty, early-Z idle
+  and its depth writes accepted by the ocache.
   An engine with no bins this frame drains at once (not in GEOM mode).
 - Engine `busy` feeds the cluster's `gfx_busy` and the device busy tree, so the
   host's drain fence covers raster, shader and OM. The host drains one frame
@@ -208,6 +208,7 @@ macros in [`vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h).
 | `VX_CSR_FRAG_POS` | 0xCE2 | `{covered[31], y[30:16], x[15:0]}` |
 | `VX_CSR_FRAG_PID` | 0xCE3 | the quad's pid |
 | `VX_CSR_FRAG_MASK` | 0xCE4 | the pixel's sample coverage (bit k = sample k; bit 0 alone at 1 sample) |
+| `VX_CSR_FRAG_ZMASK` | 0xCE5 | the covered samples that passed early-Z (= `FRAG_MASK` where early-Z did not test) |
 
 - One lane is one pixel; lane l holds sub-pixel `l & 3` of its quad, at
   `(2·qx + (sub & 1), 2·qy + (sub ≫ 1))`. `vx_frag_load` fills
@@ -230,8 +231,10 @@ macros in [`vx_gfx_abi.h`](../../sw/common/vx_gfx_abi.h).
 The figure at the top shows the rasterizer in the device: the tile buffer and
 records in memory, the DCRs and the KMU's frame kick, one engine's stages, and
 the owner core that runs the fragment warps. The steps below walk one bin
-through it. In GEOM mode the geometry front end replaces steps ①–③: records
-arrive in primitive order, already set up.
+through it. In GEOM mode the cluster's geometry front end (`VX_geom_core`, one
+per cluster) replaces steps ①–③: records arrive on the engine's
+`VX_geom_rec_if` in primitive order, already set up, the same stream to every
+engine of the cluster.
 
 **Decision: sort-middle with static bin ownership.** Primitives are sorted by
 bin in memory (or streamed in order by GEOM), and each bin has one engine, one
@@ -316,7 +319,7 @@ of them in parallel against the three edges and the rectangle.
   if the edge is top-left (`A > 0`, or `A = 0` and `B > 0`). Two triangles
   sharing an edge see opposite gradients, so a shared-edge sample is covered
   exactly once.
-- Out: `raster_stamp_t` ([`VX_raster_pkg.sv`](../../hw/rtl/raster/VX_raster_pkg.sv)),
+- Out: `raster_quad_t` ([`VX_raster_pkg.sv`](../../hw/rtl/raster/VX_raster_pkg.sv)),
   in waves of `OUTPUT_QUADS` = `NUM_THREADS` slots, one block and one primitive
   per wave, buffered `QUAD_FIFO_DEPTH` deep.
 
@@ -326,17 +329,43 @@ of them in parallel against the three edges and the rectangle.
 | `mask` | 4 × 4 | per-pixel sample coverage |
 | `pid` | 16 | primitive index |
 
+The launched stamp, `raster_stamp_t`, adds `zmask` (4 × 4) above the position
+when early-Z is built: each pixel's covered samples that passed early-Z, equal
+to `mask` where early-Z did not test.
+
 ### 3.7 ⑦ Early-Z
 
-[`VX_raster_earlyz`](../../hw/rtl/raster/VX_raster_earlyz.sv), per slice, when
-`OM_EARLYZ_SAFE` is set: evaluates each covered pixel's plane depth
-(bit-identical to the shader's late-Z), reads committed depth through the
-OM's coherent **ocache**, and clears pixels strictly behind it. Under 4× MSAA
-each covered sample reads its own depth image (`ZBUF_SAMPLE_STRIDE` apart, four
-reads back to back); a pixel is culled only when every covered sample is behind,
-and a pixel that keeps any sample keeps its whole mask. Only a D24S8 plane is
-tested. The correctness argument is in
-[graphics hardware stack §3.3](graphics_hardware_stack.md).
+[`VX_raster_earlyz`](../../hw/rtl/raster/VX_raster_earlyz.sv), per slice,
+in the draw's early-Z mode (`OM_EARLYZ_SAFE`): evaluates each covered pixel's
+plane depth (bit-identical to the shader's late-Z), reads depth through the
+OM's coherent **ocache**, and clears the pixels that fail. Only a D24S8 plane
+is tested. The modes and the correctness argument are in
+[graphics hardware stack §3.3](graphics_hardware_stack.md#3-how-does-it-work):
+
+| draw | compare | after the reads |
+|---|---|---|
+| owned or owned ordered, depth writes on | exact function | writes each surviving sample's depth (bytes 0–2; stencil kept) |
+| owned or test, depth writes off | exact function | — |
+| test, depth writes on | strictly behind | — |
+
+A wave runs RUN (the reads), then WRITE in an owned draw, then SEND, so the
+next wave's reads issue after this wave's writes. Each pixel belongs to one
+slice, whose waves arrive in primitive order, and the ocache serves a port's
+requests in order, so every read sees exactly the earlier primitives' depth.
+With several ocache ports (`OCACHE_NUM_BANKS` > 1) a read could pass a write
+on another port, so in an owned draw an engine holds its reads while any of
+its writes is outstanding. A simulation check compares every read against the slice's own
+writes. The write leg keeps `busy` up and holds the OM flush
+([`VX_graphics`](../../hw/rtl/VX_graphics.sv)) until the ocache has accepted
+every write.
+
+Under 4× MSAA each covered sample reads its own depth image
+(`ZBUF_SAMPLE_STRIDE` apart, four reads back to back); a pixel is culled only
+when every covered sample fails, and a pixel that keeps any sample keeps its
+whole mask, since the shader's input sample mask is the rasterized one. The
+stamp's `zmask` names the samples that passed (`FRAG_ZMASK`). An owned draw
+tests and writes each sample, and its shader exports only the `zmask` samples,
+so a sample that failed is not written over a nearer one.
 Slice outputs merge round-robin
 ([`VX_raster_bus_arb`](../../hw/rtl/raster/VX_raster_bus_arb.sv)) into one stamp
 stream per engine.
@@ -376,8 +405,9 @@ warp into one launch on the KMU launch bus, merged with compute launches by
 - **Header beat:** a `kmu_req_t` for a one-warp CTA: PC = the snooped
   `__vx_cta_entry`, `entry` = `FRAG_ENTRY`, `param` = `FRAG_PARAM`, no LMEM,
   grid (1,1,1), `block_dim = (4 × quads, 1, 1)`, `has_lane_payload`.
-- **Payload beat:** each quad's 60-bit stamp (two 14-bit positions, 16 mask
-  bits, 16-bit pid) striped over its 4 lanes, 15 bits per lane.
+- **Payload beat:** each quad's stamp striped over its 4 lanes: 76 bits, 19 per
+  lane (two 14-bit positions, 16 mask bits, 16 early-Z mask bits, 16-bit pid),
+  or 60 bits, 15 per lane, without early-Z built.
 
 `valid` holds from header to payload, so the arbiters keep the two together.
 The builder launches at most one warp every 3 cycles.
@@ -414,7 +444,8 @@ has released.
 
 The full order chain: per-bin pid order (§2.5) → in-order fetch (§3.3) → one
 slice per bin (§3.4) → packer flushes (§3.8) → one owner core per pixel, in-order
-launch (§3.9, §3.10) → this merge → the OM's same-pixel interlock.
+launch (§3.9, §3.10) → this merge → the OM's same-pixel interlock, or its
+in-order writes for a fragment that bypasses the read.
 
 ---
 
@@ -473,14 +504,17 @@ design numbers unless a gate entry is named.
 - **Problem:** a fragment that fails the depth test still costs its lanes in a
   fragment warp, the shader's texture reads and the OM's depth
   read-modify-write.
-- **Mechanism:** ⑦ tests each covered pixel against committed depth before
-  packing (§3.7). ⑧ drops a quad left with no covered pixel. Under 4× MSAA the
-  four sample reads are issued back to back, so their latencies overlap.
-- **Gain:** not measured (no `perf_gate` entry compares it). Per culled quad:
+- **Mechanism:** ⑦ tests each covered pixel against depth before packing and,
+  in an owned draw, writes the survivors' depth in primitive order (§3.7), so
+  the test is exact and the OM's depth write disappears. ⑧ drops a quad left
+  with no covered pixel. Under 4× MSAA the four sample reads are issued back to
+  back, so their latencies overlap.
+- **Gain:** not measured (no `sim_gate` entry compares it). Per culled quad:
   4 lanes, and a whole warp when every quad of it is culled.
 - **Cost:** one depth read per covered pixel (four under 4× MSAA) through the
-  ocache, before shading; the early-Z pipeline per slice. Only when
-  `OM_EARLYZ_SAFE` is set.
+  ocache, before shading, and in an owned draw one write per surviving pixel
+  (the OM's write moves here); the early-Z pipeline per slice. Only in a draw
+  whose mode enables it.
 
 ### 4.6 Warp packing
 
@@ -499,11 +533,12 @@ design numbers unless a gate entry is named.
 
 - **Problem:** a fragment warp needs each lane's pixel, coverage and pid. In
   memory, that is a write by the engine and a read by every warp.
-- **Mechanism:** ⑨ sends each quad's 60-bit stamp in the launch's payload beat,
+- **Mechanism:** ⑨ sends each quad's stamp in the launch's payload beat,
   and ⑩ writes it into the warp's launch registers (§3, push launch).
 - **Gain:** no memory traffic for stamps; the shader reads its stamp with two
   CSR reads.
-- **Cost:** the launch bus is `max($bits(kmu_req_t), NT × 15)` bits wide.
+- **Cost:** the launch bus is `max($bits(kmu_req_t), NT × 19)` bits wide (`NT × 15`
+  without early-Z).
 
 ### 4.8 Footprint skip in the primitive-order merge
 
@@ -578,10 +613,11 @@ output-stall cycles; `RCACHE_READS`, `_MISS_R`, `_BANK_ST`, `_MSHR_ST`
 (0xB06–0xB09). Core class: `FRAG_WAITS` (0xB18), `FRAG_SKIPS` (0xB19), the
 merge's waits and the waits granted while an older ticket was held.
 
-**Measured:** cycles in `ci/baselines/perf/graphics.json`
-(`graphics:perf_gate-raster-nt4/nt16:rtlsim`, `…-draw3d-*`, `…-om-*`,
-`…-tex-*`); area and Fmax under key `raster` (and `gfx`, `gfxvm`) in
-`ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json`. At
+**Measured:** cycles in `ci/baselines/sim_gate/sim_graphics.json`
+(`sim_graphics:raster:rtlsim`, `…:draw3d-evilskull:…`, `…:om:…`,
+`…:tex:…`); area and Fmax under key `raster` in
+`ci/baselines/synthesis/{beacon,beacon_asic,xilinx,yosys}/graphics.json` (and `gfx`, `gfxvm` in the
+`xilinx` and `yosys` ones). At
 c4a8d1956 (NT = 16, W = 16): Vivado 16,226 LUT, 15,082 FF, 38 DSP, 8 BRAM at
 306.5 MHz; Yosys ASAP7 19,053 µm² at 1,067 MHz.
 
@@ -593,8 +629,8 @@ c4a8d1956 (NT = 16, W = 16): Vivado 16,226 LUT, 15,082 FF, 38 DSP, 8 BRAM at
   `TILE_COUNT`). The host oracle rejects a larger scene; the device front end
   splits draws into passes ([§2.6](#26-producers)).
 - **Target:** 2^15 = 32,768 pixels per axis (`VX_RASTER_DIM_BITS` = 15).
-- **Samples:** 1 or 4. Early-Z tests D24S8 only, and only when the driver sets
-  `OM_EARLYZ_SAFE`.
+- **Samples:** 1 or 4. Early-Z tests D24S8 only, in the mode the driver sets
+  in `OM_EARLYZ_SAFE`.
 - **Threads:** `NUM_THREADS` must be a multiple of 4 (asserted in the packer
   and launch builder).
 - **Engine count:** with the bin-list fetch, N must be a power of two. The
@@ -605,14 +641,15 @@ c4a8d1956 (NT = 16, W = 16): Vivado 16,226 LUT, 15,082 FF, 38 DSP, 8 BRAM at
   is read as given; the DCRs persist across draws.
 - **Frames serialize:** one frame drains before the next kick.
 - **Timing-independent packing:** the waves are a function of the quad order,
-  but that order can still follow timing in three places:
+  but that order can still follow timing in up to three places:
   - the round-robin merge of several slices' outputs (§3.7);
   - the tile engine (§3.5): the next square is the first quadrant FIFO's ready
     entry, else the bypass, and which entries are ready depends on how long
     the block output stalled, so a primitive larger than a block can emit its
     blocks in an order that follows backpressure;
-  - early-Z, which culls against the depth committed when it reads, so with
-    overlapping fragments the surviving quads can depend on timing.
+  - early-Z in a draw that discards (the read-only, strictly-behind test),
+    which culls against the depth the OM has committed when it reads. In every
+    other early-Z draw the culled set is a function of the draw stream.
 
 ---
 
@@ -637,8 +674,9 @@ with one core, and on one cluster whenever `bin_cols mod cores` = 1.
 | apps, SimX and rtlsim | `ci/testcases/graphics.yaml`: `gfx_raster-*`, `gfx_raster-redraw-*`, `gfx_raster-scissor-*`, `gfx_draw3d-*` |
 | multi-core, multi-cluster, multi-draw | `ci/testcases/graphics_parity.yaml`: both drivers against one golden image, tolerance 0 |
 | Vulkan | `ci/testcases/vulkan.yaml` (`gfx-blendorder`, `gfx-cullmatrix-*`, …) |
-| model parity | `model_parity` cases in `ci/testcases/core.yaml` and `vulkan.yaml` |
-| cost | `perf_gate` (`graphics:perf_gate-*`), `logic_gate` / `fpga_gate` / `asic_gate` key `raster` |
+| model parity and cycles | `sim_gate`: `ci/testcases/sim_graphics.yaml` |
+| early-Z order | `gfx_raster-earlyz-write*` and `gfx_draw3d-earlyz-*`: the cull count against the in-order replay; SimX `VX_DBG_EARLYZ_REQ_DELAY` and `VX_DBG_OM_REQ_DELAY` add cycles to early-Z's and the OM's ocache requests, which must leave every count unchanged |
+| cost | `logic_gate` / `fpga_gate` / `asic_gate` key `raster` |
 
 **Knobs** ([`VX_config.toml`](../../VX_config.toml) `[raster]`):
 
@@ -656,7 +694,8 @@ with one core, and on one cluster whenever `bin_cols mod cores` = 1.
 
 Sizing: raising `BIN_LOG_SIZE` gives fewer, larger bins (a smaller tile buffer,
 fewer record fetches per primitive) at 4× the tile-engine FIFO area per step.
-The launch bus is `KMU_DATAW = max($bits(kmu_req_t), NT × 15)` wide: the header
+The launch bus is `KMU_DATAW = max($bits(kmu_req_t), NT × 19)` wide (`NT × 15`
+without early-Z): the header
 dominates at small thread counts, the payload at NT = 32.
 
 ---

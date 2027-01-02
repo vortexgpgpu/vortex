@@ -29,11 +29,12 @@ constexpr bool lane_dispatch_out_reg(uint32_t num_lanes) {
 
 } // namespace
 
-Dispatcher::Dispatcher(const SimContext& ctx, const char* name, Core* core, uint32_t queue_size, uint32_t block_size, uint32_t num_lanes, uint32_t out_delay)
+Dispatcher::Dispatcher(const SimContext& ctx, const char* name, Core* core, uint32_t queue_size, uint32_t block_size, uint32_t num_lanes, uint32_t out_delay, bool direct)
   : SimObject<Dispatcher>(ctx, name)
   // One dispatch queue per issue slot. The extra entry holds the op still in
-  // the collector's output register, which the channel counts as occupancy.
-  , Inputs(this, VX_CFG_ISSUE_WIDTH, queue_size + 1)
+  // the collector's output register, which the channel counts as occupancy. A
+  // direct unit's input holds the queue's head, one of the queue's entries.
+  , Inputs(this, VX_CFG_ISSUE_WIDTH, queue_size + (direct ? 0 : 1))
   // Bound to the unit's per-block inputs.
   , Outputs(this, block_size)
   , ReleaseOut(this)
@@ -48,6 +49,7 @@ Dispatcher::Dispatcher(const SimContext& ctx, const char* name, Core* core, uint
   , block_free_(block_size, 0)
   , held_input_(block_size, -1)
   , iter_out_reg_(lane_dispatch_out_reg(num_lanes))
+  , release_on_accept_(direct)
 {}
 
 Dispatcher::~Dispatcher() {}
@@ -170,7 +172,8 @@ void Dispatcher::on_tick() {
         new_trace = new (trace_alloc) instr_trace_t(*trace);
         block_pids_.at(b) = start + 1;
       } else {
-        block_pids_.at(b) = -1; // mark block as processed
+        // With no batch selection, each block reads its own queue.
+        block_pids_.at(b) = num_blocks_ == 1 ? 0 : -1;
         // The iterator's output register holds the op's header with its
         // packet, and whether a take is the op's last is known from the take
         // before: an op of several packets leaves its slot queue as its last

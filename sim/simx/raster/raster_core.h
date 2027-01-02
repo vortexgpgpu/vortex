@@ -18,7 +18,7 @@
 #include "types.h"
 #include <memory>
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-#include "raster_geom.h"
+#include "geom_core.h"
 #endif
 
 namespace vortex {
@@ -62,11 +62,10 @@ public:
   SimPortInArray<MemRsp>     rcache_rsp_in;
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-  // The geometry front end's own line-wide memory port into the cluster L2
-  // arbiter: vertex-line reads and record writes, each write acknowledged by
-  // the L2 (the point of coherence for the cores' L1s). Size = GEOM_MEM_PORTS.
-  SimPortOutArray<MemReq> geom_req_out;
-  SimPortInArray<MemRsp> geom_rsp_in;
+  // The cluster's geometry front end (GeomCore): its released records, through
+  // this engine's two-entry output buffer in the unit, and its busy level.
+  SimPortIn<GeomRec> geom_rec_in;
+  SimPortIn<bool> geom_busy_in;
 #endif
 
 #if VX_CFG_RASTER_EARLYZ_ENABLED
@@ -74,6 +73,9 @@ public:
   // Size = OCACHE_NUM_REQS.
   SimPortOutArray<MemReq> earlyz_req_out;
   SimPortInArray<MemRsp> earlyz_rsp_in;
+  // A depth write is still on its way to the ocache (sent on change): the
+  // OM-side ocache flush waits for it.
+  SimPortOut<bool> earlyz_wr_busy_out;
 #endif
 
   // The KMU's draw kick (a grid-less launch), carrying the draw's launch
@@ -101,9 +103,9 @@ public:
   const PerfStats& perf_stats() const;
 
 #ifdef VX_CFG_EXT_GEOM_ENABLE
-  // Geometry front end (VX_DCR_GEOM_ARG_LO/HI) and its counters.
+  // VX_DCR_GEOM_ARG_LO/HI: a non-zero argument makes the next frame walk the
+  // geometry front end's records instead of the bin lists.
   void geom_dcr_write(uint32_t addr, uint32_t value);
-  const GeomFrontEnd::PerfStats &geom_perf_stats() const;
 #endif
 
   // True while the draw's fragment launches are still being produced, packed

@@ -199,6 +199,7 @@ out.bind(&other->in, 3);     // once, at elaboration; 3 = the latency of out.sen
 | `size()`, `capacity()`, `full()` | packets in flight and visible, and the room |
 | `push(pkt, latency)` | stage a packet into the owner's own port (requires `!full()`) |
 | `bypass_to(out[, conv])` | make the port a wire to `out`'s reader |
+| `bypass_to_if(out, keep)` | a wire passing on only the packets `keep(pkt, latency)` accepts; `keep` runs in the producer's context, so the producer shares the owner's domain |
 | `set_registered_ready(bool)` | a slot popped this cycle is offered next cycle only (before simulation) |
 | `pop_callback(fn)` | run `fn` on every pop, in the reader's context |
 | `ready_mask(first, count)` | (`SimPortInArray`) bit *k* set when port `first + k` has a visible packet |
@@ -216,7 +217,10 @@ packet sent by another unit.
 `in` reach `out`'s reader directly, with their own bind latency and none
 added, and the unit never reads `in`. `in.bypass_to(out, conv)` converts
 each packet on the way (`conv(T) -> V`, for `SimPortOut<V>`): an adapter that
-repacks or retags without ticking. Only a plain port (of an `on_tick()` unit)
+repacks or retags without ticking. `in.bypass_to_if(out, keep)` drops the
+packets `keep` refuses, in the producer's send: a demultiplexer whose other
+output is the unit itself, as the cache-flush injector takes its token's
+answer off a core's dcache response port. Only a plain port (of an `on_tick()` unit)
 becomes a wire; §6 shows where. A wire costs nothing per packet
 ([how](designs/simobject_framework_architecture.md#4-how-is-it-made-fast-and-efficient)).
 
@@ -334,7 +338,7 @@ cycle (a register) when either side is wider than 2, zero otherwise.
 |---|---|
 | `TxBuffer<T>` | registered elastic buffer: `In` holds `size` entries; the head moves to `Out` one cycle later |
 | `DelayBuffer<T>` | fixed latency at full throughput: a packet reaching `In` at *t* arrives at *t + latency*; a full buffer back-pressures; an optional `EmptyOut` level reports when nothing is inside and `Out` holds nothing (`held()`) |
-| `RegSlice<T>` | registered, credit-gated boundary stage (§7): `delay >= 1`, credits returned through `pop_callback` one cycle later |
+| `RegSlice<T>` | registered, credit-gated boundary stage (§7): `delay >= 1`, credits returned through `pop_callback` one cycle later; `SimPortOut::set_boundary()` gives an already registered output the same gate in place |
 | `TxArbiter<T>` | `Inputs` to `Outputs`: output *o* serves inputs `[o·R, o·R + R)`, *R* the next power of two of ⌈inputs / outputs⌉; each output packet is a `RspType{data, input}` |
 | `TxCrossBar<T>` | each input goes to output `output_sel(pkt)`; priority or round robin per output; outputs are `RspType{data, input}`; `collisions()` counts contended grants |
 | `TxRxArbiter<Req, Rsp>` | `ReqIn`/`RspOut` to `ReqOut`/`RspIn`: arbitrates requests, appending the group index to `tag`; responses route back on those bits, which are stripped |
@@ -381,6 +385,19 @@ RegSlice<uint8_t>::Ptr cslice;
 }
 dispatcher->credit_out.bind(&cslice->In);
 cslice->Out.bind(&kmu_->credit_in.at(i));
+```
+
+**Boundary output.** An output whose packets already leave through a
+pipeline register, sent with a latency of at least one cycle, can be the
+boundary itself: `set_boundary()`, called once the output is bound, gives it
+a `RegSlice`'s credit gate without the slice's extra cycle. `full()` then
+reads a local count of the reader's free slots, and each pop at the reader
+returns its credit one cycle later (a registered ready). A socket MMU's
+miss/fill link to the cluster TLB crosses this way (`cluster.cpp`):
+
+```cpp
+socket->tlb_miss_out(mmu).bind(&l2tlb_->ReqIn.at(client));
+socket->tlb_miss_out(mmu).set_boundary();     // sent with latency >= 1
 ```
 
 **One-way arbiter.** `TxArbiter` and `TxCrossBar` emit `RspType{data, input}`,
@@ -521,16 +538,16 @@ partition, and every unit created inside inherits it: domain 0 is the uncore
 state, even through a `const` accessor, only within its own domain.
 
 **Crossing a domain.** Every output whose reader is in another domain is the
-output of a `RegSlice`, created in the sending domain, with a latency of at
-least one cycle (§5 shows the code). An event link is the other way to act on
-a unit in another domain (§4). The first reset reports a crossing without a
-`RegSlice` (`SIMX-MT: unregistered cross-domain edge`) and keeps the run on
-one thread.
+output of a `RegSlice`, created in the sending domain, or a boundary output
+(`set_boundary()`), always with a latency of at least one cycle (§5 shows the
+code). An event link is the other way to act on a unit in another domain
+(§4). The first reset reports a crossing that is neither
+(`SIMX-MT: unregistered cross-domain edge`) and keeps the run on one thread.
 
 | a unit may | a unit may not |
 |---|---|
 | change its own state | touch another unit's fields or call its methods across a domain |
-| send on its own outputs (across domains: through a `RegSlice`, latency ≥ 1) | read `full()`/`size()` of a port in another domain |
+| send on its own outputs (across domains: through a `RegSlice` or a boundary output, latency ≥ 1) | read `full()`/`size()` of a port in another domain |
 | declare event-link ends, bind handlers, send on its own ends | use `cross_call`, `run_in_domain`, `domain()`, `std::atomic`, threads or locks ([C-SIM-4](guidelines/cpp/simx_modelling.md)) |
 | (host context, between cycles) read any unit's state | hand-roll quiescence tests: use `idle()` |
 
@@ -569,7 +586,10 @@ full-speed architectural runs (conformance suites, ISA bring-up). Model code
 is the same ([C-SIM-8](guidelines/cpp/simx_modelling.md)); what changes for
 a model:
 
-- every latency above one cycle becomes one; latency 0 keeps its meaning;
+- every latency above one cycle becomes one; latency 0 keeps its meaning. A
+  model that tracks its own arrival cycles (a count due when a packet would
+  leave a pipe) computes them with `sim_latency(latency)`, the latency
+  `arrive()` applies, so its bookkeeping and its ports agree in both kernels;
 - ports never fill: `full()` is always `false`, and `capacity()` is nominal
   (2³⁰), so a credit counter sized from it never gates;
 - results are bit-identical for every `SIMX_MT` thread count;
@@ -577,4 +597,4 @@ a model:
   which changes the cycle count but not its determinism; around 100 is a good
   start, and the timed kernel rejects `Q > 1`;
 - cycle counts are monotonic but **non-physical**: a functional build never
-  feeds `perf_gate`, `model_parity` or baseline regeneration.
+  feeds `sim_gate` or baseline regeneration.

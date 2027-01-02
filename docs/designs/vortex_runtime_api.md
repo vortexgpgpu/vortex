@@ -47,6 +47,19 @@ backend that only moves bytes and registers.
 Every handle has `_retain` and `_release`. Every enqueue takes a wait list
 and may return an event.
 
+`vx_module_load_file/bytes` returns `VX_ERR_KERNEL_REGS` for an image that
+names more x registers per thread than the device has (`VX_CAPS_NUM_RV_REGS`;
+[register_windows.md §2.6](register_windows.md)), and `VX_ERR_KERNEL_ISA` for one
+whose FP code computes on other registers than the device's FPU (a Zfinx image
+on an F/D device or the reverse,
+[floating_point_unit.md](floating_point_unit.md)). A launch whose CTA, or whose
+cluster's CTAs together, need more warps than the register file holds at the
+kernel's register count returns `VX_ERR_OUT_OF_RESOURCES`
+([register_file.md](register_file.md)). `vx_kernel_get_max_block_size`,
+`vx_kernel_max_active_ctas` and `vx_kernel_max_occupancy_grid` size for the
+kernel's register count; `vx_device_max_occupancy_grid` for a kernel that
+uses every register.
+
 `vx_buffer_import(dev, host_ptr, size, flags, out)` makes a buffer whose
 storage is the caller's page-aligned host range, so the device reads and
 writes it in place. The older form, `vx_buffer_create` with
@@ -74,7 +87,12 @@ cannot reach host memory return `VX_ERR_NOT_SUPPORTED`.
 | `lmem_size` | local memory per CTA |
 | `next` | extension chain; each extension starts `{struct_size, next, type}` |
 
-The one extension is `vx_launch_indirect_t`
+Chain a `vx_launch_tmem_t` (`VX_STRUCT_TYPE_LAUNCH_TMEM`) to set the
+per-CTA tensor memory budget in `tmem_cols`. Omitting it requests zero.
+`VX_CAPS_TMEM_COLS` gives the per-core limit. The runtime checks that the
+cluster fits. See [UMMA launch and allocation](tensor_memory.md#2-software-interface).
+
+Use `vx_launch_indirect_t` for indirect launches
 (`VX_STRUCT_TYPE_LAUNCH_INDIRECT`, needs `VX_CAPS_CP_INDIRECT`, else the
 launch returns `VX_ERR_NOT_SUPPORTED`). The CP reads a grid record and a
 predicate from device memory and skips the launch, and `skip_count` following

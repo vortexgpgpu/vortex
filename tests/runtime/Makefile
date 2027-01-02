@@ -30,9 +30,17 @@ TESTS := test_basic test_async test_timeline_events test_module_kernel test_rect
 # own (run-import-<driver>) rather than in every driver's sweep.
 IMPORT_TESTS ?= test_import_host test_import_reuse
 
-.PHONY: all run run-simx run-rtlsim run-xrt clean
+.PHONY: all run run-simx run-rtlsim run-xrt clean FORCE
 
 all: $(TESTS) $(IMPORT_TESTS)
+
+# The stub library is compiled with CONFIGS (its device memory layout among
+# them), and the case run before this one may have left another configuration's
+# build in place: rebuild it for this one before any test links or runs.
+$(RT_DIR)/libvortex.so: FORCE
+	CONFIGS="$(CONFIGS)" flock $(RT_DIR)/.build.lock $(MAKE) -C $(RT_DIR)/stub DESTDIR=$(RT_DIR)
+
+$(TESTS) $(IMPORT_TESTS): $(RT_DIR)/libvortex.so
 
 test_basic: $(VORTEX_HOME)/tests/runtime/test_basic.cpp
 	$(CXX) $(CXXFLAGS) $< $(LDFLAGS) -o $@
@@ -87,6 +95,24 @@ run-import-%: $(IMPORT_TESTS)
 	  echo "[RUN] $$t ($*)"; \
 	  VORTEX_DRIVER=$* LD_LIBRARY_PATH=$(RT_DIR) VX_TEST_VXBIN=$(VXBIN) ./$$t || exit 1; \
 	done
+
+# vx_dev_close prints the performance report with VORTEX_PROFILING set, and
+# not again when the host printed it after its last launch completed. Each
+# check: expected reports, VORTEX_PROFILING (none: unset), test_basic args.
+run-legacy-perf-%: test_basic
+	@echo "[RUN] test_basic legacy perf report ($*)"
+	@for c in "0 none" "1 none --dump-perf" "1 1" "1 all" "1 1 --dump-perf" \
+	          "2 1 --dump-perf --launch" "1 1 --launch --dump-perf"; do \
+	  set -- $$c; want=$$1; prof=$$2; shift 2; \
+	  out=$$(unset VORTEX_PROFILING; if [ "$$prof" != none ]; then VORTEX_PROFILING=$$prof; export VORTEX_PROFILING; fi; \
+	         VORTEX_DRIVER=$* LD_LIBRARY_PATH=$(RT_DIR) VX_TEST_VXBIN=$(VXBIN) ./test_basic "$$@" 2>&1) \
+	    || { printf '%s\n' "$$out"; echo "FAILED: VORTEX_PROFILING=$$prof test_basic $$*"; exit 1; }; \
+	  n=$$(printf '%s\n' "$$out" | grep -c '^PERF: instrs='); \
+	  if [ "$$n" != "$$want" ]; then \
+	    printf '%s\n' "$$out"; \
+	    echo "FAILED: VORTEX_PROFILING=$$prof test_basic $$*: $$n reports, expected $$want"; exit 1; \
+	  fi; \
+	done; echo PASSED
 
 run-xrt: $(TESTS)
 	@for t in $(TESTS); do \

@@ -100,7 +100,7 @@
 
   <!-- terminal -->
   <rect x="66" y="560" width="620" height="34" rx="5" class="warp"/>
-  <text x="78" y="582" class="ts">terminal: vx_rt_wait returns DONE_*; hit attrs land in registers (t/u/v → f0..f2, ids → GP)</text>
+  <text x="78" y="582" class="ts">terminal: vx_rt_wait returns DONE_*; hit attrs land in x registers (t/u/v → a0..a2, ids → t3..t6)</text>
 
   <text x="78" y="616" class="tt">A lane with nothing left to decide reads its terminal status in the candidate record and leaves the loop.</text>
 </svg>

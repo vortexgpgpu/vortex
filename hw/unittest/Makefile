@@ -11,6 +11,7 @@ all:
 	$(MAKE) -C mem_to_axi
 	$(MAKE) -C core
 	$(MAKE) -C issue
+	$(MAKE) -C scoreboard
 	$(MAKE) -C lmem_unit
 	$(MAKE) -C mem_unit
 	$(MAKE) -C tcu_fedp
@@ -19,6 +20,10 @@ all:
 	$(MAKE) -C tlb_l2
 	$(MAKE) -C kmu
 	$(MAKE) -C dxa_core
+	$(MAKE) -C dxa_dispatch
+	$(MAKE) -C dxa_lmem_arb
+	$(MAKE) -C dxa_lmem_arb_eq
+	$(MAKE) -C dxa_row_buf
 	$(MAKE) -C tcu_unit
 	$(MAKE) -C cp_arbiter
 	$(MAKE) -C cp_engine
@@ -30,6 +35,7 @@ all:
 	$(MAKE) -C afu_axil_demux
 	$(MAKE) -C afu_reset_seq
 	$(MAKE) -C mm_axi_arb
+	$(MAKE) -C mem_from_axi
 	$(MAKE) -C cp_axi_path
 	$(MAKE) -C cp_dma
 	$(MAKE) -C cp_event
@@ -51,12 +57,12 @@ all:
 	$(MAKE) -C tex_bptc
 	$(MAKE) -C tfu_unit
 	$(MAKE) -C fp_rcp
-	$(MAKE) -C raster_geom_setup
-	$(MAKE) -C raster_geom_fetch
-	$(MAKE) -C raster_geom_core
-	$(MAKE) -C raster_geom_cull
-	$(MAKE) -C raster_geom_writer
-	$(MAKE) -C raster_geom
+	$(MAKE) -C geom_setup
+	$(MAKE) -C geom_fetch
+	$(MAKE) -C geom_engine
+	$(MAKE) -C geom_cull
+	$(MAKE) -C geom_writer
+	$(MAKE) -C geom_pipe
 	$(MAKE) -C serial_div_lanes
 	$(MAKE) -C alu_muldiv
 	$(MAKE) -C mem_req_pending
@@ -75,6 +81,7 @@ run:
 	$(MAKE) -C mem_to_axi run
 	$(MAKE) -C core run
 	$(MAKE) -C issue run
+	$(MAKE) -C scoreboard run
 	$(MAKE) -C lmem_unit run
 	$(MAKE) -C mem_unit run
 	$(MAKE) -C tcu_fedp run
@@ -85,6 +92,10 @@ run:
 	$(MAKE) -C tlb_l2 run OPTS=--fair
 	$(MAKE) -C kmu run
 	$(MAKE) -C dxa_core run
+	$(MAKE) -C dxa_dispatch run
+	$(MAKE) -C dxa_lmem_arb run
+	$(MAKE) -C dxa_lmem_arb_eq run
+	$(MAKE) -C dxa_row_buf run
 	$(MAKE) -C tcu_unit run
 	$(MAKE) -C cp_arbiter run
 	$(MAKE) -C cp_engine run
@@ -96,6 +107,7 @@ run:
 	$(MAKE) -C afu_axil_demux run
 	$(MAKE) -C afu_reset_seq run
 	$(MAKE) -C mm_axi_arb run
+	$(MAKE) -C mem_from_axi run
 	$(MAKE) -C cp_axi_path run
 	$(MAKE) -C cp_dma run
 	$(MAKE) -C cp_event run
@@ -117,12 +129,12 @@ run:
 	$(MAKE) -C tex_bptc run
 	$(MAKE) -C tfu_unit run
 	$(MAKE) -C fp_rcp run
-	$(MAKE) -C raster_geom_setup run
-	$(MAKE) -C raster_geom_fetch run
-	$(MAKE) -C raster_geom_core run
-	$(MAKE) -C raster_geom_cull run
-	$(MAKE) -C raster_geom_writer run
-	$(MAKE) -C raster_geom run
+	$(MAKE) -C geom_setup run
+	$(MAKE) -C geom_fetch run
+	$(MAKE) -C geom_engine run
+	$(MAKE) -C geom_cull run
+	$(MAKE) -C geom_writer run
+	$(MAKE) -C geom_pipe run
 	$(MAKE) -C serial_div_lanes run
 	$(MAKE) -C alu_muldiv run
 	$(MAKE) -C mem_req_pending run
@@ -146,6 +158,11 @@ run-cp:
 # FPU arithmetic units only — executed (not just built) so CI gates correctness.
 run-fpu:
 	$(MAKE) -C fma_unit run
+	$(MAKE) -C fma_unit clean
+	$(MAKE) -C fma_unit run FLEN=64 LATENCY=8
+	$(MAKE) -C fma_unit clean
+	$(MAKE) -C fma_unit run FLEN=64 LATENCY=12
+	$(MAKE) -C fma_unit clean
 	$(MAKE) -C fdiv_unit run
 	$(MAKE) -C fsqrt_unit run
 	$(MAKE) -C fdiv_unit clean
@@ -162,10 +179,36 @@ run-fpu:
 	$(MAKE) -C fdivsqrt_unit run FLEN=64 LATENCY=32
 	$(MAKE) -C fdivsqrt_unit clean
 
+# The scoreboard's pending-write table (VX_scoreboard_table) against its
+# reference model, in each form: the in-use bits (direct-mapped), and the
+# sectored table at the sizes the register count gives it and, as testbench
+# parameters, small enough to fill, with and without wide loads, and at a
+# wider warp and thread shape.
+SB_TABLE_CONFIGS := \
+	"-DVX_CFG_NUM_RV_REGS=32" \
+	"-DVX_CFG_NUM_RV_REGS=64" \
+	"-DVX_CFG_EXT_LDST_WIDE_ENABLE" \
+	"-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=32" \
+	"-DVX_CFG_NUM_RV_REGS=128" \
+	"-DVX_CFG_NUM_RV_REGS=256"
+run-scoreboard:
+	@for c in $(SB_TABLE_CONFIGS); do \
+		$(MAKE) -C scoreboard clean && $(MAKE) -C scoreboard run CONFIGS="$$c" || exit 1; \
+	done
+	$(MAKE) -C scoreboard clean
+	$(MAKE) -C scoreboard run CONFIGS="-DVX_CFG_NUM_RV_REGS=256" SB_ENTRIES=4
+	$(MAKE) -C scoreboard clean
+	$(MAKE) -C scoreboard run CONFIGS="-DVX_CFG_NUM_RV_REGS=128" SB_ENTRIES=4 SB_SECTOR=4
+	$(MAKE) -C scoreboard clean
+	$(MAKE) -C scoreboard run CONFIGS="-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_RV_REGS=256" SB_ENTRIES=4
+	$(MAKE) -C scoreboard clean
+
 # CTA dispatch, its warp lane records checked: compute launches, then compute
 # and lane-payload launches interleaved and back to back at 16 threads (a
 # 15-stage thread-index pipeline), from a generic launch master, on one launch
-# lane and on two.
+# lane and on two. Kernels of mixed register counts run on reduced register
+# files (GPR_ROWS below a full set per warp): 4 banks at 64 registers, 8 banks
+# (sets in whole rows of 8) and 256 registers.
 run-cta-dispatcher:
 	$(MAKE) -C cta_dispatcher clean
 	$(MAKE) -C cta_dispatcher run
@@ -176,6 +219,12 @@ run-cta-dispatcher:
 	$(MAKE) -C cta_dispatcher clean
 	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=2 -DKMU_LANE_PAYLOAD_ENABLE -DKMU_LANE_PAYLOAD_BITS=12"
 	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_GPR_ROWS=128"
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_GPR_BANKS=8 -DVX_CFG_GPR_ROWS=120"
+	$(MAKE) -C cta_dispatcher clean
+	$(MAKE) -C cta_dispatcher run CONFIGS="-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_GPR_ROWS=512"
+	$(MAKE) -C cta_dispatcher clean
 
 # Geometry front end: setup engine and primitive datapath against the setup
 # source; small-primitive cull against the SimX model (and its 1x control);
@@ -183,21 +232,21 @@ run-cta-dispatcher:
 # record writer: the release rule's coherence check passes, and fails on its
 # known-bad controls (a memory acknowledging before performing; a release
 # window shorter than a line's span).
-# (raster_geom_setup's watchdog allows -c cycles per vector: the a64s engine's
+# (geom_setup's watchdog allows -c cycles per vector: the a64s engine's
 # initiation interval is 64, the default, so it gets twice that)
 run-geom:
-	$(MAKE) -C raster_geom_setup run OPTS="-c 128"
-	$(MAKE) -C raster_geom_fetch run
-	$(MAKE) -C raster_geom_core run
-	$(MAKE) -C raster_geom_cull run
-	! $(MAKE) -C raster_geom_cull run OPTS=-c
-	$(MAKE) -C raster_geom_writer run
-	! $(MAKE) -C raster_geom_writer run OPTS=-e
-	$(MAKE) -C raster_geom_writer clean
-	! $(MAKE) -C raster_geom_writer run CONTROL=1
-	$(MAKE) -C raster_geom_writer clean
-	$(MAKE) -C raster_geom run
-	! $(MAKE) -C raster_geom run OPTS=-e
+	$(MAKE) -C geom_setup run OPTS="-c 128"
+	$(MAKE) -C geom_fetch run
+	$(MAKE) -C geom_engine run
+	$(MAKE) -C geom_cull run
+	! $(MAKE) -C geom_cull run OPTS=-c
+	$(MAKE) -C geom_writer run
+	! $(MAKE) -C geom_writer run OPTS=-e
+	$(MAKE) -C geom_writer clean
+	! $(MAKE) -C geom_writer run CONTROL=1
+	$(MAKE) -C geom_writer clean
+	$(MAKE) -C geom_pipe run
+	! $(MAKE) -C geom_pipe run OPTS=-e
 
 # TCU_LD's address unit, its 32 metadata lanes through an LSU port as wide as
 # the TCU (one batch) and a quarter as wide (four batches).
@@ -224,11 +273,15 @@ run-tfu:
 
 # VX_mem_req_pending against its definition, over input/output counts (NI:NO)
 # from one input to the widest arbiters, both of its forms (up to five inputs
-# and more).
+# and more), and its registered-empty form (LAG=1) over the port and bank
+# counts the D-cache store counts build.
 MEM_REQ_PENDING_SHAPES := 1:1 1:2 4:2 5:1 6:1 9:1 2:8 16:16 33:3 64:1
+MEM_REQ_PENDING_LAG_SHAPES := 1:1 4:4 8:1 8:4 8:8 16:16 32:8 33:3
 run-mem-req-pending:
 	$(foreach s,$(MEM_REQ_PENDING_SHAPES),$(MAKE) -C mem_req_pending clean && \
 	  $(MAKE) -C mem_req_pending run NI=$(word 1,$(subst :, ,$(s))) NO=$(word 2,$(subst :, ,$(s))) &&) true
+	$(foreach s,$(MEM_REQ_PENDING_LAG_SHAPES),$(MAKE) -C mem_req_pending clean && \
+	  $(MAKE) -C mem_req_pending run LAG=1 NI=$(word 1,$(subst :, ,$(s))) NO=$(word 2,$(subst :, ,$(s))) &&) true
 	$(MAKE) -C mem_req_pending clean
 
 # VX_cache_init against its reference over input counts, with and without
@@ -248,7 +301,7 @@ run-cache-init:
 # exact reference (no window). Switches mirror ci/regression.sh's tensor() suite.
 TCU_BASE := -DSIMULATION -DSV_DPI -DVX_CFG_EXT_TCU_ENABLE
 # RTZ with the h100 per-format windows
-TCU_RTZ_W := -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_ROUND_MODE_RTZ \
+TCU_RTZ_W := -DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_ROUND_MODE_RTZ \
   -DVX_CFG_TCU_ALIGN_BITS_TF32=25 -DVX_CFG_TCU_ALIGN_BITS_FP16=25 -DVX_CFG_TCU_ALIGN_BITS_FP8=13
 # USE_DSP=1 maps the native-TFR FEDP multipliers onto DSP48 (vs the default
 # LUT/Wallace path). Forwarded to tcu_fedp; ignored by the non-TFR datapaths.
@@ -263,17 +316,20 @@ endef
 # $(1)=type $(2)=enable $(3)=fmtA $(4)=fmtB
 define tcu_int_pair
 	$(MAKE) -C tcu_fedp clean
-	$(MAKE) -C tcu_fedp USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE"
-	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(3)"
-	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(4)"
+	$(MAKE) -C tcu_fedp USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE"
+	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(3)"
+	$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_$(1) -DVX_CFG_TCU_$(2)_ENABLE" OPTS="--fmt=$(4)"
 endef
 # Native-TFR int8 and int4 on one build with the 2-stage multiply: with USE_DSP
-# each byte's DSP48 serves both formats.
-TCU_INT_ALL := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_LATENCY=5
+# each byte's DSP48 serves both formats. The --stream legs issue a dot product
+# every cycle, so a side signal registered off its stage (C's high bits ride
+# beside the pipeline) meets another product's data and fails.
+TCU_INT_ALL := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_INT8_ENABLE -DVX_CFG_TCU_INT4_ENABLE -DVX_CFG_TCU_LATENCY=5
 define tcu_int_all
 	$(MAKE) -C tcu_fedp clean
 	$(MAKE) -C tcu_fedp USE_DSP=$(USE_DSP) CONFIGS="$(TCU_INT_ALL)"
 	$(foreach f,17 18 19 20,$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_INT_ALL)" OPTS="--fmt=$(f)" &&) true
+	$(foreach f,17 19,$(MAKE) -C tcu_fedp run USE_DSP=$(USE_DSP) CONFIGS="$(TCU_INT_ALL)" OPTS="--fmt=$(f) --stream" &&) true
 endef
 # Native-TFR float + integer formats; USE_DSP comes from the caller.
 # The testbench latency derives from the configured VX_CFG_TCU_LATENCY; the
@@ -282,17 +338,33 @@ endef
 # product (6: normalize, 7: + accumulate, 8: + align). The fp16 build also runs
 # with lanes masked at random from one product to the next (--sparsity=50): a
 # masked lane adds nothing, not what its held register kept from an earlier one.
+# The FPGA format tiers past 8 cycles (9: join register, 10: + PE fan-out
+# copy), and the join-first order at 7 and 8 (VX_CFG_TCU_TFR_JOIN_FIRST):
+# fp16, fp8, every block-scaled format and int8 on the unit alone, bit for bit,
+# and fp16, mxfp8 and int8 streamed. The PE copy is checked end to end by
+# run-tcu-unit.
+TCU_TIER := -DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_INT8_ENABLE \
+            -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE
+define tcu_tier_case
+	$(MAKE) -C tcu_fedp clean
+	$(MAKE) -C tcu_fedp NUM_REGS=4 SF=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_TIER) -DVX_CFG_TCU_LATENCY=$(1) $(2)"
+	$(foreach f,2 4 8 9 10 11 12 17,$(MAKE) -C tcu_fedp run NUM_REGS=4 SF=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_TIER) -DVX_CFG_TCU_LATENCY=$(1) $(2)" OPTS="--fmt=$(f) --W=25 --ulp=0 --no-trace" &&) true
+	$(foreach f,2 8 17,$(MAKE) -C tcu_fedp run NUM_REGS=4 SF=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_TIER) -DVX_CFG_TCU_LATENCY=$(1) $(2)" OPTS="--fmt=$(f) --W=25 --ulp=0 --stream --no-trace" &&) true
+
+endef
 define tcu_tfr_suite
-	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --W=25)
-	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP,--fmt=2 --W=25)
-	$(MAKE) -C tcu_fedp run NUM_REGS=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP" OPTS="--fmt=2 --W=25 --sparsity=50 --no-trace"
-	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP,--fmt=3 --W=25)
-	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --W=25)
-	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --W=25)
-	$(call tcu_case,2,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=5,--fmt=2 --W=25)
-	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=6,--fmt=2 --W=25)
-	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=7,--fmt=2 --W=25)
-	$(call tcu_case,4,-DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=8,--fmt=2 --W=25)
+	$(call tcu_case,2,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --W=25)
+	$(call tcu_case,2,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP,--fmt=2 --W=25)
+	$(MAKE) -C tcu_fedp run NUM_REGS=2 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP" OPTS="--fmt=2 --W=25 --sparsity=50 --no-trace"
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP,--fmt=3 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --W=25)
+	$(call tcu_case,2,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --W=25)
+	$(call tcu_case,2,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=5,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=6,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=7,--fmt=2 --W=25)
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_LATENCY=8,--fmt=2 --W=25)
+	$(foreach l,9 10,$(call tcu_tier_case,$(l)))
+	$(foreach l,7 8,$(call tcu_tier_case,$(l),-DVX_CFG_TCU_TFR_JOIN_FIRST=1))
 	# RTZ with per-format windows (the h100 settings): truncation and the masked window, bit for bit
 	$(call tcu_case,4,$(TCU_RTZ_W),--fmt=2 --ulp=0 --no-trace)
 	$(MAKE) -C tcu_fedp run NUM_REGS=4 USE_DSP=$(USE_DSP) CONFIGS="$(TCU_BASE) $(TCU_RTZ_W)" OPTS="--fmt=1 --ulp=0 --no-trace"
@@ -301,43 +373,63 @@ define tcu_tfr_suite
 	$(call tcu_int_pair,TFR,INT4,19,20)
 	$(call tcu_int_all)
 endef
-# HardFloat bf8: two cases whose only inexact step is rounding one pair sum
-# a0*b0 + a1*b1 to fp32, checked bit for bit. Random cases cannot use --ulp=0
-# here, as the reference adds the products in a different order.
-TCU_BHF := $(TCU_BASE) -DVX_CFG_TCU_TYPE_BHF -DVX_CFG_TCU_FP8_ENABLE -DVX_CFG_TCU_TF32_ENABLE
-define tcu_bhf_bf8
-	$(MAKE) -C tcu_fedp clean
-	$(MAKE) -C tcu_fedp NUM_REGS=2 CONFIGS="$(TCU_BHF)"
-	$(foreach t,94094 95270,$(MAKE) -C tcu_fedp run NUM_REGS=2 CONFIGS="$(TCU_BHF)" OPTS="--fmt=5 --ulp=0 --test=$(t)" &&) true
-endef
 run-tcu:
 	# native TFR — LUT/Wallace multipliers (USE_DSP=0)
 	$(call tcu_tfr_suite)
 	# DPI reference — float (discrete mul/add, --no-fused)
-	$(call tcu_case,1,-DVX_CFG_TCU_TYPE_DPI -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --no-fused)
-	$(call tcu_case,1,-DVX_CFG_TCU_TYPE_DPI,--fmt=2 --no-fused)
-	$(call tcu_case,1,-DVX_CFG_TCU_TYPE_DPI,--fmt=3 --no-fused)
-	$(call tcu_case,1,-DVX_CFG_TCU_TYPE_DPI -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --no-fused)
-	$(call tcu_case,1,-DVX_CFG_TCU_TYPE_DPI -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --no-fused)
+	$(call tcu_case,1,-DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_TF32_ENABLE,--fmt=1 --no-fused)
+	$(call tcu_case,1,-DVX_CFG_TCU_FEDP_TYPE_DPI,--fmt=2 --no-fused)
+	$(call tcu_case,1,-DVX_CFG_TCU_FEDP_TYPE_DPI,--fmt=3 --no-fused)
+	$(call tcu_case,1,-DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_FP8_ENABLE,--fmt=4 --no-fused)
+	$(call tcu_case,1,-DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_FP8_ENABLE,--fmt=5 --no-fused)
 	# DPI reference — integer
 	$(call tcu_int_pair,DPI,INT8,17,18)
 	$(call tcu_int_pair,DPI,INT4,19,20)
-	# HardFloat (BHF) — bf8 pair-sum rounding
-	$(call tcu_bhf_bf8)
+	# FEDP2K at 8 threads: 4 input words instead of 2, one more adder level
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_DSP -DVX_CFG_NUM_THREADS=8 -DVX_CFG_TCU_FEDP2K,--fmt=2 --no-fused --tests=100)
+	$(call tcu_case,4,-DVX_CFG_TCU_FEDP_TYPE_FPNEW -DVX_CFG_NUM_THREADS=8 -DVX_CFG_TCU_FEDP2K,--fmt=2 --no-fused --tests=100)
 
 # VX_tcu_unit end to end (dispatch, uops, operand routing, commit), bit for bit
 # (--ulp=0) against the reference of each datapath: the native TFR one against
 # the TfrFedp reference model, the DPI one against its discrete fp32 mul/add.
 # One build per tile shape and datapath: 4 threads (2x2) with tf32/fp16/bf16,
 # 8 threads (4x2) fp16 on DPI.
-TCU_UNIT_TFR := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DVX_CFG_TCU_TF32_ENABLE
-TCU_UNIT_DPI := $(TCU_BASE) -DVX_CFG_TCU_TYPE_DPI
-run-tcu-unit:
+TCU_UNIT_TFR := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_TF32_ENABLE
+TCU_UNIT_DPI := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_DPI
+# The TCU and vx_ldm/vx_stm micro-op expanders against SimX's fragment layout
+# and micro-op order (packed 64-bit fragments at XLEN 64): M pairing at 4 and
+# 16 threads, K pairing at 8 and 32, each with and without the doubled-K FEDP.
+TCU_UOPS_CASES := 4 8 8:-DVX_CFG_TCU_FEDP2K=1 16:-DVX_CFG_TCU_FEDP2K=1 32 32:-DVX_CFG_TCU_FEDP2K=1
+tcu_uops_cfg = -DVX_CFG_NUM_THREADS=$(word 1,$(subst :, ,$(1))) -DVX_CFG_TCU_TYPE_WGMMA -DVX_CFG_TCU_MX_ENABLE $(word 2,$(subst :, ,$(1)))
+
+run-tcu-uops:
+	$(foreach c,$(TCU_UOPS_CASES),$(MAKE) -C tcu_uops clean && $(MAKE) -C tcu_uops run CONFIGS="$(call tcu_uops_cfg,$(c))" &&) true
+
+# An unpacked micro-op between packed ones: a sparse WMMA, one pass,
+# ahead of every odd dense one, which at XLEN 64 takes two. The slice and pass
+# state must not depend on the micro-ops before it, at PE_RATIO 1, 2 and 4, on
+# M pairing (4 and 16 threads) and K pairing (8, also with FEDP2K). At XLEN 32
+# every micro-op is unpacked, and the same runs check dense after sparse.
+TCU_UNIT_IL := $(TCU_UNIT_DPI) -DVX_CFG_TCU_SPARSE_ENABLE
+TCU_UNIT_IL_CASES := 4:1 4:2 4:4 8:1 8:2 8:4 16:1 16:2 16:4 8:1:-DVX_CFG_TCU_FEDP2K=1
+tcu_unit_il_cfg = $(TCU_UNIT_IL) -DVX_CFG_NUM_THREADS=$(word 1,$(subst :, ,$(1))) -DVX_CFG_TCU_PE_RATIO=$(word 2,$(subst :, ,$(1))) $(word 3,$(subst :, ,$(1)))
+
+run-tcu-unit-interleave:
+	$(foreach c,$(TCU_UNIT_IL_CASES),$(MAKE) -C tcu_unit clean && $(MAKE) -C tcu_unit CONFIGS="$(call tcu_unit_il_cfg,$(c))" && $(MAKE) -C tcu_unit run CONFIGS="$(call tcu_unit_il_cfg,$(c))" OPTS="--fmt=2 --ulp=0 --no-trace --tests=100 --interleave" &&) true
+
+run-tcu-unit: run-tcu-uops run-tcu-unit-interleave
+	$(MAKE) -C tcu_umma run-widths
+	$(MAKE) -C tcu_unit protocol
 	$(MAKE) -C tcu_unit clean
 	$(MAKE) -C tcu_unit CONFIGS="$(TCU_UNIT_TFR)"
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR)" OPTS="--fmt=1 --ulp=0 --no-trace"
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR)" OPTS="--fmt=2 --ulp=0 --no-trace"
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR)" OPTS="--fmt=3 --ulp=0 --no-trace"
+	# the deepest FPGA tier: the PE fan-out copy and every cut of the unit
+	$(MAKE) -C tcu_unit clean
+	$(MAKE) -C tcu_unit CONFIGS="$(TCU_UNIT_TFR) -DVX_CFG_TCU_LATENCY=10"
+	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR) -DVX_CFG_TCU_LATENCY=10" OPTS="--fmt=1 --ulp=0 --no-trace"
+	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_TFR) -DVX_CFG_TCU_LATENCY=10" OPTS="--fmt=2 --ulp=0 --no-trace"
 	$(MAKE) -C tcu_unit clean
 	$(MAKE) -C tcu_unit CONFIGS="$(TCU_UNIT_DPI) -DVX_CFG_TCU_TF32_ENABLE"
 	$(MAKE) -C tcu_unit run CONFIGS="$(TCU_UNIT_DPI) -DVX_CFG_TCU_TF32_ENABLE" OPTS="--fmt=1 --ulp=0 --no-trace"
@@ -358,7 +450,7 @@ run-tcu-unit:
 # scales, and the LNS8 extremes (2^-16 and 2^15.75 together).
 # The NVFP4 scale sweep checks every UE4M3 scale, subnormals and zero included,
 # against its exact value instead of TfrFedp, which shares the decode.
-TCU_MX := $(TCU_BASE) -DVX_CFG_TCU_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE \
+TCU_MX := $(TCU_BASE) -DVX_CFG_TCU_FEDP_TYPE_TFR -DUSE_FEDP -DVX_CFG_TCU_MX_ENABLE -DVX_CFG_TCU_FP8_ENABLE \
           -DVX_CFG_TCU_FP4_ENABLE -DVX_CFG_TCU_MXFP4_ENABLE -DVX_CFG_TCU_NVFP4_ENABLE -DVX_CFG_TCU_LNSF4_ENABLE
 # format:sf_a:sf_b
 TCU_MX_DIRECTED := 10:110:110 8:0:3 9:4:2 8:0xff:127 11:0x7f:0x38 12:0x40:0x40 12:0x3f:0x3f 12:0x47:0x05
@@ -419,6 +511,8 @@ run-tcu-dsp:
 	$(call tcu_tfr_suite)
 
 clean:
+	$(MAKE) -C tcu_umma clean
+	$(MAKE) -C scoreboard clean
 	$(MAKE) -C generic_queue clean
 	$(MAKE) -C mem_scheduler clean
 	$(MAKE) -C mmu_park clean
@@ -426,6 +520,7 @@ clean:
 	$(MAKE) -C cache clean
 	$(MAKE) -C core clean
 	$(MAKE) -C issue clean
+	$(MAKE) -C scoreboard clean
 	$(MAKE) -C lmem_unit clean
 	$(MAKE) -C mem_unit clean
 	$(MAKE) -C tcu_fedp clean
@@ -434,7 +529,12 @@ clean:
 	$(MAKE) -C tlb_l2 clean
 	$(MAKE) -C kmu clean
 	$(MAKE) -C dxa_core clean
+	$(MAKE) -C dxa_dispatch clean
+	$(MAKE) -C dxa_lmem_arb clean
+	$(MAKE) -C dxa_lmem_arb_eq clean
+	$(MAKE) -C dxa_row_buf clean
 	$(MAKE) -C tcu_unit clean
+	$(MAKE) -C tcu_uops clean
 	$(MAKE) -C cp_arbiter clean
 	$(MAKE) -C cp_engine clean
 	$(MAKE) -C cp_launch clean
@@ -450,6 +550,7 @@ clean:
 	$(MAKE) -C stream_arb clean
 	$(MAKE) -C sticky_arb clean
 	$(MAKE) -C mm_axi_arb clean
+	$(MAKE) -C mem_from_axi clean
 	$(MAKE) -C cp_core clean
 	$(MAKE) -C fma_unit clean
 	$(MAKE) -C fdiv_unit clean
@@ -464,12 +565,12 @@ clean:
 	$(MAKE) -C tex_bptc clean
 	$(MAKE) -C tfu_unit clean
 	$(MAKE) -C fp_rcp clean
-	$(MAKE) -C raster_geom_setup clean
-	$(MAKE) -C raster_geom_fetch clean
-	$(MAKE) -C raster_geom_core clean
-	$(MAKE) -C raster_geom_cull clean
-	$(MAKE) -C raster_geom_writer clean
-	$(MAKE) -C raster_geom clean
+	$(MAKE) -C geom_setup clean
+	$(MAKE) -C geom_fetch clean
+	$(MAKE) -C geom_engine clean
+	$(MAKE) -C geom_cull clean
+	$(MAKE) -C geom_writer clean
+	$(MAKE) -C geom_pipe clean
 	$(MAKE) -C serial_div_lanes clean
 	$(MAKE) -C alu_muldiv clean
 	$(MAKE) -C mem_req_pending clean

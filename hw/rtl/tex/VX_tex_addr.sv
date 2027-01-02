@@ -129,6 +129,18 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     localparam signed [FOLD_W-1:0] FOLD_MAX = FOLD_W'(2 * `TEX_FXD_ONE - 1);
 
     wire stall_out;
+    // its copies, one per register group: the stall enables every register
+    // of the unit, so one net would span all of them
+    `PRESERVE_NET wire stall_f  = rsp_valid && ~rsp_ready;
+    `PRESERVE_NET wire stall_0  = rsp_valid && ~rsp_ready;
+    `PRESERVE_NET wire stall_1  = rsp_valid && ~rsp_ready;
+    `PRESERVE_NET wire stall_1b = rsp_valid && ~rsp_ready;
+    `PRESERVE_NET wire stall_1c = rsp_valid && ~rsp_ready;
+    `PRESERVE_NET wire stall_g  = rsp_valid && ~rsp_ready;
+    `PRESERVE_NET wire stall_gr = rsp_valid && ~rsp_ready;
+    `PRESERVE_NET wire stall_b  = rsp_valid && ~rsp_ready;
+    `PRESERVE_NET wire stall_2  = rsp_valid && ~rsp_ready;
+    `UNUSED_VAR ({stall_g, stall_gr, stall_b}) // used by the grouped base path only
 
     // stage 0: fold the coordinates, scale the dimensions to each level
 
@@ -237,7 +249,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     ) pipe_regf (
         .clk      (clk),
         .reset    (reset),
-        .enable   (~stall_out && ~hold_s1),
+        .enable   (~stall_f && ~hold_s1),
         .data_in  ({req_valid,
                 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
                     req_layout, blk, req_layer, pitch_q, pitch_r, pitch_m,
@@ -318,7 +330,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     ) pipe_reg0 (
         .clk      (clk),
         .reset    (reset),
-        .enable   (~stall_out && ~hold_s1),
+        .enable   (~stall_0 && ~hold_s1),
         .data_in  ({valid_f,
                 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
                     layout_f,   blk_f, layer_f,  pitch_r_f,  pitch_u,    rows_f,
@@ -347,7 +359,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     // of stage 0's blk, so no single flop fans out across the unit.
     `PRESERVE_NET logic [NUM_LANES-1:0] blk_l;
     always_ff @(posedge clk) begin
-        if (~stall_out && ~hold_s1) begin
+        if (~stall_0 && ~hold_s1) begin
             blk_l <= {NUM_LANES{blk_f}};
         end
     end
@@ -468,7 +480,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     ) pipe_reg1 (
         .clk      (clk),
         .reset    (reset),
-        .enable   (~stall_out),
+        .enable   (~stall_1),
         .data_in  ({valid_s0,
                 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
                     sub, lrow,
@@ -493,7 +505,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     // stage 1's log_stride, so no single flop fans out across the unit.
     `PRESERVE_NET logic [NUM_LANES-1:0][`TEX_LGSTRIDE_BITS-1:0] log_stride_l;
     always_ff @(posedge clk) begin
-        if (~stall_out) begin
+        if (~stall_1) begin
             log_stride_l <= {NUM_LANES{log_stride_s0}};
         end
     end
@@ -542,7 +554,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     ) pipe_reg1b (
         .clk      (clk),
         .reset    (reset),
-        .enable   (~stall_out),
+        .enable   (~stall_1b),
         .data_in  ({valid_s1, last_s1, s2_a, row0_a, col0_a, col1_a, pitch_a, r1_a}),
         .data_out ({valid_b,  last_b,  s2_b, row0_b, col0_b, col1_b, pitch_b, r1_b})
     );
@@ -564,7 +576,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     ) pipe_reg1c (
         .clk      (clk),
         .reset    (reset),
-        .enable   (~stall_out),
+        .enable   (~stall_1c),
         .data_in  ({valid_b, last_b, s2_b, row0_b, row1_b, col0_b, col1_b}),
         .data_out ({valid_c, last_c, s2_c, row0_c, row1_c, col0_c, col1_c})
     );
@@ -626,9 +638,43 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         ) lvl_reg (
             .clk      (clk),
             .reset    (reset),
-            .enable   (~stall_out && ~hold_s1),
+            .enable   (~stall_g && ~hold_s1),
             .data_in  (lvl_f),
             .data_out (lvl_s0)
+        );
+        // Each group's lane pairs that share a pass (the same layer, and the
+        // same level unless the layer is 0), formed on the stage-F fields: a
+        // group needs another pass exactly when two of its pending lanes do
+        // not, which takes neither the leader encode nor the compares.
+        wire [LOFF_NG-1:0][LOFF_G-1:0][LOFF_G-1:0] peer_f, peer_s0;
+        for (genvar g = 0; g < LOFF_NG; ++g) begin : g_peer
+            for (genvar j = 0; j < LOFF_G; ++j) begin : g_j
+                for (genvar k = 0; k < LOFF_G; ++k) begin : g_k
+                    localparam LJ = g * LOFF_G + j;
+                    localparam LK = g * LOFF_G + k;
+                    if (k > j) begin : g_pair
+                    `ifdef VX_DBG_TEX_SHARE_BAD
+                        assign peer_f[g][j][k] = (layer_f[LJ] == layer_f[LK])
+                            && ((layer_f[LJ] == '0) || (lvl_f[LJ] == lvl_f[LK]) || (`VX_DBG_TEX_SHARE_BAD == 4));
+                    `else
+                        assign peer_f[g][j][k] = (layer_f[LJ] == layer_f[LK])
+                            && ((layer_f[LJ] == '0) || (lvl_f[LJ] == lvl_f[LK]));
+                    `endif
+                    end else begin : g_none
+                        assign peer_f[g][j][k] = 1'b1;
+                    end
+                end
+            end
+        end
+        VX_pipe_register #(
+            .DATAW  (LOFF_NG * LOFF_G * LOFF_G),
+            .RESETW (0)
+        ) peer_reg (
+            .clk      (clk),
+            .reset    (reset),
+            .enable   (~stall_g && ~hold_s1),
+            .data_in  (peer_f),
+            .data_out (peer_s0)
         );
         reg              iter_r;
         reg [NUM_LANES-1:0] pend_r;
@@ -638,8 +684,16 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         wire [LOFF_NG-1:0][LAYER_W-1:0] g_layer;
         wire [LOFF_NG-1:0][TEX_NUM_LEVELS-1:0][TEX_DIM_W-1:0] g_rows;
         wire [LOFF_NG-1:0][TEX_NUM_LEVELS-1:0][WP_W-1:0] g_pitch;
+        wire [LOFF_NG-1:0] g_split;
         for (genvar g = 0; g < LOFF_NG; ++g) begin : g_grp
             wire [LOFF_G-1:0] gp = pend[g * LOFF_G +: LOFF_G];
+            wire [LOFF_G-1:0][LOFF_G-1:0] split;
+            for (genvar j = 0; j < LOFF_G; ++j) begin : g_split_j
+                for (genvar k = 0; k < LOFF_G; ++k) begin : g_split_k
+                    assign split[j][k] = gp[j] && gp[k] && ~peer_s0[g][j][k];
+                end
+            end
+            assign g_split[g] = (| split);
             wire [`LOG2UP(LOFF_G)-1:0] li;
             VX_priority_encoder #(
                 .N (LOFF_G)
@@ -670,7 +724,10 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
             `endif
             end
         end
-        wire more = valid_s0 && ((pend & ~pass) != '0);
+        // pass is an equivalence (the leader's class), so a lane is left
+        // exactly when two pending lanes differ
+        wire more = valid_s0 && (| g_split);
+        `RUNTIME_ASSERT(more == (valid_s0 && ((pend & ~pass) != '0)), ("%t: *** %s pass split mismatch", $time, INSTANCE_ID))
         if (`TEX_XCUT_ADDR_MEM) begin : g_hold_reg
             // FPGA: the hold is a register, so the input's ready (which
             // enables every input register up to tex_core's request buffer,
@@ -713,7 +770,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
                 if (reset) begin
                     hold_r  <= 1'b0;
                     spent_r <= 1'b0;
-                end else if (~stall_out) begin
+                end else if (~stall_g) begin
                     if (hold_r) begin
                         hold_r  <= more;
                         spent_r <= ~more;
@@ -732,10 +789,10 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         always @(posedge clk) begin
             if (reset) begin
                 iter_r <= 1'b0;
-            end else if (~stall_out) begin
+            end else if (~stall_g) begin
                 iter_r <= more;
             end
-            if (~stall_out) begin
+            if (~stall_g) begin
                 pend_r <= pend & ~pass;
             end
         end
@@ -751,7 +808,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         ) grp_reg (
             .clk      (clk),
             .reset    (reset),
-            .enable   (~stall_out),
+            .enable   (~stall_gr),
             .data_in  ({valid_s0 && ~more && ~spent, pass, g_layer, g_rows,  g_pitch}),
             .data_out ({last_s1,           pass_s1, g_layer_s1, g_rows_s1, g_pitch_s1})
         );
@@ -773,7 +830,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         ) grp_regb (
             .clk      (clk),
             .reset    (reset),
-            .enable   (~stall_out),
+            .enable   (~stall_gr),
             .data_in  ({pass_s1, g_lrow_a, g_pitch_s1}),
             .data_out ({pass_b,  g_lrow_b, g_pitch_b})
         );
@@ -789,7 +846,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
         ) grp_regc (
             .clk      (clk),
             .reset    (reset),
-            .enable   (~stall_out),
+            .enable   (~stall_gr),
             .data_in  ({pass_b, g_loff_b}),
             .data_out ({pass_c, g_loff_c})
         );
@@ -799,7 +856,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
                 // the address path carries the level's address as its base
                 wire [W_ADDR_BITS-1:0] b = base_c[i][k] + W_ADDR_BITS'(g_loff_c[i / LOFF_G][k]);
                 always @(posedge clk) begin
-                    if (~stall_out && valid_c && pass_c[i]) begin
+                    if (~stall_b && valid_c && pass_c[i]) begin
                         base_r[i][k] <= b;
                     end
                 end
@@ -830,7 +887,7 @@ module VX_tex_addr import VX_gpu_pkg::*, VX_tex_pkg::*; #(
     ) pipe_reg2 (
         .clk      (clk),
         .reset    (reset),
-        .enable   (~stall_out),
+        .enable   (~stall_2),
         .data_in  ({valid_c && last_c,
                 `ifdef VX_CFG_EXT_TEX_FMT_ENABLE
                     sub_c,

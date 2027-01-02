@@ -182,6 +182,16 @@ module VX_csr_mpm import VX_gpu_pkg::*; #(
                         `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_WRITES,dcr_data_w, sysmem_perf.dxa.lmem_writes);
                         `CSR_READ_64(`VX_CSR_MPM_DXA_GMEM_LT,    dcr_data_w, sysmem_perf.dxa.gmem_latency);
                         `CSR_READ_64(`VX_CSR_MPM_DXA_NOSLOT_STALLS, dcr_data_w, sysmem_perf.dxa.noslot_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_ACTIVE,       dcr_data_w, sysmem_perf.dxa.active);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_PORT_STALLS,  dcr_data_w, sysmem_perf.dxa.port_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_DRAIN_STALLS, dcr_data_w, sysmem_perf.dxa.drain_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_OUTSTANDING,  dcr_data_w, sysmem_perf.dxa.outstanding);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_PASS_ROWS,   dcr_data_w, sysmem_perf.lmem.pass_rows);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_PASS_STALLS, dcr_data_w, sysmem_perf.lmem.pass_dma_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_WR_ROWS,     dcr_data_w, sysmem_perf.lmem.dma_wr_rows);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_WR_STALLS,   dcr_data_w, sysmem_perf.lmem.dma_wr_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_RD_ROWS,     dcr_data_w, sysmem_perf.lmem.dma_rd_rows);
+                        `CSR_READ_64(`VX_CSR_MPM_DXA_LMEM_RD_STALLS,   dcr_data_w, sysmem_perf.lmem.dma_rd_stalls);
                         default:;
                         endcase
                     end
@@ -192,6 +202,13 @@ module VX_csr_mpm import VX_gpu_pkg::*; #(
                         `CSR_READ_64(`VX_CSR_MPM_TCU_TBUF_STALLS,      dcr_data_w, pipeline_perf.tcu.tbuf_stalls);
                         `CSR_READ_64(`VX_CSR_MPM_TCU_TBUF_CACHE_HITS, dcr_data_w, pipeline_perf.tcu.tbuf_cache_hits);
                         `CSR_READ_64(`VX_CSR_MPM_TCU_LMEM_READS,     dcr_data_w, pipeline_perf.tcu.lmem_reads);
+                    `ifdef VX_CFG_TCU_UMMA_ENABLE
+                        `CSR_READ_64(`VX_CSR_MPM_TCU_MMA_BUSY,       dcr_data_w, pipeline_perf.tcu.mma_busy);
+                        `CSR_READ_64(`VX_CSR_MPM_TCU_OPND_WAITS,     dcr_data_w, pipeline_perf.tcu.opnd_waits);
+                        `CSR_READ_64(`VX_CSR_MPM_TCU_JOB_OTHER,      dcr_data_w, pipeline_perf.tcu.job_other);
+                        `CSR_READ_64(`VX_CSR_MPM_TCU_IDLE,           dcr_data_w, pipeline_perf.tcu.idle);
+                        `CSR_READ_64(`VX_CSR_MPM_TCU_TMEM_XFERS,     dcr_data_w, pipeline_perf.tcu.tmem_xfers);
+                    `endif
                         default:;
                         endcase
                     end
@@ -220,6 +237,7 @@ module VX_csr_mpm import VX_gpu_pkg::*; #(
                         `CSR_READ_64(`VX_CSR_MPM_RCACHE_MISS_R,  dcr_data_w, sysmem_perf.rcache.read_misses);
                         `CSR_READ_64(`VX_CSR_MPM_RCACHE_BANK_ST, dcr_data_w, sysmem_perf.rcache.bank_stalls);
                         `CSR_READ_64(`VX_CSR_MPM_RCACHE_MSHR_ST, dcr_data_w, sysmem_perf.rcache.mshr_stalls);
+                        `CSR_READ_64(`VX_CSR_MPM_RASTER_EZ_CULLED, dcr_data_w, sysmem_perf.raster.earlyz_culled);
                         default:;
                         endcase
                     end

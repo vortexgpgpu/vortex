@@ -16,7 +16,8 @@
 //
 // vx_device_dump_perf walks the per-core / cluster / cache MPM counters via
 // the public vx_device_query + vx_device_mpm_query primitives and prints a
-// formatted report. Profiling class is selected by VORTEX_PROFILING.
+// formatted report. Profiling class is selected by VORTEX_PROFILING: a class
+// number (VX_DCR_MPM_CLASS_*), or `all` for every class the device has.
 // ============================================================================
 
 #include <common.h>
@@ -29,6 +30,7 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <sstream>
 #include <string>
 #include <tuple>
@@ -38,12 +40,21 @@
 // Helpers
 // -----------------------------------------------------------------------------
 
+// VORTEX_PROFILING=all: every MPM class the device has, from one run. A class
+// only selects which counters an MPM read returns (VX_csr_mpm.sv, SimX's
+// csr_unit); every class counts during the run, so one run reports them all.
+static constexpr int kProfilingClassAll = -1;
+
 class ProfilingMode {
 public:
   ProfilingMode() : mpm_class_(0) {
     auto profiling_s = getenv("VORTEX_PROFILING");
     if (profiling_s) {
-      mpm_class_ = std::atoi(profiling_s);
+      if (0 == std::strcmp(profiling_s, "all")) {
+        mpm_class_ = kProfilingClassAll;
+      } else {
+        mpm_class_ = std::atoi(profiling_s);
+      }
     }
   }
 
@@ -321,10 +332,8 @@ extern "C" vx_result_t vx_device_mpm_query(vx_device_h dev, uint32_t mpm_class,
   return read_one(core_id, out_value);
 }
 
-extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
-  if (nullptr == stream)
-    stream = stdout;
-
+// One class's report; `summary` adds the classless instrs/cycles/IPC line.
+static vx_result_t dump_perf_class(vx_device_h hdevice, FILE *stream, int mpm_class, bool summary) {
   uint64_t num_cores = 0;
   uint64_t num_clusters = 0;
   uint64_t socket_size = 0;
@@ -335,8 +344,6 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
   uint64_t clock_mhz = 0;
   uint64_t peak_mem_bw_MBps = 0;
   uint64_t vm_support = 0;
-
-  const auto mpm_class = get_profiling_mode();
 
   CHECK_ERR(vx_device_query(hdevice, VX_CAPS_NUM_CORES, &num_cores), { return err; });
   CHECK_ERR(vx_device_query(hdevice, VX_CAPS_NUM_CLUSTERS, &num_clusters), { return err; });
@@ -358,7 +365,7 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
   const bool l3_en = (isa_flags & VX_ISA_EXT_L3CACHE) != 0;
   const bool lmem_en = (isa_flags & VX_ISA_EXT_LMEM) != 0;
 
-  const bool fpu_en = (isa_flags & VX_ISA_STD_F) != 0;
+  const bool fpu_en = (isa_flags & VX_ISA_EXT_ZFINX) != 0;
   const bool tcu_en = (isa_flags & VX_ISA_EXT_TCU) != 0;
   const bool tex_en = (isa_flags & VX_ISA_EXT_TEX) != 0;
   const bool raster_en = (isa_flags & VX_ISA_EXT_RASTER) != 0;
@@ -709,38 +716,66 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
   } break;
 
   case VX_DCR_MPM_CLASS_DXA: {
-    // DXA counters are cluster-level; query representative core per cluster.
-    uint64_t cores_per_cluster = (num_cores + num_clusters - 1) / num_clusters;
-    uint64_t tot_transfers = 0, tot_gmem_reads = 0, tot_gmem_dedup = 0;
-    uint64_t tot_lmem_writes = 0, tot_gmem_lt = 0, tot_noslot = 0;
-    for (uint32_t c = 0; c < num_clusters; ++c) {
-      uint32_t rep_core = (uint32_t)(c * cores_per_cluster);
-      if (rep_core >= num_cores)
+    // All cores in a socket expose the same DXA worker counters.
+    static const uint32_t kDxaCsrs[] = {
+      VX_CSR_MPM_DXA_TRANSFERS, VX_CSR_MPM_DXA_GMEM_READS, VX_CSR_MPM_DXA_GMEM_DEDUP,
+      VX_CSR_MPM_DXA_LMEM_WRITES, VX_CSR_MPM_DXA_GMEM_LT, VX_CSR_MPM_DXA_NOSLOT_STALLS,
+      VX_CSR_MPM_DXA_ACTIVE, VX_CSR_MPM_DXA_PORT_STALLS, VX_CSR_MPM_DXA_DRAIN_STALLS,
+      VX_CSR_MPM_DXA_OUTSTANDING};
+    constexpr size_t kNumDxaCsrs = sizeof(kDxaCsrs) / sizeof(kDxaCsrs[0]);
+    auto print_dxa = [&](int core, const uint64_t* v) {
+      // transfers, gmem_reads, gmem_dedup, lmem_writes, gmem_lt, noslot,
+      // active, port_stalls, drain_stalls, outstanding
+      double avg_lat = safe_div((double)v[4], (double)v[0]);
+      int dedup_pct  = calc_percent(v[2], v[1] + v[2]);
+      double avg_out = safe_div((double)v[9], (double)v[6]);
+      char line[384];
+      snprintf(line, sizeof(line),
+               "dxa: transfers=%" PRIu64 ", gmem_reads=%" PRIu64 ", gmem_dedup=%" PRIu64
+               " (rate=%d%%), lmem_writes=%" PRIu64 ", avg_gmem_lat=%.1f, noslot_stalls=%" PRIu64
+               ", active=%" PRIu64 ", port_stalls=%" PRIu64 ", drain_stalls=%" PRIu64
+               ", outstanding=%" PRIu64 " (avg=%.1f)",
+               v[0], v[1], v[2], dedup_pct, v[3], avg_lat, v[5], v[6], v[7], v[8], v[9], avg_out);
+      if (core >= 0) {
+        perf_print_core(stream, core, "%s", line);
+      } else {
+        perf_print(stream, "%s", line);
+      }
+    };
+    const uint64_t num_sockets = (num_cores + socket_size - 1) / socket_size;
+    uint64_t tot[kNumDxaCsrs] = {};
+    for (uint32_t s = 0; s < num_sockets; ++s) {
+      uint32_t rep_core = s * (uint32_t)socket_size;
+      if (rep_core >= num_cores) {
         break;
-      uint64_t transfers = 0, gmem_reads = 0, gmem_dedup = 0, lmem_writes = 0, gmem_lt = 0, noslot = 0;
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_TRANSFERS,  rep_core, &transfers),  { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_GMEM_READS, rep_core, &gmem_reads), { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_GMEM_DEDUP, rep_core, &gmem_dedup), { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_LMEM_WRITES,rep_core, &lmem_writes),{ return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_GMEM_LT,    rep_core, &gmem_lt),    { return err; });
-      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_DXA_NOSLOT_STALLS, rep_core, &noslot),   { return err; });
-      tot_transfers  += transfers;
-      tot_gmem_reads += gmem_reads;
-      tot_gmem_dedup += gmem_dedup;
-      tot_lmem_writes+= lmem_writes;
-      tot_gmem_lt    += gmem_lt;
-      tot_noslot     += noslot;
-      double avg_lat = safe_div((double)gmem_lt, (double)transfers);
-      int dedup_pct  = calc_percent(gmem_dedup, gmem_reads + gmem_dedup);
-      perf_print_core(stream, rep_core, "dxa: transfers=%" PRIu64 ", gmem_reads=%" PRIu64 ", gmem_dedup=%" PRIu64 " (rate=%d%%), lmem_writes=%" PRIu64 ", avg_gmem_lat=%.1f, noslot_stalls=%" PRIu64,
-                      transfers, gmem_reads, gmem_dedup, dedup_pct, lmem_writes, avg_lat, noslot);
+      }
+      uint64_t v[kNumDxaCsrs] = {};
+      for (size_t i = 0; i < kNumDxaCsrs; ++i) {
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, kDxaCsrs[i], rep_core, &v[i]), { return err; });
+        tot[i] += v[i];
+      }
+      print_dxa((int)rep_core, v);
     }
-    {
-      double avg_lat = safe_div((double)tot_gmem_lt, (double)tot_transfers);
-      int dedup_pct  = calc_percent(tot_gmem_dedup, tot_gmem_reads + tot_gmem_dedup);
-      perf_print(stream, "dxa: transfers=%" PRIu64 ", gmem_reads=%" PRIu64 ", gmem_dedup=%" PRIu64 " (rate=%d%%), lmem_writes=%" PRIu64 ", avg_gmem_lat=%.1f, noslot_stalls=%" PRIu64,
-                 tot_transfers, tot_gmem_reads, tot_gmem_dedup, dedup_pct, tot_lmem_writes, avg_lat, tot_noslot);
+    print_dxa(-1, tot);
+
+    // LMEM bank-row sharing counters are per core: sum every core.
+    static const uint32_t kLmemCsrs[] = {
+      VX_CSR_MPM_DXA_LMEM_PASS_ROWS, VX_CSR_MPM_DXA_LMEM_PASS_STALLS,
+      VX_CSR_MPM_DXA_LMEM_WR_ROWS, VX_CSR_MPM_DXA_LMEM_WR_STALLS,
+      VX_CSR_MPM_DXA_LMEM_RD_ROWS, VX_CSR_MPM_DXA_LMEM_RD_STALLS};
+    constexpr size_t kNumLmemCsrs = sizeof(kLmemCsrs) / sizeof(kLmemCsrs[0]);
+    uint64_t lmem[kNumLmemCsrs] = {};
+    for (uint32_t core = 0; core < num_cores; ++core) {
+      for (size_t i = 0; i < kNumLmemCsrs; ++i) {
+        uint64_t v = 0;
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, kLmemCsrs[i], core, &v), { return err; });
+        lmem[i] += v;
+      }
     }
+    perf_print(stream, "dxa-lmem: pass_rows=%" PRIu64 ", pass_dma_stalls=%" PRIu64
+               ", wr_rows=%" PRIu64 ", wr_lost_to_rd=%" PRIu64
+               ", rd_rows=%" PRIu64 ", rd_lost_to_wr=%" PRIu64,
+               lmem[0], lmem[1], lmem[2], lmem[3], lmem[4], lmem[5]);
   } break;
 
   case VX_DCR_MPM_CLASS_TCU: {
@@ -748,6 +783,9 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       perf_print(stream, "TCU not supported");
       break;
     }
+    uint64_t tmem_cols = 0, blocks = 0;
+    CHECK_ERR(vx_device_query(hdevice, VX_CAPS_TMEM_COLS, &tmem_cols), { return err; });
+    CHECK_ERR(vx_device_query(hdevice, VX_CAPS_TCU_BLOCKS, &blocks), { return err; });
     uint64_t tot_tbuf_stalls = 0, tot_tbuf_cache_hits = 0, tot_lmem_reads = 0;
     for (uint32_t core_id = 0; core_id < num_cores; ++core_id) {
       uint64_t tbuf_stalls = 0, tbuf_cache_hits = 0, lmem_reads = 0;
@@ -757,6 +795,19 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       perf_print_core(stream, core_id,
         "tcu: tbuf_stalls=%" PRIu64 ", tbuf_cache_hits=%" PRIu64 ", lmem_reads=%" PRIu64,
         tbuf_stalls, tbuf_cache_hits, lmem_reads);
+      if (tmem_cols) {
+        uint64_t cycles = 0, busy = 0, opnd = 0, other = 0, idle = 0, xfers = 0;
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MCYCLE, core_id, &cycles), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_MMA_BUSY, core_id, &busy), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_OPND_WAITS, core_id, &opnd), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_JOB_OTHER, core_id, &other), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_IDLE, core_id, &idle), { return err; });
+        CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_TCU_TMEM_XFERS, core_id, &xfers), { return err; });
+        perf_print_core(stream, core_id,
+                        "umma: mma_util=%d%%, busy_block_cycles=%" PRIu64 ", opnd_waits=%" PRIu64
+                        ", job_other=%" PRIu64 ", idle=%" PRIu64 ", tmem_xfers=%" PRIu64,
+                        calc_percent(busy, cycles * blocks), busy, opnd, other, idle, xfers);
+      }
       tot_tbuf_stalls  += tbuf_stalls;
       tot_tbuf_cache_hits += tbuf_cache_hits;
       tot_lmem_reads   += lmem_reads;
@@ -813,7 +864,7 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
     }
     // Cluster-scoped counters: every core of a cluster reads the same values.
     const uint64_t cores_per_cluster = (num_cores + num_clusters - 1) / num_clusters;
-    uint64_t tot_reads = 0, tot_lat = 0, tot_st = 0;
+    uint64_t tot_reads = 0, tot_lat = 0, tot_st = 0, tot_ez = 0;
     CacheCounters rcache_tot;
     for (uint32_t c = 0; c < num_clusters; ++c) {
       uint32_t core_id = c * (uint32_t)cores_per_cluster;
@@ -823,6 +874,8 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RASTER_READS, core_id, &reads), { return err; });
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RASTER_LAT,   core_id, &lat),   { return err; });
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RASTER_ST,    core_id, &st),    { return err; });
+      uint64_t ez = 0;
+      CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RASTER_EZ_CULLED, core_id, &ez), { return err; });
       uint64_t r = 0, mr = 0, bst = 0, mst = 0;
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RCACHE_READS,   core_id, &r),   { return err; });
       CHECK_ERR(vx_device_mpm_query(hdevice, mpm_class, VX_CSR_MPM_RCACHE_MISS_R,  core_id, &mr),  { return err; });
@@ -831,16 +884,16 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
 
       double avg_lat = safe_div((double)lat, (double)reads);
       perf_print_core(stream, core_id,
-        "raster: reads=%" PRIu64 ", avg_lat=%.1f cyc, stalls=%" PRIu64 "; rcache: reqs=%" PRIu64 ", miss=%" PRIu64 " (hit=%d%%), bank_st=%" PRIu64 " (utility=%d%%)",
-        reads, avg_lat, st, r, mr, calc_ratio(mr, r), bst, calc_utility(r, bst));
-      tot_reads += reads; tot_lat += lat; tot_st += st;
+        "raster: reads=%" PRIu64 ", avg_lat=%.1f cyc, stalls=%" PRIu64 ", earlyz_culled=%" PRIu64 "; rcache: reqs=%" PRIu64 ", miss=%" PRIu64 " (hit=%d%%), bank_st=%" PRIu64 " (utility=%d%%)",
+        reads, avg_lat, st, ez, r, mr, calc_ratio(mr, r), bst, calc_utility(r, bst));
+      tot_reads += reads; tot_lat += lat; tot_st += st; tot_ez += ez;
       rcache_tot.reads += r; rcache_tot.miss_r += mr; rcache_tot.bank_st += bst; rcache_tot.mshr_st += mst;
     }
     double tot_avg_lat = safe_div((double)tot_lat, (double)tot_reads);
     perf_print(stream,
-      "raster: total_reads=%" PRIu64 ", avg_lat=%.1f cyc, total_stalls=%" PRIu64
+      "raster: total_reads=%" PRIu64 ", avg_lat=%.1f cyc, total_stalls=%" PRIu64 ", earlyz_culled=%" PRIu64
       "; rcache: total_reqs=%" PRIu64 ", miss=%" PRIu64 " (hit=%d%%), bank_st=%" PRIu64 " (utility=%d%%), mshr_st=%" PRIu64 " (utility=%d%%)",
-      tot_reads, tot_avg_lat, tot_st,
+      tot_reads, tot_avg_lat, tot_st, tot_ez,
       rcache_tot.reads, rcache_tot.miss_r, calc_ratio(rcache_tot.miss_r, rcache_tot.reads),
       rcache_tot.bank_st, calc_utility(rcache_tot.reads, rcache_tot.bank_st),
       rcache_tot.mshr_st, calc_utility(rcache_tot.miss_r, rcache_tot.mshr_st));
@@ -922,9 +975,50 @@ extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
     return VX_ERR_INVALID_VALUE;
   }
 
-  double global_ipc = safe_div((double)total_instrs, (double)max_cycles);
-  perf_print(stream, "instrs=%" PRIu64 ", cycles=%" PRIu64 ", IPC=%.3f", total_instrs, max_cycles, global_ipc);
+  if (summary) {
+    double global_ipc = safe_div((double)total_instrs, (double)max_cycles);
+    perf_print(stream, "instrs=%" PRIu64 ", cycles=%" PRIu64 ", IPC=%.3f", total_instrs, max_cycles, global_ipc);
+  }
 
   std::fflush(stream);
   return VX_SUCCESS;
+}
+
+extern "C" vx_result_t vx_device_dump_perf(vx_device_h hdevice, FILE *stream) {
+  if (nullptr == stream)
+    stream = stdout;
+
+  const int mode = get_profiling_mode();
+  if (mode != kProfilingClassAll) {
+    return dump_perf_class(hdevice, stream, mode, true);
+  }
+
+  // Every class this device builds, from its caps; CORE and MEM always.
+  uint64_t isa_flags = 0;
+  CHECK_ERR(vx_device_query(hdevice, VX_CAPS_ISA_FLAGS, &isa_flags), { return err; });
+  const struct {
+    int mpm_class;
+    uint64_t isa_flag; // 0: always present
+  } classes[] = {
+      {VX_DCR_MPM_CLASS_CORE, 0},
+      {VX_DCR_MPM_CLASS_ICACHE, VX_ISA_EXT_ICACHE},
+      {VX_DCR_MPM_CLASS_DCACHE, VX_ISA_EXT_DCACHE},
+      {VX_DCR_MPM_CLASS_L2CACHE, VX_ISA_EXT_L2CACHE},
+      {VX_DCR_MPM_CLASS_L3CACHE, VX_ISA_EXT_L3CACHE},
+      {VX_DCR_MPM_CLASS_MEM, 0},
+      {VX_DCR_MPM_CLASS_TCU, VX_ISA_EXT_TCU},
+      {VX_DCR_MPM_CLASS_RASTER, VX_ISA_EXT_RASTER},
+      {VX_DCR_MPM_CLASS_TEX, VX_ISA_EXT_TEX},
+      {VX_DCR_MPM_CLASS_OM, VX_ISA_EXT_OM},
+      {VX_DCR_MPM_CLASS_RTU, VX_ISA_EXT_RTU},
+      {VX_DCR_MPM_CLASS_DXA, VX_ISA_EXT_DXA},
+  };
+  for (const auto &c : classes) {
+    if (c.isa_flag != 0 && (isa_flags & c.isa_flag) == 0) {
+      continue;
+    }
+    CHECK_ERR(dump_perf_class(hdevice, stream, c.mpm_class, false), { return err; });
+  }
+  // The instrs/cycles/IPC line reads only the classless MCYCLE/MINSTRET.
+  return dump_perf_class(hdevice, stream, VX_DCR_MPM_CLASS_BASE, true);
 }

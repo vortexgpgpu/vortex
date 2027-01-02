@@ -14,6 +14,7 @@
 // Mirrors: VX_cache_cluster
 
 #include "cache_cluster.h"
+#include <deque>
 
 using namespace vortex;
 
@@ -164,13 +165,106 @@ private:
   friend class SimObject<PairMemArbiter>;
 };
 
+// Observe the arbiter's output without adding a queue or changing its latency.
+// The cache returns a credit on pop, in the same order as the tagged requests,
+// or, when its ports stage requests, tells which store left the port.
+class StoreTracker : public SimObject<StoreTracker> {
+public:
+  SimPortIn<MemReq> input{this};
+  SimPortOut<MemReq> output{this};
+  SimPortOutArray<bool> idle;
+
+  StoreTracker(const SimContext &ctx, const char *name, uint32_t inputs, SimPortIn<MemReq> *sink, bool staged)
+      : SimObject(ctx, name)
+      , idle(this, inputs)
+      , pending_(inputs)
+      , mask_(inputs - 1)
+      , staged_(staged) {
+    output.bind(sink);
+    input.bypass_to(output, [this, mask = inputs - 1](MemReq req) {
+      // A plain store, as the RTL counts rw: an atomic carries rw clear there
+      // and its warp waits for its response.
+      const uint32_t owner = (req.op == MemOp::ST) ? req.tag & mask : UINT32_MAX;
+      if (!staged_) {
+        owners_.push_back(owner);
+      }
+      if (owner != UINT32_MAX && pending_[owner]++ == 0) {
+        idle[owner].send(false);
+      }
+      return req;
+    });
+    if (!staged) {
+      sink->pop_callback([this]() {
+        const uint32_t owner = owners_.front();
+        owners_.pop_front();
+        if (owner != UINT32_MAX) {
+          this->leave(owner, POP_RELEASE_DELAY);
+        }
+      });
+    }
+  }
+
+  // A request of this port left for a bank or the uncached path.
+  void left(uint32_t tag, bool store) {
+    if (store) {
+      this->leave(tag & mask_, LEFT_RELEASE_DELAY);
+    }
+  }
+
+private:
+  // A store stops counting a cycle after the cache pops it from the port, as
+  // the RTL's count registers its empty, or two cycles after it leaves the
+  // port's stage.
+  static constexpr uint64_t POP_RELEASE_DELAY = 1;
+  static constexpr uint64_t LEFT_RELEASE_DELAY = 2;
+
+  void leave(uint32_t owner, uint64_t delay) {
+    leaving_.push_back({owner, SimPlatform::instance().cycles() + delay});
+    this->tick_wake();
+  }
+
+  void release(uint32_t owner) {
+    if (owner != UINT32_MAX && --pending_[owner] == 0) {
+      idle[owner].send(true);
+    }
+  }
+
+  void on_reset() {
+    owners_.clear();
+    leaving_.clear();
+    std::fill(pending_.begin(), pending_.end(), 0);
+  }
+
+  // The bypassed input has no packets to service.
+  void on_tick() {
+    assert(input.bypassed());
+    const uint64_t now = SimPlatform::instance().cycles();
+    while (!leaving_.empty() && leaving_.front().due <= now) {
+      this->release(leaving_.front().owner);
+      leaving_.pop_front();
+    }
+  }
+  bool busy() const { return !leaving_.empty(); }
+
+  std::deque<uint32_t> owners_;
+  struct Leaving {
+    uint32_t owner;
+    uint64_t due;
+  };
+  std::deque<Leaving> leaving_;
+  std::vector<uint32_t> pending_;
+  uint32_t mask_;
+  bool staged_;
+  friend class SimObject<StoreTracker>;
+};
+
 } // namespace
 
 CacheCluster::CacheCluster(const SimContext &ctx,
                            const char *name,
                            uint32_t num_inputs,
                            uint32_t num_units,
-                           const Cache::Config &cache_config)
+                           const Cache::Config &cache_config, bool track_stores)
     : SimObject(ctx, name)
     , core_req_in(num_inputs, std::vector<SimPortIn<MemReq> *>(cache_config.num_inputs))
     , core_rsp_out(num_inputs, std::vector<SimPortOut<MemRsp> *>(cache_config.num_inputs))
@@ -194,7 +288,12 @@ CacheCluster::CacheCluster(const SimContext &ctx,
   // A read-merge pair of ports shared by several cores onto one cache takes
   // both parts of a request from the same core.
   const bool paired = shared && (num_units == 1) && !cache_config2.bypass && (cache_config.read_merge == 2) && !cache_config.merge_line && (cache_config.num_inputs >= 2);
-  std::vector<MemArbiter::Ptr> input_arbs(paired ? 0 : cache_config.num_inputs);
+  // Over several caches the input arbiter grants one row of cores per cycle,
+  // core j going to cache j % num_units.
+  using RowMemArbiter = TxRxArbiter<MemReq, MemRsp, true>;
+  const bool rows = (num_units > 1);
+  std::vector<MemArbiter::Ptr> input_arbs((paired || rows) ? 0 : cache_config.num_inputs);
+  std::vector<RowMemArbiter::Ptr> row_arbs(rows ? cache_config.num_inputs : 0);
   std::vector<PairMemArbiter::Ptr> pair_arbs(paired ? (cache_config.num_inputs / 2) : 0);
   for (uint32_t g = 0; g < pair_arbs.size(); ++g) {
     snprintf(sname, 100, "%s-input-arb%d", name, 2 * g);
@@ -215,30 +314,81 @@ CacheCluster::CacheCluster(const SimContext &ctx,
       this->core_rsp_out.at(j).at(i) = &input_arbs.at(i)->RspOut.at(j);
     }
   }
+  for (uint32_t i = 0; i < row_arbs.size(); ++i) {
+    snprintf(sname, 100, "%s-input-arb%d", name, i);
+    row_arbs.at(i) = RowMemArbiter::Create(sname, ArbiterType::RoundRobin, num_inputs, num_units,
+                                           arb_req_delay, arb_rsp_delay);
+    // Over 12 rows (1.5x the RTL's MAX_FANOUT of 8) SimX keeps the flat row grant while the
+    // RTL builds a tree of slices; neither has the bound there.
+    if ((num_inputs + num_units - 1) / num_units <= 12) {
+      row_arbs.at(i)->set_fair_epoch(CLUSTER_ARB_EPOCH);
+    }
+    for (uint32_t j = 0; j < num_inputs; ++j) {
+      this->core_req_in.at(j).at(i) = &row_arbs.at(i)->ReqIn.at(j);
+      this->core_rsp_out.at(j).at(i) = &row_arbs.at(i)->RspOut.at(j);
+    }
+  }
 
-  // Arbitrate outgoing memory interfaces
+  // Arbitrate outgoing memory interfaces; the RTL registers the request from
+  // two caches on (REQ_OUT_BUF = MEM_OUT_BUF).
   std::vector<MemArbiter::Ptr> mem_arbs(cache_config.mem_ports);
   for (uint32_t i = 0; i < cache_config.mem_ports; ++i) {
     snprintf(sname, 100, "%s-mem-arb%d", name, i);
-    mem_arbs.at(i) = MemArbiter::Create(sname, ArbiterType::RoundRobin, num_units, 1);
+    mem_arbs.at(i) = MemArbiter::Create(sname, ArbiterType::RoundRobin, num_units, 1,
+                                        unsigned(num_units > 1), unsigned(num_units > 1));
+    if (num_units > 1) {
+      mem_arbs.at(i)->RspIn.at(0).set_registered_ready(true);
+    }
     this->mem_req_out.at(i) = &mem_arbs.at(i)->ReqOut.at(0);
     this->mem_rsp_in.at(i) = &mem_arbs.at(i)->RspIn.at(0);
   }
 
+  if (track_stores) {
+    store_idle_.resize(num_inputs * cache_config.num_inputs);
+  }
   // Connect caches
   for (uint32_t i = 0; i < num_units; ++i) {
     snprintf(sname, 100, "%s%d", name, i);
     caches_.at(i) = Cache::Create(sname, cache_config2);
 
+    const bool staged = track_stores && caches_.at(i)->staged();
+    std::vector<StoreTracker::Ptr> trackers(cache_config.num_inputs);
     for (uint32_t j = 0; j < cache_config.num_inputs; ++j) {
+      auto *sink = caches_.at(i)->core_req_in.at(j);
+      // A port that is a wire (an uncached cluster whose bypass arbiter has one
+      // memory port per input) never pops: the arbiter's send is already the
+      // hand-off to the memory side, where the RTL count ends too.
+      if (track_stores && !sink->bypassed()) {
+        const uint32_t group = 1u << log2ceil((num_inputs + num_units - 1) / num_units);
+        char tname[100];
+        snprintf(tname, sizeof(tname), "%s-store%d_%d", name, i, j);
+        auto tracker = StoreTracker::Create(tname, group, sink, staged);
+        trackers.at(j) = tracker;
+        sink = &tracker->input;
+        // the arbiter's row k at cache i is core k * num_units + i
+        for (uint32_t k = 0; k < group && k * num_units + i < num_inputs; ++k) {
+          store_idle_.at((k * num_units + i) * cache_config.num_inputs + j) = &tracker->idle[k];
+        }
+      }
       if (paired) {
         auto &pair_arb = pair_arbs.at(j / 2);
-        pair_arb->ReqOut.at(j % 2).bind(caches_.at(i)->core_req_in.at(j));
+        pair_arb->ReqOut.at(j % 2).bind(sink);
         caches_.at(i)->core_rsp_out.at(j)->bind(&pair_arb->RspIn.at(j % 2));
+      } else if (rows) {
+        row_arbs.at(j)->ReqOut.at(i).bind(sink);
+        caches_.at(i)->core_rsp_out.at(j)->bind(&row_arbs.at(j)->RspIn.at(i));
       } else {
-        input_arbs.at(j)->ReqOut.at(i).bind(caches_.at(i)->core_req_in.at(j));
+        input_arbs.at(j)->ReqOut.at(i).bind(sink);
         caches_.at(i)->core_rsp_out.at(j)->bind(&input_arbs.at(j)->RspIn.at(i));
       }
+    }
+
+    if (staged) {
+      caches_.at(i)->set_leave_hook([trackers](uint32_t port, uint32_t tag, bool store) {
+        if (auto &tracker = trackers.at(port)) {
+          tracker->left(tag, store);
+        }
+      });
     }
 
     for (uint32_t j = 0; j < cache_config.mem_ports; ++j) {
@@ -249,6 +399,44 @@ CacheCluster::CacheCluster(const SimContext &ctx,
 }
 
 CacheCluster::~CacheCluster() {}
+
+void CacheCluster::bind_store_idle(uint32_t core, uint32_t port, SimPortIn<bool> &idle) {
+  // An untracked port leaves its level idle.
+  if (auto *out = store_idle_.at(core * core_req_in.at(core).size() + port)) {
+    out->bind(&idle, 1);
+  }
+}
+
+class CacheReturnSplit : public SimObject<CacheReturnSplit> {
+public:
+  SimPortIn<MemRsp> input{this, 2, &CacheReturnSplit::route};
+  SimPortOutArray<MemRsp> output{this, 2};
+
+  CacheReturnSplit(const SimContext &ctx, const char *name)
+      : SimObject(ctx, name) {
+    input.set_registered_ready(true);
+  }
+
+private:
+  bool route(MemRsp &rsp) {
+    auto &dst = output.at(rsp.tag & 1);
+    if (dst.full()) {
+      return false;
+    }
+    rsp.tag >>= 1;
+    dst.send(std::move(rsp), 0);
+    return true;
+  }
+};
+
+void CacheCluster::bind_response_peer(unsigned port, SimPortIn<MemRsp> &peer) {
+  // The socket's registered return link carries both tags to this domain.
+  SimPlatform::DomainScope local(this);
+  auto split = CacheReturnSplit::Create("cache-return-split");
+  split->output.at(0).bind(mem_rsp_in.at(port));
+  split->output.at(1).bind(&peer);
+  mem_rsp_in.at(port) = &split->input;
+}
 
 Cache::PerfStats CacheCluster::perf_stats() const {
 	Cache::PerfStats perf;

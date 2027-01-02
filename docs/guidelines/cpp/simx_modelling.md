@@ -11,7 +11,7 @@ SimX is the RTL's timing model and the functional reference. How to write a mode
   |---|---|
   | registered signal or strobe | a port or `SimEventLink` with latency 1, or more where the RTL has more stages |
   | combinational path within one execution domain | a latency-0 port. The receiver must be created after the sender, or the packet arrives a cycle late; the bind states that dependency. |
-  | combinational path across execution domains | not expressible: latency 1, with the `model_parity` delta in the PR |
+  | combinational path across execution domains | not expressible: latency 1, with the `sim_gate` delta in the PR |
   | level signal (drained, busy, a count) | the owner sends the value when it changes; the reader pops every visible packet each cycle and keeps the newest |
 
 - Exception, functional state: a unit may read architectural state that the RTL reads as a plain register at the same point, such as a warp's thread mask or CTA id, through a `const` accessor of the owner, reached by a `const` reference its common parent hands it at construction, never by walking `parent()` or into a sibling. The accessor is named for what it returns, never mutates, is never used to decide timing, and reads only within the reader's own execution domain ([simobject.md §7](../../simobject.md#7-execution-domains-host-loops-and-launches)). State owned in another domain, such as a cluster's or the processor's perf counters read from a core, travels on a port or a domain-safe snapshot.
@@ -35,7 +35,7 @@ Check: the `pipeline-stage` detector covers these files.
 - Instruction counts match rtlsim exactly. A change to what retires (decode, traps, warp control, barriers) is functional, not timing.
 
 Why: a model of hardware that does not exist misleads every architecture decision taken on it.
-Check: `model_parity` ([X-EV-3](../shared/evidence.md)); review.
+Check: `sim_gate` ([X-EV-3](../shared/evidence.md)); review.
 
 ### C-SIM-4 · MUST · No threading vocabulary in model code
 - Model code uses no atomics, mutexes, threads or deferred calls.
@@ -57,12 +57,12 @@ Check: review; repeated runs give identical cycles.
 - An unbounded `std::queue` there hides a stall.
 
 Why: queue depth is timing.
-Check: review; `model_parity`.
+Check: review; `sim_gate`.
 
 ### C-SIM-7 · SHOULD · Perf counters count the same event as the RTL's
 A counter SimX reports counts the same event as the RTL counter of the same name.
 
-Why: `model_parity` counter checks would otherwise compare different things.
+Why: `sim_gate` counter checks would otherwise compare different things.
 
 ### C-SIM-8 · SHOULD · One datapath for the timed and the functional modes
 The timed and the functional (emulation) modes share one implementation of what an instruction or a unit computes. Specialise only the framework or library layer per mode, never the model's datapath.

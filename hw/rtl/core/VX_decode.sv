@@ -47,16 +47,28 @@ module VX_decode import
     op_args_t op_args;
     reg [NUM_SRC_OPDS:0][NUM_REGS_BITS-1:0] reg_ids;
     reg [NUM_SRC_OPDS:0] use_regs;
-    reg [NUM_SRC_OPDS:0] named_regs;
     reg [NUM_XREGS-1:0] rd_xregs;
     reg [NUM_XREGS-1:0] wr_xregs;
     reg [BYTESEL_BITS-1:0] bytesel;
     reg is_wstall;
     reg illegal;
-    reg use_rd, fs_write_fcsr;
-    reg trap_uop;
 
-    wire [31:0] instr = fetch_if.data.instr;
+    // The instruction decoded and its register fields, each with its window
+    // applied (g_rwin below). A vx_rwin or vx_rpfx fetched with the
+    // instruction after it is applied and that instruction decoded in the same
+    // step (fused fetch).
+    wire [31:0] instr0 = fetch_if.data.instr;
+    wire [31:0] instr;
+    // decode takes a window write and the instruction after it together
+    wire rwin_fused;
+    // decode consumes a window write alone: it never enters the ibuffer
+    wire is_rwin;
+    // the instruction decoded runs under a vx_rpfx
+    wire instr_pfx;
+    wire [RV_REGS_BITS-1:0] rd_i, rs1_i, rs2_i, rs3_i;
+    // the 8-byte fetch word's upper half, by the PC's word bit
+    localparam RWIN_WORD_LSB = 2 - (`VX_CFG_XLEN - PC_BITS);
+
     wire [6:0] opcode = instr[6:0];
     wire [1:0] funct2 = instr[26:25];
     wire [2:0] funct3 = instr[14:12];
@@ -70,6 +82,142 @@ module VX_decode import
     wire [4:0] rs3 = instr[31:27];
 
     `UNUSED_VAR (funct2)
+
+    if (RWIN_EN) begin : g_rwin
+        // The window write comes predecoded with the fetch word (the L0 keeps
+        // the bit with the line), so the drop below, which gates the
+        // instruction-buffer push, is a short function of early bits. funct7 2
+        // (vx_rpfx) has bit 26 set, 1 (vx_rwin) not.
+        wire is_rwin0 = fetch_if.data.rwin;
+        wire is_pfx0  = is_rwin0 && instr0[26];
+        `RUNTIME_ASSERT(~fetch_if.valid || (is_rwin0 == is_rwin_instr(instr0)),
+            ("%t: *** %s window-write predecode mismatch, wid=%0d, PC=0x%0h, instr=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), instr0))
+    `ifndef VX_CFG_EXT_C_ENABLE
+        if (RWIN_FUSED_FETCH) begin : g_fuse
+            wire [31:0] instr2 = fetch_if.data.instr2;
+            // The pair fuses unless the window write is the word's upper half or
+            // the word after it is another window write. The PC bit, not the
+            // data, says whether the second word is there, and fetch takes it
+            // from the L0's response tag register, which keeps the drop decision
+            // short.
+            assign rwin_fused = is_rwin0 && ~fetch_if.data.PC[RWIN_WORD_LSB] && ~fetch_if.data.rwin2;
+            `RUNTIME_ASSERT(~fetch_if.valid || (fetch_if.data.rwin2 == is_rwin_instr(instr2)),
+                ("%t: *** %s window-write predecode mismatch (upper word), wid=%0d, PC=0x%0h", $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC)))
+            assign instr = rwin_fused ? instr2 : instr0;
+        end else begin : g_alone
+            // a 4-byte fetch word (an L1 line under 8 bytes): no second word
+            assign rwin_fused = 1'b0;
+            assign instr = instr0;
+            `UNUSED_VAR (fetch_if.data.instr2)
+            `UNUSED_VAR (fetch_if.data.rwin2)
+        end
+    `else
+        assign rwin_fused = 1'b0;
+        assign instr = instr0;
+    `endif
+
+        // vx_rwin (custom-2, funct7 1) sets the warp's windows for the rd, rs1,
+        // rs2 and rs3 fields; vx_rpfx (funct7 2) gives them to the next instruction
+        // only. Decode consumes both, so neither reaches the ibuffer.
+        // vx_rwin encodes 3 bits per field; a window above the configured
+        // registers drops its high bits
+        `STATIC_ASSERT (RWIN_BITS <= 3, ("register windows need 64, 128 or 256 registers"))
+        localparam RWIN_W = 4 * RWIN_BITS;
+        // a fused write yields the instruction after it; an unfused one is dropped
+        assign is_rwin = is_rwin0 && ~rwin_fused;
+        wire [RWIN_W-1:0] rwin_new = {instr0[12 +: RWIN_BITS], instr0[20 +: RWIN_BITS], instr0[15 +: RWIN_BITS], instr0[7 +: RWIN_BITS]};
+        // per warp of the slice, by its slice-local id
+        wire [FETCH_WFS_W-1:0] rwin_wid = fetch_if.data.wid[FETCH_WFS_W-1:0];
+        reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] rwin_r;
+        // The windows each warp's next instruction takes: a pending vx_rpfx's,
+        // else the warp's own. Kept as a register of their own, updated as the
+        // window writes decode, so that applying them is one read by the warp id
+        // in series with the field decode, not a select between the prefix and
+        // the warp's windows after it.
+        reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] cur_r;
+        // an unfused prefix waits for its warp's next instruction
+        reg [PER_FETCH_WARPS-1:0] pfx_valid_r;
+        wire [RWIN_W-1:0] rwin_cur = rwin_fused ? rwin_new : cur_r[rwin_wid];
+        // the instruction decoded takes a prefix's windows: its own word's
+        // (fused) or a pending one; a window write alone is not decoded
+        assign instr_pfx = rwin_fused ? is_pfx0 : (pfx_valid_r[rwin_wid] && ~is_rwin0);
+        // A warp's new life (CTA launch, wspawn) starts in window 0. A trap entry
+        // saves the warp's windows and runs the handler in window 0; mret restores
+        // them. A pending vx_rpfx is dropped at the trap: the trapping instruction
+        // consumed it, and its restart PC is the prefix's (instr_pfx). No
+        // instruction of the warp is in decode at these events.
+        wire [PER_FETCH_WARPS-1:0] rwin_clr  = decode_sched_if.rwin_clr;
+        wire [PER_FETCH_WARPS-1:0] rwin_trap = decode_sched_if.rwin_trap;
+        wire [PER_FETCH_WARPS-1:0] rwin_mret = decode_sched_if.rwin_mret;
+        reg [PER_FETCH_WARPS-1:0][RWIN_W-1:0] rwin_save_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                rwin_r      <= '0;
+                cur_r       <= '0;
+                rwin_save_r <= '0;
+                pfx_valid_r <= '0;
+            end else begin
+                for (integer w = 0; w < PER_FETCH_WARPS; ++w) begin
+                    if (rwin_clr[w] || rwin_trap[w]) begin
+                        rwin_r[w]      <= '0;
+                        cur_r[w]       <= '0;
+                        pfx_valid_r[w] <= 1'b0;
+                    end
+                    if (rwin_clr[w]) begin
+                        rwin_save_r[w] <= '0;
+                    end
+                    if (rwin_trap[w]) begin
+                        rwin_save_r[w] <= rwin_r[w];
+                    end
+                    if (rwin_mret[w]) begin
+                        rwin_r[w] <= rwin_save_r[w];
+                        // a pending prefix still applies to the next instruction
+                        if (~pfx_valid_r[w] || rwin_clr[w] || rwin_trap[w]) begin
+                            cur_r[w] <= rwin_save_r[w];
+                        end
+                    end
+                end
+                if (fetch_if.valid && fetch_if.ready) begin
+                    if (is_rwin0 && ~is_pfx0) begin
+                        rwin_r[rwin_wid] <= rwin_new;
+                    end
+                    pfx_valid_r[rwin_wid] <= is_pfx0 && ~rwin_fused;
+                    // a vx_rwin, or a prefix left for the next instruction, sets
+                    // the windows; anything else (a fused prefix included) leaves
+                    // the warp's own
+                    cur_r[rwin_wid] <= (is_rwin0 && ~(is_pfx0 && rwin_fused)) ? rwin_new : rwin_r[rwin_wid];
+                end
+            end
+        end
+        `RUNTIME_ASSERT(~(fetch_if.valid && (rwin_clr[rwin_wid] || rwin_trap[rwin_wid] || rwin_mret[rwin_wid])),
+            ("%t: *** %s window event while decoding the warp, wid=%0d", $time, INSTANCE_ID, fetch_if.data.wid))
+        // each field's window is applied as the field is extracted, beside the
+        // opcode decode; field 0 names x0 only in window 0
+        assign rd_i  = {rwin_cur[0 * RWIN_BITS +: RWIN_BITS], rd};
+        assign rs1_i = {rwin_cur[1 * RWIN_BITS +: RWIN_BITS], rs1};
+        assign rs2_i = {rwin_cur[2 * RWIN_BITS +: RWIN_BITS], rs2};
+        assign rs3_i = {rwin_cur[3 * RWIN_BITS +: RWIN_BITS], rs3};
+    end else begin : g_no_rwin
+        // 32 registers: no windows, and the 4-byte fetch word holds one
+        // instruction. vx_rwin and vx_rpfx are custom-2 encodings no arm
+        // decodes, so they trap as illegal instructions.
+        assign rwin_fused = 1'b0;
+        assign is_rwin    = 1'b0;
+        assign instr_pfx  = 1'b0;
+        assign instr      = instr0;
+        assign rd_i       = rd;
+        assign rs1_i      = rs1;
+        assign rs2_i      = rs2;
+        assign rs3_i      = rs3;
+        `UNUSED_VAR (fetch_if.data.rwin)
+    `ifndef VX_CFG_EXT_C_ENABLE
+        `UNUSED_VAR (fetch_if.data.instr2)
+        `UNUSED_VAR (fetch_if.data.rwin2)
+    `endif
+        `UNUSED_VAR (decode_sched_if.rwin_clr)
+        `UNUSED_VAR (decode_sched_if.rwin_trap)
+        `UNUSED_VAR (decode_sched_if.rwin_mret)
+    end
 
 `ifdef VX_CFG_EXT_F_ENABLE
     // FCVT between float formats: rs2[1:0] is the source format, funct2 the destination.
@@ -92,17 +240,12 @@ module VX_decode import
 `else
     wire fmt_supported = (funct2 == INST_FMT_S);
 `endif
-`ifdef VX_CFG_EXT_ZFHMIN_ENABLE
-    wire mv_fmt_supported = fmt_supported || (funct2 == INST_FMT_H);
-`else
-    wire mv_fmt_supported = fmt_supported;
-`endif
 `ifdef VX_CFG_XLEN_64
     wire icvt_int_supported = 1'b1;
 `else
     wire icvt_int_supported = ~rs2[1];
 `endif
-    // FCI: funct3 000 is FMV.X, 001 FCLASS; the other funct3 are reserved.
+    // FCI 11100: funct3 001 is FCLASS; FMV.X.W (000) and FMV.W.X (11110) do not exist under Zfinx.
     reg fci_legal;
     always @(*) begin
         case (funct5)
@@ -112,8 +255,7 @@ module VX_decode import
             5'b01000: fci_legal = fcvt_fmt_supported;
             5'b11000,
             5'b11010: fci_legal = fmt_supported && icvt_int_supported;
-            5'b11100: fci_legal = (funct3 == 3'b000) ? mv_fmt_supported : ((funct3 == 3'b001) && fmt_supported);
-            5'b11110: fci_legal = (funct3 == 3'b000) && mv_fmt_supported;
+            5'b11100: fci_legal = (funct3 == 3'b001) && fmt_supported;
             default:  fci_legal = 1'b0;
         endcase
     end
@@ -128,86 +270,24 @@ module VX_decode import
     wire is_csr_frm    = (u_12 == `VX_CSR_FRM);
     wire is_csr_fcsr   = (u_12 == `VX_CSR_FCSR);
     // Trap CSRs that a trap or MRET reads or writes when it executes in the
-    // ALU, while the CSR unit writes them: XREG_2 orders the two, so an older
-    // csrw mcause cannot land after a trap's cause.
+    // ALU, while the CSR unit reads and writes them: XREG_2 orders the two.
+    // Every access claims it, a read too, so an older csrw mcause cannot land
+    // after a trap's cause (RAW), and an older csrr mcause, waiting behind the
+    // SFU's queue, cannot read the cause of a trap that ran ahead of it in the
+    // ALU (WAR).
     wire is_csr_trap   = (u_12 == `VX_CSR_MSTATUS) || (u_12 == `VX_CSR_MTVEC) || (u_12 == `VX_CSR_MEPC)
                       || (u_12 == `VX_CSR_MCAUSE);
-    wire frm_is_dyn    = (funct3 == 3'b111);
-    wire is_rd_zero    = (rd == 0);
-    `UNUSED_VAR (frm_is_dyn)
-
-    reg csr_write;
-    always @(*) begin
-        csr_write = 1'b0;
-        unique case (funct3)
-            3'b001, // CSRRW
-            3'b101: // CSRRWI
-                csr_write = 1'b1;
-            3'b010, // CSRRS
-            3'b011: // CSRRC
-                csr_write = (rs1 != 0);
-            3'b110, // CSRRSI
-            3'b111: // CSRRCI
-                csr_write = (rs1 != 0);
-            default: csr_write = 1'b0;
-        endcase
-    end
-
-    // mstatus.FS of the instruction's warp
-    wire fs_off_w;
-    if (FETCH_WFS_BITS != 0) begin : g_fs_off
-        assign fs_off_w = decode_sched_if.fs_off[fetch_if.data.wid[FETCH_WFS_W-1:0]];
-    end else begin : g_fs_off_1
-        assign fs_off_w = decode_sched_if.fs_off[0];
-    end
-`ifdef VX_CFG_EXT_F_ENABLE
-    // The instructions that name an FP register or FP CSR, which FS=Off makes
-    // illegal: the F/D instructions, the FP CSR accesses, and the Vortex
-    // extensions on FP registers.
-    reg is_fp_inst;
-    always @(*) begin
-        case (opcode)
-            INST_FL, INST_FS, INST_FMADD, INST_FMSUB, INST_FNMSUB, INST_FNMADD, INST_FCI:
-                is_fp_inst = 1'b1;
-            INST_SYS:
-                is_fp_inst = (funct3[1:0] != 0) && (is_csr_fflags || is_csr_frm || is_csr_fcsr);
-            INST_EXT1: begin
-                // packed FP loads
-                is_fp_inst = (funct7 == 7'h04) && ((funct3 == 3'h1) || (funct3 == 3'h2));
-            `ifdef VX_CFG_EXT_TCU_ENABLE
-                // MMA; its metadata load names no FP register
-            `ifdef TCU_META_ENABLE
-                is_fp_inst |= (funct7 == 7'h02) && (funct3 != 3'h2);
-            `else
-                is_fp_inst |= (funct7 == 7'h02);
-            `endif
-            `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                // WG_COMMIT and WG_WAIT name a barrier
-                is_fp_inst &= ~((funct7 == 7'h02) && ((funct3 == 3'h3) || (funct3 == 3'h4)));
-            `endif
-            `endif
-            end
-        `ifdef VX_CFG_EXT_RTU_ENABLE
-            INST_EXT2:
-                // GETWF and CB_RET
-                is_fp_inst = (funct3 == 3'h6) && ((funct2 == 2'd0) || (funct2 == 2'd2));
-        `endif
-        `ifdef VX_CFG_EXT_TFU_ENABLE
-            INST_EXT3:
-                is_fp_inst = 1'b1;
-        `endif
-        `ifdef EXT_LDST_ANY_ENABLE
-            INST_EXT4: // wide and matrix FP loads and stores
-                is_fp_inst = 1'b1;
-        `endif
-            default:
-                is_fp_inst = 1'b0;
-        endcase
-    end
+    // Without C, a jump or taken branch to a target with bit 1 set traps in
+    // the ALU, so it is ordered against the trap CSRs like ECALL. The PC is
+    // 4-byte aligned then, so a JAL or branch can trap only when its offset
+    // has bit 1 set (jal_imm[0], b_imm[0]); a JALR's target is a register.
+`ifdef VX_CFG_EXT_C_ENABLE
+    localparam BR_MAY_TRAP = 1'b0;
 `else
-    wire is_fp_inst = 1'b0;
-    `UNUSED_VAR (fs_off_w)
+    localparam BR_MAY_TRAP = 1'b1;
 `endif
+    wire frm_is_dyn    = (funct3 == 3'b111);
+    `UNUSED_VAR (frm_is_dyn)
 
     wire [19:0] ui_imm  = instr[31:12];
 `ifdef VX_CFG_XLEN_64
@@ -335,47 +415,29 @@ module VX_decode import
     wire decode_is_rvc = 1'b0;
 `endif
 
-    // A 32-bit hart has no 64-bit integer access (ld, lwu, sd), and its
-    // floating-point loads and stores are FLEN wide.
+    // A 32-bit hart has no 64-bit integer access (ld, lwu, sd). Written as
+    // gates of the funct3 bits: compare nodes would sit in series with the
+    // opcode decode on the illegal flag's path.
 `ifdef VX_CFG_XLEN_32
-    // flw/fsw, fld/fsd with a 64-bit FLEN, and Zfhmin's flh/fsh
-    // Written as gates of the funct3 bits: compare nodes would sit in series
-    // with the opcode decode on the illegal flag's path.
-    wire ls_fp_ok = ~funct3[2] && ((funct3[1] && ~funct3[0])
-                                || ((`VX_CFG_FLEN == 64) && funct3[1] && funct3[0])
-                                || (`VX_CFG_EXT_ZFHMIN_ENABLED && ~funct3[1] && funct3[0]));
-    // integer loads lb/lh/lw/lbu/lhu (0, 1, 2, 4, 5); stores sb/sh/sw (0, 1, 2)
-    wire ld_ok = opcode[2] ? ls_fp_ok : ~(funct3[1] && (funct3[0] || funct3[2]));
-    wire st_ok = opcode[2] ? ls_fp_ok : ~(funct3[2] || (funct3[1] && funct3[0]));
+    // loads lb/lh/lw/lbu/lhu (0, 1, 2, 4, 5); stores sb/sh/sw (0, 1, 2)
+    wire ld_ok = ~(funct3[1] && (funct3[0] || funct3[2]));
+    wire st_ok = ~(funct3[2] || (funct3[1] && funct3[0]));
 `else
     wire ld_ok = 1'b1;
     wire st_ok = 1'b1;
 `endif
 
-    // A load, store or AMO encoding the decoder refuses. It is decided from the
-    // raw fields beside the opcode case, for the trap flag to the scheduler.
-`ifdef VX_CFG_EXT_F_ENABLE
-    wire is_load  = (opcode == INST_L) || (opcode == INST_FL);
-    wire is_store = (opcode == INST_S) || (opcode == INST_FS);
-`else
-    wire is_load  = (opcode == INST_L);
-    wire is_store = (opcode == INST_S);
-`endif
-`ifdef VX_CFG_EXT_A_ENABLE
-    wire amo_illegal = (opcode == INST_AMO) && ~amo_ok;
-`else
-    wire amo_illegal = 1'b0;
-`endif
 `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
+    `STATIC_ASSERT (RWIN_EN, ("wide loads and stores name their register groups at x32 up: they need register windows (at least 64 registers)"))
     // A wide access names a register group and a byte offset aligned to its
     // width: .d (funct3 3, 5) two words, .q (funct3 4, 6) four.
     wire wide_ld_ok = ~rd[0]  && ~(| u_12[2:0])  && (funct3[0] || ~(rd[1]  || u_12[3]));
     wire wide_st_ok = ~rs2[0] && ~(| s_imm[2:0]) && (funct3[0] || ~(rs2[1] || s_imm[3]));
-    wire wide_ld_illegal = (opcode == INST_EXT4) && ((funct3 == 3'h3) || (funct3 == 3'h4)) && ~wide_ld_ok;
-`else
-    wire wide_ld_illegal = 1'b0;
 `endif
-    wire lsa_illegal = (is_load && ~ld_ok) || (is_store && ~st_ok) || amo_illegal || wide_ld_illegal;
+
+`ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+    `STATIC_ASSERT (RWIN_EN, ("matrix loads and stores build with register windows: they need at least 64 registers"))
+`endif
 
 `ifdef VX_CFG_EXT_TFU_ENABLE
     // A TFU instruction: funct7 and funct3 0, rs2 a function up to tanh. Gates
@@ -383,13 +445,6 @@ module VX_decode import
     // arm's data path.
     `STATIC_ASSERT(INST_TFU_TANH == 3'h6, ("invalid parameter: tfu_ok assumes INST_TFU_TANH=6"))
     wire tfu_ok = ~(| funct7) && ~(| funct3) && ~(| rs2[4:3]) && ~(& rs2[2:0]);
-`endif
-`ifdef VX_CFG_EXT_TCU_ENABLE
-    // MMA: funct3 0 (WMMA), or 1 (WGMMA) where it is built; the sparse flag
-    // rs2[0] only where sparse is
-    wire tcu_mma_ok = ~(| funct3[2:1])
-                   && (`VX_CFG_TCU_WGMMA_ENABLED || ~funct3[0])
-                   && (`VX_CFG_TCU_SPARSE_ENABLED || ~rs2[0]);
 `endif
 
     // The trap uop's fields. The load, store and AMO arms apply them on their
@@ -415,6 +470,94 @@ module VX_decode import
 
     fence_op_t fence_op;
 
+    // x0 is the register the windowed field names, so a field of 0 in
+    // window 1 is x32: a destination, and a CSRRS/CSRRC source that writes
+    wire is_rd_zero = (rd_i == '0);
+    // A register group at x0 names x0 for each of its registers, as a register
+    // pair at x0 does (the pair atomics): a load into it writes nothing (no
+    // write-back, as for any x0 destination) and a store of it reads no
+    // register, so every word it writes is zero.
+    wire is_rs2_zero = (rs2_i == '0);
+    `UNUSED_VAR (is_rs2_zero) // the group stores are optional extensions
+
+    reg csr_write;
+    always @(*) begin
+        csr_write = 1'b0;
+        unique case (funct3)
+            3'b001, // CSRRW
+            3'b101: // CSRRWI
+                csr_write = 1'b1;
+            3'b010, // CSRRS
+            3'b011: // CSRRC
+                csr_write = (rs1_i != '0);
+            3'b110, // CSRRSI
+            3'b111: // CSRRCI (rs1 is the immediate)
+                csr_write = (rs1 != 0);
+            default: csr_write = 1'b0;
+        endcase
+    end
+
+`ifdef VX_CFG_EXT_TCU_ENABLE
+`ifdef VX_CFG_TCU_WMMA_ENABLE
+    // The MMAs, custom-0 funct7 = {1, sparse, fmt_s}: funct3 0 is vx_wmma,
+    // funct3 1 vx_wgmma where it is built. rd, rs1 and rs2 name register
+    // groups, each widened by its field's window like any operand, and the
+    // uop expander takes the groups' first registers from the macro-op. The
+    // checks below are SimX's; an encoding that fails one traps as illegal.
+    wire [4:0] tcu_fmt_s  = funct7[4:0];
+    wire       tcu_sparse = funct7[5];
+    // a group may not hold x0: its field is 0 in window 0
+    wire tcu_rd_x0  = (rd_i == '0);
+    wire tcu_rs2_x0 = (rs2_i == '0);
+    // vx_wmma: the C/D and A groups are 8 registers, B is 4 or 8; C/D and B
+    // start at 0 mod 4 and A at 2 mod 4 (so the operands of each uop sit in
+    // different banks), and each group stays inside its window.
+    localparam TCU_NRB_GROUP = (MTX_NRB == 4) ? 4 : 8;
+`ifdef VX_CFG_XLEN_64
+    // At XLEN 64 a dense MMA's groups hold two words a register, so they take
+    // half the registers: C/D and A are 4, B is 2 or 4.
+    wire tcu_pk = ~tcu_sparse;
+    wire wmma_regs_ok = ~(| rd[1:0]) && (tcu_pk || ~(& rd[4:2])) && ~tcu_rd_x0
+                     && (rs1[1:0] == 2'b10) && (tcu_pk ? ~(& rs1[4:2]) : ~(& rs1[4:3]))
+                     && ~(| rs2[1:0]) && (tcu_pk || (TCU_NRB_GROUP == 4) || ~(& rs2[4:2])) && ~tcu_rs2_x0;
+    // vx_wgmma: rs1 is 0, rs2 = {0, a_from_smem, cd_nregs, 0} with cd_nregs
+    // up to 2, and the C/D group is aligned to its 8, 16 or 32 registers (4,
+    // 8 or 16 dense at XLEN 64).
+    wire [1:0] wg_rd_al = tcu_pk ? rd[3:2] : rd[4:3];
+    wire wgmma_regs_ok = ~(| rs1) && ~rs2[4] && ~rs2[0] && ~(& rs2[2:1])
+                      && ~(| rd[1:0]) && ~(~tcu_pk && rd[2])
+                      && ~((rs2[2] || rs2[1]) && wg_rd_al[0]) && ~(rs2[2] && wg_rd_al[1])
+                      && ~tcu_rd_x0;
+`else
+    wire wmma_regs_ok = ~(| rd[1:0]) && ~(& rd[4:2]) && ~tcu_rd_x0
+                     && (rs1[1:0] == 2'b10) && ~(& rs1[4:3])
+                     && ~(| rs2[1:0]) && ((TCU_NRB_GROUP == 4) || ~(& rs2[4:2])) && ~tcu_rs2_x0;
+    // vx_wgmma: rs1 is 0, rs2 = {0, a_from_smem, cd_nregs, 0} with cd_nregs
+    // up to 2, and the C/D group is aligned to its 8, 16 or 32 registers.
+    wire wgmma_regs_ok = ~(| rs1) && ~rs2[4] && ~rs2[0] && ~(& rs2[2:1])
+                      && ~(| rd[2:0]) && ~((rs2[2] || rs2[1]) && rd[3]) && ~(rs2[2] && rd[4])
+                      && ~tcu_rd_x0;
+`endif
+`ifdef TCU_WARP_WGMMA_ENABLE
+    wire tcu_mma_regs_ok = funct3[0] ? wgmma_regs_ok : wmma_regs_ok;
+`else
+    wire tcu_mma_regs_ok = ~funct3[0] && wmma_regs_ok;
+    `UNUSED_VAR (wgmma_regs_ok)
+`endif
+    wire tcu_mma_ok = ~(| funct3[2:1])
+                   && VX_tcu_pkg::tcu_fmt_defined(tcu_fmt_s)
+                   && (`VX_CFG_TCU_SPARSE_ENABLED || ~tcu_sparse)
+                   && tcu_mma_regs_ok;
+`endif
+`endif
+
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    // A TMEM transfer moves registers rd .. rd + n - 1 (the rs2 field is
+    // n - 1), which stay inside rd's 32-register window: one that would leave
+    // it traps as illegal.
+    wire tmem_cross = ({1'b0, rd} + {1'b0, rs2}) >= 6'd32;
+`endif
+
     always @(*) begin
 
         ex_type   = 'x;
@@ -422,7 +565,6 @@ module VX_decode import
         op_args   = 'x;
         reg_ids   = 'x;
         use_regs  = '0;
-        named_regs = '0;
         rd_xregs  = '0;
         wr_xregs  = '0;
         bytesel   = BYTESEL_DEFAULT;
@@ -560,6 +702,7 @@ module VX_decode import
                 op_args.br.imm20  = jal_imm;
                 op_args.br.is_rvc = decode_is_rvc;
                 is_wstall = 1;
+                rd_xregs[XREG_2] = BR_MAY_TRAP && jal_imm[0];
                 `USED_IREG (rd);
             end
             INST_JALR: begin
@@ -571,6 +714,7 @@ module VX_decode import
                 op_args.br.imm20  = `SEXT(20, u_12);
                 op_args.br.is_rvc = decode_is_rvc;
                 is_wstall = 1;
+                rd_xregs[XREG_2] = BR_MAY_TRAP;
                 `USED_IREG (rd);
                 `USED_IREG (rs1);
             end
@@ -584,6 +728,7 @@ module VX_decode import
                 op_args.br.imm20  = `SEXT(20, b_imm);
                 op_args.br.is_rvc = decode_is_rvc;
                 is_wstall = 1;
+                rd_xregs[XREG_2] = BR_MAY_TRAP && b_imm[0];
                 `USED_IREG (rs1);
                 `USED_IREG (rs2);
             end
@@ -642,7 +787,7 @@ module VX_decode import
                 // the decoder puts in it, so rd goes there directly -- the
                 // rs3 wire is the funct5 field for an AMO and is not used.
                 if (amo_type == AMO_OP_CAS) begin
-                    reg_ids[RV_RS3]  = make_reg_num(REG_TYPE_I, RV_REGS_BITS'(rd));
+                    reg_ids[RV_RS3]  = make_reg_num(REG_TYPE_I, rd_i);
                     use_regs[RV_RS3] = 1'b1;
                 end
             `endif
@@ -666,9 +811,7 @@ module VX_decode import
                     wr_xregs[XREG_0] = csr_write && (is_csr_fcsr || is_csr_fflags);
                     wr_xregs[XREG_1]    = csr_write && (is_csr_fcsr || is_csr_frm);
                     rd_xregs[XREG_2] = is_csr_trap;
-                    wr_xregs[XREG_2] = csr_write && is_csr_trap;
-                    // mstatus gates the decode of the warp's next instructions
-                    is_wstall = (u_12 == `VX_CSR_MSTATUS);
+                    wr_xregs[XREG_2] = is_csr_trap;
                     // CSR addresses 0xC00-0xFFF are read-only
                     illegal = csr_write && (u_12[11:10] == 2'b11);
                     `USED_IREG (rd);
@@ -687,42 +830,28 @@ module VX_decode import
                     rd_xregs[XREG_2] = 1'b1;
                 end
             end
-        `ifdef VX_CFG_EXT_F_ENABLE
-            INST_FL,
-        `endif
             INST_L: begin
                 ex_type = EX_LSU;
                 op_type = INST_OP_BITS'({1'b0, funct3});
                 op_args.lsu.is_store = 0;
-                op_args.lsu.is_float = opcode[2];
+                op_args.lsu.is_float = 0;
                 op_args.lsu.pack     = 0;
                 op_args.lsu.offset   = u_12;
                 `USED_IREG (rs1);
-            `ifdef VX_CFG_EXT_F_ENABLE
-                `USED_REG (opcode[2], rd, 1'b1);
-            `else
                 `USED_IREG (rd);
-            `endif
                 if (~ld_ok) begin
                     `DECODE_TRAP_UOP;
                 end
             end
-        `ifdef VX_CFG_EXT_F_ENABLE
-            INST_FS,
-        `endif
             INST_S: begin
                 ex_type = EX_LSU;
                 op_type = INST_OP_BITS'({1'b1, funct3});
                 op_args.lsu.is_store = 1;
-                op_args.lsu.is_float = opcode[2];
+                op_args.lsu.is_float = 0;
                 op_args.lsu.pack    = 0;
                 op_args.lsu.offset   = s_imm;
                 `USED_IREG (rs1);
-            `ifdef VX_CFG_EXT_F_ENABLE
-                `USED_REG (opcode[2], rs2, 1'b1);
-            `else
                 `USED_IREG (rs2);
-            `endif
                 if (~st_ok) begin
                     `DECODE_TRAP_UOP;
                 end
@@ -731,9 +860,12 @@ module VX_decode import
             INST_EXT4: begin
                 case (funct3)
                 `ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
-                    // vx_ldm/vx_stm: a matrix fragment, expanded into one flw/fsw
-                    // per register. imm[2:0] is the fragment shape; a bytesel
-                    // offset of 2 (4 registers) or 3 (8) marks the access as a fragment.
+                    // vx_ldm/vx_stm: a matrix fragment, expanded into one lw/sw
+                    // per register (at XLEN 64 one ld/sd per K-paired packed
+                    // register, else one lw/sw per packed word). imm[2:0] is the
+                    // fragment shape; a bytesel offset with bit 1 set marks the
+                    // access as a fragment and carries its uop count
+                    // (mtx_ldm_cnt_sel).
                     3'h0: begin
                         if (mtx_ldm_valid(u_12[2:0])) begin
                             ex_type = EX_LSU;
@@ -742,9 +874,9 @@ module VX_decode import
                             op_args.lsu.is_float = 1;
                             op_args.lsu.pack     = 2'b11;
                             op_args.lsu.offset   = u_12;
-                            bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(u_12[2:0])})});
+                            bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), mtx_ldm_cnt_sel(mtx_ldm_amh(u_12[3:0]), u_12[2:0])});
                             `USED_IREG (rs1);
-                            `USED_FREG (rd);
+                            `USED_IREG (rd);
                         end else begin
                             `DECODE_TRAP_UOP;
                         end
@@ -757,16 +889,16 @@ module VX_decode import
                             op_args.lsu.is_float = 1;
                             op_args.lsu.pack     = 2'b11;
                             op_args.lsu.offset   = s_imm;
-                            bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'({1'b1, mtx_ldm_is8(rd[2:0])})});
+                            bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), mtx_ldm_cnt_sel(mtx_ldm_amh(s_imm[3:0]), rd[2:0])});
                             `USED_IREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_REG (REG_TYPE_I, rs2, ~is_rs2_zero); // a group at x0 stores zeros
                         end else begin
                             `DECODE_TRAP_UOP;
                         end
                     end
                 `endif
                 `ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
-                    // vx_flw.d/.q: 2 or 4 words into an aligned FP register
+                    // vx_flw.d/.q: 2 or 4 words into an aligned x-register
                     // group, one LSU instruction. Each of its words is a slot of
                     // XLEN bits, which the LSU serves in phases; the bytesel
                     // group field carries the log2 register count.
@@ -783,13 +915,13 @@ module VX_decode import
                         op_args.lsu.offset   = u_12;
                         bytesel = {WB_PHASE_BITS'(0), WB_CNT_BITS'(funct3[2] ? 2 : 1), XLENB_W'(XLENB-1), XLENB_W'(0)};
                         `USED_IREG (rs1);
-                        `USED_FREG (rd);
+                        `USED_IREG (rd);
                         if (~wide_ld_ok) begin
                             `DECODE_TRAP_UOP;
                         end
                     end
-                    // vx_fsw.d/.q: 2 or 4 words of an aligned FP register group,
-                    // expanded into fsw uops; the bytesel offset carries the
+                    // vx_fsw.d/.q: 2 or 4 words of an aligned x-register group,
+                    // expanded into sw uops; the bytesel offset carries the
                     // group size.
                     3'h5, 3'h6: begin
                         ex_type = EX_LSU;
@@ -800,7 +932,7 @@ module VX_decode import
                         op_args.lsu.offset   = s_imm;
                         bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(!funct3[0])});
                         `USED_IREG (rs1);
-                        `USED_FREG (rs2);
+                        `USED_REG (REG_TYPE_I, rs2, ~is_rs2_zero); // a group at x0 stores zeros
                         if (~wide_st_ok) begin
                             `DECODE_TRAP_UOP;
                         end
@@ -835,10 +967,10 @@ module VX_decode import
                     rd_xregs[XREG_1] = frm_is_dyn;
                     wr_xregs[XREG_FFLAGS_ACC] = 1'b1;
 
-                    `USED_FREG (rd);
-                    `USED_FREG (rs1);
-                    `USED_FREG (rs2);
-                    `USED_FREG (rs3);
+                    `USED_IREG (rd);
+                    `USED_IREG (rs1);
+                    `USED_IREG (rs2);
+                    `USED_IREG (rs3);
                 end else begin
                     // Most FP operations may set exception flags
                     rd_xregs[XREG_0] = 1'b1;
@@ -851,9 +983,9 @@ module VX_decode import
                             op_type = INST_OP_BITS'({2'b00, 1'b0, funct5[1]});
                             op_args.fpu.op_mod = funct5[0]; // SUB
                             rd_xregs[XREG_1] = frm_is_dyn;
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
                         end
                         5'b00100: begin
                             // NCP: FSGNJ=0, FSGNJN=1, FSGNJX=2
@@ -861,47 +993,47 @@ module VX_decode import
                             op_args.fpu.frm = INST_FRM_BITS'(funct3[1:0]);
                             rd_xregs[XREG_0] = 1'b0;
                             wr_xregs[XREG_FFLAGS_ACC] = 1'b0;
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
                         end
                         5'b00101: begin
                             // NCP: FMIN=6, FMAX=7
                             op_type = INST_OP_BITS'(INST_FPU_MISC);
                             op_args.fpu.frm = INST_FRM_BITS'(funct3[0] ? 7 : 6);
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
                         end
                         5'b01000: begin
                             // FCVT between float formats
                             op_type = INST_OP_BITS'(INST_FPU_F2F);
                             op_args.fpu.src_fmt = rs2[1:0];
                             rd_xregs[XREG_1] = frm_is_dyn;
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
                         end
                         5'b00011: begin
                             // FDIV
                             op_type = INST_OP_BITS'(INST_FPU_DIV);
                             rd_xregs[XREG_1] = frm_is_dyn;
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
                         end
                         5'b01011: begin
                             // FSQRT
                             op_type = INST_OP_BITS'(INST_FPU_SQRT);
                             rd_xregs[XREG_1] = frm_is_dyn;
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
                         end
                         5'b10100: begin
                             // FCMP
                             op_type = INST_OP_BITS'(INST_FPU_CMP);
                             `USED_IREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
                         end
                         5'b11000: begin
                             // FCVT.W.X, FCVT.WU.X
@@ -909,32 +1041,23 @@ module VX_decode import
                             op_args.fpu.dst_fmt = rs2[1] ? INST_FMT_L : INST_FMT_W;
                             rd_xregs[XREG_1] = frm_is_dyn;
                             `USED_IREG (rd);
-                            `USED_FREG (rs1);
+                            `USED_IREG (rs1);
                         end
                         5'b11010: begin
                             // FCVT.X.W, FCVT.X.WU
                             op_type = (rs2[0]) ? INST_OP_BITS'(INST_FPU_U2F) : INST_OP_BITS'(INST_FPU_I2F);
                             op_args.fpu.src_fmt = rs2[1] ? INST_FMT_L : INST_FMT_W;
                             rd_xregs[XREG_1] = frm_is_dyn;
-                            `USED_FREG (rd);
+                            `USED_IREG (rd);
                             `USED_IREG (rs1);
                         end
                         5'b11100: begin
-                            // NCP: FCLASS=3, FMV.X.W=4
+                            // NCP: FCLASS=3
                             op_type = INST_OP_BITS'(INST_FPU_MISC);
-                            op_args.fpu.frm = funct3[0] ? INST_FRM_BITS'(3) : INST_FRM_BITS'(4);
+                            op_args.fpu.frm = INST_FRM_BITS'(3);
                             rd_xregs[XREG_0] = 1'b0;
                             wr_xregs[XREG_FFLAGS_ACC] = 1'b0;
                             `USED_IREG (rd);
-                            `USED_FREG (rs1);
-                        end
-                        5'b11110: begin
-                            // NCP: FMV.W.X=5
-                            op_type = INST_OP_BITS'(INST_FPU_MISC);
-                            op_args.fpu.frm = INST_FRM_BITS'(5);
-                            rd_xregs[XREG_0] = 1'b0;
-                            wr_xregs[XREG_FFLAGS_ACC] = 1'b0;
-                            `USED_FREG (rd);
                             `USED_IREG (rs1);
                         end
                         default:;
@@ -1015,6 +1138,7 @@ module VX_decode import
                         op_type = INST_OP_BITS'(funct3);
                     end
                 `ifdef VX_CFG_EXT_TCU_ENABLE
+                `ifdef VX_CFG_TCU_WMMA_ENABLE
                     7'h02: begin
                         ex_type = EX_TCU;
                     `ifdef TCU_META_ENABLE
@@ -1042,8 +1166,10 @@ module VX_decode import
                             `USED_IREG (rs1);
                         end else
                     `endif
-                    `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                        if ((funct3 == 3'h3) && is_rd_zero) begin
+                    `ifdef TCU_WARP_WGMMA_ENABLE
+                        // WG_COMMIT and WG_WAIT have no rd operand: their rd
+                        // field is 0 in the encoding, whatever the rd window
+                        if ((funct3 == 3'h3) && (rd == 0)) begin
                             // WG_COMMIT: rs1 = barrier, rs2 = {phase, participants}.
                             // It takes a result slot like an MMA, so it carries
                             // a format pair the datapath accepts.
@@ -1054,7 +1180,7 @@ module VX_decode import
                             reg_ids[RV_RD] = '0;
                             `USED_IREG (rs1);
                             `USED_IREG (rs2);
-                        end else if ((funct3 == 3'h4) && is_rd_zero) begin
+                        end else if ((funct3 == 3'h4) && (rd == 0)) begin
                             // WG_WAIT: a barrier wait without the drain
                             ex_type = EX_SFU;
                             op_type = INST_OP_BITS'(INST_SFU_BAR);
@@ -1066,53 +1192,83 @@ module VX_decode import
                             `USED_IREG (rs2);
                         end else
                     `endif
-                        if (tcu_mma_ok) begin
-                            // WMMA / WGMMA (dense or sparse).
-                    `ifdef VX_CFG_TCU_SPARSE_ENABLE
-                            // Sparse variants live in a separate op_type so
-                            // tcu_args_t doesn't carry a per-uop is_sparse bit.
-                            if (rs2[0]) begin
-                        `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                                op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA_SP)
-                                                    : INST_OP_BITS'(INST_TCU_WMMA_SP);
-                        `else
-                                op_type = INST_OP_BITS'(INST_TCU_WMMA_SP);
-                        `endif
-                                // Sparse MMA consumes metadata loaded by a preceding
-                                // TCU_LD; stall until that writeback releases the slot.
-                                rd_xregs[XREG_0] = 1'b1;
-                            end else
-                    `endif
-                            begin
-                        `ifdef VX_CFG_TCU_WGMMA_ENABLE
-                                op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA)
-                                                    : INST_OP_BITS'(INST_TCU_WMMA);
-                        `else
-                                op_type = INST_OP_BITS'(INST_TCU_WMMA);
-                        `endif
-                            end
-                            op_args.tcu.cd_nregs    = rs2[2:1];
-                            op_args.tcu.a_from_smem = rs2[3];
-                            op_args.tcu.fmt_s  = rs1[4:0];
-                            op_args.tcu.fmt_d  = rd[4:0];
-                            op_args.tcu.step_m = '0;
-                            op_args.tcu.step_n = '0;
-                            op_args.tcu.step_k = '0;
-                            op_args.tcu.is_first_uop = 1'b0;
-                            op_args.tcu.is_last_uop  = 1'b0;
-                        `ifdef VX_CFG_TCU_MX_ENABLE
-                            // MX formats are encoded with 2nd MSB of fmt_s set 
-                            if (rs1[3]) begin
-                                rd_xregs[XREG_1] = 1'b1;
-                            end
-                        `endif
-                            `USED_FREG (rd);
-                            `USED_FREG (rs1);
-                            `USED_FREG (rs2);
-                            `USED_FREG (rs3);
-                        end else begin
+                        begin
+                            // funct3 0 and 1, the fixed-register MMAs, are
+                            // illegal: the MMAs name their registers (funct7
+                            // 64..127), so a binary built for fragments at
+                            // fixed registers traps instead of computing on
+                            // other registers.
                             `DECODE_TRAP_UOP;
                         end
+                    end
+                `endif
+                `endif
+                `ifdef VX_CFG_TCU_UMMA_ENABLE
+                    7'h05: begin // TMEM transfers and tensor jobs
+                        ex_type = EX_TCU;
+                        op_args.tcu = '0;
+                        case (funct3)
+                            3'h0, 3'h4: begin // TMEM_LD fd, (rs1), n: rs2 field = n-1
+                                op_type = INST_OP_BITS'(INST_TCU_TMEM_LD);
+                                op_args.tcu.fmt_s       = rs2;
+                                op_args.tcu.a_from_smem = funct3[2];
+                                `USED_IREG (rd);
+                                `USED_IREG (rs1);
+                                if (tmem_cross) begin
+                                    `DECODE_TRAP_UOP;
+                                end
+                            end
+                            3'h1, 3'h5: begin // TMEM_ST fs, (rs1), n: rd field = first source
+                                op_type = INST_OP_BITS'(INST_TCU_TMEM_ST);
+                                op_args.tcu.fmt_s       = rs2;
+                                op_args.tcu.a_from_smem = funct3[2];
+                                `USED_IREG (rs1);
+                                reg_ids[RV_RS2]  = make_reg_num(REG_TYPE_I, rd_i);
+                                use_regs[RV_RS2] = ~is_rd_zero; // a group at x0 stores zeros
+                                if (tmem_cross) begin
+                                    `DECODE_TRAP_UOP;
+                                end
+                            end
+                            3'h6: begin // TMEM_ALLOC rd, rs1: rs1 columns
+                                op_type = INST_OP_BITS'(INST_TCU_TMEM_ALLOC);
+                                `USED_IREG (rd);
+                                `USED_IREG (rs1);
+                            end
+                            3'h7: begin // TMEM_DEALLOC rs1, rs2: rs2 columns from column rs1
+                                op_type = INST_OP_BITS'(INST_TCU_TMEM_DEALLOC);
+                                `USED_IREG (rs1);
+                                `USED_IREG (rs2);
+                            end
+                            default: begin
+                                `DECODE_TRAP_UOP;
+                            end
+                        endcase
+                    end
+                    7'h06: begin // tcgen05-style async tensor ops
+                        ex_type = EX_TCU;
+                        op_args.tcu = '0;
+                        case (funct3)
+                            3'h1: begin // TC_COMMIT rs1, rs2: barrier id, arrival count
+                                op_type = INST_OP_BITS'(INST_TCU_TC_COMMIT);
+                                `USED_IREG (rs1);
+                                `USED_IREG (rs2);
+                            end
+                            3'h2: begin // TC_CP rs1, rs2: {columns, taddr}, source
+                                op_type = INST_OP_BITS'(INST_TCU_TC_CP);
+                                `USED_IREG (rs1);
+                                `USED_IREG (rs2);
+                            end
+                            3'h4: begin // TC_MMA rs1, rs2, rs3 (rd field): instruction descriptor, A, B
+                                op_type = INST_OP_BITS'(INST_TCU_TC_MMA);
+                                `USED_IREG (rs1);
+                                `USED_IREG (rs2);
+                                reg_ids[RV_RS3]  = make_reg_num(REG_TYPE_I, rd_i);
+                                use_regs[RV_RS3] = 1'b1;
+                            end
+                            default: begin
+                                `DECODE_TRAP_UOP;
+                            end
+                        endcase
                     end
                 `endif
                 `ifdef VX_CFG_EXT_DXA_ENABLE
@@ -1137,7 +1293,7 @@ module VX_decode import
                                 // the bytesel offset of a pack/wide/fragment access
                                 // carries its uop count: 0 → 2, 1 or 2 → 4, 3 → 8
                                 bytesel = BYTESEL_BITS'({XLENB_W'(XLENB-1), XLENB_W'(1)});
-                                `USED_FREG (rd);
+                                `USED_IREG (rd);
                                 `USED_IREG (rs1);
                                 `USED_IREG (rs2);
                             end
@@ -1148,7 +1304,7 @@ module VX_decode import
                                 op_args.lsu.is_float = 1;
                                 op_args.lsu.pack     = 2'b10;
                                 op_args.lsu.offset   = '0;
-                                `USED_FREG (rd);
+                                `USED_IREG (rd);
                                 `USED_IREG (rs1);
                                 `USED_IREG (rs2);
                             end
@@ -1158,7 +1314,62 @@ module VX_decode import
                         endcase
                     end
                     default: begin
-                        `DECODE_TRAP_UOP;
+                    `ifdef VX_CFG_EXT_TCU_ENABLE
+                    `ifdef VX_CFG_TCU_WMMA_ENABLE
+                        // funct7 64..127: vx_wmma / vx_wgmma, dense or sparse
+                        if (funct7[6] && tcu_mma_ok) begin
+                            ex_type = EX_TCU;
+                    `ifdef VX_CFG_TCU_SPARSE_ENABLE
+                            // Sparse variants live in a separate op_type so
+                            // tcu_args_t doesn't carry a per-uop is_sparse bit.
+                            if (tcu_sparse) begin
+                        `ifdef TCU_WARP_WGMMA_ENABLE
+                                op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA_SP)
+                                                    : INST_OP_BITS'(INST_TCU_WMMA_SP);
+                        `else
+                                op_type = INST_OP_BITS'(INST_TCU_WMMA_SP);
+                        `endif
+                                // Sparse MMA consumes metadata loaded by a preceding
+                                // TCU_LD; stall until that writeback releases the slot.
+                                rd_xregs[XREG_0] = 1'b1;
+                            end else
+                    `endif
+                            begin
+                        `ifdef TCU_WARP_WGMMA_ENABLE
+                                op_type = funct3[0] ? INST_OP_BITS'(INST_TCU_WGMMA)
+                                                    : INST_OP_BITS'(INST_TCU_WMMA);
+                        `else
+                                op_type = INST_OP_BITS'(INST_TCU_WMMA);
+                        `endif
+                            end
+                            // a vx_wgmma's rs2 field holds its flags; a vx_wmma has none
+                            op_args.tcu.cd_nregs    = rs2[2:1] & {2{funct3[0]}};
+                            op_args.tcu.a_from_smem = rs2[3] && funct3[0];
+                            op_args.tcu.fmt_s  = tcu_fmt_s;
+                            op_args.tcu.fmt_d  = VX_tcu_pkg::tcu_fmt_output(tcu_fmt_s);
+                            op_args.tcu.step_m = '0;
+                            op_args.tcu.step_n = '0;
+                            op_args.tcu.step_k = '0;
+                            op_args.tcu.is_first_uop = 1'b0;
+                            op_args.tcu.is_last_uop  = 1'b0;
+                        `ifdef VX_CFG_TCU_MX_ENABLE
+                            // MX formats are encoded with 2nd MSB of fmt_s set
+                            if (tcu_fmt_s[3]) begin
+                                rd_xregs[XREG_1] = 1'b1;
+                            end
+                        `endif
+                            // the groups' first registers, windowed: C/D, and
+                            // a vx_wmma's A and B (the uops override the rest)
+                            `USED_IREG (rd);
+                            `USED_IREG (rs1);
+                            `USED_IREG (rs2);
+                            `USED_IREG (rs3);
+                        end else
+                    `endif
+                    `endif
+                        begin
+                            `DECODE_TRAP_UOP;
+                        end
                     end
                 endcase
             end
@@ -1184,8 +1395,14 @@ module VX_decode import
                     op_type = INST_OP_BITS'(INST_SFU_TEX);
                     op_args.tex.stage = funct2[0 +: TEX_STAGE_BITS];
                     op_args.tex.cmp = (funct3 == 3'h1);
+                `ifdef VX_CFG_TEX_DESC_CMP_ENABLE
+                    // descriptor mode: vx_tex and vx_tex_cmp (a vx_tex_cmp's
+                    // compare function then comes from the descriptor, VX_tex_desc)
+                    op_args.tex.desc = funct2[1];
+                `else
                     // descriptor mode: vx_tex only (vx_tex_cmp ignores funct2[1])
                     op_args.tex.desc = (funct3 == 3'h5) && funct2[1];
+                `endif
                     `USED_IREG (rd);    // texel
                     `USED_IREG (rs1);   // u
                     `USED_IREG (rs2);   // v
@@ -1247,7 +1464,7 @@ module VX_decode import
                         // count rides the rs2 instruction field (e.g. x3 -> 3).
                         if (~funct2[0]) begin
                             op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_GETWF);
-                            `USED_FREG (rd);   // FP window base register
+                            `USED_IREG (rd);   // FP window base register
                         end else begin
                             op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_GETW);
                             `USED_IREG (rd);   // GP window base register
@@ -1258,11 +1475,11 @@ module VX_decode import
                         // distance (rs2) and attribute (rs3) it decided. No writeback.
                         op_args.rtuw.op = RTUW_OP_BITS'(RTUW_OP_CB_RET);
                         // The shared decode above latches count from rs2, which for
-                        // a verdict is a real FP register, not x0. op_args is a
+                        // a verdict is a real register, not x0. op_args is a
                         // union: leave no field of a variant holding a stray value.
                         op_args.rtuw.count = '0;
                         `USED_IREG (rs1);  // action (ACCEPT/IGNORE/TERMINATE)
-                        `USED_FREG (rs2);  // hit distance t
+                        `USED_IREG (rs2);  // hit distance t
                         `USED_IREG (rs3);  // hit attribute
                     end else begin
                         `DECODE_TRAP_UOP;
@@ -1329,8 +1546,8 @@ module VX_decode import
                     op_type = INST_OP_BITS'(INST_SFU_TFU);
                     op_args.tfu.__padding = '0;
                     op_args.tfu.fn = INST_TFU_BITS'(rs2);
-                    `USED_FREG (rd);
-                    `USED_FREG (rs1);
+                    `USED_IREG (rd);
+                    `USED_IREG (rs1);
                 end else begin
                     `DECODE_TRAP_UOP;
                 end
@@ -1339,17 +1556,11 @@ module VX_decode import
             default: illegal = 1;
         endcase
 
-        // The scheduler's FS-dirty term is masked by trap_uop, so it takes the
-        // registers as named, off the legality checks that clear use_regs.
-        use_rd        = named_regs[RV_RD];
-        fs_write_fcsr = is_fp_inst && (| wr_xregs);
-
-        // An illegal instruction, or an F/D instruction while mstatus.FS is
-        // Off, becomes a trap uop: no operands, no writeback. A load, store or
-        // AMO the decoder refuses, and a custom-opcode encoding its arm does
-        // not decode, already is one (its arm).
-        trap_uop = illegal || lsa_illegal || (is_fp_inst && fs_off_w);
-        if (illegal || (is_fp_inst && fs_off_w)) begin
+        // An illegal instruction becomes a trap uop: no operands, no
+        // writeback. A load, store or AMO the decoder refuses, and a
+        // custom-opcode encoding its arm does not decode, already is one (its
+        // arm).
+        if (illegal) begin
             `DECODE_TRAP_UOP;
         end
 
@@ -1361,11 +1572,17 @@ module VX_decode import
         end
     end
 `undef DECODE_TRAP_UOP
-    `UNUSED_VAR (named_regs[NUM_SRC_OPDS:1])
 
     // Without its extension a TCU, DXA, wide or matrix load/store instruction
     // traps as illegal; in simulation these assertions stop the run at it
     // instead, naming the extension the build left out.
+`ifdef VX_CFG_EXT_TCU_ENABLE
+`ifndef VX_CFG_TCU_WMMA_ENABLE
+    `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02)),
+        ("%t: %s per-warp MMA or TCU_LD on a core built without VX_CFG_TCU_WMMA_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
+            $time, INSTANCE_ID, fetch_if.data.wid, to_fullPC(fetch_if.data.PC), fetch_if.data.uuid))
+`endif
+`endif
 `ifndef VX_CFG_EXT_TCU_ENABLE
     `RUNTIME_ASSERT(~(fetch_if.valid && (opcode == INST_EXT1) && (funct7 == 7'h02)),
         ("%t: %s TCU instruction on a core built without VX_CFG_EXT_TCU_ENABLE, wid=%0d, PC=0x%0h (#%0d)",
@@ -1393,15 +1610,26 @@ module VX_decode import
     // disable writes to x0
     wire wb = use_regs[RV_RD] && (reg_ids[RV_RD] != 0);
 
+    wire req_ready;
+    assign fetch_if.ready = req_ready || is_rwin;
+
+    // A fused pair starts its 8-byte fetch word: the instruction after the
+    // window write is at PC + 4, the word's upper half.
+    logic [PC_BITS-1:0] dec_PC;
+    always @(*) begin
+        dec_PC = fetch_if.data.PC;
+        dec_PC[RWIN_WORD_LSB] = fetch_if.data.PC[RWIN_WORD_LSB] | rwin_fused;
+    end
+
     VX_elastic_buffer #(
         .DATAW (OUT_DATAW),
         .SIZE  (0)
     ) req_buf (
         .clk       (clk),
         .reset     (reset),
-        .valid_in  (fetch_if.valid),
-        .ready_in  (fetch_if.ready),
-        .data_in   ({fetch_if.data.uuid,  fetch_if.data.wid,  fetch_if.data.cta_id,  fetch_if.data.tmask,  fetch_if.data.PC,  ex_type,                op_type,                op_args,                wb,                rd_xregs,                wr_xregs,                use_regs[3:1],          reg_ids[RV_RD],    bytesel,                  reg_ids[RV_RS1],    reg_ids[RV_RS2],    reg_ids[RV_RS3]}),
+        .valid_in  (fetch_if.valid && ~is_rwin),
+        .ready_in  (req_ready),
+        .data_in   ({fetch_if.data.uuid,  fetch_if.data.wid,  fetch_if.data.cta_id,  fetch_if.data.tmask,  dec_PC,  ex_type,                op_type,                op_args,                wb,                rd_xregs,                wr_xregs,                use_regs[3:1],          reg_ids[RV_RD],    bytesel,                  reg_ids[RV_RS1],    reg_ids[RV_RS2],    reg_ids[RV_RS3]}),
         .data_out  ({decode_if.data.uuid, decode_if.data.wid, decode_if.data.cta_id, decode_if.data.tmask, decode_if.data.PC, decode_if.data.ex_type, decode_if.data.op_type, decode_if.data.op_args, decode_if.data.wb, decode_if.data.rd_xregs, decode_if.data.wr_xregs, decode_if.data.used_rs, decode_if.data.rd, decode_if.data.bytesel,   decode_if.data.rs1, decode_if.data.rs2, decode_if.data.rs3}),
         .valid_out (decode_if.valid),
         .ready_out (decode_if.ready)
@@ -1411,47 +1639,9 @@ module VX_decode import
 
     wire fetch_fire = fetch_if.valid && fetch_if.ready;
 
-    // The warp's fetch group goes on after this instruction: it stays stalled
-    // and decode takes the group's second instruction next.
-    wire group_more;
-    if (FETCH_GROUP > 1) begin : g_fetch_group
-        wire [`VX_CFG_XLEN-1:0] full_PC = to_fullPC(fetch_if.data.PC);
-        `UNUSED_VAR (full_PC)
-        wire ibuf_room;
-        if (FETCH_WFS_BITS != 0) begin : g_room
-            assign ibuf_room = decode_sched_if.ibuf_room[fetch_if.data.wid[FETCH_WFS_W-1:0]];
-        end else begin : g_room1
-            assign ibuf_room = decode_sched_if.ibuf_room[0];
-        end
-        assign group_more = ~full_PC[2] && ibuf_room && ~is_wstall;
-
-        reg group_next_r, sched_group_next_r;
-        always @(posedge clk) begin
-            if (reset) begin
-                group_next_r <= 1'b0;
-            end else if (fetch_fire) begin
-                group_next_r <= group_more;
-            end
-            sched_group_next_r <= group_next_r;
-        end
-        assign fetch_if.group_next = group_next_r;
-        assign decode_sched_if.group_next = sched_group_next_r;
-    end else begin : g_no_fetch_group
-        assign group_more = 1'b0;
-        assign fetch_if.group_next = 1'b0;
-        assign decode_sched_if.group_next = 1'b0;
-        `UNUSED_VAR (decode_sched_if.ibuf_room)
-    end
-
     // Register decode_sched_if to break the long combinational path.
     reg                  decode_sched_valid_r;
     reg                  decode_sched_unlock_r;
-    // Writing an FP register or FP CSR state makes mstatus.FS Dirty, unless
-    // the instruction traps. The terms are registered apart to keep them shallow.
-    reg                  decode_sched_use_rd_r;
-    reg                  decode_sched_rd_freg_r;
-    reg                  decode_sched_fs_write_r;
-    reg                  decode_sched_trap_r;
     reg [NW_WIDTH-1:0]   decode_sched_wid_r;
 `ifdef VX_CFG_EXT_C_ENABLE
     reg                  decode_sched_is_rvc_r;
@@ -1462,11 +1652,7 @@ module VX_decode import
             decode_sched_valid_r <= 1'b0;
         end else begin
             decode_sched_valid_r  <= fetch_fire;
-            decode_sched_unlock_r <= ~is_wstall && ~group_more;
-            decode_sched_use_rd_r   <= use_rd;
-            decode_sched_rd_freg_r  <= (get_reg_type(reg_ids[RV_RD]) == REG_TYPE_F);
-            decode_sched_fs_write_r <= fs_write_fcsr;
-            decode_sched_trap_r     <= trap_uop;
+            decode_sched_unlock_r <= ~is_wstall || is_rwin;
             decode_sched_wid_r    <= fetch_if.data.wid;
         `ifdef VX_CFG_EXT_C_ENABLE
             decode_sched_is_rvc_r <= fetch_if.data.is_rvc;
@@ -1477,8 +1663,27 @@ module VX_decode import
     assign decode_sched_if.valid  = decode_sched_valid_r;
     assign decode_sched_if.wid    = decode_sched_wid_r;
     assign decode_sched_if.unlock = decode_sched_unlock_r;
-    assign decode_sched_if.fs_dirty = ((decode_sched_use_rd_r && decode_sched_rd_freg_r) || decode_sched_fs_write_r)
-                                   && ~decode_sched_trap_r;
+    // the window writes decode consumed, alone or fused: none without windows
+    if (RWIN_EN) begin : g_sched_rwin
+        reg decode_sched_drop_r;
+        reg decode_sched_fused_r;
+        reg decode_sched_pfx_r;
+        always @(posedge clk) begin
+            if (~reset) begin
+                decode_sched_drop_r  <= is_rwin;
+                decode_sched_fused_r <= rwin_fused;
+                decode_sched_pfx_r   <= instr_pfx;
+            end
+        end
+        assign decode_sched_if.drop  = decode_sched_drop_r;
+        assign decode_sched_if.fused = decode_sched_fused_r;
+        assign decode_sched_if.pfx   = decode_sched_pfx_r;
+    end else begin : g_sched_no_rwin
+        `UNUSED_VAR (instr_pfx)
+        assign decode_sched_if.drop  = 1'b0;
+        assign decode_sched_if.fused = 1'b0;
+        assign decode_sched_if.pfx   = 1'b0;
+    end
 `ifdef VX_CFG_EXT_C_ENABLE
     assign decode_sched_if.is_rvc = decode_sched_is_rvc_r;
 `endif

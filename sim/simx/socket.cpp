@@ -19,6 +19,8 @@
 #include "types.h"
 #ifdef VX_CFG_VM_ENABLE
 #include "mem/mmu.h"
+#endif
+#ifdef FENCE_DCACHE_PATH
 #include "sfu_unit.h"
 #endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
@@ -38,6 +40,15 @@
 #endif
 
 using namespace vortex;
+
+#ifdef VX_CFG_EXT_DXA_ENABLE
+MemReqMerge::Ptr Socket::dxa_req_port(const char* name, bool noc) {
+  // Only the direct, unbuffered arbiter has to hold a stalled grant. Ahead of
+  // a steer in the socket's domain it is combinational; otherwise it registers
+  // the crossing into the uncore.
+  return MemReqMerge::Create(name, 2, kMemPortsSteered ? 0 : 1, !noc);
+}
+#endif
 
 class Socket::Impl {
 public:
@@ -81,48 +92,54 @@ public:
                                                                                      true,                                                  // core-response register
                                                                                      (VX_CFG_ICACHE_READ_MERGE != 0) ? ICACHE_NUM_REQS : 0, // read_merge: the core's fetch slices
                                                                                      false,                                                 // write_around
-                                                                                     VX_CFG_ICACHE_MRSQ_SIZE != 0,                          // memory-response queue
+                                                                                     VX_CFG_ICACHE_MRSQ_SIZE,                          // memory-response queue
                                                                                      true,                                                  // the socket's registered memory port
                                                                                      true,                                                  // next_is_poc
                                                                                      true,                                                  // merge_line: slices fetch different words of a line
                                                                                      false,                                                 // core_req_skid
                                                                                      false,                                                 // set_hash
                                                                                      false,                                                 // port_stages: the I-cache's port loop is short without them
+                                                                                     VX_CFG_ICACHE_CRSQ_SIZE, VX_CFG_ICACHE_MREQ_SIZE,
                                                                                  });
 
     snprintf(sname, 100, "%s-dcache", name.c_str());
     // L1 dcache is the LLC iff neither L2 nor L3 is enabled.
-    dcaches_ = CacheCluster::Create(sname, cores_per_socket, VX_CFG_NUM_DCACHES, Cache::Config{
-      !VX_CFG_DCACHE_ENABLED,
-      VX_CFG_DCACHE_SIZE,            // size
-      log2ceil(VX_CFG_DCACHE_LINE_SIZE), // L
-      log2ceil(VX_CFG_DCACHE_SECTOR_SIZE), // S
-      log2ceil(DCACHE_WORD_SIZE), // W
-      VX_CFG_DCACHE_NUM_WAYS,          // ways
-      log2ceil(VX_CFG_DCACHE_NUM_BANKS), // B
-      VX_CFG_XLEN,                   // address bits
-      VX_CFG_DCACHE_NUM_REQS,        // number of inputs
-      VX_CFG_L1_MEM_PORTS,           // memory ports
-      VX_CFG_DCACHE_WRITEBACK,       // write-back
-      false,                  // write response
-      VX_CFG_DCACHE_MSHR_SIZE,       // mshr size
-      VX_CFG_DCACHE_LATENCY,         // pipeline latency (capacity-scaled, matches hardware)
-      VX_CFG_DCACHE_REPL_POLICY,     // replacement policy
-      (VX_CFG_DCACHE_ENABLED != 0) && (VX_CFG_L2_ENABLED == 0) && (VX_CFG_L3_ENABLED == 0), // is_llc
-      true,                          // non-cacheable bypass
-      (VX_CFG_DCACHE_BANK_HASH != 0) && (VX_CFG_DCACHE_NUM_BANKS > 1), // bank_hash
-      DCACHE_SHARED_LLC,             // shared_llc
-      VX_CFG_DCACHE_LAZY_FETCH != 0, // lazy_fetch
-      true,                          // core-response register
-      (VX_CFG_DCACHE_READ_MERGE != 0) ? DCACHE_CHANNELS : 0, // read_merge
-      false,                         // write_around
-      VX_CFG_DCACHE_MRSQ_SIZE != 0,  // memory-response queue
-      true,                          // the socket's registered memory port
-      DCACHE_NEXT_IS_POC,            // next_is_poc
-      false,                         // line merging
-      false,                         // core-request skid
-      VX_CFG_DCACHE_SET_HASH != 0,   // set_hash
-    });
+    const Cache::Config dcache_config{
+        !VX_CFG_DCACHE_ENABLED,
+        VX_CFG_DCACHE_SIZE,                                                                   // size
+        log2ceil(VX_CFG_DCACHE_LINE_SIZE),                                                    // L
+        log2ceil(VX_CFG_DCACHE_SECTOR_SIZE),                                                  // S
+        log2ceil(DCACHE_WORD_SIZE),                                                           // W
+        VX_CFG_DCACHE_NUM_WAYS,                                                               // ways
+        log2ceil(VX_CFG_DCACHE_NUM_BANKS),                                                    // B
+        VX_CFG_XLEN,                                                                          // address bits
+        VX_CFG_DCACHE_NUM_REQS,                                                               // number of inputs
+        VX_CFG_L1_MEM_PORTS,                                                                  // memory ports
+        VX_CFG_DCACHE_WRITEBACK,                                                              // write-back
+        false,                                                                                // write response
+        VX_CFG_DCACHE_MSHR_SIZE,                                                              // mshr size
+        VX_CFG_DCACHE_LATENCY,                                                                // pipeline latency (capacity-scaled, matches hardware)
+        VX_CFG_DCACHE_REPL_POLICY,                                                            // replacement policy
+        (VX_CFG_DCACHE_ENABLED != 0) && (VX_CFG_L2_ENABLED == 0) && (VX_CFG_L3_ENABLED == 0), // is_llc
+        true,                                                                                 // non-cacheable bypass
+        (VX_CFG_DCACHE_BANK_HASH != 0) && (VX_CFG_DCACHE_NUM_BANKS > 1),                      // bank_hash
+        DCACHE_SHARED_LLC,                                                                    // shared_llc
+        VX_CFG_DCACHE_LAZY_FETCH != 0,                                                        // lazy_fetch
+        true,                                                                                 // core-response register
+        (VX_CFG_DCACHE_READ_MERGE != 0) ? DCACHE_CHANNELS : 0,                                // read_merge
+        false,                                                                                // write_around
+        VX_CFG_DCACHE_MRSQ_SIZE,                                                              // memory-response queue
+        true,                                                                                 // the socket's registered memory port
+        DCACHE_NEXT_IS_POC,                                                                   // next_is_poc
+        false,                                                                                // line merging
+        false,                                                                                // core-request skid
+        VX_CFG_DCACHE_SET_HASH != 0,                                                          // set_hash
+        true,
+        VX_CFG_DCACHE_CRSQ_SIZE,
+        VX_CFG_DCACHE_MREQ_SIZE,
+    };
+    dcaches_ = CacheCluster::Create(sname, cores_per_socket, VX_CFG_NUM_DCACHES, dcache_config,
+                                    DCACHE_STORE_TRACKING);
 
 #ifdef VX_CFG_EXT_TEX_ENABLE
     // ── Socket-resident TEX engine + tcache ─────────────────────────────
@@ -152,14 +169,20 @@ public:
       uint8_t(VX_CFG_L2_REPL_POLICY),     // replacement policy (use L2 policy as default)
       false,                       // is_llc (TCACHE is auxiliary, not LLC)
     };
-    tcache_config.mem_rsp_queue = (VX_CFG_TCACHE_MRSQ_SIZE != 0);
+    tcache_config.mrsq_size = VX_CFG_TCACHE_MRSQ_SIZE;
+    tcache_config.crsq_size = VX_CFG_TCACHE_CRSQ_SIZE;
+    tcache_config.mreq_size = VX_CFG_TCACHE_MREQ_SIZE;
     tcache_config.mem_rsp_slice = true;
     auto tcache = Cache::Create(sname, tcache_config);
     tcache_ = tcache;
 
-    // tex_core ↔ tcache (per-port).
+    // tex_core ↔ tcache (per-port): the request leaves through the TEX
+    // unit's register on its merged fill and texel port (VX_tex_core).
     for (uint32_t i = 0; i < kTcacheNumReqs; ++i) {
-      tex_core_->tcache_req_out.at(i).bind(tcache->core_req_in.at(i));
+      snprintf(sname, 100, "%s-tex-req%u", name.c_str(), i);
+      auto req_reg = DelayBuffer<MemReq>::Create(sname, 1);
+      tex_core_->tcache_req_out.at(i).bind(&req_reg->In);
+      req_reg->Out.bind(tcache->core_req_in.at(i));
       tcache->core_rsp_out.at(i)->bind(&tex_core_->tcache_rsp_in.at(i));
     }
 #endif
@@ -198,7 +221,9 @@ public:
       uint8_t(VX_CFG_L2_REPL_POLICY),     // replacement policy
       false,                              // is_llc
     };
-    rtcache_config.mem_rsp_queue = (VX_CFG_RTCACHE_MRSQ_SIZE != 0);
+    rtcache_config.mrsq_size = VX_CFG_RTCACHE_MRSQ_SIZE;
+    rtcache_config.crsq_size = VX_CFG_RTCACHE_CRSQ_SIZE;
+    rtcache_config.mreq_size = VX_CFG_RTCACHE_MREQ_SIZE;
     rtcache_config.mem_rsp_slice = true;
     auto rtcache = Cache::Create(sname, rtcache_config);
     rtcache_ = rtcache;
@@ -234,11 +259,7 @@ public:
     // find overlap
     uint32_t overlap = __MIN(VX_CFG_ICACHE_MEM_PORTS, VX_CFG_L1_MEM_PORTS);
 
-    // Registered socket memory interface: each direction of every socket mem
-    // port crosses the execution-domain boundary through a RegSlice owned by
-    // its producing domain (requests socket-side, responses uncore-side), so
-    // the crossing is never combinational regardless of the arbiter chain
-    // behind it.
+    // Ports without an existing boundary register use explicit slices.
     auto bind_mem_port = [&](uint32_t port,
                              SimPortOut<MemReq>& req_src,
                              SimPortIn<MemRsp>& rsp_dst) {
@@ -298,11 +319,53 @@ public:
     constexpr uint32_t kDxaArbIdx = 2 + VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED;
     bind_unit_port(kDxaArbIdx, UMMU_DXA_IDX, *dxa_core_->gmem_req_out.at(0), *dxa_core_->gmem_rsp_in.at(0));
   #endif
-    bind_mem_port(0, sock_arb->ReqOut.at(0), sock_arb->RspIn.at(0));
+    if constexpr (kMemPort0Direct) {
+      // Port zero registers both directions.
+      simobject_->mem_req_out.at(0) = &sock_arb->ReqOut.at(0);
+      simobject_->mem_rsp_in.at(0) = &sock_arb->RspIn.at(0);
+    } else {
+      bind_mem_port(0, sock_arb->ReqOut.at(0), sock_arb->RspIn.at(0));
+    }
 
-    // Remaining ports: extra dcache banks straight through.
+    // Remaining ports: extra dcache banks, straight through or, on a port the
+    // DXA also uses, ahead of it.
     for (uint32_t i = 1; i < VX_CFG_L1_MEM_PORTS; ++i) {
-      bind_mem_port(i, *dcaches_->mem_req_out.at(i), *dcaches_->mem_rsp_in.at(i));
+#ifdef VX_CFG_EXT_DXA_ENABLE
+      if (i < VX_CFG_DXA_MEM_PORTS) {
+        snprintf(sname, 100, "%s-breq%d", name.c_str(), i);
+        auto merge = Socket::dxa_req_port(sname, VX_CFG_NOC_GROUP_SIZE != 0);
+        simobject_->mem_req_out.at(i) = &merge->Out;
+        dcaches_->mem_req_out.at(i)->bind(&merge->In.at(0));
+#ifdef SIMX_SOCKET_UNIT_MMU
+        dxa_core_->gmem_req_out.at(i)->bind(&unit_mmu_->ReqIn.at(UMMU_DXA_IDX + i));
+        unit_mmu_->RspOut.at(UMMU_DXA_IDX + i).bind(dxa_core_->gmem_rsp_in.at(i));
+        unit_mmu_->ReqOut.at(UMMU_DXA_IDX + i).bind(&merge->In.at(1));
+        auto &dxa_rsp = unit_mmu_->RspIn.at(UMMU_DXA_IDX + i);
+#else
+        dxa_core_->gmem_req_out.at(i)->bind(&merge->In.at(1));
+        auto &dxa_rsp = *dxa_core_->gmem_rsp_in.at(i);
+#endif
+        dcaches_->bind_response_peer(i, dxa_rsp);
+        if constexpr (VX_CFG_NOC_GROUP_SIZE != 0 || kMemPortsSteered) {
+          // Extra ports register only requests. The switch or steer return
+          // register feeds the shared D-cache/DXA response selector directly.
+          simobject_->mem_rsp_in.at(i) = dcaches_->mem_rsp_in.at(i);
+        } else {
+          SimPlatform::DomainScope uncore_scope(0u);
+          snprintf(sname, 100, "%s-brsp%d", name.c_str(), i);
+          auto brsp = MemRspSlice::Create(sname, 1);
+          simobject_->mem_rsp_in.at(i) = &brsp->In;
+          brsp->Out.bind(dcaches_->mem_rsp_in.at(i));
+        }
+        continue;
+      }
+#endif
+      if constexpr (kMemPortsSteered) {
+        simobject_->mem_req_out.at(i) = dcaches_->mem_req_out.at(i);
+        simobject_->mem_rsp_in.at(i) = dcaches_->mem_rsp_in.at(i);
+      } else {
+        bind_mem_port(i, *dcaches_->mem_req_out.at(i), *dcaches_->mem_rsp_in.at(i));
+      }
     }
 #else
     // connect l1 caches to outgoing memory interfaces
@@ -354,6 +417,7 @@ public:
       uint32_t core_id = simobject_->id() * cores_per_socket + i;
       snprintf(sname, 100, "%s-core%d", name.c_str(), i);
       cores_.at(i) = Core::Create(sname, core_id, simobject_);
+      cores_.at(i)->create_fetch_l0s();
     }
 
     // A core's dcache port reaches the dcache across the link to it,
@@ -373,8 +437,8 @@ public:
         rsp_src.bind(&rsp_link->In);
         rsp_link->Out.bind(&rsp_dst);
         if (path_idle != nullptr) {
-          req_link->EmptyOut.bind(&path_idle->at(1 + 2 * port), 1);
-          rsp_link->EmptyOut.bind(&path_idle->at(2 + 2 * port), 1);
+          req_link->EmptyOut.bind(&path_idle->at(DCACHE_PATH_LINK_BASE + 2 * port), 1);
+          rsp_link->EmptyOut.bind(&path_idle->at(DCACHE_PATH_LINK_BASE + 2 * port + 1), 1);
         }
       } else {
         __unused(core, port, path_idle);
@@ -400,7 +464,7 @@ public:
       }
 
       SimPortInArray<bool> *path_idle = nullptr;
-#ifdef VX_CFG_VM_ENABLE
+#ifdef FENCE_DCACHE_PATH
       path_idle = &cores_.at(i)->sfu_unit()->dcache_path_idle_in;
 #endif
       for (uint32_t j = 0; j < VX_CFG_DCACHE_NUM_REQS; ++j) {
@@ -412,6 +476,11 @@ public:
         dcache_mmu_->RspOut.at(p).bind(rsp_in);
         req_out = &dcache_mmu_->ReqOut.at(p);
         rsp_in = &dcache_mmu_->RspIn.at(p);
+#endif
+#ifdef FENCE_DCACHE_PATH
+        if (DCACHE_STORE_TRACKING) {
+          dcaches_->bind_store_idle(i, j, path_idle->at(DCACHE_PATH_ARB_BASE + j));
+        }
 #endif
         bind_l1_link(i, j, *req_out, *dcaches_->core_req_in.at(i).at(j),
                      *dcaches_->core_rsp_out.at(i).at(j), *rsp_in, path_idle);
@@ -463,8 +532,8 @@ public:
     }
 
     // DxaCore::lmem_req_out[c] → core's LocalMem DMA port (first client).
-    // DxaCore::bar_release_out[c] releases a transaction event of the core's barrier unit for each
-    // DXA-write packet carrying notify_done at the cycle LMEM receives it.
+    // A transfer's barrier release comes from the core's LocalMem, when the
+    // row carrying notify_done is written to the banks.
     static_assert(DxaCore::LMEM_PORTS_PER_CORE == LocalMem::DMA_PORTS,
                   "a DXA row write spans the LMEM DMA ports");
     for (uint32_t c = 0; c < cores_per_socket; ++c) {
@@ -473,7 +542,6 @@ public:
         auto& ch = dxa_core_->lmem_req_out.at(c * DxaCore::LMEM_PORTS_PER_CORE + p);
         ch.bind(&core->local_mem()->DmaInputs.at(p), DxaCore::LMEM_WRITE_DELAY);
       }
-      dxa_core_->bar_release_out.at(c).bind(&core->dxa_bar_release_in);
     }
 #endif
   }
@@ -571,8 +639,20 @@ public:
     return cores_.at(idx);
   }
 
-  void dcache_flush_begin(uint32_t fence_op) { dcaches_->flush_begin(fence_op); }
-  bool dcache_flush_done() const { return dcaches_->flush_done(); }
+  void dcache_flush_begin(uint32_t fence_op) {
+    for (auto &core : cores_) {
+      core->dcache_flush_begin(fence_op);
+    }
+  }
+
+  bool dcache_flush_done(uint32_t core_id) const {
+    for (auto &core : cores_) {
+      if (core->id() == core_id) {
+        return core->dcache_flush_done();
+      }
+    }
+    return true;
+  }
   void icache_flush_begin() {
     icaches_->flush_begin();
 #ifdef VX_CFG_ICACHE_L0_ENABLE
@@ -617,6 +697,9 @@ public:
   void set_satp(uint64_t satp) {
     dcache_mmu_->set_satp(satp);
     icache_mmu_->set_satp(satp);
+    for (auto &core : cores_) {
+      core->set_satp(satp);
+    }
 #ifdef SIMX_SOCKET_UNIT_MMU
     // The unit caches are virtually tagged: a satp commit flushes the unit
     // TLB and invalidates them.
@@ -632,6 +715,10 @@ public:
 #endif
   }
 #endif
+
+  uint32_t domain_id() const {
+    return domain_id_;
+  }
 
 private:
   Socket*                 simobject_;
@@ -687,6 +774,10 @@ void Socket::on_reset() {
   // Cores are SimObjects; reset by SimPlatform.
 }
 
+uint32_t Socket::domain_id() const {
+  return impl_->domain_id();
+}
+
 bool Socket::running() const {
   return impl_->running();
 }
@@ -715,8 +806,8 @@ void Socket::dcache_flush_begin(uint32_t fence_op) {
   impl_->dcache_flush_begin(fence_op);
 }
 
-bool Socket::dcache_flush_done() const {
-  return impl_->dcache_flush_done();
+bool Socket::dcache_flush_done(uint32_t core_id) const {
+  return impl_->dcache_flush_done(core_id);
 }
 
 void Socket::icache_flush_begin() {

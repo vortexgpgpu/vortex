@@ -32,6 +32,11 @@ those registers, and patches the sources it was given:
     current values, as non-blocking assignments do);
   - a port on the cone gets a twin port, connected at every instantiation;
   - an interface signal gets a twin member;
+  - a twin no copied always block drives is a net, as text that reads it
+    also runs in instances off the cone, where nothing drives it;
+  - an interface twin whose type holds a packed union, which CIRCT cannot
+    lower undriven, is tied to zero in each interface instance no copied
+    driver reaches;
   - the RAM takes the twin address and the registered-address form, reading
     every cycle.
 
@@ -435,6 +440,17 @@ def reroot(p, a, b):
     return None
 
 
+def has_union(t):
+    """Whether a type is or holds a union."""
+    t = t.canonicalType
+    if t.isPackedUnion or t.isUnpackedUnion or t.isTaggedUnion:
+        return True
+    if t.isStruct:
+        return any(m.kind == SK.Field and has_union(m.type) for m in t)
+    e = t.arrayElementType
+    return e is not None and has_union(e)
+
+
 def path_text(path):
     return "".join("[%s]" % (v if v is not None else "*") if k != "mem" else "." + v for k, v in path)
 
@@ -485,6 +501,8 @@ class Fold:
         self.edits = Edits()
         self.declared = set()
         self.done = set()
+        self.copied = set()      # driver texts the fold copied: (file, offset)
+        self.union_twins = {}    # interface name -> its members whose twin type holds a union
 
     # ---- canonical bodies -------------------------------------------------
     #
@@ -749,7 +767,12 @@ class Fold:
                   for drv, c, t in drivers if drv.containingSymbol.kind == SK.ProceduralBlock}
         if len(blocks) > 1:
             raise Unsupported("'%s' is driven by %d procedural blocks" % (sym.hierarchicalPath, len(blocks)))
-        if not any([self.driver(sym, inst, c, drv, path, t) for drv, c, t in drivers]):
+        copied = False
+        for drv, c, t in drivers:
+            if self.driver(sym, inst, c, drv, path, t):
+                self.copied.add(self.drv_key(drv))
+                copied = True
+        if not copied:
             raise Unsupported("no driver of '%s'%s" % (sym.hierarchicalPath, path_text(path)))
         return name
 
@@ -768,6 +791,8 @@ class Fold:
         _, vs, ve = self.srcs.span(sym.syntax.sourceRange)
         data = self.srcs.bytes(path)
         prefix = data[ds:self.srcs.span(decl.declarators[0].sourceRange)[1]].decode()
+        if decl.kind == pyslang.syntax.SyntaxKind.DataDeclaration and self.net_twin(sym, inst, decl):
+            prefix = "wire " + re.sub(r"^(logic|reg)\b", "", self.srcs.text(decl.type.sourceRange)).strip()
         dims = "".join(str(x) for x in sym.syntax.dimensions).strip()
         init = ""
         if sym.kind == SK.Net and sym.initializer is not None:
@@ -777,6 +802,76 @@ class Fold:
         self.edits.add(("decl", path, de, name), path, de, de, text)
         if inst.isInterface:
             self.modports(sym, inst, name)
+            if has_union(sym.type):
+                self.union_twins.setdefault(inst.definition.name, set()).add(sym.name)
+
+    def drv_key(self, drv):
+        rng = drv.containingSymbol.syntax.sourceRange
+        return (self.srcs.file(rng.start), rng.start.offset)
+
+    def tie(self, copied, unions, report):
+        """Tie to zero the twins of union type in the interface instances that
+        no copied driver reaches. An undriven net is z to Verilog tools, but
+        CIRCT keeps one whose type holds a packed union an LLHD signal. The tie
+        follows the instantiation, which every instance made by that text
+        shares: a text whose instances are driven in some and not in others is
+        left alone and reported."""
+        groups = {}
+        for inst in list(self.d._insts.values()):
+            if not inst.isInterface or inst.definition.name not in unions:
+                continue
+            for n in sorted(unions[inst.definition.name]):
+                sym = self.d.by_path.get(inst.hierarchicalPath + "." + n)
+                if sym is None:
+                    continue
+                if sym.kind == SK.Net and sym.initializer is not None:
+                    driven = True
+                else:
+                    csym, _ = self.canon(sym)
+                    drvs = list(self.d.am.getDrivers(csym))
+                    drvs += [drv for drv, _, _ in self.iface_drivers(sym, inst)]
+                    driven = any(self.drv_key(drv) in copied for drv in drvs)
+                stmt = inst.syntax.parent
+                if stmt is None:
+                    continue
+                path, ss, se = self.srcs.span(stmt.sourceRange)
+                ref = inst.name
+                if inst.hierarchicalPath in self.d.arrayed:
+                    ref = inst.arrayName + "".join("[%d]" % i for i in inst.arrayPath)
+                g = groups.setdefault((path, se, ref, n), [ss, [], []])
+                g[1 if driven else 2].append(inst.hierarchicalPath)
+        for (path, se, ref, n), (ss, driven, undriven) in sorted(groups.items()):
+            if not undriven:
+                continue
+            if driven:
+                report.append("untied %s.%s: driven in %s, not in %s" % (ref, n + SFX, driven[0], undriven[0]))
+                continue
+            ind = self.srcs.indent(path, ss)
+            self.edits.add(("tie", path, se, ref, n), path, se, se,
+                           "\n%sassign %s.%s = '0;" % (ind, ref, n + SFX))
+            report.append("tie %s: no copied driver reaches it" % ", ".join(
+                p + "." + n + SFX for p in undriven))
+
+    def net_twin(self, sym, inst, decl):
+        """Whether the twin of variable sym is declared a net.
+
+        A twin is read wherever the text that reads it is, which every
+        instance of its module shares, but driven only where the address cone
+        went: not in an instance whose generate branch drives the original
+        another way, nor, for an interface signal, in an interface instance
+        whose connected modules are off the cone. A net with no driver is z to
+        every tool; a variable with none is one CIRCT cannot lower (it keeps it
+        an LLHD signal). A twin that a copied always block drives stays a
+        variable; an interface signal's must be a net."""
+        csym, _ = self.canon(sym)
+        drivers = list(self.d.am.getDrivers(csym))
+        if inst.isInterface:
+            drivers += [drv for drv, _, _ in self.iface_drivers(sym, inst)]
+        net = not len(decl.modifiers) and sym.type.isFourState and \
+            not any(drv.containingSymbol.kind == SK.ProceduralBlock for drv in drivers)
+        if inst.isInterface and not net:
+            raise Unsupported("interface signal '%s' cannot have a net twin" % sym.hierarchicalPath)
+        return net
 
     def declare_port(self, port, name):
         syn = port.syntax
@@ -1145,6 +1240,7 @@ def run(args):
         if key in groups:
             groups[key].append(ram)
     folded = []
+    copied, unions = set(), {}
     for key in sorted(groups):
         rams = groups[key]
         f = Fold(design)
@@ -1161,6 +1257,9 @@ def run(args):
             trial.merge(f.edits)
             trial.apply(design.srcs)
             edits = trial
+            copied |= f.copied
+            for k, v in f.union_twins.items():
+                unions.setdefault(k, set()).update(v)
             for ram, nx in zip(rams, nxs):
                 folded.append(ram.hierarchicalPath)
                 report.append("fold %s (%sx%s): raddr <- %s" % (
@@ -1172,6 +1271,16 @@ def run(args):
                 why = str(ex) if ram is cur else "%s cannot fold: %s" % (cur.hierarchicalPath, ex)
                 report.append("keep %s (%sx%s): %s" % (
                     ram.hierarchicalPath, design.param(ram, "SIZE"), design.param(ram, "DATAW"), why))
+    if unions:
+        t = Fold(design)
+        try:
+            t.tie(copied, unions, report)
+            trial = Edits()
+            trial.merge(edits)
+            trial.merge(t.edits)
+            edits = trial
+        except Unsupported as ex:
+            report.append("untied union twins: %s" % ex)
     patched = edits.apply(design.srcs) if folded else {}
     return design, report, patched, folded
 

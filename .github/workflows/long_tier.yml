@@ -2,15 +2,28 @@
 #
 # Licensed under the Apache License, Version 2.0 (the "License").
 #
-# long_tier — the catalog's opt-in tier `long` (ci/testcases/vulkan_long.yaml):
-# cases that each outlive a hosted runner's 6 h job limit, so ci.yml never plans
-# them (ci/testcase.py OPT_IN_TIERS). They run here, one job per case, on the
-# self-hosted machine the FPGA gate uses; each job's limit covers the build plus
-# the case's own `timeout:`, which is what bounds the run.
+# long_tier — the catalog's opt-in tier `long` (Vulkan, H200, and XLEN-64
+# RTL legs whose cost is a wide-lane build): cases that exceed the default
+# tiers' time budget or that run weekly for their cost, so ci.yml never plans
+# them (ci/testcase.py OPT_IN_TIERS). One job per case; each job's limit covers
+# the build plus the case's own `timeout:`, which is what bounds the job.
 #
-# The weekly schedule is a no-op until the repository variable LONG_TIER_RUNNER
-# is set to "true", which says a runner with these labels is registered: without
-# one a scheduled job would only sit queued. workflow_dispatch always runs.
+# A weekly run, every case of the tier (about 77 runner-hours) in one: a weekly
+# run has the 7 h wall budget from its first job start (VX_CI_WEEKLY,
+# ci/run_deadline.py), each job its 175 minutes, longest first. Its hosted jobs
+# take at most 14 of the 20 slots every workflow shares (testcase.py
+# LONG_HOSTED_SLOTS), on Saturday from 12:00, when pull requests are fewest:
+# ci/wall_budget.py checks that the window (the slot, its 60 min starting
+# deadline and the 7 h) meets no ci.yml leg, ASIC nightly or sim_parts run, and
+# that the run fits it. ci/schedules.py dispatches the slot from orcas1's
+# crontab (scheduled=true). A case whose build's lint was measured over a hosted
+# runner's 16 GB (lint_self_hosted) runs on the self-hosted machine the FPGA
+# gate uses; the others run hosted.
+#
+# The self-hosted jobs of a scheduled run wait for the repository variable
+# LONG_TIER_RUNNER to be "true", which says a runner with these labels is
+# registered: without one a job would only sit queued. A hand dispatch always
+# runs them.
 #
 # See docs/designs/continuous_integration.md §3.5.
 
@@ -22,91 +35,126 @@ on:
       cases:
         description: "case ids of tier long, space separated (blank = all)"
         default: ""
+      scheduled:
+        description: "true for the weekly dispatch (ci/schedules.py), which runs as the schedule does; blank for a hand run"
+        default: ""
   schedule:
-    - cron: "0 4 * * 6"     # Saturdays 04:00 UTC
+    - cron: "0 12 * * 6"    # Saturdays 12:00 UTC (fallback; ci/schedules.py dispatches it)
 
-# One sweep at a time; a run in flight is hours of work, never cancelled.
+env:
+  VX_CI_WEEKLY: "true"
+
+# One run at a time; a run in flight is hours of work, never cancelled.
 concurrency:
   group: long-tier
   cancel-in-progress: false
 
 jobs:
   plan:
-    if: github.event_name != 'schedule' || vars.LONG_TIER_RUNNER == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 5
     outputs:
       cases: ${{ steps.plan.outputs.cases }}
     steps:
       - uses: actions/checkout@v4
+      # GitHub delivers this repository's schedule hours late, so ci/schedules.py
+      # dispatches the slot on time; a schedule run goes on only within the
+      # slot's deadline and when no dispatch ran, so no run leaves the window
+      # ci/wall_budget.py keeps clear of the legs, the ASIC nightly and sim_parts.
+      - name: Skip a late or dispatched slot
+        id: due
+        if: github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if ! python3 ci/schedules.py --long-tier-due; then echo "skip=true" >> "$GITHUB_OUTPUT"; fi
       # The case list comes from the catalog, so the workflow cannot drift from
-      # it. A dispatch's ids only narrow it, and reach the script through an env
-      # var: interpolating them would let a dispatch value run commands.
+      # it. Dispatch values reach the script through env vars: interpolating
+      # them would let a dispatch value run commands.
       - name: Plan
         id: plan
         env:
           IN_CASES: ${{ github.event.inputs.cases }}
+          SKIP: ${{ steps.due.outputs.skip }}
+          SELF_HOSTED: ${{ (github.event_name != 'schedule' && github.event.inputs.scheduled != 'true') || vars.LONG_TIER_RUNNER == 'true' }}
         run: |
           set -euo pipefail
-          python3 - <<'EOF' >> "$GITHUB_OUTPUT"
-          import json, os, sys
-          sys.path.insert(0, "ci")
-          import testcase as tc
-          # c.id is <category>:<id>:<driver>, the pytest parameter id.
-          cases = sorted({(c.id.split(":")[1], c.id, x) for c in tc.load_all() if c.tier == "long" for x in c.xlens})
-          want = set(os.environ.get("IN_CASES", "").split())
-          unknown = want - {i for i, _, _ in cases}
-          if unknown:
-              sys.exit("unknown long-tier case(s): " + " ".join(sorted(unknown)))
-          sel = [{"id": i, "node": n, "xlen": x} for i, n, x in cases if not want or i in want]
-          print("cases=" + json.dumps(sel))
-          EOF
+          if [ "${SKIP:-}" = true ]; then echo "cases=[]" >> "$GITHUB_OUTPUT"; exit 0; fi
+          pip install --quiet pyyaml
+          python3 ci/testcase.py long-plan --cases="${IN_CASES:-}" > "$RUNNER_TEMP/long.json"
+          jq -c --arg sh "$SELF_HOSTED" \
+            '[.hosted[] | . + {runner: "hosted"}] + (if $sh == "true" then [.["self-hosted"][] | . + {runner: "self-hosted"}] else [] end)' \
+            "$RUNNER_TEMP/long.json" > "$RUNNER_TEMP/cases.json"
+          jq -r '.[] | "\(.runner)\t\(.id) x\(.xlen)"' "$RUNNER_TEMP/cases.json"
+          echo "cases=$(cat "$RUNNER_TEMP/cases.json")" >> "$GITHUB_OUTPUT"
 
   case:
     needs: plan
-    name: ${{ matrix.id }} (x${{ matrix.xlen }})
+    if: needs.plan.outputs.cases != '[]'
+    name: ${{ matrix.id }} (x${{ matrix.xlen }}, ${{ matrix.runner }})
     strategy:
       fail-fast: false
+      # testcase.py LONG_HOSTED_SLOTS plus the self-hosted job: the rest of
+      # the 20 hosted slots stay with ci.yml.
+      max-parallel: 15
       matrix:
         include: ${{ fromJSON(needs.plan.outputs.cases) }}
-    runs-on: [self-hosted, linux, vivado]
-    # The longest case's timeout (57,600 s) plus the toolchain and build.
-    timeout-minutes: 1080
+    runs-on: ${{ matrix.runner == 'hosted' && 'ubuntu-22.04' || fromJSON('["self-hosted", "linux", "vivado"]') }}
+    # No job runs more than 3 h: a case's timeout (at most 9,600 s) plus the
+    # toolchain and build.
+    timeout-minutes: 175
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
 
+      # The run's 7 h budget: a job that starts late stops here, and `left`
+      # bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 7 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 0 --need 30) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Setup Vortex
         uses: ./.github/actions/setup-vortex
         with:
           prepare: true
 
       # The loader, glslc and spirv-tools the Vulkan tests build with, as the
-      # hosted vulkan cells install them; the runner's user needs sudo for it.
+      # hosted vulkan cells install them. The self-hosted machine has them
+      # installed (setup-vortex).
       - name: Vulkan deps
+        if: matrix.profile == '' && runner.environment == 'github-hosted'
         run: sudo bash ./ci/install_dependencies.sh --vulkan
 
       - name: Configure + build software/tests
+        env:
+          PROFILE: ${{ matrix.profile }}
         run: |
           set -euo pipefail
           TOOLDIR=$PWD/tools
           mkdir -p build${{ matrix.xlen }} && cd build${{ matrix.xlen }}
           ../configure --tooldir=$TOOLDIR --xlen=${{ matrix.xlen }}
           make software -s
-          make tests -s
+          # Profile cases build their selected app under blackbox.
+          if [[ -z "$PROFILE" ]]; then make tests -s; fi
 
       # -m long opts the tier in (conftest skips an opt-in case otherwise); the
-      # node id selects the one case.
+      # node id selects the one case. The case stops where the run's 7 h end:
+      # the deadline is read again here, from the run's start, so the setup
+      # since the deadline step counts, less 5 min for the kill grace and the
+      # upload.
       - name: Run
         env:
           CASE_ID: ${{ matrix.id }}
           CASE_NODE: ${{ matrix.node }}
           XLEN: ${{ matrix.xlen }}
+          GH_TOKEN: ${{ github.token }}
         run: |
+          LIMIT=$(python3 ci/run_deadline.py --reserve 5 --need 5)
           cd build$XLEN
           chmod -R +x .
-          VX_XLEN=$XLEN python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
+          VX_XLEN=$XLEN timeout -s INT -k 2m ${LIMIT}m python3 -m pytest "ci/test_runner.py::test_case[${CASE_NODE}]" \
             -m long --strict-markers -v --junitxml="$GITHUB_WORKSPACE/junit-long-${CASE_ID}-$XLEN.xml"
 
       - uses: actions/upload-artifact@v4

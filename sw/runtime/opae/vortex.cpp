@@ -21,6 +21,10 @@
 // common core; the Command Processor is the sole memory engine. Host memory
 // is the command ring + DMA staging — a CCI-P-shared buffer (fpgaPrepareBuffer)
 // reached by the CP's CCI-P host bridge.
+//
+// Vortex_gpu's AXI-Lite control map sits at MMIO byte VX_BASE (the AFU's
+// window; the page below holds OPAE's Device Feature Header): its AFU control
+// (soft reset, SCOPE) at +0x0000, the CP regfile at +0x1000.
 // ============================================================================
 
 #include <common.h>
@@ -36,21 +40,21 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <stdio.h>
 #include <stdlib.h>
 #include <uuid/uuid.h>
 
 using namespace vortex;
 
-#define MMIO_SCOPE_READ  (AFU_IMAGE_MMIO_SCOPE_READ * 4)
-#define MMIO_SCOPE_WRITE (AFU_IMAGE_MMIO_SCOPE_WRITE * 4)
-#define MMIO_RESET       (AFU_IMAGE_MMIO_RESET * 4)
+// ----- Vortex_gpu's control map (host byte addresses) -----
+#define VX_BASE 0x10000
+#define MMIO_CTL_ADDR (VX_BASE + 0x00) // AFU control: soft reset, idle
+#define MMIO_SCP_ADDR (VX_BASE + 0x28) // SCOPE register pair (lo, hi)
+#define CP_BASE (VX_BASE + 0x1000)     // CP regfile, CP-internal offsets
 
-// ----- Command Processor regfile (host byte addresses) -----
-// The AFU's MMIO demux routes byte addresses 0x1000..0x1FFF to the CP
-// regfile (mapped to CP's native 0x000-based 12-bit address space).
-// Callers pass the CP-internal offset; cp_reg_* add this base.
-#define CP_BASE              0x1000
+#define CTL_AP_IDLE (1 << 2)
+#define CTL_AP_RESET (1 << 4)
 
 #define CHECK_FPGA_ERR(_expr, _cleanup)                                        \
   do {                                                                         \
@@ -141,26 +145,26 @@ public:
       return -1;
     });
 
-    // reset the device
-    CHECK_FPGA_ERR(api_.fpgaWriteMMIO64(fpga_, 0, MMIO_RESET, 0x1), {
+    // reset the device: Vortex_gpu drains its masters, then resets
+    CHECK_FPGA_ERR(api_.fpgaWriteMMIO64(fpga_, 0, MMIO_CTL_ADDR, CTL_AP_RESET), {
       api_.fpgaClose(fpga_);
       return -1;
     });
 
-    // wait for the reset sequence to complete (the register reads non-zero
-    // while the device reset is in flight)
+    // wait for the reset sequence to complete (ap_idle deasserts while the
+    // device reset is in flight)
     {
-      uint64_t busy = 1;
+      uint64_t ctl = 0;
       for (int retry = 0; retry < 1000; ++retry) {
-        CHECK_FPGA_ERR(api_.fpgaReadMMIO64(fpga_, 0, MMIO_RESET, &busy), {
+        CHECK_FPGA_ERR(api_.fpgaReadMMIO64(fpga_, 0, MMIO_CTL_ADDR, &ctl), {
           api_.fpgaClose(fpga_);
           return -1;
         });
-        if (busy == 0) {
+        if (ctl & CTL_AP_IDLE) {
           break;
         }
       }
-      if (busy != 0) {
+      if ((ctl & CTL_AP_IDLE) == 0) {
         printf("[VXDRV] Error: device reset timeout!\n");
         api_.fpgaClose(fpga_);
         return -1;
@@ -170,14 +174,26 @@ public:
   #ifdef SCOPE
     {
       scope_callback_t callback;
+      // The SCOPE pair is two 32-bit registers.
       callback.registerWrite = [](vx_device_h hdevice, uint64_t value) -> int {
         auto device = (vx_device *)hdevice;
-        return device->api_.fpgaWriteMMIO64(device->fpga_, 0, MMIO_SCOPE_WRITE, value);
+        auto err = device->mmio_write(MMIO_SCP_ADDR, uint32_t(value), true);
+        if (err != 0)
+          return err;
+        return device->mmio_write(MMIO_SCP_ADDR + 4, uint32_t(value >> 32), true);
       };
 
       callback.registerRead = [](vx_device_h hdevice, uint64_t *value) -> int {
         auto device = (vx_device *)hdevice;
-        return device->api_.fpgaReadMMIO64(device->fpga_, 0, MMIO_SCOPE_READ, value);
+        uint32_t lo = 0, hi = 0;
+        auto err = device->api_.fpgaReadMMIO32(device->fpga_, 0, MMIO_SCP_ADDR, &lo);
+        if (err != 0)
+          return err;
+        err = device->api_.fpgaReadMMIO32(device->fpga_, 0, MMIO_SCP_ADDR + 4, &hi);
+        if (err != 0)
+          return err;
+        *value = (uint64_t(hi) << 32) | lo;
+        return 0;
       };
 
       CHECK_ERR(vx_scope_start(&callback, this, -1, -1), {
@@ -191,14 +207,9 @@ public:
   }
 
   // ----- CP register channel -----
-  // The AFU's MMIO demux routes host byte offsets 0x1000..0x1FFF to the CP
-  // regfile (CP-internal 0x000-based offsets). Callers pass the CP-internal
-  // offset; we add the AFU base here.
+  // Callers pass the CP-internal offset; we add the CP's base in the window.
   int cp_reg_write(uint32_t off, uint32_t value) {
-    CHECK_FPGA_ERR(api_.fpgaWriteMMIO64(fpga_, 0, CP_BASE + off, value), {
-      return -1;
-    });
-    return 0;
+    return mmio_write(CP_BASE + off, value, false);
   }
 
   int cp_reg_read(uint32_t off, uint32_t* value) {
@@ -249,6 +260,27 @@ public:
   }
 
 private:
+  // Every MMIO window write goes through here (CP registers, SCOPE). Writes
+  // are posted and queue in the AFU (16 deep); every kMmioPostedMax-th one is
+  // followed by a read, which the AFU answers only after every earlier write,
+  // so the queue never overflows. The lock keeps the count and the read
+  // together when several threads write.
+  int mmio_write(uint64_t addr, uint64_t value, bool word32) {
+    std::lock_guard<std::mutex> lock(mmio_mutex_);
+    auto res = word32 ? api_.fpgaWriteMMIO32(fpga_, 0, addr, uint32_t(value))
+                      : api_.fpgaWriteMMIO64(fpga_, 0, addr, value);
+    CHECK_FPGA_ERR(res, {
+      return -1;
+    });
+    if (++mmio_posted_ == kMmioPostedMax) {
+      mmio_posted_ = 0;
+      uint64_t ctl = 0;
+      CHECK_FPGA_ERR(api_.fpgaReadMMIO64(fpga_, 0, MMIO_CTL_ADDR, &ctl), {
+        return -1;
+      });
+    }
+    return 0;
+  }
 
   // CCI-P-shared host buffers (CP-visible host memory), keyed by IO address.
   struct host_bo_t {
@@ -256,6 +288,11 @@ private:
     uint64_t wsid;    // OPAE workspace id
   };
   std::map<uint64_t, host_bo_t> host_bos_;
+
+  // Posted MMIO writes since the last read that bounds them.
+  static constexpr uint32_t kMmioPostedMax = 8;
+  std::mutex mmio_mutex_;
+  uint32_t mmio_posted_ = 0;
 
   opae_drv_api_t api_;
   fpga_handle    fpga_;

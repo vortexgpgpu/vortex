@@ -20,7 +20,9 @@ the icache. PC is packed at half-word granularity when RVC is enabled
 (`PC_BITS = XLEN-1`, `to_fullPC = {pc, 1'b0}`,
 [`VX_gpu_pkg.sv:114-135`](../../hw/rtl/VX_gpu_pkg.sv#L114)) so 2-byte-aligned
 branch targets survive; with RVC disabled the front-end keeps the direct
-icache path, `PC_BITS = XLEN-2`, and unconditional `+4`.
+icache path, `PC_BITS = XLEN-2`, and unconditional `+4`. A `--debug` build
+keeps the full byte PC (`PC_BITS = XLEN`) in both cases, so PC bit positions
+and steps are derived from `XLEN - PC_BITS`, never hard-coded.
 
 ---
 
@@ -58,10 +60,14 @@ path reuses `op_args.br`.
 
 [`sim/simx/decompressor.{cpp,h}`](../../sim/simx/decompressor.cpp) provides
 both a stateless `rvc_decompress(word) → {instr32, size, illegal}` and a
-`Decompressor` unit (per-warp halfword buffer + refetch queue).
-`Core::fetch()` always issues a 4-byte-aligned icache request; the
-`Decompressor`'s `on_icache_rsp` runs the same FSM and drains its refetch
-queue ahead of fresh fetches ([`core.cpp:347-414`](../../sim/simx/core.cpp#L347)).
+`Decompressor` unit per frontend slice, the timing twin of `VX_decompressor`:
+the same per-warp states (`EMPTY / RVC / HI32 / RDY32`), the zero-latency fast
+path for an aligned 32-bit instruction, the stage-1 register every other emit
+crosses (one cycle more), the scheduler-gated emit of a buffered RVC or
+speculative straddle with no icache fetch, the fetch held while its warp has a
+word buffered, and the lowest-warp follow arbiter ahead of the scheduler's
+fetch. `Core`'s fetch slice drives it once a cycle in `VX_fetch`'s order
+([`core.cpp`](../../sim/simx/core.cpp), `fetch_slice`).
 [`decode.cpp:463-467`](../../sim/simx/decode.cpp#L463) detects RVC from
 `code[1:0]` and decompresses inline, stamping `IntrBrArgs.is_rvc`. PC
 advance is `scheduler_->advance_pc(wid, is_rvc ? 2 : 4)`
@@ -88,7 +94,8 @@ test binaries are built from upstream riscv-tests, not checked in.
 1. **`rv64uc-p-rvc` is skipped, not passing**
    ([`tests/riscv/isa/Makefile:44-52`](../../tests/riscv/isa/Makefile#L44)):
    the upstream test expects a misaligned-`C.FLD` trap that the Vortex LSU
-   does not raise. RV64C coverage depends on misaligned-access trap
+   does not raise, and `C.FLD` expands to `FLD`, which the Zfinx FPU does not
+   have (an illegal instruction). RV64C coverage depends on misaligned-access trap
    support — worth tracking as a prerequisite.
 2. **A-extension in the SimX LSU aborts** (orthogonal to RVC) — blocks the
    combined `imac`+A path the RVC march flags imply.

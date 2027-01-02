@@ -14,6 +14,7 @@
 #include "decompressor.h"
 #include "instr_trace.h"
 #include "VX_config.h"
+#include <cassert>
 #include <cstdint>
 #include <cstring>
 #include <iostream>
@@ -419,88 +420,127 @@ DecompResult rvc_decompress(uint32_t word) {
 
 Decompressor::Decompressor(const SimContext& ctx, const char* name, uint32_t num_warps)
     : SimObject<Decompressor>(ctx, name)
-    , state_(num_warps)
+    , slots_(num_warps)
+    , s1_(nullptr)
 {}
 
 Decompressor::~Decompressor() {}
 
 void Decompressor::on_reset() {
-    for (auto& s : state_) s = RvcSlot{};
-    while (!refetch_queue_.empty()) refetch_queue_.pop();
+    for (auto& s : slots_) {
+        s = Slot{};
+    }
+    s1_ = nullptr;
 }
 
-Decompressor::Pick Decompressor::pick_request(instr_trace_t* fetch_latch_head) {
-    Pick out{};
-    if (!refetch_queue_.empty()) {
-        // Cross-word completion in flight — drain its second fetch first.
-        out.trace = refetch_queue_.front();
-        const auto& rvc = state_.at(out.trace->wid);
-        out.addr = (rvc.inst_pc & ~Word(3)) + 4;
-        out.from_refetch = true;
-    } else if (fetch_latch_head != nullptr) {
-        out.trace = fetch_latch_head;
-        out.addr  = fetch_latch_head->PC & ~Word(3);
-        out.from_refetch = false;
+// Lowest warp id first.
+int Decompressor::follow_pick() const {
+    for (uint32_t w = 0, n = slots_.size(); w < n; ++w) {
+        auto& s = slots_[w];
+        if (s.state == Buf::HI32 && !s.inflight) {
+            return w;
+        }
+    }
+    return -1;
+}
+
+Word Decompressor::follow_addr(uint32_t wid) const {
+    return (slots_.at(wid).pc & ~Word(3)) + 4;
+}
+
+static inline bool is_rvc16(uint16_t h) { return (h & 0x3u) != 0x3u; }
+
+bool Decompressor::fast_path(const Response& rsp, Word pc) const {
+    return (s1_ == nullptr)
+        && ((pc & Word(2)) == 0)
+        && !is_rvc16(uint16_t(rsp.word))
+        && (slots_.at(rsp.wid).state == Buf::EMPTY);
+}
+
+// One case a cycle, in the RTL's priority: a buffered emit for the scheduler's
+// warp, then the response. A redirect (the scheduler presents a buffered warp at
+// another PC) drops what is buffered, or with its follow in flight drops the
+// follow's response when it comes.
+Decompressor::Stage0 Decompressor::stage0(instr_trace_t* sched, const Response* rsp, Word rsp_pc) {
+    Stage0 out{false, false};
+    assert(s1_ == nullptr);
+
+    Slot* ss = sched ? &slots_.at(sched->wid) : nullptr;
+    bool sched_at = ss && (ss->pc == sched->PC);
+    bool have_C = sched_at && (ss->state == Buf::RVC);
+    bool have_B_emit = sched_at && (ss->state == Buf::RDY32);
+    bool redirect_hit = ss && (ss->state == Buf::HI32) && !sched_at;
+
+    Slot* rs = rsp ? &slots_.at(rsp->wid) : nullptr;
+    bool rsp_hi32 = rs && (rs->state == Buf::HI32);
+    bool rsp_discard = rsp_hi32 && (rs->drain || (redirect_hit && sched->wid == rsp->wid));
+    bool follow_rsp = rsp_hi32 && !rsp_discard;
+    bool rsp_empty = rs && (rs->state == Buf::EMPTY);
+    uint16_t rsp_lo = rsp ? uint16_t(rsp->word) : 0;
+    uint16_t rsp_hi = rsp ? uint16_t(rsp->word >> 16) : 0;
+    bool pc_low = (rsp_pc & Word(2)) == 0;
+
+    if (ss && !sched_at) {
+        if (ss->state == Buf::HI32) {
+            ss->drain = true;
+        } else if (ss->state != Buf::EMPTY) {
+            ss->state = Buf::EMPTY;
+        }
+    }
+
+    if (have_C) {
+        sched->code = ss->lo;
+        s1_ = sched;
+        ss->state = Buf::EMPTY;
+        out.sched_taken = true;
+    } else if (have_B_emit) {
+        sched->code = (uint32_t(ss->hi) << 16) | ss->lo;
+        s1_ = sched;
+        ss->state = Buf::EMPTY;
+        out.sched_taken = true;
+    } else if (rsp_discard) {
+        rs->state = Buf::EMPTY;
+        rs->drain = false;
+        out.rsp_taken = true;
+    } else if (follow_rsp && !rs->spec) {
+        // the straddle's own fetch waited for it: emit
+        rs->trace->code = (uint32_t(rsp_lo) << 16) | rs->lo;
+        s1_ = rs->trace;
+        rs->trace = nullptr;
+        rs->state = Buf::EMPTY;
+        out.rsp_taken = true;
+    } else if (follow_rsp) {
+        // it trails an RVC that may branch: wait for the scheduler
+        rs->hi = rsp_lo;
+        rs->state = Buf::RDY32;
+        out.rsp_taken = true;
+    } else if (rsp_empty && pc_low && is_rvc16(rsp_lo)) {
+        // an RVC; the word's other half stays buffered
+        rsp->trace->code = rsp_lo;
+        s1_ = rsp->trace;
+        rs->pc = rsp_pc + 2;
+        rs->lo = rsp_hi;
+        if (is_rvc16(rsp_hi)) {
+            rs->state = Buf::RVC;
+        } else {
+            rs->state = Buf::HI32;
+            rs->spec = true;
+        }
+        out.rsp_taken = true;
+    } else if (rsp_empty && !pc_low && is_rvc16(rsp_hi)) {
+        rsp->trace->code = rsp_hi;
+        s1_ = rsp->trace;
+        out.rsp_taken = true;
+    } else if (rsp_empty && !pc_low) {
+        // a cross-word 32-bit: its fetch waits for the follow
+        rs->pc = rsp_pc;
+        rs->lo = rsp_hi;
+        rs->state = Buf::HI32;
+        rs->spec = false;
+        rs->trace = rsp->trace;
+        out.rsp_taken = true;
     }
     return out;
-}
-
-void Decompressor::commit_request(bool from_refetch) {
-    if (from_refetch && !refetch_queue_.empty()) {
-        refetch_queue_.pop();
-    }
-}
-
-void Decompressor::on_emit(const instr_trace_t* trace) {
-    state_.at(trace->wid) = RvcSlot{};
-}
-
-Word Decompressor::fetch_addr(const instr_trace_t* trace) const {
-    const auto& rvc = state_.at(trace->wid);
-    if (rvc.needs_second) {
-        return (rvc.inst_pc & ~Word(3)) + 4;
-    }
-    return trace->PC & ~Word(3);
-}
-
-bool Decompressor::on_icache_rsp(instr_trace_t* trace, const mem_block_t& line) {
-    // Extract the 4-byte word at the address we fetched. fetch_addr()
-    // factors in whether this rsp is a refetch completion (high half of a
-    // cross-word 32b) or a fresh fetch.
-    uint32_t line_offset = fetch_addr(trace) & (VX_CFG_MEM_BLOCK_SIZE - 1);
-    uint32_t word = 0;
-    std::memcpy(&word, line.data() + line_offset, sizeof(uint32_t));
-
-    auto& rvc = state_.at(trace->wid);
-
-    if (rvc.needs_second) {
-        // Combine: low half from buffer, high half = low16 of new word.
-        uint16_t high = word & 0xFFFFu;
-        trace->code = (uint32_t(high) << 16) | rvc.low_half;
-        return true;
-    }
-
-    // Halfword at PC depends on PC[1].
-    uint16_t hword = (trace->PC & Word(2)) ? uint16_t(word >> 16)
-                                            : uint16_t(word & 0xFFFFu);
-    if ((hword & 0x3u) != 0x3u) {
-        // 16-bit RVC: emit the raw hword zero-extended; the decoder
-        // detects RVC from code[1:0] and decompresses internally.
-        trace->code = uint32_t(hword);
-        return true;
-    }
-    if ((trace->PC & Word(2)) == 0) {
-        // 4-byte aligned 32-bit: full word at PC is the instruction.
-        trace->code = word;
-        return true;
-    }
-    // 2-byte aligned 32-bit: low half = high16 of fetched word; high half
-    // lives in the next aligned word — buffer + queue for refetch.
-    rvc.needs_second = true;
-    rvc.low_half     = uint16_t(word >> 16);
-    rvc.inst_pc      = trace->PC;
-    refetch_queue_.push(trace);
-    return false;
 }
 
 } // namespace vortex

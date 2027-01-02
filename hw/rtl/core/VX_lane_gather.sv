@@ -41,6 +41,8 @@ module VX_lane_gather import VX_gpu_pkg::*; #(
     localparam DATAW        = $bits(pe_result_t);
     localparam DATA_WIS_OFF = DATAW - (UUID_WIDTH + NW_WIDTH);
     localparam PORT_W       = `LOG2UP(NUM_PORTS);
+    // widest output buffer slice: the data bits one control flop enables
+    localparam OUT_SLICE_W  = 256;
 
     // a partial gather recovers the issue slice from the warp id
     `STATIC_ASSERT ((BLOCK_SIZE == NUM_PORTS) || (NUM_PORTS == `VX_CFG_ISSUE_WIDTH), ("invalid parameter"))
@@ -110,20 +112,40 @@ module VX_lane_gather import VX_gpu_pkg::*; #(
 
         wire [BUF_DATAW-1:0] buf_in, buf_out;
 
-        VX_elastic_buffer #(
-            .DATAW   (BUF_DATAW),
-            .SIZE    (`TO_OUT_BUF_SIZE(OUT_BUF)),
-            .OUT_REG (`TO_OUT_BUF_REG(OUT_BUF))
-        ) out_buf (
-            .clk        (clk),
-            .reset      (reset),
-            .valid_in   (result_out_valid[i]),
-            .ready_in   (result_out_ready[i]),
-            .data_in    (buf_in),
-            .data_out   (buf_out),
-            .valid_out  (result_tmp_if.valid),
-            .ready_out  (result_tmp_if.ready)
-        );
+        // The buffer is built in slices, each with its own copy of the
+        // handshake state: one control flop would drive the load enable of
+        // every data bit of a full-width result, a net the router cannot
+        // close at the commit width. The copies see the same inputs, so they
+        // stay equal and slice 0 speaks for all of them.
+        localparam NUM_SLICES = `CDIV(BUF_DATAW, OUT_SLICE_W);
+
+        wire [NUM_SLICES-1:0] slice_valid, slice_ready;
+
+        for (genvar s = 0; s < NUM_SLICES; ++s) begin : g_slices
+            localparam LO = s * OUT_SLICE_W;
+            localparam W  = `MIN(OUT_SLICE_W, BUF_DATAW - LO);
+
+            VX_elastic_buffer #(
+                .DATAW   (W),
+                .SIZE    (`TO_OUT_BUF_SIZE(OUT_BUF)),
+                .OUT_REG (`TO_OUT_BUF_REG(OUT_BUF))
+            ) out_buf (
+                .clk        (clk),
+                .reset      (reset),
+                .valid_in   (result_out_valid[i]),
+                .ready_in   (slice_ready[s]),
+                .data_in    (buf_in[LO +: W]),
+                .data_out   (buf_out[LO +: W]),
+                .valid_out  (slice_valid[s]),
+                .ready_out  (result_tmp_if.ready)
+            );
+
+            `RUNTIME_ASSERT((slice_valid[s] == slice_valid[0]) && (slice_ready[s] == slice_ready[0]),
+                ("%t: lane gather: output buffer slice %0d left the others' state", $time, s))
+        end
+
+        assign result_tmp_if.valid = slice_valid[0];
+        assign result_out_ready[i] = slice_ready[0];
 
         assign result_tmp_if.data = buf_out[DATAW-1:0];
 

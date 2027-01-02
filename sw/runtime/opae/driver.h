@@ -34,6 +34,8 @@ typedef fpga_result (*pfn_fpgaReleaseBuffer)(fpga_handle handle, uint64_t wsid);
 typedef fpga_result (*pfn_fpgaGetIOAddress)(fpga_handle handle, uint64_t wsid, uint64_t *ioaddr);
 typedef fpga_result (*pfn_fpgaWriteMMIO64)(fpga_handle handle, uint32_t mmio_num, uint64_t offset, uint64_t value);
 typedef fpga_result (*pfn_fpgaReadMMIO64)(fpga_handle handle, uint32_t mmio_num, uint64_t offset, uint64_t *value);
+typedef fpga_result (*pfn_fpgaWriteMMIO32)(fpga_handle handle, uint32_t mmio_num, uint64_t offset, uint32_t value);
+typedef fpga_result (*pfn_fpgaReadMMIO32)(fpga_handle handle, uint32_t mmio_num, uint64_t offset, uint32_t *value);
 typedef fpga_result (*pfn_fpgaGetUserClock)(fpga_handle handle, uint64_t *high_clk, uint64_t *low_clk, int flags);
 typedef fpga_result (*pfn_fpgaCopyBuffer)(fpga_handle handle, uint64_t dest, uint64_t src, uint64_t size);
 typedef const char *(*pfn_fpgaErrStr)(fpga_result e);
@@ -57,6 +59,8 @@ struct opae_drv_api_t {
 	pfn_fpgaGetUserClock  fpgaGetUserClock;
 	pfn_fpgaCopyBuffer    fpgaCopyBuffer;
 	pfn_fpgaErrStr     		fpgaErrStr;
+  pfn_fpgaWriteMMIO32 fpgaWriteMMIO32;
+  pfn_fpgaReadMMIO32 fpgaReadMMIO32;
 };
 
 int drv_init(opae_drv_api_t* opae_drv_funcs);

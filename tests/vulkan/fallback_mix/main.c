@@ -11,6 +11,10 @@
  *   2. workgroup 128  -- exceeds it, so vortexpipe falls back to llvmpipe
  *   3. workgroup 4    -- runs on Vortex again
  *
+ * On a core whose CTA holds 128 invocations (maxComputeWorkGroupSize[0] >= 128,
+ * a part profile's) dispatch 2 runs on Vortex as well, and the PASS line says
+ * the three ran on the device.
+ *
  * Correct result is i+3. The middle dispatch is the subject: llvmpipe executes
  * on the CPU and writes the host allocation directly, without any of the
  * gallium transfers a driver could interpose on. A driver that keeps a device
@@ -672,8 +676,8 @@ main(int argc, char **argv)
       local_size >>= 1;
    if (local_size == 0)
       local_size = 1;
-   /* add1_shared.comp's workgroup, which exceeds the device cap and uses shared
-    * memory, so vortexpipe refuses to re-tile it and hands it to llvmpipe. */
+   /* add1_shared.comp's workgroup uses shared memory, so where it does not fit
+    * one CTA vortexpipe refuses to re-tile it and hands it to llvmpipe. */
    const uint32_t big_size = 128u;   /* matches add1_shared.comp */
    if (N % big_size != 0) {
       printf("FAILED (N=%u is not a multiple of the oversized workgroup %u)\n",
@@ -682,6 +686,7 @@ main(int argc, char **argv)
    }
    printf("local_size_x=%u big=%u (device max=%u)\n",
           local_size, big_size, dev_max_x);
+   const int big_on_device = big_size <= dev_max_x;
 
    /* --- compute pipeline (→ vortexpipe create_compute_state) ------ */
    VkSpecializationMapEntry sme = {
@@ -818,13 +823,19 @@ main(int argc, char **argv)
       return 1;
 
    if (fails) {
-      printf("FAILED (%u/%u mismatches; i+2 everywhere means the llvmpipe "
-             "dispatch's write was lost -- the device copy was reused without "
-             "being re-uploaded after work ran on the CPU)\n", fails, N);
+      if (big_on_device)
+         printf("FAILED (%u/%u mismatches; i+2 everywhere means the middle "
+                "dispatch's write was lost)\n", fails, N);
+      else
+         printf("FAILED (%u/%u mismatches; i+2 everywhere means the llvmpipe "
+                "dispatch's write was lost -- the device copy was reused without "
+                "being re-uploaded after work ran on the CPU)\n", fails, N);
       return 1;
    }
-   printf("PASSED (%u elements, device/llvmpipe/device: data[i] = i + 3 -- the "
-          "fallback's write was visible to the dispatch after it; one capture "
-          "segment across device/llvmpipe/device draws is continuous)\n", N);
+   printf("PASSED (%u elements, %s: data[i] = i + 3 -- %s; one capture "
+          "segment across device/llvmpipe/device draws is continuous)\n", N,
+          big_on_device ? "device/device/device" : "device/llvmpipe/device",
+          big_on_device ? "the 128-wide dispatch fits one CTA"
+                        : "the fallback's write was visible to the dispatch after it");
    return 0;
 }

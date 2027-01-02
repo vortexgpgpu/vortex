@@ -66,6 +66,8 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     parameter FLUSH_FORWARD         = 1,      // A flush also flushes the next level.
     parameter BANK_HASH             = 0,      // Hashed bank select (cache_bank_hash).
     parameter SET_HASH              = 0,      // Hashed set index (cache_set_hash).
+    parameter bit SLICE_BIND            = 0,
+    parameter SLICE_GRANULE         = 1,
     parameter READ_MERGE            = 0,      // Merge same-word reads within groups of this many adjacent ports (0: off).
     parameter READ_MERGE_LINE       = 0,      // Merge any reads of the same line instead, each port keeping its own tag and word.
     parameter PORT_STAGES           = 1,      // A request stage at the ports over more than four, and with read merging a response stage over more than two.
@@ -74,7 +76,13 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
 
     // Core ports whose writes may ask for a response (mem_bus_attr_t::is_wrsp);
     // the bit is cleared on every other port.
-    parameter [NUM_REQS-1:0] WRSP_PORTS = '0
+    parameter [NUM_REQS-1:0] WRSP_PORTS = '0,
+
+    // Requesters whose stores are counted apart past the request stage, told
+    // by the tag bits at TAG_SEL_IDX (zero: not counted), each in groups of
+    // adjacent ports.
+    parameter STORE_OWNERS          = 0,
+    parameter STORE_GROUPS          = 1
  ) (
 
     input wire clk,
@@ -87,11 +95,15 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
     VX_mem_bus_if.master    mem_bus_if [MEM_PORTS],
 
     // no uncached or outgoing request waiting in the bypass path
-    output wire             req_empty
+    output wire             req_empty,
+    // per owner and port group: none of its stores from the group's ports is
+    // between a port's request stage and its bank (always set without the
+    // cache)
+    output wire [`UP(STORE_OWNERS)-1:0][STORE_GROUPS-1:0] store_staged_empty
 );
     `STATIC_ASSERT(NUM_BANKS == (1 << `CLOG2(NUM_BANKS)), ("invalid parameter"))
     localparam CACHE_MEM_TAG_WIDTH = cache_mem_tag_width(MSHR_SIZE, NUM_BANKS, MEM_PORTS, UUID_WIDTH);
-    localparam BYPASS_TAG_WIDTH = cache_bypass_tag_width(NUM_REQS, MEM_PORTS, SECTOR_SIZE, WORD_SIZE, TAG_WIDTH);
+    localparam BYPASS_TAG_WIDTH = cache_bypass_tag_width(NUM_REQS, (SLICE_BIND ? 1 : MEM_PORTS), SECTOR_SIZE, WORD_SIZE, TAG_WIDTH);
     localparam NC_TAG_WIDTH = `MAX(CACHE_MEM_TAG_WIDTH, BYPASS_TAG_WIDTH) + 1;
     localparam MEM_TAG_WIDTH = PASSTHRU ? BYPASS_TAG_WIDTH : (NC_ENABLE ? NC_TAG_WIDTH : CACHE_MEM_TAG_WIDTH);
     localparam BYPASS_ENABLE = (NC_ENABLE || PASSTHRU);
@@ -144,6 +156,8 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
             .MEM_PORTS         (MEM_PORTS),
             .TAG_SEL_IDX       (TAG_SEL_IDX),
             .CACHE_ENABLE      (!PASSTHRU),
+            .SLICE_BIND        (SLICE_BIND),
+            .SLICE_GRANULE     (SLICE_GRANULE),
             .WORD_SIZE         (WORD_SIZE),
             .LINE_SIZE         (SECTOR_SIZE),
             .CORE_ADDR_WIDTH   (`CS_WORD_ADDR_WIDTH),
@@ -262,12 +276,17 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
             .NEXT_IS_POC  (NEXT_IS_POC),
             .FLUSH_FORWARD (FLUSH_FORWARD),
             .BANK_HASH    (BANK_HASH),
+            .SLICE_BIND   (SLICE_BIND),
+            .SLICE_GRANULE(SLICE_GRANULE),
             .SET_HASH     (SET_HASH),
             .READ_MERGE   (READ_MERGE),
             .READ_MERGE_LINE (READ_MERGE_LINE),
             .PORT_STAGES     (PORT_STAGES),
             .AMO_ENABLE   (AMO_ENABLE),
-            .WRSP_ENABLE  (WRSP_PORTS != '0)
+            .WRSP_ENABLE  (WRSP_PORTS != '0),
+            .STORE_OWNERS (STORE_OWNERS),
+            .STORE_OWNER_IDX (TAG_SEL_IDX),
+            .STORE_GROUPS (STORE_GROUPS)
         ) cache (
             .clk            (`GATED_CLK(clk, cache_clk)),
             .reset          (reset),
@@ -279,9 +298,11 @@ module VX_cache_wrap import VX_gpu_pkg::*; #(
         `ifdef VX_CFG_CLOCK_GATING_ENABLE
             .cg_busy        (cache_cg_busy),
         `endif
-            .nc_req_empty   (req_empty)
+            .nc_req_empty   (req_empty),
+            .store_staged_empty (store_staged_empty)
         );
     end else begin : g_passthru
+        assign store_staged_empty = '1;
         for (genvar i = 0; i < NUM_REQS; ++i) begin : g_core_bus_cache_if
             VX_mem_bus_idle_slave core_bus_cache_idle (
                 .bus_if (core_bus_cache_if[i])

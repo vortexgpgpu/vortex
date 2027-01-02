@@ -18,6 +18,9 @@
 
 #define FLOAT_ULP 6
 
+// A DXA multicast group spans at most 32 CTAs (its receiver mask is 32 bits).
+constexpr uint32_t kDxaMcastMaxCtas = 32;
+
 #define RT_CHECK(_expr)                                         \
   do {                                                          \
     int _ret = _expr;                                           \
@@ -121,15 +124,13 @@ int main(int argc, char* argv[]) {
     return -1;
   }
 
-  // `mc_group_size` CTAs co-resident on one core. With single-warp CTAs,
-  // this == VX_CFG_NUM_WARPS. The grid is laid out so blockIdx.x walks rows and
-  // every mc_group_size consecutive rows form a multicast group sharing B.
-  const uint32_t mc_group_size = (uint32_t)num_warps;
-  if (size % mc_group_size != 0) {
-    std::cout << "Error: size must be divisible by mc_group_size ("
-              << mc_group_size << ")\n";
-    cleanup();
-    return -1;
+  // `mc_group_size` single-warp CTAs co-resident on one core. The grid is laid
+  // out so blockIdx.x walks rows and every mc_group_size consecutive rows form
+  // a multicast group sharing B: the largest group that divides the rows and
+  // fits both the core's warps and one multicast group (kDxaMcastMaxCtas).
+  uint32_t mc_group_size = std::min<uint32_t>((uint32_t)num_warps, kDxaMcastMaxCtas);
+  while (size % mc_group_size != 0) {
+    --mc_group_size;
   }
 
   const uint32_t chunk_k = size;  // full-K (matches descriptor below)
@@ -180,6 +181,11 @@ int main(int argc, char* argv[]) {
   kernel_arg.tile_size     = tile_size;
   kernel_arg.chunk_k       = chunk_k;
   kernel_arg.mc_group_size = mc_group_size;
+  // A core that holds several groups (more warps than one multicast reaches)
+  // gives each group its own rendezvous in its rank-0 CTA's slot. The
+  // dispatcher aligns a cluster's slots to its size, and a capped group is a
+  // power of two, so masking the CTA's slot finds that one.
+  kernel_arg.group_slot_mask = (mc_group_size < num_warps) ? ~(mc_group_size - 1) : 0;
 
   uint32_t grid_dim[2]  = { size, size / tile_size };
   uint32_t block_dim[2] = { tile_size, 1 };

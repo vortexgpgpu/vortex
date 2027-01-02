@@ -13,7 +13,10 @@ FOLDSIM_RTL_DIR := $(FOLDSIM_SHELL)/rtl
 WORK_DIR := $(DESTDIR)/foldsim_emul
 GEN_SV := $(WORK_DIR)/gen/foldsim_sim.sv
 # The kernel's memory ports, as the image's flow derived them, and the
-# simulator's virtual memories, each on a master of its own after them.
+# simulator's virtual memories, each on a master of its own after them; the
+# target's host-memory master (FOLDSIM_HOST_PORT), which the in-process host
+# serves from this process's memory: the runtime's host buffers are plain
+# allocations whose addresses the Command Processor uses as they are.
 KERNEL_VH := $(WORK_DIR)/gen/foldsim_kernel.vh
 SIM_VH := $(WORK_DIR)/gen/foldsim_sim.vh
 
@@ -74,7 +77,8 @@ $(DESTDIR)/$(PROJECT): $(GEN_SV) $(SRCS) $(SRC_DIR)/xilinx_fp_models.sv $(wildca
 		$(SRCS) -CFLAGS '$(CXXFLAGS) -DFOLDSIM_MEM_MASTERS='$$(sed -n 's/^`define FOLDSIM_MEM_MASTERS //p' $(KERNEL_VH)) \
 		-CFLAGS -DFOLDSIM_VMEM_COUNT=$$(sed -n -e 's/^`define FOLDSIM_VMEM_GROUPS //p' -e 's/^`define FOLDSIM_VMEM_COUNT //p' $(SIM_VH) | sort -n | head -1 | grep . || echo 0) \
 		$$(sed -n -e 's/^`define FOLDSIM_VMEM_MASTERS \(.*\)/-CFLAGS -DFOLDSIM_VMEM_MASTERS=\1/p' \
-		          -e 's/^`define FOLDSIM_VMEM_ON_PORTS.*/-CFLAGS -DFOLDSIM_VMEM_MASTERS=0/p' $(KERNEL_VH)) \
+		          -e 's/^`define FOLDSIM_VMEM_ON_PORTS.*/-CFLAGS -DFOLDSIM_VMEM_MASTERS=0/p' \
+		          -e 's/^`define FOLDSIM_HOST_PORT$$/-CFLAGS -DFOLDSIM_HOST_PORT/p' $(KERNEL_VH)) \
 		-LDFLAGS '$(LDFLAGS)' --Mdir $@.obj_dir -o $@
 
 $(CONFIG_FILE): force

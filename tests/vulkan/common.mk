@@ -54,14 +54,30 @@ endif
 #   NO_RTU := 1     -> no ray-tracing unit (misa ext bit 11), even for a test that
 #                      asks for one: ray queries and pipelines walk the BVH in software
 #   NO_OM_SRGB := 1 -> output merger without its sRGB conversion (misa ext bit 18)
+# A knob turns its unit off with an explicit _DISABLE, not only by leaving the
+# _ENABLE out: a hardware profile (PROFILE, e.g. rtx5080) that enables the unit
+# is merged under CONFIGS, and only a _DISABLE in CONFIGS overrides it. The
+# unit's dependents go with it: GEOM on RASTER, OM_SRGB on OM and TEX_FMT on
+# TEX, which gen_config.py enforces, and early-Z (RASTER_EARLYZ) on both RASTER
+# and OM, which only the builds enforce (VX_define.vh stops the RTL; SimX does
+# not compile early-Z without the OM).
 ifneq ($(NO_RASTER),1)
 CONFIGS += -DVX_CFG_EXT_RASTER_ENABLE
+else
+CONFIGS += -DVX_CFG_EXT_RASTER_DISABLE -DVX_CFG_RASTER_EARLYZ_DISABLE
+ifneq ($(GEOM),1)
+CONFIGS += -DVX_CFG_EXT_GEOM_DISABLE
+endif
 endif
 ifneq ($(NO_TEX),1)
 CONFIGS += -DVX_CFG_EXT_TEX_ENABLE
+else
+CONFIGS += -DVX_CFG_EXT_TEX_DISABLE -DVX_CFG_EXT_TEX_FMT_DISABLE
 endif
 ifneq ($(NO_OM),1)
 CONFIGS += -DVX_CFG_EXT_OM_ENABLE
+else
+CONFIGS += -DVX_CFG_EXT_OM_DISABLE -DVX_CFG_EXT_OM_SRGB_DISABLE -DVX_CFG_RASTER_EARLYZ_DISABLE
 endif
 # TEX_FMT := 1 -> the TEX format extension (BC1-7, half and packed float, sRGB,
 # snorm and packed 16-bit formats decoded by the unit, canonical layout; on
@@ -96,14 +112,17 @@ CONFIGS += -DVX_DBG_TEX_DESC_BAD=$(TEX_DESC_BAD)
 endif
 
 # The RISC-V A extension, which VX_config.toml leaves off by default. vortexpipe
-# compiles every kernel for -march=rv32imaf (the 'a' is implied by the toolchain
-# target) and advertises Vulkan's integer atomics, so a shader that uses one
+# compiles every kernel for -march=rv32ima_zfinx (rv64ima_zdinx on RV64), for the
+# device's register count (VX_CAPS_NUM_RV_REGS, read at run time), and
+# advertises Vulkan's integer atomics, so a shader that uses one
 # emits an AMO the hardware must be configured to execute. Without this the
 # decoder produces an AMO the LSU was compiled not to accept and the run aborts
 # with "build mismatch" — which is what a build honestly reports, but only after
 # the test has already been written. Any Vulkan test touching atomics needs it.
-# NO_A := 1 builds the device without it (and without Zacas, which is an
-# atomic too): the configuration vortexpipe must refuse (tests/vulkan/devcaps).
+# NO_A := 1 builds the device without it (and without Zacas and AMO64, which
+# are atomics too): the configuration vortexpipe must refuse
+# (tests/vulkan/devcaps). All are disabled explicitly, so a profile that
+# enables them (rtx5080: A and Zacas; fullgpu32: AMO64) cannot put them back.
 NO_A ?= 0
 ifneq ($(NO_A),1)
 CONFIGS += -DVX_CFG_EXT_A_ENABLE
@@ -112,6 +131,8 @@ CONFIGS += -DVX_CFG_EXT_A_ENABLE
 # loop after its divergence passes, which breaks whenever more than one lane
 # runs it -- a fragment quad, a vertex batch.
 CONFIGS += -DVX_CFG_EXT_ZACAS_ENABLE
+else
+CONFIGS += -DVX_CFG_EXT_A_DISABLE -DVX_CFG_EXT_ZACAS_DISABLE -DVX_CFG_EXT_AMO64_DISABLE
 endif
 # GEOM := 1 -> the rasterizer's fixed-function geometry front end
 # (VX_CFG_EXT_GEOM_ENABLE): vortexpipe then sets every hardware-rasterized draw
@@ -129,10 +150,23 @@ endif
 ifeq ($(WIDE),1)
 CONFIGS += -DVX_CFG_NUM_WARPS=32 -DVX_CFG_NUM_THREADS=32
 endif
+# $(call cta_fits,N) is 1 when a workgroup of N invocations fits one CTA of the
+# configured core: NUM_WARPS x NUM_THREADS as gen_config.py resolves CONFIGS (a
+# part profile's geometry, WIDE's, or VX_config.toml's 4 x 4). vortexpipe runs a
+# larger workgroup on llvmpipe, so a test that pins where a big workgroup runs
+# (EXPECT_ATTRIB, EXPECT_CPU) chooses its expectation with it, defined with `=`
+# so it expands after this file has defined it and finished editing CONFIGS.
+# The resolution runs once: the first expansion (the VORTEXPIPE_ATTRIB check
+# below) fixes it, so nothing may add to CONFIGS after that. It models CONFIGS,
+# not the device: a prebuilt bitstream's geometry is not seen.
+vx_cta_raw = $(patsubst -DVX_CFG_$(1)=%,%,$(filter -DVX_CFG_$(1)=%,$(VX_CTA_XCONFIGS)))
+vx_cta_value = $(or $(call vx_cta_raw,$(1)),$(error gen_config.py resolved no VX_CFG_$(1)))
+VX_CTA_XCONFIGS = $(eval VX_CTA_XCONFIGS := $$(call vx_xconfigs,$$(CONFIGS) -DVX_CFG_XLEN=$$(XLEN)))$(VX_CTA_XCONFIGS)
+cta_fits = $(shell [ $$(( $(call vx_cta_value,NUM_WARPS) * $(call vx_cta_value,NUM_THREADS) )) -ge $(1) ] && echo 1)
 # Applied after the test's own CONFIGS (a ray-tracing test adds the RTU before it
 # includes this file), so the knob removes the unit whoever asked for it.
 ifeq ($(NO_RTU),1)
-CONFIGS := $(filter-out -DVX_CFG_EXT_RTU_ENABLE,$(CONFIGS))
+CONFIGS := $(filter-out -DVX_CFG_EXT_RTU_ENABLE,$(CONFIGS)) -DVX_CFG_EXT_RTU_DISABLE
 endif
 ifeq ($(NO_OM_SRGB),1)
 CONFIGS += -DVX_CFG_EXT_OM_SRGB_DISABLE
@@ -300,7 +334,7 @@ RUN_LD_PATH := $(VULKAN_LOADER_PATH)/lib:$(MESA_PATH)/lib:$(LLVM_PATH)/lib:$(ZST
 # that would crash the ICD (ci/vk_loader_check.sh).
 VK_LOADER_CHECK := LD_LIBRARY_PATH=$(RUN_LD_PATH) VK_ICD_FILENAMES=$(VK_ICD) bash $(VORTEX_HOME)/ci/vk_loader_check.sh
 
-RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE))
+RUNTIME_ARGS = CONFIGS="$(CONFIGS)" $(if $(SIM_TOOL),SIM_TOOL=$(SIM_TOOL)) $(if $(DEBUG),DEBUG=$(DEBUG)) $(if $(PERF),PERF=$(PERF)) $(if $(SCOPE),SCOPE=$(SCOPE))
 
 # Post-run sanity gates, applied to every run-* recipe via $(call check_run,$out,$status).
 # Catches the silent-green-light failure modes:

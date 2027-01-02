@@ -2,8 +2,8 @@
 #include "common.h"
 
 // Runs insn under a local trap handler, after the setup instructions pre. The
-// handler records mcause and mepc relative to insn, then returns past it. FS
-// goes back to Initial and mtvec to its old value afterwards. The handler is
+// handler records mcause and mepc relative to insn, then returns past it.
+// mtvec goes back to its old value afterwards. The handler is
 // aligned with RVC on, which leaves its alignment to the linker: under norvc
 // the assembler pads it itself, and relaxing the code before it (a 64-byte
 // alignment in pre) can then leave the handler 2 bytes off.
@@ -32,12 +32,10 @@
     "mret\n"                                                            \
     "3:\n\t"                                                            \
     "csrw mtvec, t1\n\t"                                                \
-    "li t2, 0x2000\n\t"                                                 \
-    "csrs mstatus, t2\n\t"                                              \
     ".option pop"                                                       \
     : "=&r"(cause), "=&r"(epc_offset)                                   \
     :                                                                   \
-    : "t0", "t1", "t2", "t3", "t4", "t5", "t6", "ft0", "memory")
+    : "t0", "t1", "t2", "t3", "t4", "t5", "t6", "memory")
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto out = reinterpret_cast<trap_out_t*>(arg->dst_addr);
@@ -47,10 +45,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     cause[i] = epc_offset[i] = -1;
   }
 #define FS_OFF "li t2, 0x6000\n\tcsrc mstatus, t2\n"
-  TRAP_PROBE(FS_OFF, "fadd.s ft0, ft0, ft0", cause[PROBE_FS_OFF_FADD], epc_offset[PROBE_FS_OFF_FADD]);
-  TRAP_PROBE(FS_OFF, "flw ft0, 0(sp)", cause[PROBE_FS_OFF_FLW], epc_offset[PROBE_FS_OFF_FLW]);
+  TRAP_PROBE(FS_OFF, "fadd.s t5, t5, t5", cause[PROBE_FS_OFF_FADD], epc_offset[PROBE_FS_OFF_FADD]);
   TRAP_PROBE(FS_OFF, "csrr t0, fflags", cause[PROBE_FS_OFF_FFLAGS], epc_offset[PROBE_FS_OFF_FFLAGS]);
-  TRAP_PROBE(FS_OFF, "fmv.x.w t0, ft0", cause[PROBE_FS_OFF_FMV], epc_offset[PROBE_FS_OFF_FMV]);
+  // flw ft0, 0(sp) and fmv.x.w t0, ft0: no F registers under Zfinx, so encoded by hand
+  TRAP_PROBE("", ".word 0x00012007", cause[PROBE_FLW], epc_offset[PROBE_FLW]);
+  TRAP_PROBE("", ".word 0xe00002d3", cause[PROBE_FMV], epc_offset[PROBE_FMV]);
   // beq-form x0, x0, +8 with funct3 2 and 3
   TRAP_PROBE("", ".word 0x00002463", cause[PROBE_BRANCH_FUNCT3_2], epc_offset[PROBE_BRANCH_FUNCT3_2]);
   TRAP_PROBE("", ".word 0x00003463", cause[PROBE_BRANCH_FUNCT3_3], epc_offset[PROBE_BRANCH_FUNCT3_3]);
@@ -75,8 +74,8 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // the extension the space belongs to.
   // custom-0 funct7 4 (packed loads) with funct3 0
   TRAP_PROBE("", ".word 0x0800000b", cause[PROBE_CUSTOM0_PACK], epc_offset[PROBE_CUSTOM0_PACK]);
-  // custom-0 funct7 5
-  TRAP_PROBE("", ".word 0x0a00000b", cause[PROBE_CUSTOM0_FUNCT7], epc_offset[PROBE_CUSTOM0_FUNCT7]);
+  // custom-0 funct7 7, which no build has (a UMMA build has 5 and 6)
+  TRAP_PROBE("", ".word 0x0e00000b", cause[PROBE_CUSTOM0_FUNCT7], epc_offset[PROBE_CUSTOM0_FUNCT7]);
   // custom-1 funct3 2
   TRAP_PROBE("", ".word 0x0000202b", cause[PROBE_CUSTOM1_FUNCT3], epc_offset[PROBE_CUSTOM1_FUNCT3]);
   // custom-1 funct3 4 (fragment order) with funct2 2
@@ -95,12 +94,52 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   // run only where the build has the extension: without it a simulator stops on
   // them instead of trapping.
 #ifdef VX_CFG_EXT_TCU_ENABLE
-  // custom-0 funct7 2 with funct3 3 and 4
+#if !defined(VX_CFG_TCU_WGMMA_ENABLE) || defined(VX_CFG_TCU_UMMA_ENABLE)
+  // custom-0 funct7 2 with funct3 3 and 4 (WG_COMMIT and WG_WAIT where the
+  // warp-group MMA is built)
   TRAP_PROBE("", ".word 0x0400300b", cause[PROBE_TCU_FUNCT3_3], epc_offset[PROBE_TCU_FUNCT3_3]);
   TRAP_PROBE("", ".word 0x0400400b", cause[PROBE_TCU_FUNCT3_4], epc_offset[PROBE_TCU_FUNCT3_4]);
+#endif
+#ifdef VX_CFG_TCU_WMMA_ENABLE
+  // The MMAs name their register groups: custom-0 funct7 = {1, sparse, fmt_s},
+  // funct3 0 vx_wmma, 1 vx_wgmma. The legal vx_wmma these probes start from
+  // is fp16 with C/D at x20, A at x14 and B at x24 (0x85870a0b).
 #ifndef VX_CFG_TCU_SPARSE_ENABLE
-  // a WMMA with the sparse flag rs2[0]
-  TRAP_PROBE("", ".word 0x0410000b", cause[PROBE_TCU_SPARSE], epc_offset[PROBE_TCU_SPARSE]);
+  // a vx_wmma with the sparse bit
+  TRAP_PROBE("", ".word 0xc5870a0b", cause[PROBE_TCU_SPARSE], epc_offset[PROBE_TCU_SPARSE]);
+#endif
+  // the fixed-register vx_wmma (fp16 to fp32) and vx_wgmma (A in shared memory)
+  TRAP_PROBE("", ".word 0x0401000b", cause[PROBE_TCU_OLD_WMMA], epc_offset[PROBE_TCU_OLD_WMMA]);
+  TRAP_PROBE("", ".word 0x0481100b", cause[PROBE_TCU_OLD_WGMMA], epc_offset[PROBE_TCU_OLD_WGMMA]);
+  // vx_wmma: format code 6, which no format has
+  TRAP_PROBE("", ".word 0x8d870a0b", cause[PROBE_WMMA_FMT], epc_offset[PROBE_WMMA_FMT]);
+  // C/D at x21 (not 0 mod 4), A at x12 (not 2 mod 4)
+  TRAP_PROBE("", ".word 0x85870a8b", cause[PROBE_WMMA_C_ALIGN], epc_offset[PROBE_WMMA_C_ALIGN]);
+  TRAP_PROBE("", ".word 0x85860a0b", cause[PROBE_WMMA_A_ALIGN], epc_offset[PROBE_WMMA_A_ALIGN]);
+  // C/D at x28: its 8 registers leave the window at XLEN 32; at XLEN 64 the
+  // dense group is 4 registers, x28-x31, and the vx_wmma runs
+  TRAP_PROBE("", ".word 0x85870e0b", cause[PROBE_WMMA_C_X28], epc_offset[PROBE_WMMA_C_X28]);
+  // A at x30: its 8 registers, or 4 at XLEN 64, leave the window
+  TRAP_PROBE("", ".word 0x858f0a0b", cause[PROBE_WMMA_A_WINDOW], epc_offset[PROBE_WMMA_A_WINDOW]);
+  // C/D, then B, at x0
+  TRAP_PROBE("", ".word 0x8587000b", cause[PROBE_WMMA_C_X0], epc_offset[PROBE_WMMA_C_X0]);
+  TRAP_PROBE("", ".word 0x84070a0b", cause[PROBE_WMMA_B_X0], epc_offset[PROBE_WMMA_B_X0]);
+  // funct3 2, no MMA
+  TRAP_PROBE("", ".word 0x85872a0b", cause[PROBE_MMA_FUNCT3_2], epc_offset[PROBE_MMA_FUNCT3_2]);
+  // vx_wgmma (an illegal instruction where it is not built): rs1 1; C/D of
+  // 16 registers at x8; cd_nregs 3
+  TRAP_PROBE("", ".word 0x84809c0b", cause[PROBE_WGMMA_RS1], epc_offset[PROBE_WGMMA_RS1]);
+  TRAP_PROBE("", ".word 0x84a0140b", cause[PROBE_WGMMA_C_ALIGN], epc_offset[PROBE_WGMMA_C_ALIGN]);
+  TRAP_PROBE("", ".word 0x84e0180b", cause[PROBE_WGMMA_CD_NREGS], epc_offset[PROBE_WGMMA_CD_NREGS]);
+#endif
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+  // a vx_wgmma that breaks no rule (fp16, C/D of 8 registers at x8, A in
+  // shared memory): a UMMA build has none
+  TRAP_PROBE("", ".word 0x84801c0b", cause[PROBE_WGMMA_UMMA], epc_offset[PROBE_WGMMA_UMMA]);
+  // vx_tmem_ld x28, (x0), 8 and vx_tmem_st x25, (x0), 8: the 8 registers
+  // leave the window (the field plus the count passes 32)
+  TRAP_PROBE("", ".word 0x0a700e0b", cause[PROBE_TMEM_LD_WINDOW], epc_offset[PROBE_TMEM_LD_WINDOW]);
+  TRAP_PROBE("", ".word 0x0a701c8b", cause[PROBE_TMEM_ST_WINDOW], epc_offset[PROBE_TMEM_ST_WINDOW]);
 #endif
 #endif
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
@@ -120,6 +159,12 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   TRAP_PROBE("", ".word 0x0000527b", cause[PROBE_FSW_D_OFFSET], epc_offset[PROBE_FSW_D_OFFSET]);
   TRAP_PROBE("", ".word 0x0000647b", cause[PROBE_FSW_Q_OFFSET], epc_offset[PROBE_FSW_Q_OFFSET]);
 #endif
+#if VX_CFG_NUM_RV_REGS == 32
+  // vx_rwin and vx_rpfx (custom-2 funct7 1 and 2), all windows 0: a device
+  // without register windows does not decode them
+  TRAP_PROBE("", ".word 0x0200005b", cause[PROBE_RWIN], epc_offset[PROBE_RWIN]);
+  TRAP_PROBE("", ".word 0x0400005b", cause[PROBE_RPFX], epc_offset[PROBE_RPFX]);
+#endif
   for (int i = 0; i < NUM_PROBES; ++i) {
     out->probes[i].cause = cause[i];
     out->probes[i].epc_offset = epc_offset[i];
@@ -132,11 +177,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     "li t0, 0x2000\n\t"
     "csrs mstatus, t0\n\t"
     "csrr %0, mstatus\n\t"
-    "fadd.s ft0, ft0, ft0\n\t"
+    "fadd.s t5, t5, t5\n\t"
     "csrr %1, mstatus"
     : "=&r"(ms_initial), "=&r"(ms_dirty)
     :
-    : "t0", "ft0");
+    : "t0", "t5");
   out->mstatus_initial = (unsigned long)ms_initial;
   out->mstatus_dirty   = (unsigned long)ms_dirty;
 }

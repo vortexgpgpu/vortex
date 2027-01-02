@@ -28,7 +28,9 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] bbuf_ready,
     input wire [`VX_CFG_NUM_TCU_BLOCKS-1:0] cta_conflict,
     VX_mem_bus_if.master    abuf_lmem_if [`VX_CFG_NUM_TCU_BLOCKS],
+`ifdef TCU_WARP_WGMMA_ENABLE
     VX_txbar_bus_if.master  txbar_bus_if [`VX_CFG_NUM_TCU_BLOCKS],
+`endif
 `ifdef PERF_ENABLE
     output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] abuf_stalls,
     output wire [`VX_CFG_NUM_TCU_BLOCKS-1:0][PERF_CTR_BITS-1:0] abuf_lmem_reads,
@@ -38,6 +40,11 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
 `ifdef TCU_META_ENABLE
     // TCU_LD memory clients of the LSU blocks' schedulers
     VX_lsu_sched_if.master  tcu_mem_if [`VX_CFG_NUM_LSU_BLOCKS],
+`endif
+
+`ifdef VX_CFG_TCU_UMMA_ENABLE
+    // per-block ports of the core's tensor memory (VX_tcu_shared)
+    VX_tcu_job_if.block     job_if [`VX_CFG_NUM_TCU_BLOCKS],
 `endif
 
     // Inputs
@@ -53,14 +60,50 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
     `STATIC_ASSERT (NUM_LANES == `VX_CFG_NUM_THREADS, ("must be full warp execution"));
     `SCOPE_IO_SWITCH (BLOCK_SIZE);
 
+    localparam DISPATCH_OUT_BUF = 3;
+
     VX_execute_if #(
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
     ) per_block_execute_if[BLOCK_SIZE]();
 
+`ifdef TCU_WARP_WGMMA_ENABLE
+    // The dispatch output buffer sits in VX_tcu_dispatch_buf, beside the FEDP
+    // array rows' copies of the micro-op's control.
+    VX_execute_if #(
+        .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
+    ) dispatch_out_if[BLOCK_SIZE]();
+
     VX_lane_dispatch #(
         .BLOCK_SIZE (BLOCK_SIZE),
         .NUM_LANES  (NUM_LANES),
-        .OUT_BUF    (3)
+        .OUT_BUF    (0)
+    ) lane_dispatch (
+        .clk        (clk),
+        .reset      (reset),
+        .port_base  ('0),
+        .dispatch_if(dispatch_if),
+        .execute_if (dispatch_out_if)
+    );
+
+    wire [BLOCK_SIZE-1:0][TCU_PE_M-1:0][TCU_PE_CTRL_W-1:0] pe_ctrl;
+
+    for (genvar block_idx = 0; block_idx < BLOCK_SIZE; ++block_idx) begin : g_out_bufs
+        VX_tcu_dispatch_buf #(
+            .INSTANCE_ID (`SFORMATF(("%s-dispatch%0d", INSTANCE_ID, block_idx))),
+            .OUT_BUF     (DISPATCH_OUT_BUF)
+        ) dispatch_buf (
+            .clk     (clk),
+            .reset   (reset),
+            .in_if   (dispatch_out_if[block_idx]),
+            .out_if  (per_block_execute_if[block_idx]),
+            .pe_ctrl (pe_ctrl[block_idx])
+        );
+    end
+`else
+    VX_lane_dispatch #(
+        .BLOCK_SIZE (BLOCK_SIZE),
+        .NUM_LANES  (NUM_LANES),
+        .OUT_BUF    (DISPATCH_OUT_BUF)
     ) lane_dispatch (
         .clk        (clk),
         .reset      (reset),
@@ -68,6 +111,7 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         .dispatch_if(dispatch_if),
         .execute_if (per_block_execute_if)
     );
+`endif
 
     VX_result_if #(
         .NUM_LANES (`VX_CFG_NUM_TCU_LANES)
@@ -168,7 +212,9 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
             .bbuf_ready       (bbuf_ready[block_idx]),
             .cta_conflict     (cta_conflict[block_idx]),
             .abuf_lmem_if     (abuf_lmem_if[block_idx]),
+        `ifdef TCU_WARP_WGMMA_ENABLE
             .txbar_bus_if     (txbar_bus_if[block_idx]),
+        `endif
         `ifdef PERF_ENABLE
             .abuf_stalls      (abuf_stalls[block_idx]),
             .abuf_lmem_reads  (abuf_lmem_reads[block_idx]),
@@ -176,6 +222,12 @@ module VX_tcu_unit import VX_gpu_pkg::*, VX_tcu_pkg::*; #(
         `endif
         `ifdef TCU_META_ENABLE
             .tcu_mem_if       (block_mem_if[block_idx]),
+        `endif
+        `ifdef VX_CFG_TCU_UMMA_ENABLE
+            .job_if           (job_if[block_idx]),
+        `endif
+        `ifdef TCU_WARP_WGMMA_ENABLE
+            .pe_ctrl          (pe_ctrl[block_idx]),
         `endif
             .execute_if       (per_block_execute_if[block_idx]),
             .result_if        (per_block_result_if[block_idx])

@@ -111,45 +111,45 @@
   <text x="1160" y="246" class="ts">number of packed scalars</text>
   <rect x="24" y="384" width="1352" height="440" class="grp"/>
   <text x="36" y="408" class="tb">Register window — a per-thread work item read over several micro-ops</text>
-  <text x="36" y="428" class="mono">handle = my_accel_launch(desc, work_item)      // work_item lives in f0 … f7</text>
+  <text x="36" y="428" class="mono">handle = my_accel_launch(desc, work_item)      // work_item lives in the group x32 … x39</text>
   <text x="40" y="468" class="th">register file</text>
   <rect x="40" y="478" width="120" height="30" rx="3" class="regg"/>
   <text x="100" y="498" class="mono" text-anchor="middle">x: desc</text>
   <rect x="40" y="520" width="120" height="28" rx="3" class="reg"/>
-  <text x="100" y="539" class="mono" text-anchor="middle">f0: w0</text>
+  <text x="100" y="539" class="mono" text-anchor="middle">x32: w0</text>
   <rect x="40" y="554" width="120" height="28" rx="3" class="reg"/>
-  <text x="100" y="573" class="mono" text-anchor="middle">f1: w1</text>
+  <text x="100" y="573" class="mono" text-anchor="middle">x33: w1</text>
   <rect x="40" y="588" width="120" height="28" rx="3" class="reg"/>
-  <text x="100" y="607" class="mono" text-anchor="middle">f2: w2</text>
+  <text x="100" y="607" class="mono" text-anchor="middle">x34: w2</text>
   <rect x="40" y="622" width="120" height="28" rx="3" class="reg"/>
-  <text x="100" y="641" class="mono" text-anchor="middle">f3: w3</text>
+  <text x="100" y="641" class="mono" text-anchor="middle">x35: w3</text>
   <rect x="40" y="656" width="120" height="28" rx="3" class="reg"/>
-  <text x="100" y="675" class="mono" text-anchor="middle">f4: w4</text>
+  <text x="100" y="675" class="mono" text-anchor="middle">x36: w4</text>
   <rect x="40" y="690" width="120" height="28" rx="3" class="reg"/>
-  <text x="100" y="709" class="mono" text-anchor="middle">f5: w5</text>
+  <text x="100" y="709" class="mono" text-anchor="middle">x37: w5</text>
   <rect x="40" y="724" width="120" height="28" rx="3" class="reg"/>
-  <text x="100" y="743" class="mono" text-anchor="middle">f6: w6</text>
+  <text x="100" y="743" class="mono" text-anchor="middle">x38: w6</text>
   <rect x="40" y="758" width="120" height="28" rx="3" class="reg"/>
-  <text x="100" y="777" class="mono" text-anchor="middle">f7: w7</text>
+  <text x="100" y="777" class="mono" text-anchor="middle">x39: w7</text>
   <text x="300" y="468" class="th">micro-ops, one per cycle</text>
   <rect x="300" y="478" width="560" height="62" rx="5" class="unit"/>
   <text x="312" y="502" class="t">uop 0</text>
-  <text x="370" y="502" class="th">GP</text>
+  <text x="370" y="502" class="th">x</text>
   <text x="410" y="502" class="mono">reads desc</text>
   <text x="312" y="524" class="ts">allocates a slot, returns the handle in rd, latches the slot pointer</text>
   <rect x="300" y="560" width="560" height="62" rx="5" class="unit"/>
   <text x="312" y="584" class="t">uop 1</text>
-  <text x="370" y="584" class="th">FP</text>
+  <text x="370" y="584" class="th">grp</text>
   <text x="410" y="584" class="mono">reads w0 w1 w2</text>
   <text x="312" y="606" class="ts">streams into the slot</text>
   <rect x="300" y="640" width="560" height="62" rx="5" class="unit"/>
   <text x="312" y="664" class="t">uop 2</text>
-  <text x="370" y="664" class="th">FP</text>
+  <text x="370" y="664" class="th">grp</text>
   <text x="410" y="664" class="mono">reads w3 w4 w5</text>
   <text x="312" y="686" class="ts">streams into the slot</text>
   <rect x="300" y="720" width="560" height="62" rx="5" class="unit"/>
   <text x="312" y="744" class="t">uop 3</text>
-  <text x="370" y="744" class="th">FP</text>
+  <text x="370" y="744" class="th">grp</text>
   <text x="410" y="744" class="mono">reads w6 w7</text>
   <text x="312" y="766" class="ts">streams into the slot and arms the operation</text>
   <path d="M 160 493 L 300 505" class="flow"/>
@@ -170,6 +170,6 @@
   <path d="M 860 591 L 960 591" class="flowg"/>
   <path d="M 860 671 L 960 671" class="flowg"/>
   <path d="M 860 751 L 960 751" class="flowg"/>
-  <text x="36" y="810" class="tt">4 micro-ops: 1 for the GP operand + ⌈8 ÷ 3⌉ for the FP window. No staging buffer: each micro-op writes the slot directly, and the registers are free once the launch has issued.</text>
+  <text x="36" y="810" class="tt">4 micro-ops: 1 for the descriptor + ⌈8 ÷ 3⌉ for the register group. No staging buffer: each micro-op writes the slot directly, and the registers are free once the launch has issued.</text>
   <text x="24" y="858" class="tt">Purple = register lanes · blue = micro-ops · gold = the accelerator's own storage, the only copy that outlives the launch.</text>
 </svg>

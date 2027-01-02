@@ -49,6 +49,10 @@ static bool is_mpm_csr(uint32_t addr) {
     case (addr + (VX_CSR_MPM_BASE_H-VX_CSR_MPM_BASE)) : return ((value >> 32) & 0xFFFFFFFF)
 #endif
 
+uint32_t CsrUnit::hart_id(uint32_t wid, uint32_t tid) const {
+  return (core_->id() * VX_CFG_NUM_WARPS + wid) * VX_CFG_NUM_THREADS + tid;
+}
+
 Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   auto &warp = sched_.warp(wid);
   switch (addr) {
@@ -69,8 +73,7 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   // (see warp_t). mtval is read-only zero: no exception the core raises
   // carries a trap value.
   case VX_CSR_MSTATUS:
-    return warp.mstatus | MSTATUS_MPP_M
-         | (((warp.mstatus & MSTATUS_FS) == MSTATUS_FS) ? MSTATUS_SD : 0);
+    return warp.mstatus | MSTATUS_MPP_M;
   case VX_CSR_MTVEC:
     return mtvec_;
   case VX_CSR_MEPC:    return warp.mepc;
@@ -90,7 +93,12 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   case VX_CSR_FCSR:
     return fcsr_.at(wid);
 
-  case VX_CSR_MHARTID:    return (core_->id() * VX_CFG_NUM_WARPS + wid) * VX_CFG_NUM_THREADS + tid;
+  case VX_CSR_MHARTID:
+    return hart_id(wid, tid);
+  case VX_CSR_STACK_PTR:
+    return Word(VX_MEM_STACK_BASE_ADDR) - (Word(hart_id(wid, tid)) << VX_MEM_STACK_LOG2_SIZE);
+  case VX_CSR_TLS_PTR:
+    return (tls_ & ~Word(kTlsLog2Mask)) + (Word(hart_id(wid, tid)) << (tls_ & kTlsLog2Mask));
   case VX_CSR_THREAD_ID:  return tid;
   case VX_CSR_WARP_ID:    return wid;
   case VX_CSR_CORE_ID:    return core_->id();
@@ -102,6 +110,8 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
   case VX_CSR_NUM_CORES:  return uint32_t(VX_CFG_NUM_CORES) * VX_CFG_NUM_CLUSTERS;
   case VX_CSR_LOCAL_MEM_BASE: return VX_MEM_LMEM_BASE_ADDR;
   case VX_CSR_NUM_BARRIERS: return VX_CFG_NUM_BARRIERS;
+  case VX_CSR_RESIDENT_WARPS:
+    return sched_.cta_dispatcher()->resident_warps();
   case VX_CSR_MSCRATCH:   return warp.mscratch;
 
   case VX_CSR_CTA_ID:       return warp.cta_csrs.cta_id;
@@ -127,6 +137,8 @@ Word CsrUnit::get_csr(uint32_t addr, uint32_t wid, uint32_t tid) {
     return frag_stamp::frag_pid(frag_stamp::gather(warp.lane_launch, tid));
   case VX_CSR_FRAG_MASK:
     return frag_stamp::frag_mask(frag_stamp::gather(warp.lane_launch, tid), tid);
+  case VX_CSR_FRAG_ZMASK:
+    return frag_stamp::frag_zmask(frag_stamp::gather(warp.lane_launch, tid), tid);
 #endif
 #ifdef VX_CFG_EXT_TEX_ENABLE
   case VX_CSR_TEX_DESC:
@@ -287,19 +299,37 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
       CSR_READ_64(VX_CSR_MPM_TCU_TBUF_STALLS, tcu_perf.tbuf_stalls);
       CSR_READ_64(VX_CSR_MPM_TCU_TBUF_CACHE_HITS, tcu_perf.tbuf_cache_hits);
       CSR_READ_64(VX_CSR_MPM_TCU_LMEM_READS, tcu_perf.lmem_reads);
+#ifdef VX_CFG_TCU_UMMA_ENABLE
+      CSR_READ_64(VX_CSR_MPM_TCU_MMA_BUSY, tcu_perf.mma_busy);
+      CSR_READ_64(VX_CSR_MPM_TCU_OPND_WAITS, tcu_perf.opnd_waits);
+      CSR_READ_64(VX_CSR_MPM_TCU_JOB_OTHER, tcu_perf.job_other);
+      CSR_READ_64(VX_CSR_MPM_TCU_IDLE, tcu_perf.idle);
+      CSR_READ_64(VX_CSR_MPM_TCU_TMEM_XFERS, tcu_perf.tmem_xfers);
+#endif
     }
   } break;
 #endif
 #ifdef VX_CFG_EXT_DXA_ENABLE
   case VX_DCR_MPM_CLASS_DXA: {
-    auto cluster_perf = core_->socket()->cluster()->perf_stats();
+    auto socket_perf = core_->socket()->perf_stats();
+    auto lmem_perf = core_->local_mem()->perf_stats();
     switch (addr) {
-      CSR_READ_64(VX_CSR_MPM_DXA_TRANSFERS, cluster_perf.dxa.transfers);
-      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_READS, cluster_perf.dxa.gmem_reads);
-      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_DEDUP, cluster_perf.dxa.gmem_dedup);
-      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WRITES, cluster_perf.dxa.lmem_writes);
-      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_LT, cluster_perf.dxa.total_latency);
-      CSR_READ_64(VX_CSR_MPM_DXA_NOSLOT_STALLS, cluster_perf.dxa.noslot_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_TRANSFERS, socket_perf.dxa.transfers);
+      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_READS, socket_perf.dxa.gmem_reads);
+      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_DEDUP, socket_perf.dxa.gmem_dedup);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WRITES, socket_perf.dxa.lmem_writes);
+      CSR_READ_64(VX_CSR_MPM_DXA_GMEM_LT, socket_perf.dxa.total_latency);
+      CSR_READ_64(VX_CSR_MPM_DXA_NOSLOT_STALLS, socket_perf.dxa.noslot_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_ACTIVE, socket_perf.dxa.active);
+      CSR_READ_64(VX_CSR_MPM_DXA_PORT_STALLS, socket_perf.dxa.port_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_DRAIN_STALLS, socket_perf.dxa.drain_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_OUTSTANDING, socket_perf.dxa.outstanding);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_PASS_ROWS, lmem_perf.pass_rows);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_PASS_STALLS, lmem_perf.pass_dma_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WR_ROWS, lmem_perf.dma_wr_rows);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_WR_STALLS, lmem_perf.dma_wr_stalls);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_RD_ROWS, lmem_perf.dma_rd_rows);
+      CSR_READ_64(VX_CSR_MPM_DXA_LMEM_RD_STALLS, lmem_perf.dma_rd_stalls);
     }
   } break;
 #endif
@@ -328,6 +358,7 @@ Word CsrUnit::mpm_read(uint32_t addr, uint32_t perf_class) const {
       CSR_READ_64(VX_CSR_MPM_RCACHE_MISS_R, cluster_perf.rcache.read_misses);
       CSR_READ_64(VX_CSR_MPM_RCACHE_BANK_ST, cluster_perf.rcache.bank_stalls);
       CSR_READ_64(VX_CSR_MPM_RCACHE_MSHR_ST, cluster_perf.rcache.mshr_stalls);
+      CSR_READ_64(VX_CSR_MPM_RASTER_EZ_CULLED, cluster_perf.raster.earlyz_culled);
     }
   } break;
 #endif
@@ -405,13 +436,7 @@ void CsrUnit::set_csr(uint32_t addr, Word value, uint32_t wid, uint32_t tid) {
   } break;
 #endif
   case VX_CSR_SATP:
-#ifdef VX_CFG_VM_ENABLE
-    // Readback mirror only. The translation satp is device-programmed through
-    // the MMU DCR (VX_DCR_MMU_SATP_*) and fanned to every MMU from the cluster;
-    // `csrw satp` no longer drives translation (single DCR source of truth,
-    // matching the RTL where all TLBs source satp from the DCR broadcast).
-    satp_ = value;
-#endif
+    // the host programs satp through the MMU DCRs: a write is ignored
     break;
   case VX_CSR_MTVEC:
     mtvec_ = value & MTVEC_WMASK;

@@ -82,7 +82,7 @@ proc run_setup {} {
     source ${tool_dir}/xilinx_ip_gen.tcl
   }
 
-  # Module-interface registration gate for the full-system DUTs (VX_afu_wrap /
+  # Module-interface registration gate for the full-system DUTs (Vortex_gpu /
   # Vortex): run the same elaboration DRC the XRT gen_xo flow runs, so a top or
   # vortex synthesis fails fast on an unregistered SLR-crossing boundary rather
   # than after a multi-hour implementation. It stands up a throwaway -rtl
@@ -90,7 +90,7 @@ proc run_setup {} {
   # and aborts the batch on a violation. Interior DUTs (fpu, cache, ...)
   # instantiate none of the checked boundary blocks, so the gate is scoped to the
   # two full-system tops. Severity via MODULE_INTERFACE_CHECK (default error).
-  if {$top_module eq "VX_afu_wrap" || $top_module eq "Vortex"} {
+  if {$top_module eq "Vortex_gpu" || $top_module eq "Vortex"} {
     # Source at global scope (uplevel #0): xilinx_interface_check.tcl sets
     # MODULE_INTERFACE_BLOCKS as a global its check proc reads back, so it must
     # not land in this proc's local frame. krnl_name/build_dir are the inputs the
@@ -100,10 +100,20 @@ proc run_setup {} {
     set ::krnl_name $top_module
     set ::build_dir $project_name
     uplevel #0 [list source "${tool_dir}/xilinx_elab_check.tcl"]
+    # The gate alone (make <dut>-ifcheck): a violation already exited non-zero.
+    if {[info exists ::env(ELAB_CHECK_ONLY)] && $::env(ELAB_CHECK_ONLY) eq "1"} {
+      exit 0
+    }
   }
 
+  # SYNTH_VCS: the list the DUT is synthesized from, when it differs from the
+  # whole design's that the elaboration check above reads: the replicated
+  # modules' black boxes (ooc_wrap.py), read in after synthesis (OOC_DIR).
+  set synth_vcs $vcs_file
+  if {[info exists ::env(SYNTH_VCS)]} { set synth_vcs $::env(SYNTH_VCS) }
+
   source "${tool_dir}/parse_vcs_list.tcl"
-  set vlist [parse_vcs_list "${vcs_file}"]
+  set vlist [parse_vcs_list "${synth_vcs}"]
 
   set vsources_list  [lindex $vlist 0]
   set vincludes_list [lindex $vlist 1]
@@ -117,7 +127,7 @@ proc run_setup {} {
 
   # Use manual compile order so the explicit top module set below is honored.
   # In automatic-hierarchy mode Vivado can fail to validate a parameterized
-  # top (e.g. VX_afu_wrap) and silently substitute a different root module.
+  # top (e.g. Vortex_gpu) and silently substitute a different root module.
   set_property source_mgmt_mode None [current_project]
 
   # Synthesis optimization level (OPT_LEVEL env, set by the Makefile):
@@ -227,7 +237,9 @@ proc run_setup {} {
 
   # register compilation hooks
   #set_property STEPS.SYNTH_DESIGN.TCL.PRE  ${script_dir}/pre_synth_hook.tcl  [get_runs synth_1]
-  #set_property STEPS.SYNTH_DESIGN.TCL.POST ${script_dir}/post_synth_hook.tcl [get_runs synth_1]
+  if {[info exists ::env(OOC_DIR)]} {
+    set_property STEPS.SYNTH_DESIGN.TCL.POST ${script_dir}/post_synth_hook.tcl [get_runs synth_1]
+  }
   set_property STEPS.OPT_DESIGN.TCL.PRE ${script_dir}/pre_opt_hook.tcl [get_runs impl_1]
   #set_property STEPS.OPT_DESIGN.TCL.POST ${script_dir}/post_opt_hook.tcl   [get_runs impl_1]
   #set_property STEPS.POWER_OPT_DESIGN.TCL.PRE  ${script_dir}/pre_power_opt_hook.tcl  [get_runs impl_1]
@@ -242,8 +254,6 @@ proc run_setup {} {
   #set_property STEPS.ROUTE_DESIGN.TCL.POST ${script_dir}/post_route_hook.tcl [get_runs impl_1]
   #set_property STEPS.WRITE_BITSTREAM.TCL.PRE ${script_dir}/pre_bitstream_hook.tcl  [get_runs impl_1]
   #set_property STEPS.WRITE_BITSTREAM.TCL.POST  ${script_dir}/post_bitstream_hook.tcl [get_runs impl_1]
-
-  update_compile_order -fileset sources_1
 }
 
 proc run_synthesis {} {

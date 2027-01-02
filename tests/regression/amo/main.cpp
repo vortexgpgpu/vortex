@@ -49,6 +49,33 @@ static void parse_args(int argc, char **argv) {
   }
 }
 
+// Every -t and -x name must be a test this build runs in the -s/-e range: a
+// name that matches nothing would otherwise be dropped without a word.
+static bool check_test_names() {
+  std::unordered_set<std::string> in_range;
+  for (int t = testid_s; t <= testid_e; ++t) {
+    in_range.insert(testSuite->get_test(t)->name());
+  }
+  bool ok = true;
+  for (auto* names : {&selected, &excluded}) {
+    for (auto& name : *names) {
+      if (in_range.count(name) == 0) {
+        std::cerr << "Error: no test '" << name << "' in this build (it is compiled"
+                  << " out at this XLEN and extension set, or outside -s/-e)" << std::endl;
+        ok = false;
+      }
+    }
+  }
+  if (!ok) {
+    std::cerr << "Available tests:";
+    for (int t = testid_s; t <= testid_e; ++t) {
+      std::cerr << " " << testSuite->get_test(t)->name();
+    }
+    std::cerr << std::endl;
+  }
+  return ok;
+}
+
 void cleanup() {
   if (testSuite) delete testSuite;
   if (device) {
@@ -110,6 +137,10 @@ int main(int argc, char *argv[]) {
 
   testSuite = new TestSuite(device);
   if (testid_e == 0) testid_e = (int)testSuite->size() - 1;
+  if (!check_test_names()) {
+    cleanup();
+    return 1;
+  }
 
   RT_CHECK(vx_module_load_file(device, kernel_file, &module_));
   RT_CHECK(vx_module_get_kernel(module_, "main", &kernel));
@@ -139,7 +170,22 @@ int main(int argc, char *argv[]) {
       continue;
     }
 
-    std::cout << "Test" << t << ": " << name << std::endl;
+    // The lmem tests use at most 8 words plus one per hart of a block.
+    const uint32_t lmem_size = (8 + (uint32_t)(num_warps * num_threads)) * sizeof(uint32_t);
+    uint32_t grid_dim[1], block_dim[1];
+    {
+      uint32_t n = num_harts;
+      RT_CHECK(vx_kernel_max_occupancy_grid(kernel, 1, &n, lmem_size, grid_dim, block_dim));
+    }
+
+    const uint32_t test_iters = test->iters(num_harts, block_dim[0], iters);
+    std::cout << "Test" << t << ": " << name;
+    if (test_iters != iters) {
+      const uint32_t contenders = test->contenders(num_harts, block_dim[0]);
+      std::cout << " (" << test_iters << " iters per hart: " << contenders << " harts contend, "
+                << (uint64_t)contenders * test_iters << " updates per word)";
+    }
+    std::cout << std::endl;
 
     // Initialize buffers per the test's setup.
     std::memset(shared_host.data(), 0, shared_bytes);
@@ -150,12 +196,10 @@ int main(int argc, char *argv[]) {
     RT_CHECK(vx_enqueue_write(queue, per_hart_buffer, 0, per_hart_host.data(), per_hart_bytes, 0, nullptr, nullptr));
 
     kernel_arg.testid = (uint32_t)t;
+    kernel_arg.iters  = test_iters;
 
     vx_event_h launch_ev = nullptr, read_ev0 = nullptr, read_ev1 = nullptr;
     {
-      uint32_t n = num_harts;
-      uint32_t grid_dim[1], block_dim[1];
-      RT_CHECK(vx_device_max_occupancy_grid(device, 1, &n, grid_dim, block_dim));
       vx_launch_info_t li = {};
       li.struct_size  = sizeof(li);
       li.kernel       = kernel;
@@ -164,6 +208,7 @@ int main(int argc, char *argv[]) {
       li.ndim         = 1;
       li.grid_dim[0]  = grid_dim[0];
       li.block_dim[0] = block_dim[0];
+      li.lmem_size    = lmem_size;
       RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &launch_ev));
     }
 
@@ -174,7 +219,7 @@ int main(int argc, char *argv[]) {
     vx_event_release(read_ev0);
     vx_event_release(launch_ev);
 
-    int err = test->verify(num_harts, iters, shared_host.data(), per_hart_host.data());
+    int err = test->verify(num_harts, test_iters, shared_host.data(), per_hart_host.data());
     if (err != 0) {
       std::cout << "Test" << t << "-" << name << " FAILED (" << err << " errors)" << std::endl;
       errors += err;

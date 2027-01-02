@@ -22,21 +22,34 @@ PROJECT           = $($(DUT)_PRJ)
 TOP_LEVEL_ENTITY  = $(PROJECT)
 SRC_FILE          = $(PROJECT).sv
 FPU_IP            = $($(DUT)_IP)
-override CONFIGS += $($(DUT)_CFG)
-
-# The DUT's clocks besides clk (project.tcl constrains them), and how Beacon's
-# elaboration treats its RAMs (circt_elaborate.sh -m).
-export EXTRA_CLOCKS := $($(DUT)_CLOCKS)
-BEACON_MEM_MODE := $(or $($(DUT)_BEACON_MEM),off)
+# The catalog's defines go under the caller's, so a build's own flags win
+# (config.mk folds the profile under both; common.mk merges them without one).
+override CONFIGS := $($(DUT)_CFG) $(CONFIGS)
+# The catalog's replicated modules, built out of context with OOC=1
+# (common.mk).
+OOC ?= 0
+OOC_UNITS ?= $(if $(filter 1,$(OOC)),$($(DUT)_OOC))
 
 include ../common.mk
+
+# The DUT's clocks besides clk (project.tcl constrains them), the modules
+# Vivado builds as black boxes (BLACKBOX), and how Beacon's elaboration treats
+# its RAMs (circt_elaborate.sh -m) and which modules it leaves as black boxes
+# (-b). After common.mk: config.mk folds the PROFILE into CONFIGS, which these
+# may read.
+export EXTRA_CLOCKS := $($(DUT)_CLOCKS)
+export BLACKBOX := $($(DUT)_BLACKBOX)
+BEACON_MEM_MODE := $(or $($(DUT)_BEACON_MEM),off)
+BEACON_BLACKBOX := $($(DUT)_BEACON_BLACKBOX)
 
 RTL_INCLUDE = $($(DUT)_INC)
 RTL_PKGS   += $($(DUT)_PKG)
 
-ifeq ($($(DUT)_EXT),1)
+# Every DUT, as in the Yosys flow: BASE_INC copies hw/rtl/*.sv into each
+# project, and under a profile those files reference the package of every
+# extension the profile enables. Vivado analyzes every file it is given, so a
+# DUT without those packages fails on files its top never instantiates.
 include $(VORTEX_HOME)/hw/syn/extensions.mk
-endif
 
 # An AFU build reads the platform tops too, which declare one AXI master per
 # GPU memory port literally: resolve the count from the elaborated

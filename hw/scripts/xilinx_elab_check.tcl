@@ -13,17 +13,17 @@
 
 # Elaboration-time module-interface registration gate.
 #
-# Sourced from gen_xo.tcl (which already has ${krnl_name}/${vcs_file}/
-# ${build_dir}/${tool_dir} in scope and has just generated the FPU IP). Stands
-# up a throwaway in-memory elaboration with the same sources / IP / defines as
-# package_kernel.tcl, runs
+# Sourced with ${krnl_name}/${vcs_file}/${build_dir}/${tool_dir} in scope and
+# the FPU IP generated: by the XRT flow's interface_check.tcl, beside v++, and by
+# the DUT flow's project.tcl. Stands up a throwaway in-memory elaboration with
+# the same sources / IP / defines as the build, runs
 #   synth_design -rtl -flatten_hierarchy none
 # (the only netlist state on which xilinx_interface_check.tcl is valid — module
 # boundaries intact, register vs combinational drivers still visible) and runs
 # the DRC. A violation prints the full broken-path debug and aborts the batch
-# (exit 1) so the hours-long v++ implementation never starts on an unregistered
-# SLR-crossing boundary. Severity via MODULE_INTERFACE_CHECK (error|warn|off,
-# default error) inside xilinx_interface_check.tcl.
+# (exit 1), which stops the build: the XRT flow stops v++ (run_gated.sh).
+# Severity via MODULE_INTERFACE_CHECK (error|warn|off, default error) inside
+# xilinx_interface_check.tcl.
 #
 # No device part is set: the DRC inspects driver types (RTL_REG vs
 # combinational), never placement, so the partless in-memory project that
@@ -68,8 +68,7 @@ if {$mic_mode eq "off" || $mic_mode eq "0"} {
     synth_design -rtl -flatten_hierarchy none -top ${krnl_name}
 
     # check_module_interfaces prints the full broken-path detail, then throws in
-    # error mode; convert to a non-zero exit so the whole gen_xo batch aborts and
-    # no .xo is produced (build stops before v++ implementation).
+    # error mode; convert to a non-zero exit so the batch fails.
     if {[catch { source "${tool_dir}/xilinx_interface_check.tcl" } mic_msg]} {
         puts $mic_msg
         exit 1

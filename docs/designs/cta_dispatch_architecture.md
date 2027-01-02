@@ -98,9 +98,13 @@ flight. The busy tree is
 
 ### 2.1 The programming surface
 
-The host writes the KMU's DCRs (`0x010`–`0x023`, spanning
-`VX_DCR_KMU_STATE_BEGIN`..`VX_DCR_KMU_STATE_END`) and then pulses `start`.
-`VX_kmu` latches them and never reads them back, so they must all settle
+The host writes the KMU's DCRs, then pulses `start`. The DCR range begins at
+`VX_DCR_KMU_STATE_BEGIN` (`0x010`) and ends just before `VX_DCR_KMU_STATE_END`
+(`0x025`). On a device with [tensor memory](tensor_memory.md#launch-and-allocation),
+the runtime writes the per-CTA column budget to `VX_DCR_KMU_TMEM_COLS`
+(`0x024`) on every launch. A zero budget leaves occupancy unchanged.
+
+`VX_kmu` latches the DCRs and never reads them back, so they must all settle
 before `start` — which the command processor's ordered DCR-write path
 guarantees.
 
@@ -184,8 +188,8 @@ dispatcher admits it like any CTA and knows nothing of fragments.
 |---|---|
 | `PC`, `entry` | program image PC and kernel entry PC |
 | `param` | kargs pointer |
-| `ctx_id` | 8-bit launch identity, bumped every `start`, compute or draw; a draw's fragment launches carry their draw's |
-| `aligned_lmem_size`, `lmem_slots` | per-CTA LMEM footprint, rounded to `LMEM_SLOT_ALIGN`, and the slots it fits |
+| `ctx_id` | 8-bit launch identity, bumped every `start`, compute or draw; a draw's fragment launches carry their draw's; the dispatcher does not read it |
+| `aligned_lmem_size`, `lmem_slots` | per-CTA LMEM footprint, rounded to `LMEM_SLOT_ALIGN`, and the usable slot mask after any TMEM limit |
 | `args` | `grid_dim[3]`, `block_idx[3]`, `block_dim[3]`, `block_size`, `warp_step[3]`, `cluster_size`, `is_first_of_cluster`, at their `CTA_TID_WIDTH`-derived widths (§2.1) |
 | `has_lane_payload` | present only under `KMU_LANE_PAYLOAD_ENABLE`: a payload beat follows |
 
@@ -228,24 +232,24 @@ Both rules are the same idea: affinity that must not be load-balanced is
 expressed as message length, and the arb never has to unpack `data` to
 honour it.
 
-**Binding.** A COMPUTE header goes to any ready output, so a busy core's
-skid holds up to two CTAs bound to it ahead of admission. That is free while
-other CTAs remain for any core that frees a slot, but not at a grid's end:
-the last CTAs waited in a busy core's skid for a full CTA while another core
-idled (`perf_gate-fp16-mc-nt16`: one CTA waited 1,322 cycles on master). So
-the grid's last CTAs, as many as the device has warp slots, carry `tail`
-(VX_kmu, §3.3) and bind late: only to an output whose skid is empty and whose
+**Binding.** A COMPUTE header goes to any ready output, so a busy core's skid
+holds up to two CTAs bound to it ahead of admission. That is free while other
+CTAs remain for any core that frees a slot, but not at a grid's end: the last
+CTAs waited in a busy core's skid for a full CTA while another core idled
+(`perf_gate-fp16-mc-nt16`: one CTA waited 1,322 cycles on master). So the
+grid's last wave, the CTAs the device holds at once, carries `tail` (VX_kmu,
+§3.3) and binds late: only to an output whose skid is empty and whose
 consumer's `ready`, sampled while nothing was presented to it
 (`idle_ready_r`), was high. With no launch presented, the dispatcher's `ready`
-says whether a CTA alone in its cluster would be admitted now (§4.4), and a
-router's own `ready` says whether any of its outputs could take a tail CTA (an
-idle link reads `tail` set), so the rule holds at every fan-out level. A
-router acts on `tail` as it registered it a cycle earlier, which keeps its
-`ready` a function of its own registers; `tail` only rises within a launch,
-so the lag moves the boundary by one CTA. Late binding for every CTA would pay
-the bind round trip on each refill for no gain (`rt_raycast-mc` +1.3–1.9 %).
-A cluster's followers, locked behind its first member, and FRAGMENT beats
-fill the skid by room.
+says whether a CTA alone in its cluster would be admitted and started now
+(§4.4), and a router's own `ready` says whether any of its outputs could take
+a tail CTA (an idle link reads `tail` set), so the rule holds at every fan-out
+level. A router acts on `tail` as it registered it a cycle earlier, which
+keeps its `ready` a function of its own registers; `tail` only rises within a
+launch, so the lag moves the boundary by one CTA. Late binding for every CTA
+would pay the bind round trip on each refill for no gain (`rt_raycast-mc`
++1.3–1.9 %). A cluster's followers, locked behind its first member, and
+FRAGMENT beats fill the skid by room.
 
 ---
 
@@ -309,20 +313,33 @@ frame; with no raster engines it self-completes. Hence
 `busy = running | raster_start_r` ([`VX_kmu.sv:371`](../../hw/rtl/VX_kmu.sv#L371)).
 A draw is a launch like any other: its `start` takes the next `ctx_id`, and
 the kick carries it to every engine, whose fragment launches stamp it into
-their envelopes (`VX_raster_launch`). Two draws of the same fragment shader
-are therefore two contexts at the dispatcher (§5.6).
+their envelopes (`VX_raster_launch`).
 
 ### 3.3 The launch tail
 
-The KMU marks the grid's last `TAIL_CTAS` CTAs (`NUM_CLUSTERS × NUM_CORES ×
-NUM_WARPS`, the device's warp slots) with the bus's `tail` bit, which the
-fan-out binds late (§2.4). It counts the CTAs left from the grid size, a
+The KMU marks the grid's last wave with the bus's `tail` bit, which the
+fan-out binds late (§2.4): `NUM_CLUSTERS × NUM_CORES` times the CTAs a core
+holds at once, the most whose LMEM slots (`lmem_slots_r`, TMEM budgets
+included) and warps fit, a warp counting only if its registers fit
+(`dcr_num_regs` against the dispatcher's `warp_fits` test). A small counter
+recounts it one CTA per cycle after a write to the LMEM size, TMEM columns,
+register count or block size, and a `start` waits on it like the grid size
+below; a cluster's CTAs are counted singly, which can only lengthen the tail.
+A CTA that fits no core (refused by the runtime) falls back to the device's
+warp slots, `NUM_CLUSTERS × NUM_CORES × NUM_WARPS`. Earlier CTAs bind to any
+core with skid room and wait there for its warps, which hides the bind round
+trip while every core has work queued. The last wave instead binds where it
+starts first (§4.4): with only the free-warp rule, a grid of one CTA per core
+lost that queueing at every refill (sgemm_tcu 128³, 8 warps a CTA, 4 cores:
+64,334 → 66,422 rtlsim cycles), as with the device's warp slots as the tail
+nearly every such grid was all tail; with the wave it pays the bind round trip
+on its last CTAs only (65,168). It counts the CTAs left from the grid size, a
 product of the grid DCRs that it builds one shift-add per cycle after each
 grid-dimension write (`x·y`, then `·z`, each pass ending when the multiplier
 has no ones left): a few cycles for any real grid, settled long before
 `start`. A `start` that finds it still busy marks every CTA of that launch
 `tail`, which costs only the bind round trip on each refill. SimX takes the
-same count from its grid dimensions.
+same counts from its DCRs (`Kmu::wave_ctas()` at `start`).
 
 ---
 
@@ -341,13 +358,19 @@ Within one kernel every CTA has the same aligned footprint, so LMEM is
 partitioned into equal slots of pitch `stride = aligned_lmem_size`. Slot *i*
 owns bytes `[i·stride, (i+1)·stride)` **for the whole kernel**.
 
-- **Occupancy bound.** `usable_slots` = the largest *m* in `[1, NUM_WARPS]`
+- **LMEM limit.** The LMEM mask admits the largest *m* in `[1, NUM_WARPS]`
   with `m·stride ≤ LMEM_SIZE`, as a thermometer (`lmem_slots_fit` in
   `VX_gpu_pkg`). It is a kernel constant: the KMU computes it once, beside
   `aligned_lmem_size`, and every launch beat carries it as `lmem_slots`, so each
   CTA is admitted against its own kernel's map, from a flop-driven field.
   `m·stride` is constant-times-variable, so there is no divider. `stride == 0`
-  ⇒ all slots usable; a stride exceeding LMEM clamps to 1 rather than 0.
+  leaves every slot eligible under the LMEM limit. A stride exceeding LMEM clamps to one slot.
+- **TMEM limit.** With UMMA, the KMU intersects the LMEM mask with
+  `tmem_slots_fit` before registering `lmem_slots`. A nonzero budget rounds
+  up to a power of two with a minimum of 32 columns. For example, with 128
+  columns per core, a request for 33 columns per CTA allows at most two CTAs.
+  The runtime checks that a whole cluster fits before launch. Kernels still
+  call `tmem::alloc` to obtain their columns.
 - **Standalone admission.** A CTA alone in its cluster (`cluster_size <= 1`)
   takes the lowest free usable slot, a priority encode of
   `lmem_slots & ~slot_valid_r`, and is admitted while any is free. It waits
@@ -399,11 +422,13 @@ KMU rounds it) because LMEM is block-addressed; a ragged stride would target
 the wrong block.
 
 When the core has an LMEM DMA agent (`VX_CFG_EXT_DXA_ENABLE` or
-`VX_CFG_TCU_WGMMA_ENABLE`) the KMU rounds the stride to a whole LMEM bank row
+a WGMMA or UMMA tile buffer) the KMU rounds the stride to a whole LMEM bank row
 (`LMEM_NUM_BANKS × XLEN/8` bytes) instead, when that is larger: the agents
 move whole bank rows, so DXA multicast steps receivers by whole rows and a
 block-major WGMMA operand at `__local_mem()` must start one
-([tensor_core_wgmma_engine.md §2.4](tensor_core_wgmma_engine.md#24-shared-memory-descriptors)). This is
+([tensor_core_wgmma_engine.md §2.4](tensor_core_wgmma_engine.md#24-shared-memory-descriptors)).
+With `VX_CFG_TCU_SWIZZLE_ENABLE` the step is the swizzle's period, `P` bank
+rows, so every slot sees the same permutation. This is
 `LMEM_SLOT_ALIGN` in `VX_gpu_pkg`, mirrored for SimX and the runtime by
 [`lmem_slot.h`](../../sw/common/lmem_slot.h). The bank row exceeds
 `MEM_BLOCK_SIZE` only when `LMEM_NUM_BANKS` x XLEN/8 does: with the default
@@ -450,10 +475,24 @@ keeps the RAM read port to itself. What remains on the handshake is a mask
 compare against `slot_valid_r`.
 
 With `valid` low, `ready` is the idle ready the launch routers bind tail CTAs
-by (§2.4): `state == IDLE`, no retirement write, and a free slot in the slot map
-of the last admitted launch (`idle_usable_r`, all slots after reset). It reads
-registers only, as an idle beat's data is arbitrary. It is a placement hint: a
-launch that then needs a slot the map did not show waits as before.
+by (§2.4): `state == IDLE`, no retirement write, a free slot in the slot map
+of the last admitted launch (`idle_usable_r`, all slots after reset), and a
+free warp whose registers fit for each warp of a CTA of the last admitted
+size (`idle_warps_r`: `cta_size_r` against the count of `free_warps`). A slot
+alone does not say the CTA can start: slots are counted by LMEM, up to
+`NUM_WARPS`, and a CTA of several warps runs out of warps (or, with a packed
+register file, of register sets) first. A core that accepts a CTA it has no
+warps for holds it until one of its own CTAs retires, and as a CTA's warps
+exit one by one, the waiting CTA launches and the core goes back to IDLE
+before any slot frees, so the slot test alone kept binding tail CTAs to the
+same busy core: `sim_parts a100-sgemm_tcu` (4 cores, 2 CTAs resident each)
+ran 5, 4, 4 and 3 CTAs on its cores, 61,621 cycles against 48,868 once every
+core ran 4. The warp count is registered, a cycle old: the dispatcher returns
+to IDLE a cycle after its last pick, when the count holds it
+(`dispatched_warps`, which keeps clearing in IDLE as the launched warps turn
+active), and an exit shows a cycle late. It reads registers only, as an idle
+beat's data is arbitrary. It is a placement hint: a launch that then needs a
+slot or warps the hint did not show waits as before.
 
 `payload_inflight` and the second term exist only with a lane-payload
 master. After a header with `has_lane_payload`, `payload_beat` is set and
@@ -539,8 +578,46 @@ K-member cluster across two cores and each core sees fewer than K arrivals
 against a `num_peers` of K, and both sides wait forever — before any
 multicast is issued.
 
+The same sharing is why a cluster smaller than the core's CTA capacity puts
+its rendezvous in its rank-0 CTA's slot (`group_barrier`'s `cta_slot`,
+`get_local_group_id() - get_cluster_rank()`): the window alignment makes that
+slot unique per resident cluster. On one slot for the whole core, one
+cluster's arrivals complete another's generation, and an issuer multicasts
+before its own receivers are ready (`sgemm_tcu_wg-mcast-nw32`, four
+clusters of 2 per core, computes wrong results that way).
+
 Verified on `cta_cluster` (K = `NUM_WARPS` = 4), which hangs at `--cores=2`
 without the message lock and passes with it, on both SimX and rtlsim. §11.
+
+### 4.6 Register-file occupancy
+
+The register file need not hold a full register set for every warp slot
+([register_file.md](register_file.md) is the home of this mechanism; this
+section gives the dispatcher's part). Each of the core's NC =
+`ISSUE_WIDTH × NUM_OPCS` operand collectors holds `VX_CFG_GPR_ROWS`
+warp-registers; warp `w` takes register set `w / NC` of collector `w mod NC`
+and fits iff `(w / NC + 1) · R ≤ GPR_ROWS`, where R is the launch's register
+count (`VX_DCR_KMU_NUM_REGS`; 0 is every register) rounded up to a multiple
+of `GPR_ALIGN` (register_file.md §3.8). The fitting slots are a
+prefix, the first `min(NUM_WARPS, (GPR_ROWS / R) · NC)`. On the `h100` and
+`a100` profiles (512 rows per collector) that is 8, 16, 32 or 64 warps at
+256, 128, 64 or 32 registers per thread, the parts' own occupancy.
+
+- **Admission.** When it accepts a CTA from idle, the dispatcher latches the
+  fit mask (`warp_fits_r`) and the register layout (`gpr_layout`), and places
+  warps only in fitting slots. A CTA's warps, and a cluster's CTAs, must fit
+  together: the runtime refuses a larger launch with
+  `VX_ERR_OUT_OF_RESOURCES` (`check_launch_admission`), and the dispatcher
+  asserts it. A grid-less draw kick admits no CTA and is not checked; its
+  fragment warps are single-warp CTAs.
+- **Spawned warps.** `resident_mask` (the latched fit) gates `wspawn`, and
+  `VX_CSR_RESIDENT_WARPS` (`0xFC5`) reads the count, so the legacy
+  `vx_start` and `vx_spawn_threads` start only warps whose registers fit.
+- **Drained core.** The layout reloads only at a new launch, and the command
+  processor's launch sequencer starts a launch only after the previous one
+  has drained, so two kernels with different register counts are never
+  resident together. `VX_scheduler` (simulation) and SimX's dispatcher
+  assert it; `kernel-regs-256-b2b` alternates register counts back to back.
 
 ---
 
@@ -587,7 +664,7 @@ by slice, and the warps it waits for belong to earlier CTAs, which never wait on
 it. Were a later member to take the first free slice, a slice held for a moment
 by an earlier cluster's warp would shift it, and a cluster that fills the core
 could end with a rank waiting on a slice its own members hold.
-`sgemm_tcu_wg_dxa_mcast-iw4` runs that case.
+`sgemm_tcu_wg-mcast-iw4` runs that case.
 
 When a CTA's warp count is not a multiple of `ISSUE_WIDTH`, the next CTA starts
 on the slice after its last warp, so slices fill evenly and occupancy by warp
@@ -679,29 +756,17 @@ the buffered per-core busy rises — a 1-cycle device-idle gap the host's
 edge-sensitive wait latches as premature completion. Covering the accept
 cycle closes it.
 
-### 5.6 `cta_init` — the per-lane startup record
+### 5.6 Every launch enters at the image base
 
-The startup stub derives each lane's stack from its hart id, so a warp slot
-relaunched with lanes it has **not** run before must run the stub again. This
-is tracked per **lane**, not per warp (`warp_init_lanes_r`), and
-`slot_needs_init[w] = |(launch_tmask & ~warp_init_lanes_r[w])` is resolved
-per slot — off the `warp_id_n` path, so the encoder still feeds only a 1-bit
-mux. A new `ctx_id` clears the whole record, which is why the identity is
-keyed on the **launch id and not the PC**: relaunching the same kernel is
-still a distinct context. The same holds for draws: each draw's fragment
-launches carry that draw's `ctx_id` (§3.2), so a lane that ran the previous
-draw's fragments reruns the stub and starts the next draw with fresh
-thread-local state.
-
-The scheduler consumes it as:
-
-```systemverilog
-warp_pcs_n[cta_wid] = cta_init ? cta_PC : (warp_pcs[cta_wid] - from_fullPC(20));
-```
-
-Reusing a warp skips the one-time prologue and rewinds to the kernel's
-per-CTA dispatch window — a fixed 20-byte (5-instruction) sequence that
-reloads the entry pointer and kargs before re-calling.
+The dispatcher keeps no record of which warp slots or lanes have run the
+kernel prologue: every warp it launches starts at `cta_PC`, the image base,
+and runs the same fixed prologue
+([kernel_entry_and_dispatch.md](kernel_entry_and_dispatch.md) §3.6). The
+prologue's per-lane values come from the CSR unit (`VX_CSR_STACK_PTR`,
+`VX_CSR_TLS_PTR`), so a warp's instruction count does not depend on which slot
+it lands in or what that slot ran before. A per-lane or per-slot first-use
+record would make the count follow warp concurrency, which differs between
+SimX and the RTL.
 
 ---
 
@@ -726,7 +791,7 @@ output wire [NCTA_WIDTH-1:0]     schedule_cta_id;  //   its CTA id
 The scheduler retains exactly the two couplings that mutate scheduler-owned
 warp state:
 
-1. **Warp activation** on `cta_fire`/`cta_wid`/`cta_PC`/`cta_tmask`/`cta_init`
+1. **Warp activation** on `cta_fire`/`cta_wid`/`cta_PC`/`cta_tmask`
    — writes `active_warps`, `warp_pcs`, `thread_masks`
    ([`VX_scheduler.sv:175-180`](../../hw/rtl/core/VX_scheduler.sv#L175)).
 2. **`mscratch_r`** latched from `cta_param`. Per-warp state written from
@@ -767,12 +832,25 @@ from `cta_lane`.
 | `VX_CSR_CTA_CLUSTER_SIZE` | `0xCE0` | `cta_ctx_ram.cluster_size` |
 | `VX_CSR_CTA_ENTRY` | `0xCE1` | `cta_ctx_ram.entry` |
 | `VX_CSR_FRAG_POS` / `VX_CSR_FRAG_PID` | `0xCE2`–`0xCE3` | `cta_lane` low `FRAG_LANE_BITS` slice, quad-gathered (per lane, `EXT_RASTER`) |
+| `VX_CSR_STACK_PTR` | `0xCE6` | `VX_MEM_STACK_BASE_ADDR − (mhartid << VX_MEM_STACK_LOG2_SIZE)` (per lane) |
+| `VX_CSR_TLS_PTR` | `0xCE7` | TLS base + (`mhartid` << log2), from `VX_DCR_BASE_TLS_LO/HI` (per lane) |
 
 `FRAG_*` and `CTA_THREAD_ID_*` read the two views of the same lane bits — the
 CSR unit takes the slice the accessed CSR calls for
 ([`VX_csr_unit.sv:152`](../../hw/rtl/core/VX_csr_unit.sv#L152), [`:188`](../../hw/rtl/core/VX_csr_unit.sv#L188));
 for `FRAG_*` it gathers the four quarter-slices of the lane's quad back into
 one stamp.
+
+The stack and TLS pointers are a base the CSR unit forms at decode, from the
+request's first hart id, with a lane field on top. The core's share of each
+base changes only with the DCRs, so it is registered; a request adds only its
+warp's share in the low bits, and the carry selects the registered high part
+or its neighbour. Both bases are multiples of
+`NUM_LANES` fields: the stack window top is aligned to `NUM_THREADS` stacks,
+and the loader aligns the TLS base to `NUM_THREADS` blocks. So lane i's value
+is a concatenation, `{base, i}` shifted by the stride, except that the stack
+pointer runs downward: lane 0 takes its own base and lane i > 0 the field
+`NUM_LANES − i` over the request's last stack.
 
 Kernel-side helpers ([`vx_spawn2.h`](../../sw/kernel/include/vx_spawn2.h)):
 `get_local_group_id()` → `CTA_ID`, `get_cluster_size()` → `CTA_CLUSTER_SIZE`,
@@ -819,7 +897,7 @@ context (no separate storage object), `step()` returns the full
 into per-warp state via `activate_warp(wid, rec)`. The fixed-stride allocator
 mirrors line for line (`usable_slots()`, the lowest free slot for a single
 CTA, the round-robin `tail_slot_` and `win_k_` for a cluster), and the
-`model_parity` cases hold the two models' cycle counts within their tolerance.
+`sim_gate` cases hold the two models' cycle counts within their tolerance.
 
 The KMU→core transport is modelled as per-core **launch lanes**: each lane is
 a registered boundary stage feeding the dispatcher's endpoint, and the KMU
@@ -936,7 +1014,7 @@ correctly retained for retirement.)
 | [`tests/regression/cta_cluster/`](../../tests/regression/cta_cluster/) | `cluster_dim` launch + DXA multicast broadcast SAXPY; K fills one core |
 | [`tests/regression/dxa_copy_mcast/`](../../tests/regression/dxa_copy_mcast/) | multicast against the stride contract (5 CI cells) |
 | [`tests/regression/sgemm2_dxa_mcast/`](../../tests/regression/sgemm2_dxa_mcast/) | multicast under a real GEMM |
-| [`tests/regression/sgemm_tcu_wg_dxa_mcast/`](../../tests/regression/sgemm_tcu_wg_dxa_mcast/) | multicast + TCU workgroup |
+| [`tests/regression/sgemm_tcu_wg/`](../../tests/regression/sgemm_tcu_wg/) (`MCAST=2`) | multicast + TCU workgroup |
 
 ### 11.1 The coverage shape
 
@@ -951,7 +1029,7 @@ ones that can exercise the message lock.
 | `cta_cluster` | yes — K = `NUM_WARPS` | `cta_cluster-mc`, `cta_cluster-2c2s` |
 | `dxa_copy_mcast` | yes — K = receiver count | `dxa_copy_mcast-mc`, `dxa_copy_mcast-2c2s` |
 | `sgemm2_dxa_mcast` | yes | `sgemm2_dxa_mcast-mc` |
-| `sgemm_tcu_wg_dxa_mcast` | yes | `sgemm_tcu_wg_dxa_mcast-mc` |
+| `sgemm_tcu_wg` (`MCAST`) | yes | `sgemm_tcu_wg-mcast-mc` |
 
 Before those cells, every one of the 18 cluster/multicast cells ran at 1
 cluster × 1 core, where each fan-out level is 1-wide and the lock never
@@ -980,7 +1058,7 @@ clustering rather than that.
 | `dxa_copy_mcast-mc` | 2 cores + L2 | simx, rtlsim | simx, rtlsim |
 | `dxa_copy_mcast-2c2s` | 2 clusters × 2 cores + L2 | simx, rtlsim | simx, rtlsim |
 | `sgemm2_dxa_mcast-mc` | 2 cores + L2 | simx, rtlsim | — |
-| `sgemm_tcu_wg_dxa_mcast-mc` | 2 cores + L2 | simx, rtlsim | — |
+| `sgemm_tcu_wg-mcast-mc` | 2 cores + L2 | simx, rtlsim | — |
 
 `cta_cluster-mc` is the direct guard: it is the configuration measured to
 deadlock without the message lock, on the app whose whole purpose is to
@@ -988,7 +1066,7 @@ exercise `cluster_dim`.
 
 ### 11.3 What is still uncovered
 
-- **No `model_parity` cell exercises the lock.** Every parity cell runs either
+- **No `sim_gate` cell exercises the lock.** Every parity cell runs either
   `cluster_dim = 1` or a single core, so none of them constrains SimX and RTL
   to agree on *clustered* multi-core timing. The two models arrive at
   co-residency differently — the RTL fan-out picks a ready core, SimX hands the

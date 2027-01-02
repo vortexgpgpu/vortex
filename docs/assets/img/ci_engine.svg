@@ -62,7 +62,7 @@
   <text x="1142" y="116" class="ts">blackbox — ci/blackbox.sh --driver … --app …</text>
   <text x="1142" y="132" class="ts">make-run — make -C &lt;dir&gt; run-&lt;driver&gt;</text>
   <text x="1142" y="148" class="ts">script — any command; host flows</text>
-  <text x="1142" y="172" class="ts">check: model_parity | perf_gate (optional)</text>
+  <text x="1142" y="172" class="ts">check: sim_gate (optional)</text>
   <path d="M 670 152 L 700 152" class="flow"/>
   <path d="M 1100 152 L 1130 152" class="flow"/>
   <rect x="24" y="296" width="1512" height="270" class="grp"/>
@@ -94,9 +94,9 @@
   <text x="1142" y="334" class="tb">ci/test_runner.py</text>
   <text x="1142" y="356" class="ts">one test function: run the case, assert a</text>
   <text x="1142" y="372" class="ts">clean exit</text>
-  <text x="1142" y="396" class="ts">model_parity: run simx and rtlsim, compare</text>
+  <text x="1142" y="396" class="ts">sim_gate: run simx and rtlsim, compare</text>
   <text x="1142" y="412" class="ts">instructions and cycles</text>
-  <text x="1142" y="436" class="ts">perf_gate: compare rtlsim cycles with the</text>
+  <text x="1142" y="436" class="ts">and rtlsim cycles with the</text>
   <text x="1142" y="452" class="ts">checked-in baseline</text>
   <path d="M 650 442 L 680 442" class="flow"/>
   <path d="M 1100 442 L 1130 442" class="flow"/>
@@ -125,8 +125,8 @@
   <text x="1142" y="650" class="tb">outputs</text>
   <text x="1142" y="672" class="ts">JUnit XML per cell → the GitHub test report</text>
   <text x="1142" y="688" class="ts">PARITY: and PERF: lines in the log</text>
-  <text x="1142" y="712" class="ts">ci/baselines/perf/&lt;category&gt;.json</text>
-  <text x="1142" y="728" class="ts">read by perf_gate, written only by its update command</text>
+  <text x="1142" y="712" class="ts">ci/baselines/sim_gate/&lt;suite&gt;.json</text>
+  <text x="1142" y="728" class="ts">read by sim_gate, written only by its update command</text>
   <path d="M 650 708 L 680 708" class="flow"/>
   <path d="M 1100 708 L 1130 708" class="flow"/>
   <path d="M 1333 550 L 1333 590 L 890 590 L 890 628" class="flow"/>

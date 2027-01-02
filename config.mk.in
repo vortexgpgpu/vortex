@@ -68,6 +68,18 @@ VRT_HOME ?= /usr/local
 # that breaks a rule of VX_config.toml stops make after gen_config.py prints it.
 vx_xconfigs = $(shell python3 $(VORTEX_HOME)/ci/gen_config.py --config=$(VORTEX_HOME)/VX_config.toml --cflags='$(1)')$(if $(filter 0,$(.SHELLSTATUS)),,$(error gen_config.py rejected CONFIGS))
 
+# The flags in $(1) a simulator or runtime build compiles with and keys its
+# build on: all but the -D flags only kernel and test sources name, in one
+# order (ci/sim_defines.py, which the CI planner's build count also uses). A
+# define only a test's kernel reads would otherwise rebuild an identical model.
+vx_sim_configs = $(shell python3 $(VORTEX_HOME)/ci/sim_defines.py --home=$(VORTEX_HOME) --cache=$(ROOT_DIR)/.sim_defines.json --cflags='$(1)')$(if $(filter 0,$(.SHELLSTATUS)),,$(error sim_defines.py failed on CONFIGS))
+
+# Whether a sub-make sees this make's CONFIGS: make exports a variable that came
+# from the environment or the command line (tests/config_dir.mk).
+ifndef VX_CALLER_SEEN
+VX_CONFIGS_EXPORTED := $(filter environment command,$(firstword $(origin CONFIGS)))
+endif
+
 # Hardware profile (profiles/<name>.json), folded into CONFIGS once here so every
 # flow that includes config.mk builds the same machine. Explicit -D flags in
 # CONFIGS win over the profile.
@@ -86,4 +98,11 @@ override CONFIGS := $(PROFILE_CONFIGS)
 else
 CONFIGS := $(PROFILE_CONFIGS)
 endif
+endif
+
+# The caller's configuration, before an including Makefile appends its own
+# flags (tests/config_dir.mk).
+ifndef VX_CALLER_SEEN
+VX_CALLER_SEEN := 1
+VX_BASE_CONFIGS := $(CONFIGS)
 endif

@@ -41,10 +41,12 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 `endif
 
     output wire             sched_empty,
+    output wire             sched_sent,
     output wire             store_empty,
     output wire             busy,
 
 `ifdef VX_CFG_LMEM_ENABLE
+    input wire              lmem_store_empty,
     VX_lsu_mem_if.master    lmem_if,
 `endif
     VX_mem_bus_if.master    dcache_bus_if [DCACHE_CHANNELS]
@@ -123,12 +125,20 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     wire req_is_pair_hi  = 1'b0;
 `endif
 
-    // Wide FP loads (vx_flw.d/.q, LSU_WIDE_ENABLE): one instruction whose
+    // Wide loads (vx_flw.d/.q, LSU_WIDE_ENABLE): one instruction whose
     // threads each read 2 or 4 words. The packet is served in passes of one
-    // request each; a request's lanes carry XLEN-bit slots, thread-major: lane
-    // l of pass j serves slot f = j * NUM_LANES + l, which is slot f % S of the
-    // packet's thread f / S, S slots to a thread (16 or 8 bytes / XLENB). The
-    // passes are formed at the block's input, ahead of the AGU: the input
+    // request each; a request's lanes carry XLEN-bit slots, S to a thread (16
+    // or 8 bytes / XLENB). Every slot of a thread rides a lane of the thread's
+    // own D-cache channel, the group of LPC lanes the coalescer merges into one
+    // port, as the thread's other accesses do: each port keeps its own order
+    // up to the banks, and only that orders a thread's load behind its older
+    // store to the same word. A channel's LPC * S slots are thread-major,
+    // slot q of the group being slot q % S of its thread q / S, and pass j
+    // takes the group's LPC slots (j + rot) % S, rot stepping one every
+    // channels / S channels: a pass's lanes thus read LPC consecutive words in
+    // each channel, at every residue modulo NUM_LANES words, as unit-stride
+    // as one run of NUM_LANES words for the coalescer and the local-memory
+    // banks. The passes are formed at the block's input, ahead of the AGU: the input
     // packet is held while each pass goes through the AGU stages as an entry of
     // its own, carrying its pass, its lanes' mask and whether it is the
     // packet's first or last active pass. A pass without an active thread
@@ -173,7 +183,16 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end else begin : g_d_pass0
         assign d_pass = '0;
     end
+    // the lanes of one D-cache channel
+    localparam LPC = NUM_LANES / DCACHE_CHANNELS;
+    `STATIC_ASSERT ((LPC * DCACHE_CHANNELS) == NUM_LANES, ("invalid parameter: DCACHE_CHANNELS=%0d", DCACHE_CHANNELS))
+    wire [WSLOTS-1:0][NUM_LANES-1:0] q_lane_mask;
+    wire [DSLOTS-1:0][NUM_LANES-1:0] d_lane_mask;
     for (genvar l = 0; l < NUM_LANES; ++l) begin : g_wide_lanes
+        // the lane's channel, and the pass rotation of its slot runs
+        localparam C    = l / LPC;
+        localparam Q_ROT = (DCACHE_CHANNELS >= WSLOTS) ? (C / (DCACHE_CHANNELS / WSLOTS)) : C;
+        localparam D_ROT = (DCACHE_CHANNELS >= DSLOTS) ? (C / (DCACHE_CHANNELS / DSLOTS)) : C;
         wire [WSLOTS-1:0][`VX_CFG_XLEN-1:0] q_base;
         wire [WSLOTS-1:0]                   q_mask;
         wire [WSLOTS-1:0][3:0]              q_off;
@@ -181,14 +200,21 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         wire [DSLOTS-1:0]                   d_mask;
         wire [DSLOTS-1:0][3:0]              d_off;
         for (genvar j = 0; j < WSLOTS; ++j) begin : g_q
-            assign q_base[j] = execute_in_if.data.rs1_data[(j * NUM_LANES + l) / WSLOTS];
-            assign q_mask[j] = execute_in_if.data.header.tmask[(j * NUM_LANES + l) / WSLOTS];
-            assign q_off[j]  = 4'(((j * NUM_LANES + l) % WSLOTS) * XLENB);
+            // the lane's slot in its channel's run, and that slot's thread
+            localparam Q = (((j + Q_ROT) % WSLOTS) * LPC) + (l % LPC);
+            localparam T = (C * LPC) + (Q / WSLOTS);
+            assign q_base[j] = execute_in_if.data.rs1_data[T];
+            assign q_mask[j] = execute_in_if.data.header.tmask[T];
+            assign q_off[j]  = 4'((Q % WSLOTS) * XLENB);
+            assign q_lane_mask[j][l] = q_mask[j];
         end
         for (genvar j = 0; j < DSLOTS; ++j) begin : g_d
-            assign d_base[j] = execute_in_if.data.rs1_data[(j * NUM_LANES + l) / DSLOTS];
-            assign d_mask[j] = execute_in_if.data.header.tmask[(j * NUM_LANES + l) / DSLOTS];
-            assign d_off[j]  = 4'(((j * NUM_LANES + l) % DSLOTS) * XLENB);
+            localparam Q = (((j + D_ROT) % DSLOTS) * LPC) + (l % LPC);
+            localparam T = (C * LPC) + (Q / DSLOTS);
+            assign d_base[j] = execute_in_if.data.rs1_data[T];
+            assign d_mask[j] = execute_in_if.data.header.tmask[T];
+            assign d_off[j]  = 4'((Q % DSLOTS) * XLENB);
+            assign d_lane_mask[j][l] = d_mask[j];
         end
         assign in_base[l] = in_q ? q_base[in_pass_r] : (in_d ? d_base[d_pass] : execute_in_if.data.rs1_data[l]);
         assign in_mask[l] = in_q ? q_mask[in_pass_r] : (in_d ? d_mask[d_pass] : execute_in_if.data.header.tmask[l]);
@@ -196,10 +222,10 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end
     // whether a pass has an active thread
     for (genvar j = 0; j < WSLOTS; ++j) begin : g_q_used
-        assign q_used[j] = | execute_in_if.data.header.tmask[(j * NUM_LANES) / WSLOTS +: `MAX(NUM_LANES / WSLOTS, 1)];
+        assign q_used[j] = | q_lane_mask[j];
     end
     for (genvar j = 0; j < DSLOTS; ++j) begin : g_d_used
-        assign d_used[j] = | execute_in_if.data.header.tmask[(j * NUM_LANES) / DSLOTS +: `MAX(NUM_LANES / DSLOTS, 1)];
+        assign d_used[j] = | d_lane_mask[j];
     end
     assign wide_used = in_q ? q_used : (in_d ? WSLOTS'(d_used) : '0);
 
@@ -291,10 +317,24 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end else begin : g_no_in_stack
         assign in_stack = '0;
     end
+    // an atomic other than LR in the I/O window faults too (VX_alu_int)
+    wire in_is_rmw = (execute_in_if.data.op_args.lsu.amo_op != AMO_OP_LR);
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_in_fault
         wire [2:0] rs1_lo = execute_in_if.data.rs1_data[i][2:0];
-        assign in_fault_in[i] = (rs1_lo[1:0] != 2'b00) || (in_is_d && rs1_lo[2]) || (in_is_pair && in_stack[i]);
+        assign in_fault_in[i] = (rs1_lo[1:0] != 2'b00) || (in_is_d && rs1_lo[2]) || (in_is_pair && in_stack[i])
+                             || (in_is_rmw && in_io_window(execute_in_if.data.rs1_data[i]));
     end
+`elsif VX_CFG_EXT_A_ENABLE
+    // an atomic other than LR with an active lane in the I/O window faults
+    // (VX_alu_int): rs1 is compared beside the adder, and one bit rides the
+    // address stages
+    localparam STK_W = 1;
+    wire in_io_in, in_io_agu, in_io;
+    wire [NUM_LANES-1:0] in_io_lane;
+    for (genvar i = 0; i < NUM_LANES; ++i) begin : g_in_io
+        assign in_io_lane[i] = execute_in_if.data.header.tmask[i] && in_io_window(execute_in_if.data.rs1_data[i]);
+    end
+    assign in_io_in = (execute_in_if.data.op_args.lsu.amo_op != AMO_OP_LR) && (| in_io_lane);
 `else
     localparam STK_W = 0;
 `endif
@@ -312,11 +352,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .valid_in  (agu_valid_in),
         .ready_in  (agu_ready_in),
     `ifdef LSU_WIDE_ENABLE
-        .data_in   ({in_wide,  lin_addr_in,  execute_in_if.data  `ifdef LSU_PAIR_STACK_FAULT , in_fault_in `endif}),
-        .data_out  ({agu_wide, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `endif}),
+        .data_in   ({in_wide,  lin_addr_in,  execute_in_if.data  `ifdef LSU_PAIR_STACK_FAULT , in_fault_in `elsif VX_CFG_EXT_A_ENABLE , in_io_in `endif}),
+        .data_out  ({agu_wide, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `elsif VX_CFG_EXT_A_ENABLE , in_io_agu `endif}),
     `else
-        .data_in   ({lin_addr_in,  execute_in_if.data  `ifdef LSU_PAIR_STACK_FAULT , in_fault_in `endif}),
-        .data_out  ({lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `endif}),
+        .data_in   ({lin_addr_in,  execute_in_if.data  `ifdef LSU_PAIR_STACK_FAULT , in_fault_in `elsif VX_CFG_EXT_A_ENABLE , in_io_in `endif}),
+        .data_out  ({lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `elsif VX_CFG_EXT_A_ENABLE , in_io_agu `endif}),
     `endif
         .valid_out (execute_agu_if.valid),
         .ready_out (execute_agu_if.ready)
@@ -352,11 +392,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .valid_in  (execute_agu_if.valid),
         .ready_in  (execute_agu_if.ready),
     `ifdef LSU_WIDE_ENABLE
-        .data_in   ({agu_wide, full_addr_agu, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `endif}),
-        .data_out  ({swz_wide, full_addr,     lin_addr,     execute_if.data     `ifdef LSU_PAIR_STACK_FAULT , in_fault `endif}),
+        .data_in   ({agu_wide, full_addr_agu, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `elsif VX_CFG_EXT_A_ENABLE , in_io_agu `endif}),
+        .data_out  ({swz_wide, full_addr,     lin_addr,     execute_if.data     `ifdef LSU_PAIR_STACK_FAULT , in_fault `elsif VX_CFG_EXT_A_ENABLE , in_io `endif}),
     `else
-        .data_in   ({full_addr_agu, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `endif}),
-        .data_out  ({full_addr,     lin_addr,     execute_if.data     `ifdef LSU_PAIR_STACK_FAULT , in_fault `endif}),
+        .data_in   ({full_addr_agu, lin_addr_agu, execute_agu_if.data `ifdef LSU_PAIR_STACK_FAULT , in_fault_agu `elsif VX_CFG_EXT_A_ENABLE , in_io_agu `endif}),
+        .data_out  ({full_addr,     lin_addr,     execute_if.data     `ifdef LSU_PAIR_STACK_FAULT , in_fault `elsif VX_CFG_EXT_A_ENABLE , in_io `endif}),
     `endif
         .valid_out (execute_if.valid),
         .ready_out (execute_if.ready)
@@ -500,6 +540,16 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     `else
         assign mem_req_attr_struct[i].is_addr_local = 1'b0;
     `endif
+        // make_hart_id(cid, wid, tid) — packed concatenation, low bits = tid,
+        // the warp thread: the packet's first thread plus the lane. LR/SC
+        // reservations are keyed by it, so two packets of one warp must not
+        // share an id; the OM ingress pairs an export's colour and depth
+        // beats by its warp bits.
+        wire [HART_ID_WIDTH-1:0] lane_hart_id = HART_ID_WIDTH'(
+            (HART_ID_WIDTH'(core_id) << (NW_BITS + NT_BITS))
+          | (HART_ID_WIDTH'(execute_if.data.header.wid) << NT_BITS)
+          | (HART_ID_WIDTH'(execute_if.data.header.pid) * HART_ID_WIDTH'(NUM_LANES) + HART_ID_WIDTH'(i))
+        );
     `ifdef VX_CFG_EXT_A_ENABLE
         amo_req_t lane_amo;
         assign lane_amo.amo_valid    = execute_if.data.op_args.lsu.amo_valid;
@@ -518,20 +568,23 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         // merge decision from lane 0's attribute
         assign lane_amo.amo_wide     = req_is_pair;
     `endif
-        // make_hart_id(cid, wid, tid) — packed concatenation, low bits = tid,
-        // the warp thread: the packet's first thread plus the lane. LR/SC
-        // reservations are keyed by it, so two packets of one warp must not
-        // share an id.
-        assign lane_amo.hart_id      = HART_ID_WIDTH'(
-            (HART_ID_WIDTH'(core_id) << (NW_BITS + NT_BITS))
-          | (HART_ID_WIDTH'(execute_if.data.header.wid) << NT_BITS)
-          | (HART_ID_WIDTH'(execute_if.data.header.pid) * HART_ID_WIDTH'(NUM_LANES) + HART_ID_WIDTH'(i))
-        );
+        assign lane_amo.hart_id      = lane_hart_id;
+        assign mem_req_attr_struct[i].amo = lane_amo;
+    `elsif VX_CFG_EXT_OM_ENABLE
+        // EXT_A disabled: the sideband carries only the warp part of the hart
+        // id, which the OM ingress reads; the rest is tied to zero so it is
+        // trimmed and doesn't propagate as 'x under --x-assign unique.
+        amo_req_t lane_amo;
+        always_comb begin
+            lane_amo         = '0;
+            lane_amo.hart_id = lane_hart_id & ~HART_ID_WIDTH'((1 << NT_BITS) - 1);
+        end
         assign mem_req_attr_struct[i].amo = lane_amo;
     `else
         // EXT_A disabled: tie the AMO sideband to zero so the bits don't
         // propagate as 'x under --x-assign unique.
         assign mem_req_attr_struct[i].amo = '0;
+        `UNUSED_VAR (lane_hart_id)
     `endif
         assign mem_req_attr[i] = mem_req_attr_struct[i];
     end
@@ -655,7 +708,8 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     // out at memory
     wire pkt_open;
 
-    // misaligned atomics, and register-pair atomics in the stack window
+    // misaligned atomics, register-pair atomics in the stack window, and
+    // atomics other than LR in the I/O window
 
     // An atomic with an active lane whose address (rs1: an atomic's AGU sum
     // has no offset) is not aligned to the access size performs no access: its warp traps through the atomic's
@@ -675,15 +729,20 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     wire [NUM_LANES-1:0] req_lane_mis;
 `ifdef LSU_PAIR_STACK_FAULT
     assign req_lane_mis = execute_if.data.header.tmask & in_fault;
+    wire req_io = 1'b0;
 `else
     wire req_is_d = (inst_lsu_wsize(execute_if.data.op_type) == 2'd3);
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_req_lane_mis
         assign req_lane_mis[i] = execute_if.data.header.tmask[i]
                               && ((lin_addr[i][1:0] != 2'b00) || (req_is_d && lin_addr[i][2]));
     end
+    // in_io: an atomic other than LR with an active lane in the I/O window,
+    // staged with the address; it joins the fault beside the lanes' reduction
+    // rather than through it
+    wire req_io = in_io;
 `endif
     reg fault_open_r;
-    assign req_fault = execute_if.data.op_args.lsu.amo_valid && (fault_open_r || (| req_lane_mis));
+    assign req_fault = execute_if.data.op_args.lsu.amo_valid && (fault_open_r || req_io || (| req_lane_mis));
     always @(posedge clk) begin
         if (reset) begin
             fault_open_r <= 1'b0;
@@ -852,18 +911,33 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     end
 
     // store data formatting
+`ifdef VX_CFG_XLEN_64
+`ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+    // A store's bytesel names the word of rs2 it sends: the high word for a
+    // packed fragment word at offset 4 (VX_uop_packld), else the register.
+    wire st_hi_word = execute_if.data.header.bytesel[2];
+`else
+    wire st_hi_word = 1'b0;
+`endif
+`endif
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_mem_req_data
+    `ifdef VX_CFG_XLEN_64
+        wire [`VX_CFG_XLEN-1:0] st_data = st_hi_word ? `VX_CFG_XLEN'(execute_if.data.rs2_data[i][63:32])
+                                                     : execute_if.data.rs2_data[i];
+    `else
+        wire [`VX_CFG_XLEN-1:0] st_data = execute_if.data.rs2_data[i];
+    `endif
         always @(*) begin
-            mem_req_data[i] = execute_if.data.rs2_data[i];
+            mem_req_data[i] = st_data;
             case (req_align[i])
-                1: mem_req_data[i][`VX_CFG_XLEN-1:8]  = execute_if.data.rs2_data[i][`VX_CFG_XLEN-9:0];
-                2: mem_req_data[i][`VX_CFG_XLEN-1:16] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-17:0];
-                3: mem_req_data[i][`VX_CFG_XLEN-1:24] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-25:0];
+                1: mem_req_data[i][`VX_CFG_XLEN-1:8]  = st_data[`VX_CFG_XLEN-9:0];
+                2: mem_req_data[i][`VX_CFG_XLEN-1:16] = st_data[`VX_CFG_XLEN-17:0];
+                3: mem_req_data[i][`VX_CFG_XLEN-1:24] = st_data[`VX_CFG_XLEN-25:0];
             `ifdef VX_CFG_XLEN_64
-                4: mem_req_data[i][`VX_CFG_XLEN-1:32] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-33:0];
-                5: mem_req_data[i][`VX_CFG_XLEN-1:40] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-41:0];
-                6: mem_req_data[i][`VX_CFG_XLEN-1:48] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-49:0];
-                7: mem_req_data[i][`VX_CFG_XLEN-1:56] = execute_if.data.rs2_data[i][`VX_CFG_XLEN-57:0];
+                4: mem_req_data[i][`VX_CFG_XLEN-1:32] = st_data[`VX_CFG_XLEN-33:0];
+                5: mem_req_data[i][`VX_CFG_XLEN-1:40] = st_data[`VX_CFG_XLEN-41:0];
+                6: mem_req_data[i][`VX_CFG_XLEN-1:48] = st_data[`VX_CFG_XLEN-49:0];
+                7: mem_req_data[i][`VX_CFG_XLEN-1:56] = st_data[`VX_CFG_XLEN-57:0];
             `endif
                 default:;
             endcase
@@ -1087,9 +1161,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         .tcu_mem_if       (tcu_mem_if),
     `endif
         .sched_empty      (sched_empty),
+        .sched_sent       (sched_sent),
         .store_empty      (store_empty),
         .busy             (busy),
     `ifdef VX_CFG_LMEM_ENABLE
+        .lmem_store_empty (lmem_store_empty),
         .lmem_if          (lmem_if),
     `endif
         .dcache_bus_if    (dcache_bus_if)
@@ -1222,18 +1298,6 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 
     reg [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] rsp_data;
 
-`ifdef VX_CFG_EXT_F_ENABLE
-    // apply nan-boxing to flw outputs
-    wire rsp_is_float = (get_reg_type(rsp_hdr.rd) == REG_TYPE_F);
-`else
-    wire rsp_is_float = 0;
-`endif
-`ifndef VX_CFG_XLEN_64
-`ifndef VX_CFG_EXT_ZFHMIN_ENABLE
-    `UNUSED_VAR (rsp_is_float)
-`endif
-`endif
-
     for (genvar i = 0; i < NUM_LANES; i++) begin : g_rsp_data
     `ifdef VX_CFG_XLEN_64
         wire [63:0] rsp_data64 = mem_rsp_data[i];
@@ -1247,15 +1311,11 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         always @(*) begin
             case (inst_lsu_fmt(rsp_op_type))
             LSU_FMT_B:  rsp_data[i] = `VX_CFG_XLEN'(signed'(rsp_data8));
-        `ifdef VX_CFG_EXT_ZFHMIN_ENABLE
-            LSU_FMT_H:  rsp_data[i] = rsp_is_float ? {{(`VX_CFG_XLEN-16){1'b1}}, rsp_data16} : `VX_CFG_XLEN'(signed'(rsp_data16));
-        `else
             LSU_FMT_H:  rsp_data[i] = `VX_CFG_XLEN'(signed'(rsp_data16));
-        `endif
             LSU_FMT_BU: rsp_data[i] = `VX_CFG_XLEN'(unsigned'(rsp_data8));
             LSU_FMT_HU: rsp_data[i] = `VX_CFG_XLEN'(unsigned'(rsp_data16));
         `ifdef VX_CFG_XLEN_64
-            LSU_FMT_W:  rsp_data[i] = rsp_is_float ? (`VX_CFG_XLEN'(rsp_data32) | 64'hffffffff00000000) : `VX_CFG_XLEN'(signed'(rsp_data32));
+            LSU_FMT_W:  rsp_data[i] = `VX_CFG_XLEN'(signed'(rsp_data32));
             LSU_FMT_WU: rsp_data[i] = `VX_CFG_XLEN'(unsigned'(rsp_data32));
             LSU_FMT_D:  rsp_data[i] = `VX_CFG_XLEN'(signed'(rsp_data64));
         `else

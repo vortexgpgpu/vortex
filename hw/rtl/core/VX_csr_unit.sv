@@ -48,12 +48,11 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 
     `UNUSED_SPARAM (INSTANCE_ID)
     localparam PID_BITS = `CLOG2(`VX_CFG_NUM_THREADS / NUM_LANES);
-    localparam LANE_BITS = `CLOG2(NUM_LANES);
 
     `UNUSED_VAR (execute_if.data.rs3_data)
 
     wire [`VX_CSR_ADDR_BITS-1:0] csr_addr = execute_if.data.op_args.csr.addr;
-    wire [RV_REGS_BITS-1:0] csr_imm = execute_if.data.op_args.csr.imm5;
+    wire [4:0] csr_imm = execute_if.data.op_args.csr.imm5;
 
     // A request is held for one cycle before it may fire: the CTA context RAMs
     // are read in that cycle, and the CSR decode is registered in it.
@@ -160,20 +159,84 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     assign fcsr_wid = execute_if.data.header.wid;
 `endif
 
-    // An mstatus access holds its warp from decode until it has fired.
-    assign sched_csr_if.csr_unlock = csr_req_fire && execute_if.data.header.eop && (csr_addr == `VX_CSR_MSTATUS);
-
     // Per-lane CSRs
 
-    // Thread ids are the lane index on top of a per-request base.
+    // A per-lane CSR is a base, formed at decode, with a lane field on top:
+    // - the thread ids: the lane index;
+    // - the TLS pointer, base + (mhartid << log2): the lane index shifted by the
+    //   block's log2 size;
+    // - the stack pointer, STACK_BASE - (mhartid << STACK_LOG2): lane 0 takes its
+    //   own base, and lane i > 0 the stack NUM_LANES - i above the request's
+    //   last lane.
+    // Every base is a multiple of NUM_LANES fields, so the field is concatenated.
+    localparam TLS_LOG2_BITS = 4;
+    localparam STACK_LOG2    = `VX_MEM_STACK_LOG2_SIZE;
+    localparam [`VX_CFG_XLEN-1:0] STACK_BASE = `VX_CFG_XLEN'(`VX_MEM_STACK_BASE_ADDR);
+
+    // mhartid is dense, core_hart + warp_hart + lane, for any NUM_WARPS:
+    // core_hart = core * NUM_WARPS * NUM_THREADS, warp_hart = wid * NUM_THREADS
+    // + pid * NUM_LANES.
+    localparam WARP_HART_BITS = `UP(NW_BITS + NT_BITS);
     wire [`VX_CFG_XLEN-1:0] wtid_base = (PID_BITS != 0) ? `VX_CFG_XLEN'(execute_if.data.header.pid * NUM_LANES) : '0;
-    // mhartid is dense, (core * NUM_WARPS + wid) * NUM_THREADS + tid, for any NUM_WARPS
-    wire [`VX_CFG_XLEN-1:0] gtid_base = ((`VX_CFG_XLEN'(core_id) * `VX_CFG_XLEN'(`VX_CFG_NUM_WARPS)
-                                       + `VX_CFG_XLEN'(execute_if.data.header.wid)) << NT_BITS)
-                                      + wtid_base;
+    wire [WARP_HART_BITS-1:0] warp_hart = (WARP_HART_BITS'(execute_if.data.header.wid) << NT_BITS)
+                                        | WARP_HART_BITS'(wtid_base);
+
+    // VX_DCR_BASE_TLS_LO/HI: {base, log2}, the base aligned to NUM_THREADS blocks
+    wire [TLS_LOG2_BITS-1:0] tls_log2 = sched_csr_if.csr_tls[TLS_LOG2_BITS-1:0];
+    wire [`VX_CFG_XLEN-1:0]  tls_base = {sched_csr_if.csr_tls[`VX_CFG_XLEN-1:TLS_LOG2_BITS], TLS_LOG2_BITS'(0)};
+
+    // The core's share of each base, which changes only with the DCRs between
+    // launches, is registered, so a request adds only its warp's share, which
+    // spans the low K bits: the low bits add, and the carry or borrow selects
+    // the registered high part or its neighbour, registered a cycle later (the
+    // DCRs settle long before a launch). The stack pointer's lane base
+    // is the stack NUM_LANES below the request's own.
+    localparam K_HART = WARP_HART_BITS;
+    localparam K_SP   = WARP_HART_BITS + STACK_LOG2;
+    localparam K_TLS  = WARP_HART_BITS + (1 << TLS_LOG2_BITS) - 1;
+    `STATIC_ASSERT (K_SP < `VX_CFG_XLEN && K_TLS < `VX_CFG_XLEN, ("invalid parameter"))
+
+    wire [`VX_CFG_XLEN-1:0] core_hart    = (`VX_CFG_XLEN'(core_id) * `VX_CFG_XLEN'(`VX_CFG_NUM_WARPS)) << NT_BITS;
+    wire [`VX_CFG_XLEN-1:0] core_sp      = STACK_BASE - (core_hart << STACK_LOG2);
+    wire [`VX_CFG_XLEN-1:0] core_sp_last = STACK_BASE - ((core_hart + `VX_CFG_XLEN'(NUM_LANES)) << STACK_LOG2);
+    wire [`VX_CFG_XLEN-1:0] core_tls     = tls_base + (core_hart << tls_log2);
+
+    reg [`VX_CFG_XLEN-1:0] core_hart_r, core_sp_r, core_sp_last_r, core_tls_r;
+    reg [`VX_CFG_XLEN-K_HART-1:0] core_hart_p1_r;
+    reg [`VX_CFG_XLEN-K_SP-1:0]   core_sp_m1_r, core_sp_last_m1_r;
+    reg [`VX_CFG_XLEN-K_TLS-1:0]  core_tls_p1_r;
+    reg [TLS_LOG2_BITS-1:0] tls_log2_r;
+    always @(posedge clk) begin
+        core_hart_r       <= core_hart;
+        core_sp_r         <= core_sp;
+        core_sp_last_r    <= core_sp_last;
+        core_tls_r        <= core_tls;
+        core_hart_p1_r    <= core_hart_r[`VX_CFG_XLEN-1:K_HART] + 1'b1;
+        core_sp_m1_r      <= core_sp_r[`VX_CFG_XLEN-1:K_SP] - 1'b1;
+        core_sp_last_m1_r <= core_sp_last_r[`VX_CFG_XLEN-1:K_SP] - 1'b1;
+        core_tls_p1_r     <= core_tls_r[`VX_CFG_XLEN-1:K_TLS] + 1'b1;
+        tls_log2_r        <= tls_log2;
+    end
+
+    wire [K_HART:0] hart_lo    = {1'b0, core_hart_r[K_HART-1:0]} + {1'b0, warp_hart};
+    wire [K_SP-1:0] stack_off  = K_SP'(warp_hart) << STACK_LOG2;
+    wire [K_SP:0]   sp_lo      = {1'b0, core_sp_r[K_SP-1:0]} - {1'b0, stack_off};
+    wire [K_SP:0]   sp_last_lo = {1'b0, core_sp_last_r[K_SP-1:0]} - {1'b0, stack_off};
+    wire [K_TLS:0]  tls_lo     = {1'b0, core_tls_r[K_TLS-1:0]} + {1'b0, K_TLS'(warp_hart) << tls_log2_r};
+
+    wire [`VX_CFG_XLEN-1:0] gtid_base = {hart_lo[K_HART] ? core_hart_p1_r : core_hart_r[`VX_CFG_XLEN-1:K_HART],
+                                         hart_lo[K_HART-1:0]};
+    wire [`VX_CFG_XLEN-1:0] sp_base = {sp_lo[K_SP] ? core_sp_m1_r : core_sp_r[`VX_CFG_XLEN-1:K_SP],
+                                       sp_lo[K_SP-1:0]};
+    wire [`VX_CFG_XLEN-1:0] sp_last_base = {sp_last_lo[K_SP] ? core_sp_last_m1_r : core_sp_last_r[`VX_CFG_XLEN-1:K_SP],
+                                            sp_last_lo[K_SP-1:0]};
+    wire [`VX_CFG_XLEN-1:0] tls_lane_base = {tls_lo[K_TLS] ? core_tls_p1_r : core_tls_r[`VX_CFG_XLEN-1:K_TLS],
+                                             tls_lo[K_TLS-1:0]};
 
     wire is_wtid_w    = (csr_addr == `VX_CSR_THREAD_ID);
     wire is_gtid_w    = (csr_addr == `VX_CSR_MHARTID);
+    wire is_sp_w      = (csr_addr == `VX_CSR_STACK_PTR);
+    wire is_tp_w      = (csr_addr == `VX_CSR_TLS_PTR);
     wire is_cta_x_w   = (csr_addr == `VX_CSR_CTA_THREAD_ID_X);
     wire is_cta_y_w   = (csr_addr == `VX_CSR_CTA_THREAD_ID_Y);
     wire is_cta_z_w   = (csr_addr == `VX_CSR_CTA_THREAD_ID_Z);
@@ -181,41 +244,57 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     wire is_frag_pos_w = (csr_addr == `VX_CSR_FRAG_POS);
     wire is_frag_pid_w = (csr_addr == `VX_CSR_FRAG_PID);
     wire is_frag_mask_w = (csr_addr == `VX_CSR_FRAG_MASK);
+    wire is_frag_zmask_w = (csr_addr == `VX_CSR_FRAG_ZMASK);
 `else
     wire is_frag_pos_w = 1'b0;
     wire is_frag_pid_w = 1'b0;
     wire is_frag_mask_w = 1'b0;
+    wire is_frag_zmask_w = 1'b0;
 `endif
-    wire [`VX_CFG_XLEN-1:0] tid_base_w = is_gtid_w ? gtid_base : wtid_base;
+    wire is_lane_w = is_wtid_w || is_gtid_w || is_sp_w || is_tp_w;
+
+    wire [`VX_CFG_XLEN-1:0] lane_base_w = is_gtid_w ? gtid_base
+                                        : is_sp_w   ? sp_last_base
+                                        : is_tp_w   ? tls_lane_base
+                                        : wtid_base;
+    wire [`VX_CFG_XLEN-1:0] lane0_base_w = is_sp_w ? sp_base : lane_base_w;
+    wire [TLS_LOG2_BITS-1:0] lane_shift_w = is_tp_w ? tls_log2_r : '0;
 
     // Registered with the scalar decode, in the cycle before the request fires.
-    reg is_tid_r, is_cta_x_r, is_cta_y_r, is_cta_z_r, is_frag_pos_r, is_frag_pid_r;
-    reg [`VX_CFG_XLEN-1:0] tid_base_r;
+    reg is_lane_r, is_sp_r, is_cta_x_r, is_cta_y_r, is_cta_z_r, is_frag_pos_r, is_frag_pid_r;
+    reg [`VX_CFG_XLEN-1:0] lane_base_r, lane0_base_r;
+    reg [TLS_LOG2_BITS-1:0] lane_shift_r;
     always @(posedge clk) begin
-        is_tid_r      <= is_wtid_w || is_gtid_w;
+        is_lane_r     <= is_lane_w;
+        is_sp_r       <= is_sp_w;
         is_cta_x_r    <= is_cta_x_w;
         is_cta_y_r    <= is_cta_y_w;
         is_cta_z_r    <= is_cta_z_w;
         is_frag_pos_r <= is_frag_pos_w;
         is_frag_pid_r <= is_frag_pid_w;
-        tid_base_r    <= tid_base_w;
+        lane_base_r   <= lane_base_w;
+        lane0_base_r  <= lane0_base_w;
+        lane_shift_r  <= lane_shift_w;
     end
 `ifdef VX_CFG_EXT_RASTER_ENABLE
-    reg is_frag_mask_r;
+    reg is_frag_mask_r, is_frag_zmask_r;
     always @(posedge clk) begin
-        is_frag_mask_r <= is_frag_mask_w;
+        is_frag_mask_r  <= is_frag_mask_w;
+        is_frag_zmask_r <= is_frag_zmask_w;
     end
 `else
     wire is_frag_mask_r = 1'b0;
+    wire is_frag_zmask_r = 1'b0;
 `endif
 
 `ifdef SIMULATION
     always @(posedge clk) begin
         if (~reset && csr_req_fire) begin
-            `ASSERT(is_tid_r == (is_wtid_w || is_gtid_w) && is_cta_x_r == is_cta_x_w && is_cta_y_r == is_cta_y_w
+            `ASSERT(is_lane_r == is_lane_w && is_sp_r == is_sp_w && is_cta_x_r == is_cta_x_w && is_cta_y_r == is_cta_y_w
                  && is_cta_z_r == is_cta_z_w && is_frag_pos_r == is_frag_pos_w && is_frag_pid_r == is_frag_pid_w
-                 && is_frag_mask_r == is_frag_mask_w
-                 && (~is_tid_r || tid_base_r == tid_base_w),
+                 && is_frag_mask_r == is_frag_mask_w && is_frag_zmask_r == is_frag_zmask_w
+                 && (~is_lane_r || (lane_base_r == lane_base_w && lane0_base_r == lane0_base_w
+                                 && lane_shift_r == lane_shift_w)),
                 ("%t: *** %s lane CSR 0x%0h changed between decode and fire (#%0d)", $time, INSTANCE_ID, csr_addr, execute_if.data.header.uuid));
         end
     end
@@ -223,12 +302,19 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
 
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] lane_tid;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lane_tid
-        if (`IS_POW2(NUM_LANES) && LANE_BITS != 0) begin : g_concat
-            // the base is a multiple of NUM_LANES
-            assign lane_tid[i] = {tid_base_r[`VX_CFG_XLEN-1:LANE_BITS], LANE_BITS'(i)};
+        if (i == 0) begin : g_lane0
+            assign lane_tid[i] = lane0_base_r;
+        end else if (`IS_POW2(NUM_LANES)) begin : g_concat
+            wire [`VX_CFG_XLEN-1:0] tid_field = `VX_CFG_XLEN'(i) << lane_shift_r;
+            wire [`VX_CFG_XLEN-1:0] sp_field  = `VX_CFG_XLEN'(NUM_LANES - i) << STACK_LOG2;
+            assign lane_tid[i] = lane_base_r | (is_sp_r ? sp_field : tid_field);
         end else begin : g_add
-            assign lane_tid[i] = tid_base_r + `VX_CFG_XLEN'(i);
+            assign lane_tid[i] = is_sp_r ? (lane0_base_r - (`VX_CFG_XLEN'(i) << STACK_LOG2))
+                                         : (lane0_base_r + (`VX_CFG_XLEN'(i) << lane_shift_r));
         end
+    end
+    if (!`IS_POW2(NUM_LANES) || NUM_LANES == 1) begin : g_lane_base_unused
+        `UNUSED_VAR (lane_base_r)
     end
 
     // Per-lane CTA thread coordinates are precomputed divide-free at dispatch
@@ -265,7 +351,7 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     // x occupies pos[15:0] and y pos[30:16], so a pixel coordinate has 15 bits + 1.
     `STATIC_ASSERT(FRAG_PIX_BITS <= 15, ("VX_RASTER_DIM_BITS=%0d overflows the FRAG_POS packing", `VX_RASTER_DIM_BITS))
 
-    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] frag_pos, frag_pid, frag_mask;
+    wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] frag_pos, frag_pid, frag_mask, frag_zmask;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_frag
         wire [NT_WIDTH-1:0] lane_idx = (PID_BITS != 0)
             ? NT_WIDTH'(execute_if.data.header.pid * NUM_LANES + i)
@@ -279,12 +365,18 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
                 sched_csr_if.cta_lane[quad_base + NT_WIDTH'(s)][0 +: FRAG_LANE_BITS];
         end
 
-        // raster_stamp_t layout: {pos_x, pos_y, mask[4][4], pid} (pid in the low
-        // bits), mask[p] being pixel p's sample coverage
+        // raster_stamp_t layout: {zmask[4][4], pos_x, pos_y, mask[4][4], pid}
+        // (pid in the low bits), mask[p] being pixel p's sample coverage and
+        // zmask[p] its samples that passed early-Z
         wire [`VX_RASTER_PID_BITS-1:0] s_pid  = st[0 +: `VX_RASTER_PID_BITS];
         wire [3:0][3:0]                s_mask = st[`VX_RASTER_PID_BITS +: 16];
         wire [FRAG_POS_BITS-1:0]       s_y    = st[`VX_RASTER_PID_BITS + 16 +: FRAG_POS_BITS];
         wire [FRAG_POS_BITS-1:0]       s_x    = st[`VX_RASTER_PID_BITS + 16 + FRAG_POS_BITS +: FRAG_POS_BITS];
+    `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+        wire [3:0][3:0]                s_zmask = st[`VX_RASTER_PID_BITS + 16 + 2 * FRAG_POS_BITS +: 16];
+    `else
+        wire [3:0][3:0]                s_zmask = s_mask;
+    `endif
 
         // this lane's pixel within the quad: x = 2*qx + (sub & 1), y = 2*qy + (sub >> 1)
         wire [1:0]                sub = lane_idx[1:0];
@@ -298,6 +390,7 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
         assign frag_pos[i] = `VX_CFG_XLEN'({covered, 15'(py), 16'(px)});
         assign frag_pid[i] = `VX_CFG_XLEN'(s_pid);
         assign frag_mask[i] = `VX_CFG_XLEN'(s_mask[sub]);
+        assign frag_zmask[i] = `VX_CFG_XLEN'(s_zmask[sub]);
     end
 `endif
 
@@ -306,17 +399,18 @@ module VX_csr_unit import VX_gpu_pkg::*; #(
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_lane_frag
         assign lane_frag[i] = (is_frag_pos_r ? frag_pos[i] : '0)
                             | (is_frag_pid_r  ? frag_pid[i]  : '0)
-                            | (is_frag_mask_r ? frag_mask[i] : '0);
+                            | (is_frag_mask_r ? frag_mask[i] : '0)
+                            | (is_frag_zmask_r ? frag_zmask[i] : '0);
     end
 `else
     assign lane_frag = '0;
-    `UNUSED_VAR ({is_frag_pos_r, is_frag_pid_r, is_frag_mask_r})
+    `UNUSED_VAR ({is_frag_pos_r, is_frag_pid_r, is_frag_mask_r, is_frag_zmask_r})
 `endif
 
     wire [NUM_LANES-1:0][`VX_CFG_XLEN-1:0] csr_read_data;
     for (genvar i = 0; i < NUM_LANES; ++i) begin : g_read_data
         assign csr_read_data[i] = csr_eff_rdata
-                                | (is_tid_r   ? lane_tid[i]  : '0)
+                                | (is_lane_r  ? lane_tid[i]  : '0)
                                 | (is_cta_x_r ? cta_tid_x[i] : '0)
                                 | (is_cta_y_r ? cta_tid_y[i] : '0)
                                 | (is_cta_z_r ? cta_tid_z[i] : '0)

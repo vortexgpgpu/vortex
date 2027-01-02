@@ -31,22 +31,13 @@ class Instr;
 class instr_trace_t;
 
 // Legal values of the trap CSRs. M is the only privilege mode, so
-// mstatus keeps MIE/MPIE/FS and MPP reads as M; mtvec supports direct mode
-// only; mepc is aligned to the instruction alignment.
+// mstatus keeps MIE/MPIE and MPP reads as M; mtvec supports direct mode
+// only; mepc is aligned to the instruction alignment. FP is Zfinx (FP in the
+// integer registers), so mstatus.FS is read-only zero and gates nothing.
 constexpr Word MSTATUS_MIE   = Word(1) << VX_CSR_MSTATUS_MIE;
 constexpr Word MSTATUS_MPIE  = Word(1) << VX_CSR_MSTATUS_MPIE;
 constexpr Word MSTATUS_MPP_M = Word(3) << VX_CSR_MSTATUS_MPP;
-constexpr Word MSTATUS_FS    = Word(3) << VX_CSR_MSTATUS_FS;
-constexpr Word MSTATUS_SD    = Word(1) << (VX_CFG_XLEN - 1);
-// FS resets to Initial so that FP code runs without first writing mstatus.
-// Without F, FS is read-only zero.
-#ifdef VX_CFG_EXT_F_ENABLE
-constexpr Word MSTATUS_FS_RESET = Word(1) << VX_CSR_MSTATUS_FS;
-constexpr Word MSTATUS_WMASK = MSTATUS_MIE | MSTATUS_MPIE | MSTATUS_FS;
-#else
-constexpr Word MSTATUS_FS_RESET = 0;
 constexpr Word MSTATUS_WMASK = MSTATUS_MIE | MSTATUS_MPIE;
-#endif
 constexpr Word MTVEC_WMASK   = ~Word(3);
 #ifdef VX_CFG_EXT_C_ENABLE
 constexpr Word MEPC_WMASK    = ~Word(1);
@@ -97,7 +88,7 @@ struct cta_csrs_t {
 };
 
 struct warp_t {
-  // Register files (ireg_file/freg_file) live in OpcUnit —
+  // The register file (ireg_file) lives in OpcUnit —
   // see operands.h / opc_unit.h for routing.
   std::stack<ipdom_entry_t>         ipdom_stack;
   ThreadMask                        tmask;
@@ -117,6 +108,18 @@ struct warp_t {
 
   // CTA CSR values set at dispatch time
   cta_csrs_t                        cta_csrs;
+
+  // register windows, RWIN_BITS per operand field (rd, rs1, rs2, rs3)
+  uint32_t rwin = 0;
+  // the windows of a vx_rpfx decode consumed alone, for the warp's next
+  // instruction; -1: none
+  int32_t rpfx = -1;
+  // the windows a trap entry saved, which mret restores
+  uint32_t rwin_save = 0;
+  // The warp's last decoded instruction ran under a vx_rpfx: a trap restarts
+  // it at the prefix, the word before it. Every instruction that can trap
+  // stalls its warp at decode, so the trapping one is the last decoded.
+  bool dec_pfx = false;
 
   // Per-lane launch words of a launch that supplied them (in place of thread
   // indices); a unit's CSRs read them back.
@@ -151,11 +154,19 @@ public:
 
   // Once per cycle, after the picks: clock the registered warp state.
   void schedule_end();
+  // The barrier unit's activity this cycle (RTL bar_active), for the watchdog.
+  void set_bar_active(bool active) { bar_active_ = active; }
   void suspend(uint32_t wid);
   void resume(uint32_t wid);
   // Advance the warp's PC by `inc` bytes (called at decode with 2 or 4
   // depending on is_rvc; mirrors the hardware warp-PC update at decode).
   void advance_pc(const instr_trace_t* trace, uint32_t inc);
+  uint32_t reg_window(uint32_t wid) const;
+  void set_reg_window(uint32_t wid, uint32_t win);
+  // the warp's pending vx_rpfx windows (-1: none)
+  int32_t &reg_prefix(uint32_t wid);
+  // whether the instruction decode just took runs under a vx_rpfx
+  void set_dec_prefix(uint32_t wid, bool pfx);
   bool running() const;
   // Apply a resolved branch to its warp and release it (see BranchCtl).
   void branch_ctl(const BranchCtl &ctl);
@@ -179,7 +190,8 @@ public:
   static constexpr Word TRAP_CAUSE_MASK = 0xF;
   // Synchronous trap entry: stack mstatus.MIE, snapshot the faulting PC into
   // mepc, set mcause, and redirect the warp PC to mtvec. trap_pc is the PC
-  // of the faulting instruction (trace->PC), not the decode-advanced warp.PC.
+  // of the faulting instruction (trace->PC), not the decode-advanced warp.PC;
+  // mepc is its prefix's PC when it ran under a vx_rpfx.
   void raise_trap(uint32_t wid, Word cause, Word trap_pc);
   // Trap return: restore the warp PC from mepc (MRET/SRET/URET).
   void mret(uint32_t wid);
@@ -245,6 +257,7 @@ private:
   // Stall watchdog: consecutive cycles with every active warp stalled, armed
   // by the first CTA launch.
   uint64_t timeout_ctr_ = 0;
+  bool bar_active_ = false;
   bool     timeout_enable_ = false;
   uint32_t ipdom_size_;
   // The pending wspawn, and the request applied this cycle, which joins it

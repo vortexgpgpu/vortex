@@ -48,9 +48,9 @@
   <text x="420" y="106" class="tt">(cluster MMU in front of its memory ports under VM)</text>
 
   <rect x="306" y="118" width="230" height="100" rx="6" class="unit"/>
-  <text x="318" y="142" class="tb">RASTER engines</text>
-  <text x="318" y="162" class="ts">× NUM_RASTER_CORES: GEOM</text>
-  <text x="318" y="180" class="ts">set-up, walk, early-Z, launch</text>
+  <text x="318" y="142" class="tb">GEOM + RASTER engines</text>
+  <text x="318" y="162" class="ts">one GEOM set-up feeds the</text>
+  <text x="318" y="180" class="ts">× NUM_RASTER_CORES walks</text>
   <text x="318" y="204" class="tt">rasterizer, geometry docs</text>
 
   <rect x="306" y="234" width="230" height="46" rx="6" class="mem"/>

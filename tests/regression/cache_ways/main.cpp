@@ -17,7 +17,7 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 
-// The last-level cache: a single-core build keeps it across launches.
+// The last-level cache.
 #if VX_CFG_L3_ENABLED
 static const char*    llc_name   = "L3";
 static const uint32_t llc_size   = VX_CFG_L3_SIZE;
@@ -40,6 +40,7 @@ static const uint32_t llc_line   = VX_CFG_L1_LINE_SIZE;
 static const uint32_t llc_sector = VX_CFG_L1_SECTOR_SIZE;
 static const uint32_t llc_policy = VX_CFG_DCACHE_REPL_POLICY;
 #endif
+static const bool llc_is_l1 = !VX_CFG_L3_ENABLED && !VX_CFG_L2_ENABLED;
 
 // Lines a set-index apart: same raw set, same bank (without a bank hash).
 static const uint32_t set_stride = llc_size / llc_ways;
@@ -49,25 +50,11 @@ static constexpr uint32_t ilog2(uint32_t x) { return (x > 1) ? 1 + ilog2(x >> 1)
 // With VX_CFG_DCACHE_SET_HASH the dcache XORs a fold of the line's tag (its address
 // over set_stride) into the raw set, in chunks of the set-index width.
 #if !VX_CFG_L3_ENABLED && !VX_CFG_L2_ENABLED && VX_CFG_DCACHE_SET_HASH
-// The dcache's banks follow its request count, which the host config does not
-// carry: LSU blocks x channels, as sim/simx/constants.h derives it.
-static constexpr uint32_t pow2_ceil(uint32_t x) { return (x > 1) ? 2 * pow2_ceil((x + 1) / 2) : 1; }
-static const uint32_t dcache_channels = ((VX_CFG_NUM_LSU_LANES * (VX_CFG_XLEN / 8)) / VX_CFG_DCACHE_WORD_SIZE > 1)
-                                      ? (VX_CFG_NUM_LSU_LANES * (VX_CFG_XLEN / 8)) / VX_CFG_DCACHE_WORD_SIZE : 1;
-static const uint32_t dcache_reqs     = VX_CFG_NUM_LSU_BLOCKS * dcache_channels;
-static const uint32_t dcache_banks    = pow2_ceil(dcache_reqs < 16 ? dcache_reqs : 16);
-static const uint32_t set_bits = ilog2(llc_size / (llc_ways * llc_line * dcache_banks));
+static const uint32_t set_bits = ilog2(llc_size / (llc_ways * llc_line * VX_CFG_DCACHE_NUM_BANKS));
 #else
 static const uint32_t set_bits = 0;
 #endif
 
-static uint32_t set_fold(uint64_t tag) {
-  uint32_t f = 0;
-  for (uint32_t i = 0; set_bits != 0 && i < 32; i += set_bits) {
-    f ^= (uint32_t(tag) >> i) & ((1u << set_bits) - 1);
-  }
-  return f;
-}
 static const uint32_t span_lines = set_stride / llc_line;
 static const uint32_t sectors    = llc_line / llc_sector;
 
@@ -137,12 +124,21 @@ static uint64_t mem_reads() {
   return value;
 }
 
+// Memory reads of one launch.
+static uint64_t launch_reads(const kernel_arg_t& arg) {
+  uint64_t before = mem_reads();
+  launch(arg);
+  uint64_t after = mem_reads();
+  return counter_restarts ? after : (after - before);
+}
+
 // `lines` lines `stride` apart, the first at LLC line `first_line` of the set
-// span, in a fresh buffer.
+// span, in a fresh buffer. The buffer is identity-mapped, so that under VM the
+// addresses the placement is computed from are the ones the cache sees.
 static kernel_arg_t lines_at(uint32_t first_line, uint32_t lines, uint32_t stride) {
   vx_buffer_h buffer = nullptr;
   uint64_t addr = 0;
-  RT_CHECK(vx_buffer_create(device, (lines + 1) * stride + set_stride, VX_MEM_READ_WRITE, &buffer));
+  RT_CHECK(vx_buffer_create(device, (lines + 1) * stride + set_stride, VX_MEM_READ_WRITE | VX_MEM_PHYS, &buffer));
   buffers.push_back(buffer);
   RT_CHECK(vx_buffer_address(buffer, &addr));
   uint32_t base_line = (addr / llc_line) % span_lines;
@@ -152,29 +148,29 @@ static kernel_arg_t lines_at(uint32_t first_line, uint32_t lines, uint32_t strid
   arg.line_stride  = stride;
   arg.sectors      = sectors;
   arg.sector_bytes = llc_sector;
+  arg.passes       = 1;
   return arg;
 }
 
-// `lines` lines in one set, the first at LLC line `first_line` of the set span: whole
-// set strides apart, starting `j` strides in with a step of `k`, the smallest that keep
-// every line's tag fold equal to the first's (j = 0, k = 1 without a set hash).
+// `lines` lines in one set, the first at LLC line `first_line` of the set span, whole
+// set strides apart: one stride without a set hash; with it, `chunk + 1` strides from
+// the first tag at most `max_j` strides in whose fold the stride keeps.
 static kernel_arg_t same_set_lines(uint32_t first_line, uint32_t lines) {
   if (set_bits == 0)
     return lines_at(first_line, lines, set_stride);
-  const uint32_t max_j = 1u << set_bits, max_k = 2u << set_bits;
-  kernel_arg_t arg = lines_at(first_line, 0, (max_j + lines * max_k) * set_stride);
+  // A tag whose two lowest set_bits-wide chunks are equal folds them to 0, and a
+  // stride of one plus one chunk keeps them equal while neither carries.
+  const uint32_t chunk = 1u << set_bits, max_j = (lines + 1) * chunk;
+  kernel_arg_t arg = lines_at(first_line, 0, (max_j + lines * (chunk + 1)) * set_stride);
   uint64_t tag0 = arg.addr / set_stride;
-  for (uint32_t k = 1; k <= max_k; ++k) {
-    for (uint32_t j = 0; j < max_j; ++j) {
-      uint32_t i = 1;
-      while (i < lines && set_fold(tag0 + j + i * k) == set_fold(tag0 + j))
-        ++i;
-      if (i == lines) {
-        arg.addr += (uint64_t)j * set_stride;
-        arg.lines = lines;
-        arg.line_stride = k * set_stride;
-        return arg;
-      }
+  for (uint32_t j = 0; j < max_j; ++j) {
+    uint64_t tag = tag0 + j;
+    uint32_t low = uint32_t(tag) & (chunk - 1);
+    if (low == (uint32_t(tag >> set_bits) & (chunk - 1)) && low + lines <= chunk) {
+      arg.addr += (uint64_t)j * set_stride;
+      arg.lines = lines;
+      arg.line_stride = (chunk + 1) * set_stride;
+      return arg;
     }
   }
   std::cout << "error: no same-set placement found" << std::endl;
@@ -182,13 +178,26 @@ static kernel_arg_t same_set_lines(uint32_t first_line, uint32_t lines) {
   exit(1);
 }
 
-// Memory reads of a second pass over lines the first pass left in the cache.
-static int64_t second_pass_reads(const kernel_arg_t& arg) {
+// Memory reads of a second pass over lines the first pass left in the cache. A launch
+// boundary invalidates every cache above a shared L2 or L3, which keeps its lines, so
+// that LLC's second pass is a second launch. A dcache LLC has nothing above it, and the
+// boundary invalidates it too where it is not the device's point of coherence (more
+// than one dcache, or a memory client beside it): both its passes run in one launch,
+// less a one-pass launch over a fresh buffer of the same shape, which takes out the
+// first pass and what a launch reads besides the lines (the code, the arguments, and
+// under VM the page walks).
+template <typename F>
+static int64_t second_pass_reads(F place) {
+  if (llc_is_l1) {
+    kernel_arg_t once = place();
+    kernel_arg_t twice = place();
+    twice.passes = 2;
+    int64_t first = (int64_t)launch_reads(once);
+    return (int64_t)launch_reads(twice) - first;
+  }
+  kernel_arg_t arg = place();
   launch(arg);
-  uint64_t before = mem_reads();
-  launch(arg);
-  uint64_t after = mem_reads();
-  return counter_restarts ? (int64_t)after : (int64_t)(after - before);
+  return (int64_t)launch_reads(arg);
 }
 
 int main(int argc, char *argv[]) {
@@ -225,11 +234,11 @@ int main(int argc, char *argv[]) {
   counter_restarts = (idle < busy);
 
   // The same accesses spread over distinct sets: every line stays resident.
-  int64_t control = second_pass_reads(lines_at((target + span_lines / 2) % span_lines, llc_ways, llc_line));
+  int64_t control = second_pass_reads([&] { return lines_at((target + span_lines / 2) % span_lines, llc_ways, llc_line); });
   // One set filled to its ways, every sector of each line read.
-  int64_t fit = second_pass_reads(same_set_lines(target, llc_ways));
+  int64_t fit = second_pass_reads([&] { return same_set_lines(target, llc_ways); });
   // One line more than the set holds.
-  int64_t over = second_pass_reads(same_set_lines(target, llc_ways + 1));
+  int64_t over = second_pass_reads([&] { return same_set_lines(target, llc_ways + 1); });
 
   std::cout << "second-pass memory reads: control " << control << ", " << llc_ways << " lines in one set " << fit
             << ", " << (llc_ways + 1) << " lines in one set " << over << std::endl;

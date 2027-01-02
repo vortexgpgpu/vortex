@@ -31,8 +31,10 @@ void OmSteer::on_reset() {
 }
 
 void OmSteer::on_tick() {
-  // only the L2 leg answers: aperture stores are posted
-  if (!RspIn.empty() && RspOut.try_send(RspIn.peek(), 0)) {
+  // Only the L2 leg answers: aperture stores are posted. Its reader ticks
+  // before the steer and sees a response a cycle on either way, so it is
+  // sent registered, which also lets it cross a domain boundary.
+  if (!RspIn.empty() && RspOut.try_send(RspIn.peek(), 1)) {
     RspIn.pop();
   }
 
@@ -52,7 +54,7 @@ void OmSteer::on_tick() {
       }
     } else if (req.flags.flush && flush_ != Flush::Pass) {
       if (flush_ == Flush::Idle) {
-        FlushReqOut.send(true, 1);
+        FlushReqOut.send(req.flags.fence_op, 1);
         flush_ = Flush::Wait;
       }
     } else if (ReqOut.try_send(req, 1)) {

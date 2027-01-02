@@ -24,10 +24,8 @@
 
 #include <unordered_map>
 
-// The TCU metadata SRAM is present when the tensor core is and any
-// metadata-consuming mode (MX or sparse) is enabled. Internal derived macro —
-// not a VX_CFG_* knob; same derivation as tcu_unit.h.
-#if defined(VX_CFG_EXT_TCU_ENABLE) && (defined(VX_CFG_TCU_MX_ENABLE) || defined(VX_CFG_TCU_SPARSE_ENABLE))
+#if defined(VX_CFG_EXT_TCU_ENABLE) && defined(VX_CFG_TCU_WMMA_ENABLE) && \
+    (defined(VX_CFG_TCU_MX_ENABLE) || defined(VX_CFG_TCU_SPARSE_ENABLE))
 #define TCU_META_ENABLE
 #endif
 
@@ -39,6 +37,10 @@
 #endif
 
 namespace vortex {
+
+// One bit per LSU block, as drained_out carries them.
+static_assert(VX_CFG_NUM_LSU_BLOCKS <= 32, "drained_out carries one bit per LSU block");
+constexpr uint32_t LSU_BLOCKS_MASK = uint32_t((1ull << VX_CFG_NUM_LSU_BLOCKS) - 1);
 
 // Micro-op generator for packed-load macro instructions (PACKLB.F / PACKLH.F).
 class LsuUopGen {
@@ -77,12 +79,17 @@ public:
   // Per block: whether local memory takes the request the switch's local
   // buffer holds this cycle, a level local memory sends when it changes.
   SimPortInArray<bool> lmem_ready_in;
+  SimPortInArray<bool> lmem_write_done_in;
 
-  // The drained level, sent whenever it changes.
-  SimPortOut<bool> drained_out;
+  // The blocks' drained levels, bit b for block b, sent whenever one changes.
+  SimPortOut<uint32_t> drained_out;
+  SimPortOut<uint32_t> requests_sent_out;
 
   // Returns true when all LSU blocks have no in-flight requests.
 	bool drained() const;
+
+  // Returns true when LSU block b has no in-flight requests.
+  bool drained(uint32_t b) const;
 
 	// A 64-bit atomic on a 32-bit hart: a register-pair atomic.
 	static bool is_pair_amo(const instr_trace_t* trace);
@@ -259,6 +266,9 @@ private:
       bool last_issued = false;
     };
     std::unordered_map<instr_trace_t *, wide_track_t> wide_tracks;
+    // compute_addrs()'s scratch list for a wide load's channel layout; it
+    // swaps with addr_list, so both keep their storage across loads
+    std::vector<mem_addr_size_t> wide_passes;
     // A wide load's packet holds the block's input for its passes up to its
     // last active one, one pass a cycle, as the RTL forms them ahead of the
     // address sum: the passes still to take, and which of them are empty
@@ -356,8 +366,14 @@ private:
 
   uint64_t pending_loads_;
 
-  // The level last sent on drained_out.
-  bool drained_sent_;
+  bool requests_sent(uint32_t b) const;
+
+  // The last levels sent to the SFU.
+  uint32_t drained_sent_;
+  uint32_t requests_sent_ = LSU_BLOCKS_MASK;
+
+  // Count from switch enqueue through the last pass to cover requests in transit.
+  std::array<uint32_t, VX_CFG_NUM_LSU_BLOCKS> lmem_writes_{};
 
   // The newest level from lmem_ready_in, and the cycle a block last sent a
   // request toward local memory.

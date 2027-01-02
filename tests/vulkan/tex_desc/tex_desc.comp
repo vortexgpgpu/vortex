@@ -8,6 +8,7 @@
 layout(local_size_x = 16) in;
 layout(set = 0, binding = 0) uniform sampler2D tex[32];
 layout(set = 0, binding = 1) uniform sampler2DArray texa[2];
+layout(set = 0, binding = 4) uniform sampler2DShadow texs[4];
 layout(std430, set = 0, binding = 2) writeonly buffer O { vec4 o[]; };
 layout(std430, set = 0, binding = 3) readonly buffer P { uvec4 p[]; };
 layout(push_constant) uniform PC { uint n; uint mode; uint base; };
@@ -40,6 +41,27 @@ void main() {
    } else if (mode == 2u) {
       /* 2D-array views: texture q.x & 1, layer q.x >> 1 */
       r = textureLod(texa[nonuniformEXT(q.x & 1u)], vec3(uv, float(q.x >> 1u)), lod);
+   } else if (mode == 4u) {
+      /* depth compare (shadow): texture q.x & 3, each with its own compare op,
+       * reference q.w / 1024 + 2^-13 (never equal to a texel) at LOD 0 */
+      float dref = float(q.w) / 1024.0 + 1.0 / 8192.0;
+      r = vec4(textureLod(texs[nonuniformEXT(q.x & 3u)], vec3(uv, dref), 0.0), 0.0, 0.0, 0.0);
+   } else if (mode == 5u) {
+      /* a dynamically uniform index (no nonuniformEXT) that changes on every
+       * trip of a loop whose trip count is uniform but not a constant, each
+       * trip also sampling a loop-invariant index: the descriptor work of the
+       * invariant sample may leave the loop, that of the changing one may not.
+       * The changing index never equals the invariant one. Its step is 13, or
+       * -19 where it wraps (mod 32); neither is a multiple of 3 or 5, so every
+       * trip changes the texel data, the format (index % 5) and the shape
+       * (index % 3), and the wrap and sampler too whenever it enters or leaves
+       * the square REPEAT shape: from base 15 (28, 9, 22) they change on every
+       * trip. The invariant sample's LOD follows the trip, so the sample
+       * itself stays in the loop while its descriptor stays invariant. */
+      uint trips = base % 4u;
+      for (uint k = 0u; k < trips; k++)
+         r += textureLod(tex[(base + 13u * (k + 1u)) & 31u], uv, lod)
+            + 0.25 * textureLod(tex[base], uv, lod + 0.25 * float(k));
    } else {
       /* a dynamically uniform index (no nonuniformEXT) */
       r = textureLod(tex[base], uv, lod);

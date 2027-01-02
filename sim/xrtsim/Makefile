@@ -24,6 +24,15 @@ CXXFLAGS += -I$(THIRD_PARTY_DIR)/ramulator/ext/spdlog/include
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/ramulator/ext/yaml-cpp/include
 CXXFLAGS += -I$(THIRD_PARTY_DIR)/ramulator/src
 CXXFLAGS += -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN)
+
+# XRTSIM_MEM_MODEL=bank: each device port is Foldsim's memory endpoint, cycle
+# for cycle (the DRAM bank model behind an AXI4 port with bursts), for
+# parity against Foldsim; the default is DramSim behind the AXI glue.
+ifeq ($(XRTSIM_MEM_MODEL), bank)
+CXXFLAGS += -DXRTSIM_MEM_BANK
+else ifneq ($(filter-out dramsim,$(XRTSIM_MEM_MODEL)),)
+$(error XRTSIM_MEM_MODEL must be dramsim or bank (got '$(XRTSIM_MEM_MODEL)'))
+endif
 CXXFLAGS += $(CONFIGS)
 
 LDFLAGS += -shared $(THIRD_PARTY_DIR)/softfloat/build/Linux-x86_64-GCC/softfloat.a
@@ -85,19 +94,15 @@ RTL_INCLUDE += -I$(RTL_DIR)/cp
 ifneq (,$(filter -DVX_CFG_EXT_TCU_ENABLE, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/tcu/VX_tcu_pkg.sv
 	RTL_INCLUDE += -I$(RTL_DIR)/tcu
-	ifneq (,$(filter -DVX_CFG_TCU_TYPE_DPI, $(XCONFIGS)))
+	ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_DPI, $(XCONFIGS)))
 		RTL_INCLUDE += -I$(RTL_DIR)/tcu/dpi
-	else ifneq (,$(filter -DVX_CFG_TCU_TYPE_DSP, $(XCONFIGS)))
+	else ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_DSP, $(XCONFIGS)))
 		RTL_INCLUDE += -I$(RTL_DIR)/tcu/dsp
-	else ifneq (,$(filter -DVX_CFG_TCU_TYPE_BHF, $(XCONFIGS)))
-		RTL_INCLUDE += -I$(RTL_DIR)/tcu/bhf
-		RTL_INCLUDE += -J$(THIRD_PARTY_DIR)/hardfloat/source/RISCV
-		RTL_INCLUDE += -I$(THIRD_PARTY_DIR)/hardfloat/source
-	else ifneq (,$(filter -DVX_CFG_TCU_TYPE_FPNEW, $(XCONFIGS)))
+	else ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_FPNEW, $(XCONFIGS)))
 		RTL_PKGS += $(THIRD_PARTY_DIR)/cvfpu/src/fpnew_pkg.sv $(THIRD_PARTY_DIR)/cvfpu/src/common_cells/src/cf_math_pkg.sv
 		RTL_INCLUDE += -I$(RTL_DIR)/tcu/fpnew
 		RTL_INCLUDE += -I$(THIRD_PARTY_DIR)/cvfpu/src/common_cells/include -I$(THIRD_PARTY_DIR)/cvfpu/src/common_cells/src -I$(THIRD_PARTY_DIR)/cvfpu/src
-	else ifneq (,$(filter -DVX_CFG_TCU_TYPE_TFR, $(XCONFIGS)))
+	else ifneq (,$(filter -DVX_CFG_TCU_FEDP_TYPE_TFR, $(XCONFIGS)))
 		RTL_INCLUDE += -I$(RTL_DIR)/tcu/tfr
 	else
 		# No explicit TCU type — VX_config.vh defaults to DPI for simulation
@@ -120,7 +125,7 @@ endif
 # Add RASTER extension sources
 ifneq (,$(filter -DVX_CFG_EXT_RASTER_ENABLE, $(XCONFIGS)))
 	RTL_PKGS += $(RTL_DIR)/raster/VX_raster_pkg.sv
-	RTL_INCLUDE += -I$(RTL_DIR)/raster -I$(ROOT_DIR)/hw/raster
+	RTL_INCLUDE += -I$(RTL_DIR)/raster -I$(RTL_DIR)/geom -I$(ROOT_DIR)/hw/geom
 endif
 
 # Add OM extension sources
@@ -152,7 +157,7 @@ RTL_PKGS += $(RTL_DIR)/cp/VX_cp_pkg.sv
 # its ports literally, so resolve the count from the elaborated configuration.
 AFU_MEM_PORTS := $(shell $(SCRIPT_DIR)/afu_mem_ports.sh -c $(DESTDIR)/.afu_mem_ports $(VERILATOR_PATH)/bin/verilator \
                    -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) \
-                   $(CONFIGS) $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS)) \
+                   $(CONFIGS) $(filter -DVX_CFG_TCU_FEDP_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS)) \
                    $(RTL_INCLUDE) $(RTL_PKGS))
 ifeq ($(AFU_MEM_PORTS),)
 $(error cannot resolve the AFU memory port count for this configuration)
@@ -171,11 +176,11 @@ VL_FLAGS += verilator.vlt
 VL_FLAGS += -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN)
 # Scalar config values come from the included VX_config.vh; passing the full
 # resolved XCONFIGS here would fight the header and break parameter constancy.
-# Raw $(CONFIGS) carries only the enum *value* (e.g. VX_CFG_TCU_TYPE=DPI), which
+# Raw $(CONFIGS) carries only the enum *value* (e.g. VX_CFG_TCU_FEDP_TYPE=DPI), which
 # leaves the RTL `ifdef selectors (which key off the *companion*
-# VX_CFG_TCU_TYPE_DPI) unmatched. Add just the enum companions gen_config
+# VX_CFG_TCU_FEDP_TYPE_DPI) unmatched. Add just the enum companions gen_config
 # resolves, so a CONFIGS enum override actually selects its RTL implementation.
-VL_FLAGS += $(CONFIGS) $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
+VL_FLAGS += $(CONFIGS) $(filter -DVX_CFG_TCU_FEDP_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
 VL_FLAGS += -DAFU_MEM_PORTS=$(AFU_MEM_PORTS)
 VL_FLAGS += $(RTL_INCLUDE)
 VL_FLAGS += $(RTL_PKGS)
@@ -232,9 +237,12 @@ CXXFLAGS += -DNOXRT
 
 PROJECT := libxrtsim.so
 
-.PHONY: all force clean
+.PHONY: all lint force clean
 
 all: $(DESTDIR)/$(PROJECT)
+
+lint:
+	$(VL_LINT)
 
 $(DESTDIR)/vortex.json: $(CONFIG_FILE)
 	$(VERILATOR_PATH)/bin/verilator --json-only -O0 $(VL_FLAGS) $(TOP) --json-only-output $@
@@ -242,15 +250,33 @@ $(DESTDIR)/vortex.json: $(CONFIG_FILE)
 $(DESTDIR)/scope.json: $(DESTDIR)/vortex.json
 	$(SCRIPT_DIR)/scope.py $^ -o $@
 
+# SIM_TOOL=fsim: the same top and harness on Foldsim's engine (sim/engine.mk);
+# xrt_sim.cpp includes the model's header in place of Verilator's.
+ifneq ($(SIM_TOOL),verilator)
+SIM_TOOLS := fsim
+MODEL_SRCS := $(SRCS)
+MODEL_HEADER_SRCS := $(SRC_DIR)/xrt_sim.cpp
+MODEL_TARGETS := $(DESTDIR)/$(PROJECT)
+include $(VORTEX_HOME)/sim/engine.mk
+
+ifdef MODEL_INNER
+$(DESTDIR)/$(PROJECT): $(MODEL_OBJS) $(MODEL_LIB)
+	$(CXX) $(MODEL_CXXFLAGS) $(MODEL_OBJS) $(MODEL_LIB) $(LDFLAGS) -o $@
+endif
+
+else
+
 # verilator --build runs its own make (parallelized by -j in VL_FLAGS) that
 # cannot reach this make's jobserver, so it gets a clean MAKEFLAGS.
 $(DESTDIR)/$(PROJECT): $(SRCS) $(SCOPE_JSON) $(CONFIG_FILE) $(RTL_SRCS)
 	MAKEFLAGS= $(VERILATOR_PATH)/bin/verilator --build --exe $(VL_FLAGS) --cc $(TOP) --top-module $(TOP) $(SRCS) -CFLAGS '$(CXXFLAGS)' -LDFLAGS '$(LDFLAGS)' --Mdir $@.obj_dir -o $@
 
+endif
+
 # updates the timestamp when flags changed.
 $(CONFIG_FILE): force
 	@mkdir -p $(@D)
-	@printf '%s\n' "$(VL_FLAGS)" "$(CXXFLAGS)" > $@.tmp
+	@printf '%s\n' "SIM_TOOL=$(SIM_TOOL)" "$(VL_FLAGS)" "$(CXXFLAGS)" $(MODEL_STAMP) > $@.tmp
 	@if ! cmp -s $@.tmp $@; then \
 	  mv $@.tmp $@; \
 	  rm -rf $(DESTDIR)/$(PROJECT).obj_dir; \
@@ -259,5 +285,5 @@ $(CONFIG_FILE): force
 	fi
 
 clean:
-	rm -rf $(DESTDIR)/$(PROJECT).obj_dir
+	rm -rf $(DESTDIR)/$(PROJECT).obj_dir $(DESTDIR)/$(basename $(PROJECT))_fsim $(DESTDIR)/$(basename $(PROJECT))_fsim_obj
 	rm -f $(DESTDIR)/vortex.json $(DESTDIR)/scope.json $(DESTDIR)/$(PROJECT)

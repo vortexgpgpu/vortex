@@ -22,17 +22,20 @@ interface VX_raster_perf_if ();
     wire [PERF_CTR_BITS-1:0] mem_reads;
     wire [PERF_CTR_BITS-1:0] mem_latency;
     wire [PERF_CTR_BITS-1:0] stall_cycles;
+    wire [PERF_CTR_BITS-1:0] earlyz_culled;
 
     modport master (
         output mem_reads,
         output mem_latency,
-        output stall_cycles
+        output stall_cycles,
+        output earlyz_culled
     );
 
     modport slave (
         input mem_reads,
         input mem_latency,
-        input stall_cycles
+        input stall_cycles,
+        input earlyz_culled
     );
 
 endinterface

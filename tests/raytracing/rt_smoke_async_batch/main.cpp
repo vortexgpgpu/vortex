@@ -177,7 +177,7 @@ int main(int argc, char* argv[]) {
     }
   }
 
-  // model_parity compares this summary across simx and rtlsim
+  // the PERF summary both drivers print
   vx_device_dump_perf(device, stdout);
   cleanup();
 

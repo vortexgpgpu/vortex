@@ -58,10 +58,10 @@
  * The fragment shader halves the colour of a back-facing triangle, so a
  * triangle wound the wrong way changes the image.
  *
- * -c <name> runs one case. TESS_BITE=1 builds every expectation the
- * way a wrong implementation would draw it (the other winding, the last
- * primitive of each patch dropped, points moved by a pixel); every case must
- * then fail.
+ * -c <names> runs the cases named, a comma-separated list. TESS_BITE=1
+ * builds every expectation the way a wrong implementation would draw it (the
+ * other winding, the last primitive of each patch dropped, points moved by a
+ * pixel); every case must then fail.
  */
 
 #include <vulkan/vulkan.h>
@@ -72,6 +72,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include "gfx_tess.h"
@@ -88,6 +89,24 @@
 } while (0)
 
 static bool bite;
+
+static bool
+case_named(const char *list, const char *name)
+{
+   const size_t n = strlen(name);
+   for (const char *p = list; *p;) {
+      const char *e = strchr(p, ',');
+      const size_t len = e ? (size_t)(e - p) : strlen(p);
+      if (len == n && !strncmp(p, name, n)) {
+         return true;
+      }
+      if (!e) {
+         break;
+      }
+      p = e + 1;
+   }
+   return false;
+}
 
 /* snprintf that fails the test when the text does not fit. */
 static void
@@ -1447,10 +1466,33 @@ run_levels_max(uint32_t npatch)
    return bad;
 }
 
+/* Whether every name of a -c list names a case, so a misspelled one fails. */
+static bool
+cases_known(const char *list, const std::vector<tess_case> &cases)
+{
+   for (const char *p = list; *p;) {
+      const char *e = strchr(p, ',');
+      const std::string name(p, e ? (size_t)(e - p) : strlen(p));
+      bool known = name == "multiview" || name == "handoff" || name == "levels_max";
+      for (const tess_case &c : cases) {
+         known = known || name == c.name;
+      }
+      if (!known) {
+         printf("FAILED (tess: no case named '%s')\n", name.c_str());
+         return false;
+      }
+      if (!e) {
+         break;
+      }
+      p = e + 1;
+   }
+   return true;
+}
+
 int
 main(int argc, char **argv)
 {
-   /* -c <name>: that case alone; -n <patches>: levels_max's patches. */
+   /* -c <names>: those cases alone; -n <patches>: levels_max's patches. */
    const char *only = NULL;
    uint32_t max_patches = LEVELS_MAX_PATCHES;
    for (int k = 1; k + 1 < argc; k++) {
@@ -1937,11 +1979,16 @@ main(int argc, char **argv)
       }
    }
 
+   if (only && !cases_known(only, cases)) {
+      teardown();
+      return 1;
+   }
+
    /* Cases whose levels the host knows: the run's vortexpipe-tess line must
     * attribute as many draws to that path (TESS_STATIC in the Makefile). */
    unsigned failed = 0, ran = 0, host_levels = 0;
    for (const tess_case &c : cases) {
-      if (only && strcmp(only, c.name) != 0) {
+      if (only && !case_named(only, c.name)) {
          continue;
       }
       failed += run_case(c) ? 1u : 0u;
@@ -1949,15 +1996,15 @@ main(int argc, char **argv)
       host_levels += !c.dyn && !c.pass && !c.tesc &&
                      !std::count(c.indices.begin(), c.indices.end(), RESTART);
    }
-   if (!only || strcmp(only, "multiview") == 0) {
+   if (!only || case_named(only, "multiview")) {
       failed += run_multiview() ? 1u : 0u;
       ran++;
    }
-   if (only && strcmp(only, "handoff") == 0) {
+   if (only && case_named(only, "handoff")) {
       failed += run_handoff() ? 1u : 0u;
       ran++;
    }
-   if (only && strcmp(only, "levels_max") == 0) {
+   if (only && case_named(only, "levels_max")) {
       failed += run_levels_max(max_patches) ? 1u : 0u;
       ran++;
    }

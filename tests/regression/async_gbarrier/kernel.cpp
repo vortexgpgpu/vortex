@@ -3,8 +3,14 @@
 #include "common.h"
 #include <vx_barrier.h>
 
+// Cores added to the first barrier's count: a nonzero value is a count no
+// device can complete, which both models must reject.
+#ifndef GBAR_EXTRA_CORES
+#define GBAR_EXTRA_CORES 0
+#endif
+
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
-  vortex::gbarrier bar1(1), bar2(2);
+  vortex::gbarrier bar1(1, vx_num_cores() + GBAR_EXTRA_CORES), bar2(2);
 
   auto cid = vx_core_id();
   auto wid = vx_warp_id();

@@ -23,8 +23,11 @@ module VX_rr_arbiter #(
     // given the NUM_REQS-1 reset seed. Off for STICKY / MODEL != 1.
     parameter LUT_OPT  = (MODEL == 1 && STICKY == 0),
     // Model 1 only: build the priority masks as OR trees (log depth) instead of
-    // two carry chains. Same grants; shallower for wide NUM_REQS.
-    parameter OR_TREE  = 0
+    // two carry chains in series. Same grants. On by default up to 8 requests,
+    // where model 1 serves the STICKY arbiters (the casez forms cover the
+    // rest): each mask bit is then a 2-level OR of at most 7 masked requests,
+    // while the two chains put about 8 levels between a request and its grant.
+    parameter OR_TREE  = (NUM_REQS <= 8)
 ) (
     input  wire                     clk,
     input  wire                     reset,

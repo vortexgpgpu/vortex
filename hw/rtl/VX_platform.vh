@@ -18,6 +18,15 @@
 
 ///////////////////////////////////////////////////////////////////////////////
 
+// Keep a hard error when Verilator is invoked with -Wno-fatal.
+`ifdef VERILATOR
+`define ELABORATION_ERROR(msg) \
+    $fatal(1, msg); \
+    VX_invalid_elaboration_configuration invalid_configuration();
+`else
+`define ELABORATION_ERROR(msg) $fatal(1, msg);
+`endif
+
 `ifdef SIMULATION
 
 `define STATIC_ASSERT(cond, msg) \
@@ -27,9 +36,12 @@
     end \
     /* verilator lint_on GENUNNAMED */
 
+// An unpacked dimension of -1 is an error in Verilator, in CIRCT's importer
+// (fsim) and in every IEEE 1800 tool. A packed range [-1:0] is a legal two-bit
+// type: CIRCT accepts it, and Verilator only warns (ASCRANGE).
 `define PACKAGE_ASSERT(cond) \
     /* verilator lint_on UNUSED */ \
-    typedef bit [((cond) ? 0 : -1) : 0] static_assertion_at_line_`__LINE__; \
+    typedef bit static_assertion_at_line_`__LINE__ [((cond) ? 1 : -1)]; \
     /* verilator lint_off UNUSED */
 
 `define ERROR(msg) \
@@ -43,6 +55,20 @@
         if (!reset) begin         \
             `ASSERT(cond, msg);   \
         end                       \
+    end
+
+// fsim evaluates clocked immediate assertions but skips concurrent properties.
+`define ASSERT_STALL_HOLD(vld, rdy, payload) \
+    if (1) begin : g_stall_hold_`__LINE__ \
+        reg stalled; \
+        reg [$bits(payload)-1:0] held; \
+        always @(posedge clk) begin \
+            if (!reset && stalled) begin \
+                `ASSERT((vld) && (payload) == held, ("%t: %m: stalled transfer changed", $time)); \
+            end \
+            stalled <= !reset && (vld) && !(rdy); \
+            held <= (payload); \
+        end \
     end
 
 `ifndef TRACING_ALL
@@ -143,6 +169,7 @@
 `define PACKAGE_ASSERT(cond)
 `define ERROR(msg)                  //
 `define ASSERT(cond, msg)           //
+`define ASSERT_STALL_HOLD(vld, rdy, payload)
 `define RUNTIME_ASSERT(cond, msg)
 
 `define DEBUG_BLOCK(x)
@@ -183,6 +210,7 @@
 `define RW_RAM_CHECK    (* altera_attribute = "-name add_pass_through_logic_to_inferred_rams on" *)
 `define DISABLE_BRAM    (* ramstyle = "logic" *)
 `define PRESERVE_NET    (* preserve *)
+`define PRESERVE_CELL   (* preserve *)
 `define BLACKBOX_CELL   (* black_box *)
 `define STRING          string
 `elsif VIVADO
@@ -198,6 +226,7 @@
 `define RW_RAM_CHECK    (* rw_addr_collision = "yes" *)
 `define DISABLE_BRAM    (* ram_style = "registers" *)
 `define PRESERVE_NET    (* keep = "true" *)
+`define PRESERVE_CELL   (* dont_touch = "true" *)
 `define BLACKBOX_CELL   (* black_box *)
 `define STRING
 `elsif ASIC
@@ -218,6 +247,7 @@
 `define RW_RAM_CHECK
 `define DISABLE_BRAM
 `define PRESERVE_NET    (* syn_keep = "true" *)
+`define PRESERVE_CELL
 `define BLACKBOX_CELL   (* syn_black_box *)
 `define STRING
 `else
@@ -233,6 +263,7 @@
 `define RW_RAM_CHECK
 `define DISABLE_BRAM
 `define PRESERVE_NET
+`define PRESERVE_CELL
 `define BLACKBOX_CELL
 `define STRING          string
 `endif

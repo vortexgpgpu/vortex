@@ -102,7 +102,7 @@ module VX_cp_core
   // and event-counter traffic.
   VX_mem_axi_if.master             axi_dev,
 
-  // AFU host-port drain counters, packed by VX_afu_wrap; regfile debug regs.
+  // AFU host-port drain counters, packed by Vortex_gpu; regfile debug regs.
   input  wire [31:0]               dbg_host_w_counts,
   input  wire [31:0]               dbg_host_r_counts,
 
@@ -151,7 +151,7 @@ module VX_cp_core
   // implicit nets at a pre-declaration use and keeps both, which silently
   // severed q_clear_ack from the real q_clear in synthesis while Verilator
   // accepted the ordering. Same footgun as the drain-counter wires in
-  // VX_afu_wrap.)
+  // Vortex_gpu.)
   logic       q_reset_pending [NUM_QUEUES];
   logic       q_clear         [NUM_QUEUES];
   logic       fetch_idle      [NUM_QUEUES];

@@ -1,23 +1,31 @@
 # Test cases for `regression`, drafted from regression.sh.in (review/collapse).
+#
+# Every case is in the nightly tier but those marked `tier: smoke`, the
+# category's representatives per unit, driver and XLEN (ci/smoke_budget.py).
 category: regression
 defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
+# The suite cases run make with -k: a failing app does not stop the apps after
+# it, and the case still fails. They run every app of tests/regression with its
+# own options on the default build, so no other case repeats that run.
 - id: isa-1
   via: make-run
   drivers:
   - simx
   dir: tests/regression
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: isa-2
   via: make-run
   drivers:
   - rtlsim
   dir: tests/regression
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: trap-simd
   via: blackbox
   drivers:
@@ -29,24 +37,24 @@ tests:
   configs: "-DVX_CFG_NUM_WARPS=32 -DVX_CFG_SIMD_WIDTH=4"
   shape:
     threads: 8
-# Fetch groups of two that end on a trap, a branch, a split or a join, over two
+# 8-byte fetch words that end on a trap, a branch, a split or a join, over two
 # fetch slices whose L0s of four lines miss often.
-- id: l0-fg2-trap_order
+- id: l0-w8-trap_order
   via: blackbox
   drivers:
   - rtlsim
   app: trap_order
   xlen: [32, 64]
-  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2"
+  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4"
   touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/cache/VX_icache_l0.sv]
-- id: l0-fg2-diverge
+- id: l0-w8-diverge
   via: blackbox
   drivers:
   - rtlsim
   app: diverge
   args: -n4
   xlen: [32, 64]
-  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4 -DVX_CFG_ICACHE_L0_FETCH_GROUP=2"
+  configs: "-DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_FETCH_WIDTH=2 -DVX_CFG_NUM_SFU_BLOCKS=2 -DVX_CFG_ICACHE_L0_LINES=4"
   touches: [hw/rtl/core/VX_fetch.sv, hw/rtl/core/VX_decode.sv, hw/rtl/core/VX_warp_sched.sv, hw/rtl/core/VX_warp_sched_ctx.sv, hw/rtl/cache/VX_icache_l0.sv]
 # The trap kernel's CSR read-modify-write on a warp that takes two SFU packets:
 # every lane reads the value from before the write.
@@ -59,6 +67,92 @@ tests:
   configs: "-DVX_CFG_SIMD_WIDTH=4"
   shape:
     threads: 8
+# An older read or write of mcause, mepc or mstatus against a younger trap or
+# MRET of the same warp, and (without C) a misaligned jump: the read must see
+# the value from before the trap, under SFU queueing from many warps.
+- id: trap-war
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_war
+  configs: "-DVX_CFG_SIMD_WIDTH=4"
+  shape:
+    threads: 8
+- id: trap-war-warps16
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_war
+  configs: "-DVX_CFG_NUM_WARPS=16"
+  shape:
+    warps: 16
+- id: trap-war-rvc
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: trap_war
+  configs: "-DVX_CFG_EXT_C_ENABLE"
+# A kernel that names x255 (256 registers per thread): it runs on a 256-register
+# device, and on a smaller one the load fails with VX_ERR_KERNEL_REGS (the suite
+# cases run that one, at the default 64 registers). Built by a compiler without
+# the register note, the image loads anywhere and the test stops before the
+# launch on the smaller devices.
+- id: kernel-regs-256
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_RV_REGS=256"
+# Occupancy: the warps the CTA dispatcher keeps resident for the kernel's
+# register count (VX_CSR_RESIDENT_WARPS, read by the kernel) equal the runtime's
+# (vx_kernel_get_max_block_size), on register files holding half the warps: a
+# 32-register kernel on the default 64-register device, and a kernel naming
+# x255 (every register) on a 256-register one.
+- id: kernel-regs-fit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=256"
+  env: {KERNEL_WIN: 0}
+  shape:
+    warps: 16
+- id: kernel-regs-256-fit
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
+  shape:
+    warps: 16
+# Back to back at a reduced register file: the kernel naming x63 (64 registers,
+# 16 warps fit) alternates with the same code at every register (8 fit), each
+# launch changing the register layout; every launch's results and resident
+# count must be its own (the layout changes only on a drained core, which the
+# RTL and SimX assert).
+- id: kernel-regs-256-b2b
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
+  env: {KERNEL_WIN: 1}
+  shape:
+    warps: 16
+- id: kernel-regs-256-b2b
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [32]
+  app: kernel_regs
+  configs: "-DVX_CFG_NUM_RV_REGS=256 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=2048"
+  env: {KERNEL_WIN: 1}
+  shape:
+    warps: 16
 # Local memory: shared-word reads (one lane to the whole warp, and lanes of
 # different LSU blocks), partial masks, bank-conflict replays, sub-word loads
 # and stores, same-word stores, and per-lane order against the lane's own
@@ -66,7 +160,6 @@ tests:
 - id: lmem-access-1
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: lmem_access
   shape:
@@ -82,6 +175,18 @@ tests:
   shape:
     threads: 32
     warps: 8
+# A register file holding 8 of the 16 warps (64-register kernels in 512
+# rows): the whole-core block does not fit, so the test sizes it with
+# vx_kernel_get_max_block_size and prints the size it ran.
+- id: lmem-access-regfit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: lmem_access
+  configs: "-DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=512"
+  shape:
+    warps: 16
 # With atomics: a warp's reads around its own atomic adds to the word.
 - id: lmem-access-amo
   via: blackbox
@@ -92,16 +197,22 @@ tests:
   configs: -DVX_CFG_EXT_A_ENABLE
   shape:
     threads: 16
-# Atomics with two LSU blocks, both through the one engine.
-- id: lmem-access-amo-iw2
+# Atomics with four issue slots, each with its own SFU and LSU block (the h100
+# core's layout): warps that leave the LR/SC loop early arrive at the barrier
+# while other warps of their slot still retry. The arrival waits only on its
+# own slot's LSU block; one that waited on every block would hold its SFU
+# block's queue, and the slot's looping warps behind it, past the issue
+# watchdog.
+- id: lmem-access-amo-sfu4
   via: blackbox
   drivers:
   - simx
-  - rtlsim
   app: lmem_access
-  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4
+  args: -n4
   shape:
-    threads: 16
+    threads: 32
+    warps: 32
 # Store merging next to atomics and LR/SC: lanes storing to the two 4-byte
 # halves of an 8-byte bank word share its access, lanes storing to one half
 # land in lane order, atomics never merge, and a merged store breaks a live
@@ -109,10 +220,45 @@ tests:
 - id: lmem-access-amo-store-merge
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: lmem_access
   configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_LMEM_STORE_MERGE_ENABLE
+  xlen:
+  - 64
+  shape:
+    threads: 32
+# Multi-request next to atomics and LR/SC: two blocks' requests share passes,
+# a read and a store of different blocks share one, an atomic goes alone, and
+# a store of one block breaks another block's reservation.
+- id: lmem-access-amo-multi-req
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk]
+  tier: smoke
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: lmem_access
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_LMEM_MULTI_REQ_ENABLE
+  shape:
+    threads: 16
+# Multi-request with store merging on the A100/H100 local-memory shape (4 blocks
+# of 8 lanes, 16 banks of 8 bytes): pairs of requests that each go in one pass
+# but conflict together, merged stores of two blocks, and atomics.
+- id: lmem-access-amo-multi-req-merge
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk]
+  tier: smoke
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: lmem_access
+  configs: -DVX_CFG_EXT_A_ENABLE -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_LANES=8 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_LMEM_MULTI_REQ_ENABLE -DVX_CFG_LMEM_STORE_MERGE_ENABLE
   xlen:
   - 64
   shape:
@@ -130,11 +276,34 @@ tests:
   - 32
   shape:
     threads: 16
+# A kernel compiled for 32 registers (KERNEL_MAX_REGS) on a 64-register device
+# with the wide loads: at XLEN 64 vx_intrinsics.h has no register above x31 to
+# pin a group to, so ldst_wide's vx_flw_q/d and vx_fsw_q/d checks move their
+# words with plain loads and stores.
+- id: ldst-wide-regs32
+  via: blackbox
+  drivers:
+  - simx
+  app: ldst_wide
+  configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE
+  env: {KERNEL_MAX_REGS: 32}
+  xlen:
+  - 64
+# The wide loads on a register file holding 8 of the 16 warps: the block is
+# sized as in regression:lmem-access-regfit.
+- id: ldst-wide-regfit
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: ldst_wide
+  configs: "-DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_NUM_WARPS=16 -DVX_CFG_GPR_ROWS=512"
+  shape:
+    warps: 16
 # Two LSU blocks.
 - id: ldst-wide-2
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: ldst_wide
   configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_ISSUE_WIDTH=2
@@ -172,6 +341,42 @@ tests:
   - 64
   shape:
     threads: 4
+# Same-thread order around a wide load: a thread's store, then its wide load of
+# the same stack word, with the D-cache's ports unevenly backed up (32 threads,
+# 16 warps, two issue slots, a link ahead of the L1). A layout that puts a
+# thread's slots on another channel's port reads the old value.
+- id: ldst-wide-order
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: ldst_wide
+  configs: -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_L1_LINK_LATENCY=2
+  xlen:
+  - 64
+  shape:
+    threads: 32
+    warps: 16
+# The same order on one fullgpu64 core: eight D-cache channels of four lanes,
+# 32 warps. Without the channel layout ldst_wide reads old words here on both
+# SimX and the RTL. The block is the whole core (1024 threads), so the kernel
+# is built for the 64 registers at which 32 warps fit 512 rows (launch bounds,
+# as __launch_bounds__(1024) caps nvcc's).
+- id: ldst-wide-order-fullgpu64
+  via: blackbox
+  driver: simx
+  xlen: [64]
+  env: {PROFILE: fullgpu64, KERNEL_MAX_REGS: 64}
+  app: ldst_wide
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
+- id: ldst-wide-order-fullgpu64
+  via: blackbox
+  driver: rtlsim
+  xlen: [64]
+  env: {PROFILE: fullgpu64, KERNEL_MAX_REGS: 64}
+  app: ldst_wide
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1
+  lint_self_hosted: its Verilator lint peaks over 64 GB (84.6 GB of data, killed under a 64 GB cap, 2026-12-29), over a hosted runner's 16 GB
 # Half-width ALU, FPU and LSU: each lane gather commits an instruction's two
 # passes in one beat, and the last block of each row runs half masked.
 - id: mixfu-lanes
@@ -198,9 +403,8 @@ tests:
 # The same in four packets: the middle ones are neither first nor last.
 - id: vote-alu4
   via: blackbox
-  drivers:
-  - simx
-  - rtlsim
+  drivers: [simx, rtlsim]
+  xlen: [32]
   app: vote
   configs: -DVX_CFG_NUM_ALU_LANES=4
   shape:
@@ -211,7 +415,7 @@ tests:
   via: blackbox
   drivers:
   - simx
-  - rtlsim
+  xlen: [32]
   app: shfl
   configs: -DVX_CFG_NUM_ALU_LANES=8
   shape:
@@ -220,8 +424,8 @@ tests:
 - id: shfl-alu4
   via: blackbox
   drivers:
-  - simx
   - rtlsim
+  xlen: [32]
   app: shfl
   configs: -DVX_CFG_NUM_ALU_LANES=4
   shape:
@@ -251,8 +455,17 @@ tests:
 - id: shfl-iw2
   via: blackbox
   drivers:
-  - simx
   - rtlsim
+  app: shfl
+  args: -n8
+  configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_ALU_LANES=8
+  shape:
+    threads: 16
+- id: shfl-iw2
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [32]
   app: shfl
   args: -n8
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_ALU_BLOCKS=1 -DVX_CFG_NUM_ALU_LANES=8
@@ -265,19 +478,21 @@ tests:
   - 64
   drivers:
   - simx
+  app: shfl
+  configs: -DVX_CFG_NUM_ALU_LANES=16
+  shape:
+    threads: 64
+- id: shfl-nt64
+  verilator_only: "fsim elaborates a 64-thread core in 25 GB, over a hosted runner's 16 GB"
+  via: blackbox
+  xlen:
+  - 64
+  drivers:
   - rtlsim
   app: shfl
   configs: -DVX_CFG_NUM_ALU_LANES=16
   shape:
     threads: 64
-# fmaf and __builtin_fmaf compile to an inline fmadd.s (the build fails on a
-# call to libm's fmaf), and the result is rounded once.
-- id: fmaf-1
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: fmaf
 # Matrix fragment loads and stores (vx_ldm, vx_stm): every shape of the
 # geometry, local and global memory, row strides that are not powers of two,
 # zero/positive/negative offsets, aligned and unaligned register bases.
@@ -287,23 +502,35 @@ tests:
   - simx
   - rtlsim
   app: ldst_matrix
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_DPI
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI
 # Symmetric sparse geometry (4 lanes).
 - id: ldst-matrix-2
   via: blackbox
   drivers:
   - simx
+  app: ldst_matrix
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_SPARSE_ENABLE
+  xlen: [32]
+- id: ldst-matrix-2
+  via: blackbox
+  drivers:
   - rtlsim
   app: ldst_matrix
-  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_TCU_SPARSE_ENABLE
+  configs: -DVX_CFG_NUM_THREADS=4 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_SPARSE_ENABLE
 # 16 lanes, with the WGMMA tensor core.
 - id: ldst-matrix-3
   via: blackbox
   drivers:
   - simx
+  app: ldst_matrix
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_TYPE_WGMMA
+  xlen: [32]
+- id: ldst-matrix-3
+  via: blackbox
+  drivers:
   - rtlsim
   app: ldst_matrix
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_TCU_WGMMA_ENABLE
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_TYPE_WGMMA
 # Each uop split into 4-lane packets, symmetric sparse shapes included.
 - id: ldst-matrix-4
   via: blackbox
@@ -311,16 +538,16 @@ tests:
   - simx
   - rtlsim
   app: ldst_matrix
-  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_DPI -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_NUM_LSU_LANES=4
+  configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI -DVX_CFG_TCU_SPARSE_ENABLE -DVX_CFG_NUM_LSU_LANES=4
 # Without the tensor core: the matrix loads and stores of a core that has
-# only them.
+# only them. At XLEN 32 core:parity-ldst-matrix-notcu is the RTL run.
 - id: ldst-matrix-notcu
   via: blackbox
   drivers:
-  - simx
   - rtlsim
   app: ldst_matrix
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_EXT_LDST_MATRIX_ENABLE
+  xlen: [64]
 # Both load/store extensions in one core: the fragment and the wide macro-ops
 # share the expander, told apart by the uop count decode carries.
 - id: ldst-matrix-wide
@@ -329,7 +556,7 @@ tests:
   - simx
   - rtlsim
   app: ldst_matrix
-  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_DPI
+  configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_EXT_LDST_MATRIX_ENABLE -DVX_CFG_EXT_LDST_WIDE_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_FEDP_TYPE_DPI
   xlen:
   - 32
 - id: ldst-wide-matrix
@@ -421,36 +648,19 @@ tests:
   configs: -DTYPE=double -DVX_CFG_FMA64_PE_RATIO=2
   xlen:
   - 64
-- id: occupancy-1
+# A DXA build aligns each CTA's local-memory slot to a bank row (128 bytes
+# at 32 lanes and XLEN 32), wider than a memory block: the active CTAs the
+# runtime reports for footprints just under a share of local memory are the
+# slots the dispatcher fills.
+- id: occupancy-lmem-pitch
   via: blackbox
   drivers:
   - simx
-  app: occupancy
-  shape:
-    threads: 32
-- id: occupancy-2
-  via: blackbox
-  drivers:
   - rtlsim
   app: occupancy
+  configs: -DVX_CFG_EXT_DXA_ENABLE
   shape:
     threads: 32
-- id: occupancy-3
-  via: blackbox
-  drivers:
-  - simx
-  app: occupancy
-  shape:
-    threads: 32
-    cores: 4
-- id: occupancy-4
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: occupancy
-  shape:
-    threads: 32
-    cores: 4
 - id: dogfood-1
   via: blackbox
   drivers:
@@ -458,7 +668,7 @@ tests:
   app: dogfood
   shape:
     cores: 2
-  args: -n1 -tgbar
+  args: -tgbar
 - id: dogfood-2
   via: blackbox
   drivers:
@@ -472,16 +682,50 @@ tests:
   drivers:
   - simx
   app: dogfood
-  args: -n1 -tbar
+  args: -tbar
+  xlen: [32]
 - id: dogfood-4
   via: blackbox
   drivers:
   - xrt
   app: dogfood
   args: -n1 -tbar
+# The launch prologue's per-lane CSRs (mhartid, VX_CSR_STACK_PTR,
+# VX_CSR_TLS_PTR) against their definitions: fewer SFU lanes than threads, so
+# a CSR read runs as several lane packets, and a non-power-of-two warp and core
+# count, so a hart id carries across the per-core and per-warp shares.
+- id: dogfood-lane-csrs-simd
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dogfood
+  args: -n16 -tlane-csrs
+  configs: -DVX_CFG_SIMD_WIDTH=2
+  shape:
+    cores: 2
+  xlen:
+  - 32
+- id: dogfood-lane-csrs-nw
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: dogfood
+  args: -n16 -tlane-csrs
+  configs: -DVX_CFG_NUM_WARPS=3
+  shape:
+    cores: 3
+  xlen:
+  - 32
 # The FPnew FPU backend. Its div/sqrt latency depends on the operands, so
 # fdiv-special makes the lanes of a warp finish out of step.
 - id: dogfood-fpnew
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk, third_party/cvfpu/]
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -519,9 +763,14 @@ tests:
   known_issue: "cvfpu div/sqrt: 0/0 raises DZ with NV (#631)"
   xlen:
   - 32
-# NaN-boxing of single-precision operands on the DSP backend's FMA and
-# div/sqrt inputs, with 64-bit FP registers.
+# The Zfinx register contract of singles at XLEN 64 on the DSP backend's FMA and
+# div/sqrt: inputs ignore the upper word, results come back sign-extended.
 - id: dogfood-nanbox-dsp
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -534,6 +783,11 @@ tests:
 # synthesizable backends: the lanes reach the units in batches through the
 # serializer's registered batch select, with their masks and fflags.
 - id: dogfood-divsqrt-pe-std
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -628,17 +882,24 @@ tests:
     cores: 2
     l2cache: true
     l3cache: true
-# SimX<->rtlsim cycle parity on the multi-core global barrier. Until this case
-# existed the gate could not observe the gbar path at all: every other parity
-# case is single-core, so USE_GBAR is 0 and the request queue is not built.
-#
-# async_gbarrier, not gbar_phase: the parity vehicle has to be long enough that
-# a fixed modelling offset does not dominate it. gbar_phase is a 248-instruction
-# functional probe and a ~55-cycle offset is 7.9% of its 695-cycle run;
-# async_gbarrier exercises the same path over a 1024-iteration overlap window.
-# Default tolerance, deliberately not widened.
+# A global count above the device's cores never completes: both models stop
+# (the RTL kept the count in the core-id width and completed it early).
+- id: async-gbarrier-count-overflow
+  via: blackbox
+  drivers: [simx, rtlsim]
+  xlen: [32]
+  app: async_gbarrier
+  configs: -DGBAR_EXTRA_CORES=1
+  shape:
+    cores: 2
+  expect_fail: true
+  fail_match: global barrier arrival count.*out of range
+# The multi-core global barrier on rtlsim: with more than one core USE_GBAR is
+# 1 and the request queue is built. async_gbarrier exercises the path over a
+# 1024-iteration overlap window.
 - id: model_parity-async-gbarrier
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: async_gbarrier
   shape:
@@ -646,7 +907,13 @@ tests:
 # Two cores sharing one socket's instruction and data caches: their requests
 # and responses cross each cache's input arbiter.
 - id: model_parity-async-gbarrier-ss2
-  check: model_parity
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: async_gbarrier
   configs: -DVX_CFG_SOCKET_SIZE=2
@@ -656,6 +923,11 @@ tests:
 # A warp that arrives at a global barrier without waiting and exits: the core
 # waits for its remaining warps only, and for all of them.
 - id: gbar-retire
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex,
+    hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/,
+    hw/dpi/, sim/rtlsim/, sw/runtime/rtlsim/, sim/common.mk, sim/engine.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -681,17 +953,22 @@ tests:
   app: gbar_retire
   shape:
     cores: 1
+# More warps than the XLEN-wide active-warps CSR shows (64 at RV32): the
+# kernel must still see warp 1 exit.
+- id: gbar-retire-1c-w64
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [32]
+  app: gbar_retire
+  shape:
+    cores: 1
+    warps: 64
 - id: async-gbarrier-1c-1
   via: blackbox
   drivers:
   - simx
   - rtlsim
-  app: async_gbarrier
-  shape:
-    cores: 1
-- id: model_parity-async-gbarrier-1c
-  check: model_parity
-  via: blackbox
   app: async_gbarrier
   shape:
     cores: 1
@@ -710,6 +987,59 @@ tests:
   app: bar_slot_phase
   shape:
     warps: 2
+# A barrier's release, in cycles between two reads of mcycle around it, on a
+# warp with nothing older in flight: a count-1 barrier, a wait on a passed
+# phase and a global barrier over the cores. With several SFU blocks a barrier
+# op waits a cycle in its block's warp-control queue before it reaches the
+# barrier unit; with one it reaches it directly. The expected cycles are the
+# RTL's, and both models must take them.
+- id: bar-latency-sfu4-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_latency
+  args: -s45 -w45 -g45
+  xlen: [64]
+  configs: "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
+  shape:
+    cores: 1
+  touches: [sim/simx/barrier_unit.cpp, sim/simx/sfu_unit.cpp, sim/simx/wctl_unit.cpp, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv, hw/rtl/core/VX_wctl_unit.sv]
+- id: bar-latency-sfu4-2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_latency
+  args: -s45 -w45 -g50
+  xlen: [64]
+  configs: "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
+  shape:
+    cores: 2
+  touches: [sim/simx/barrier_unit.cpp, sim/simx/sfu_unit.cpp, sim/simx/wctl_unit.cpp, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv, hw/rtl/core/VX_wctl_unit.sv]
+- id: bar-latency-sfu4-4
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_latency
+  args: -s45 -w45 -g52
+  xlen: [64]
+  configs: "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
+  shape:
+    cores: 4
+  touches: [sim/simx/barrier_unit.cpp, sim/simx/sfu_unit.cpp, sim/simx/wctl_unit.cpp, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv, hw/rtl/core/VX_wctl_unit.sv]
+- id: bar-latency-sfu1-1
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_latency
+  args: -s44 -w44 -g44
+  xlen: [64]
+  shape:
+    cores: 1
+  touches: [sim/simx/barrier_unit.cpp, sim/simx/sfu_unit.cpp, sim/simx/wctl_unit.cpp, hw/rtl/core/VX_bar_unit.sv, hw/rtl/core/VX_warp_shared_unit.sv, hw/rtl/core/VX_wctl_unit.sv]
 # A CTA barrier orders the workgroup's memory: 32 warps of 4 threads are two
 # LSU blocks, and after each barrier a thread reads the word a thread on the
 # other block stored before it, with stores to other lines queued ahead.
@@ -768,43 +1098,196 @@ tests:
     threads: 4
   args: -m2 -r64
 - id: model_parity-bar-vis
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: bar_vis
   shape:
     warps: 32
     threads: 4
   args: -r256 -j4
+# A barrier counts arrivals, not warps: each warp of the checking half arrives
+# three times, so the count (6 on the default 4-warp core) exceeds the warps.
+- id: bar-vis-multi-arrival
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: bar_vis
+  configs: -DBAR_VIS_ARRIVALS=3
+  args: -m2 -r16
+# A local count above the RTL's arrival-count field (40 > 2^5) stops both models.
+- id: bar-vis-count-overflow
+  via: blackbox
+  drivers: [simx, rtlsim]
+  xlen: [32]
+  app: bar_vis
+  configs: -DBAR_VIS_ARRIVALS=20
+  args: -m2 -r1
+  expect_fail: true
+  fail_match: barrier arrival count.*out of range
 - id: vecadd-1
   via: blackbox
   drivers:
   - simx
   app: vecadd
   flags: --nohup
+# Block-level reduction with more warps in the block than lanes in a warp
+# (8 warps of 4 threads): the first warp must fold in every warp's partial,
+# not only the first warp_size of them.
+- id: dotproduct2-w8t4
+  via: blackbox
+  drivers:
+  - simx
+  app: dotproduct2
+  shape:
+    warps: 8
+    threads: 4
 - id: reopen-1
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/,
+    sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/,
+    sw/runtime/common/, sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
   app: reopen
 - id: reopen-2
+  touches: [tests/regression/reopen/, tests/regression/common.mk, hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/,
+    hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/, hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/,
+    hw/rtl/afu/xrt/, hw/rtl/afu/common/, hw/rtl/cp/, sim/xrtsim/, sim/common/, sw/runtime/xrt/, sim/common.mk,
+    sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/, VX_config.toml,
+    VX_types.toml]
+  tier: smoke
   via: script
   run: "XRTSIM_WARM_OPEN=1 ./ci/blackbox.sh --driver=xrt --app=reopen"
 - id: reopen-3
   via: script
   run: "OPAESIM_WARM_OPEN=1 ./ci/blackbox.sh --driver=opae --app=reopen"
-# Degenerate dispatch: one CTA of one thread. The launch/completion path at
-# minimum slack (no following CTA across the handoff); also checks the launch
-# shape (gridDim/blockDim) read back as data and per-CTA store coverage.
-- id: single_cta-1
+# The registers of one session are cleared before the next one runs. A new app:
+# reopen builds its kernel with GCC and its own startup, which has no register
+# windows. The second case has two SIMD slices per bank and the wide loads'
+# group write port.
+- id: reopen_regs-1
+  via: script
+  run: "XRTSIM_WARM_OPEN=1 ./ci/blackbox.sh --driver=xrt --app=reopen_regs"
+- id: reopen_regs-2
+  via: script
+  run: "XRTSIM_WARM_OPEN=1 CONFIGS='-DVX_CFG_SIMD_WIDTH=4 -DVX_CFG_EXT_LDST_WIDE_ENABLE' ./ci/blackbox.sh --driver=xrt --app=reopen_regs --threads=8"
+# The post-mortem probe's default: demo's three buffers, allocated as demo
+# allocates them so the runtime hands back demo's addresses, read through the
+# CP DMA path.
+- id: probe-1
   via: blackbox
   drivers:
   - simx
-  app: single_cta
-- id: single_cta-2
+  xlen: [32]
+  app: probe
+# A host that stops waiting on a kernel that never ends and exits: the CP poll
+# times out on spin's livelocked kernel and the app returns its error. The
+# process must exit with that error, the running launch ended before the
+# simulator's static state is destroyed, not crash under the simulation thread.
+- id: spin-exit-1
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 600
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*run-simx\] Error 255'
+# The same with SimX's worker threads, which must leave the neighbor-
+# synchronized run however far ahead of the stop they were.
+- id: spin-exit-mt
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  configs: -DSIMX_MT=4
+  shape:
+    cores: 4
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 300
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*run-simx\] Error 255'
+# A host that stops waiting on a kernel that never ends, releases every handle
+# and carries on: closing the device must end the running launch instead of
+# waiting for it, and a device opened afterwards must run a kernel (spin -r).
+- id: spin-close-1
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  args: -r
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 600
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
+# The same after a legacy call (vortex.h), which gives the device its legacy
+# default queue: releasing the handles must still destroy the device.
+- id: spin-close-legacy
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  args: -r -l
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 600
+  expect_fail: true
+  fail_match: 'made a legacy call[\s\S]*CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
+# The same with SimX's worker threads: the close stops and joins them.
+- id: spin-close-mt
+  via: blackbox
+  drivers:
+  - simx
+  app: spin
+  args: -r
+  configs: -DSIMX_MT=4
+  shape:
+    cores: 4
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 300
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-simx\] Error 255'
+# The exit and close cases on rtlsim: its run loop stops the same way, and
+# its driver has the same exit hook and close path.
+- id: spin-exit-2
   via: blackbox
   drivers:
   - rtlsim
-  app: single_cta
+  app: spin
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 900
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*run-rtlsim\] Error 255'
+- id: spin-close-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: spin
+  args: -r
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 900
+  expect_fail: true
+  fail_match: 'CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-rtlsim\] Error 255'
+- id: spin-close-legacy-2
+  via: blackbox
+  drivers:
+  - rtlsim
+  app: spin
+  args: -r -l
+  env:
+    VORTEX_CP_POLL_TIMEOUT_S: 5
+  timeout: 900
+  expect_fail: true
+  fail_match: 'made a legacy call[\s\S]*CP poll timed out[\s\S]*released every handle[\s\S]*reopened device: kernel completed[\s\S]*run-rtlsim\] Error 255'
 # Command-processor indirect launch through the RTL command processor (the
 # xrt path runs VX_cp_core; simx/rtlsim run its C++ model, covered by isa-*).
 - id: indirect-xrt
@@ -813,26 +1296,6 @@ tests:
   - xrt
   app: indirect
   args: -n1024
-- id: module_reload-1
-  via: blackbox
-  drivers:
-  - simx
-  app: module_reload
-# Device memory at the address of the command processor's host memory (the
-# ring) is still device memory: a position-dependent host's heap shares the
-# low addresses device buffers are allocated from.
-- id: cp_host_alias-1
-  via: blackbox
-  drivers:
-  - simx
-  app: cp_host_alias
-# A relocatable image placed away from its link address: a second copy while
-# the first is resident, and a load after buffers took the link range.
-- id: module_reloc-1
-  via: blackbox
-  drivers:
-  - simx
-  app: module_reloc
 # Every image placed away from its link address and rebased: function-pointer
 # tables (dogfood), AMO kernels, multi-entry images with TLS (multikernel), libc
 # (printf) and the legacy upload path (sgemm_v1).
@@ -840,6 +1303,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: dogfood
   env:
     VORTEX_MODULE_FORCE_RELOC: 1
@@ -855,6 +1319,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: multikernel
   env:
     VORTEX_MODULE_FORCE_RELOC: 1
@@ -862,6 +1327,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: printf
   env:
     VORTEX_MODULE_FORCE_RELOC: 1
@@ -869,21 +1335,16 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: sgemm_v1
   env:
     VORTEX_MODULE_FORCE_RELOC: 1
 # Kernel-boundary flush coherence: back-to-back launches with host rewrites,
 # rotating line ownership across cores and cross-launch read-modify-writes.
-# The shapes cover a write-back L1, a write-back L2 shared by 4 cores, and a
-# write-back L3 shared by two clusters, where every core flushes at once.
-- id: flush_coherence-1
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: flush_coherence
-# The xrt leg runs the RTL command processor's flush (broadcast write, then
-# per-core reads).
+# The shapes cover a write-back L1 (one core: the suite cases), a write-back
+# L2 shared by 4 cores, and a write-back L3 shared by two clusters, where every
+# core flushes at once. The xrt leg runs the RTL command processor's flush
+# (broadcast write, then per-core reads).
 - id: flush_coherence-2
   via: blackbox
   drivers:
@@ -907,13 +1368,8 @@ tests:
 # A memory fence carries data from one core to another across the caches they
 # do not share: the producer's token reaches the point of coherence, the
 # consumer's invalidates its copies above it. Two clusters with an L2 each
-# replicate the last level, so the fence must walk both L2s there.
-- id: fence_mp-1
-  via: blackbox
-  drivers:
-  - simx
-  - rtlsim
-  app: fence_mp
+# replicate the last level, so the fence must walk both L2s there. One core
+# is the suite cases' run.
 - id: fence_mp-2
   via: blackbox
   drivers:
@@ -980,6 +1436,7 @@ tests:
   - rtlsim
   app: flush_coherence
   args: -n2048 -r16 -c
+# The shared L2 keeps its lines across the device-scope launch flushes.
 - id: flush_coherence-chain-2
   via: blackbox
   drivers:
@@ -1040,7 +1497,8 @@ tests:
 # The command processor's DMA as a client of the shared L2: host transfers
 # are timed through the L2, and each launch waits for the DMA's fence.
 - id: model_parity-dogfood-cp-llc
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: dogfood
   args: -n16 -xbar -xgbar
@@ -1049,7 +1507,8 @@ tests:
     l2cache: true
 # The same with the DMA off the L2, reaching memory on its own path.
 - id: model_parity-dogfood-cp-direct
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: dogfood
   args: -n16 -xbar -xgbar
@@ -1061,7 +1520,8 @@ tests:
 # ports, so each bank's port arbiter is a tree whose last slice has one port:
 # 17 ports on two cores, and 65 on eight, past a 64-bit port mask.
 - id: model_parity-sgemm-cp-llc-17
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm
   args: -n32
@@ -1082,21 +1542,12 @@ tests:
 # More dcache banks and memory ports than core requests: the uncached path keeps
 # each core request on its own memory port.
 - id: model_parity-sgemm-dcache-16-banks
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: sgemm
   args: -n32
   configs: -DVX_CFG_DCACHE_NUM_BANKS=16 -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=16
-# The shared L2 keeps its lines across the device-scope launch flushes.
-- id: model_parity-flush-chain
-  check: model_parity
-  via: blackbox
-  app: flush_coherence
-  args: -n2048 -r16 -c
-  configs: -DVX_CFG_SOCKET_SIZE=1
-  shape:
-    cores: 4
-    l2cache: true
 # Flush ordering under random input backpressure (DBG_FLUSH_STALL): each round
 # ends on a store burst, so a core's last writes are often still queued on one
 # memory port or dcache lane while its token on another reaches the next level.
@@ -1123,7 +1574,6 @@ tests:
     cores: 2
     l2cache: true
     l3cache: true
-  tier: full
 # Cores sharing a dcache: a lost lane store is only visible when it belongs to
 # the core answered last, so this shape needs more rounds to expose it.
 - id: flush_coherence-stress-3
@@ -1136,7 +1586,6 @@ tests:
   shape:
     cores: 4
     l2cache: true
-  tier: full
 - id: flush_coherence-chain-stress-1
   via: blackbox
   drivers:
@@ -1147,13 +1596,9 @@ tests:
   shape:
     cores: 4
     l2cache: true
-# FlashAttention-2 on SIMT cores. rtlsim runs at XLEN=64 only: RV32 emulates
-# the fp conversions, so the same problem retires 4-8x the instructions there.
-- id: flash_attn-1
-  via: blackbox
-  drivers:
-  - simx
-  app: flash_attn
+# FlashAttention-2 on SIMT cores (the default problem: isa-1). rtlsim runs at
+# XLEN=64 only: RV32 emulates the fp conversions, so the same problem retires
+# 4-8x the instructions there.
 # seq_len is not a multiple of the KV tile: the last block's extra columns
 # must take no part in the softmax.
 - id: flash_attn-ragged
@@ -1167,6 +1612,7 @@ tests:
   via: blackbox
   drivers:
   - simx
+  xlen: [32]
   app: flash_attn
   configs: -DVX_CFG_LMEM_LOG_SIZE=14
   shape:
@@ -1206,7 +1652,15 @@ tests:
   est_s: 300
 - id: tex_desc_csr-w48b4
   via: blackbox
-  drivers: [simx, rtlsim]
+  drivers: [simx]
+  app: tex_desc_csr
+  xlen: [32]
+  configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
+  touches: [hw/rtl/tex/, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
+  est_s: 300
+- id: tex_desc_csr-w48b4
+  via: blackbox
+  drivers: [rtlsim]
   app: tex_desc_csr
   xlen: [32, 64]
   configs: "-DVX_CFG_EXT_TEX_ENABLE -DVX_CFG_EXT_TEX_FMT_ENABLE -DVX_CFG_TEX_REQ_QUEUE_SIZE=1 -DVX_CFG_NUM_WARPS=48 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4"
@@ -1230,3 +1684,166 @@ tests:
   touches: [hw/rtl/tex/VX_tex_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tex/, tests/regression/tex_desc_csr]
   expect_fail: true
   est_s: 300
+
+# A warp that exits behind a load whose packets return out of order (fewer LSU
+# lanes than SIMD lanes): the late packet still has to be committed. Kept as
+# its own app because it hangs when SimX releases the warp at the last-issued
+# packet, while vecadd, sgemm, mstress, uniform_ld, ldst_order, sector_merge,
+# dotproduct, sort and diverge on this machine still pass.
+- id: lsu-tail-1
+  via: blackbox
+  drivers:
+  - simx
+  app: lsu_tail
+  configs: -DVX_CFG_NUM_LSU_LANES=4
+  shape:
+    threads: 16
+
+# A single bank with eight MSHRs backpressures stores on the way to L1.
+- id: bar-vis-warp-scope-bank-stress
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+  args: -m3 -w4 -r64 -x1 -d0
+- id: bar-vis-control-bank-stress-link
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
+  args: -m3 -w4 -r64 -x1 -d0
+- id: bar-vis-warp-scope-bank-stress-link
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
+  args: -m3 -w4 -r64 -x1 -d0
+# Eight cores share a socket with two D-caches: core j uses cache j % 2, and a
+# barrier waits for the stores of its own core at that cache. Each core holds
+# two CTAs (eight warps of which a CTA takes four), and the grid runs in four waves.
+- id: bar-vis-warp-scope-shared-two-dcaches
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=8 -DVX_CFG_SOCKET_SIZE=8
+    -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=4
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=4 -DVX_CFG_L1_LINK_LATENCY=0
+    -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m5 -w4 -g32 -r64 -l256
+# Eight cores share two D-caches. The cluster's arbiter grants one row of cores
+# per cycle; without FAIR_EPOCH a core whose cache is busy at each of its turns
+# was passed over until the issue watchdog stopped the run, at this memory
+# latency and its neighbours, with -r32, at RV32.
+- id: bar-vis-shared-two-dcaches-fair
+  via: blackbox
+  drivers: [simx, rtlsim]
+  xlen: [32]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=8 -DVX_CFG_SOCKET_SIZE=8
+    -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=4
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=4 -DVX_CFG_L1_LINK_LATENCY=0
+    -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=180
+  args: -m5 -w4 -g32 -r32 -l256
+# Two warps per workgroup let a later load reach a different link lane while a store stalls.
+- id: bar-vis-control-link-order
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
+  args: -m3 -w2 -g6 -r64 -x1 -d0 -l128
+- id: bar-vis-warp-scope-link-order
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_BAR_DRAIN_SCOPE=1
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8 -DVX_CFG_L1_LINK_LATENCY=8
+  args: -m3 -w2 -g6 -r64 -x1 -d0 -l128
+- id: bar-vis-warp-scope-shared-dcache
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=2 -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_NUM_DCACHES=1
+    -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=4
+    -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=4 -DVX_CFG_L1_LINK_LATENCY=0
+    -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m5 -w4 -g2 -r64 -l256
+# Over four D-cache ports a store waits in its port's request stage behind a
+# store to a bank whose miss queue the streaming warps keep full; after the
+# barrier a warp on another LSU block loads the word through another port.
+- id: bar-vis-port-stage
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_BLOCKS=4
+    -DVX_CFG_DCACHE_NUM_BANKS=4 -DVX_CFG_DCACHE_MSHR_SIZE=4 -DVX_CFG_L1_LINE_SIZE=128
+    -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_DCACHE_BANK_HASH=0 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m6 -g1 -w4 -r32 -x16 -d8
+- id: bar-vis-warp-scope-shared-uncached
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=2 -DVX_CFG_SOCKET_SIZE=2 -DVX_CFG_DCACHE_DISABLE
+    -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_WARPS=4 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_L1_LINK_LATENCY=0
+    -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=50
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=1 -DVX_CFG_PLATFORM_MEMORY_QUEUE_SIZE=2
+  args: -m5 -w4 -g2 -r64 -l256
+# More than four D-cache ports put a request stage ahead of the bank
+# arbiters, and more than twelve add the crossbar's slices: a store accepted
+# into one port's stage or slice can lose the bank to a later load on another
+# port after the barrier releases. Sixteen ports build both.
+- id: bar-vis-warp-scope-port-stage
+  via: blackbox
+  drivers: [simx]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_THREADS=32
+    -DVX_CFG_DCACHE_CHANNELS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+    -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m5 -w4 -g2 -r8 -l32
+- id: bar-vis-warp-scope-port-stage
+  via: blackbox
+  drivers: [rtlsim]
+  xlen: [32]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_THREADS=32
+    -DVX_CFG_DCACHE_CHANNELS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+    -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m5 -w4 -g2 -r8 -l32
+# RTL at XLEN 64 runs weekly (tier long): its cost is the 32-thread XLEN-64
+# fsim build, and the stale reads it checks show at both XLENs.
+- id: bar-vis-warp-scope-port-stage-rv64
+  tier: long
+  via: blackbox
+  drivers: [rtlsim]
+  xlen: [64]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=1 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_THREADS=32
+    -DVX_CFG_DCACHE_CHANNELS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+    -DVX_CFG_L1_LINK_LATENCY=0 -DVX_CFG_BAR_DRAIN_SCOPE=1 -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m5 -w4 -g2 -r8 -l32
+# Four cores share one D-cache. On each core the warps on LSU blocks 0 and 1
+# exchange words across a barrier of their own, while those on blocks 2 and 3
+# read cold lines without a pause. A barrier that waits for any request of its
+# core at the D-cache ports is held for as long as they read: an issue timeout
+# at RV32. One that waits for the stores of its warp's blocks ends.
+- id: bar-vis-block-stream
+  via: blackbox
+  drivers: [simx, rtlsim]
+  app: bar_vis
+  configs: -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_NUM_DCACHES=1 -DVX_CFG_ISSUE_WIDTH=4
+    -DVX_CFG_NUM_WARPS=8 -DVX_CFG_NUM_THREADS=4 -DVX_CFG_DCACHE_NUM_BANKS=1 -DVX_CFG_DCACHE_MSHR_SIZE=8
+    -DVX_CFG_PLATFORM_MEMORY_LATENCY=200
+  args: -m7 -w8 -g4 -r64

@@ -18,6 +18,11 @@ the copy engine that fills shared memory for WGMMA is in
 the metadata loads share is in [lsu_pipeline_design.md](lsu_pipeline_design.md);
 the dot-product unit of the grid, its backends and numerics are in
 [tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md).
+The [UMMA engine and tensor memory](tensor_memory.md) reuse the tile
+buffers and dot-product arrays. An issuing thread starts an asynchronous
+matrix operation across blocks and each block keeps its results in tensor
+memory. The rest of this document covers the warp-issued paths.
+
 Hub: [microarchitecture.md](microarchitecture.md).
 
 ![Tensor core unit architecture](../assets/img/tcu_architecture.svg)
@@ -45,7 +50,7 @@ each slice owns one TCU block.
 | issue | each micro-op issues alone | asynchronous (§1.2): the warp goes on after the last micro-op issues |
 | when may the operands change | when the instruction has issued | after a commit covering it completes (§2.6) |
 | when is D ready | the scoreboard holds a read of D until written | the same |
-| knob | `VX_CFG_EXT_TCU_ENABLE` | `VX_CFG_TCU_WGMMA_ENABLE` |
+| knob | `VX_CFG_EXT_TCU_ENABLE` | `VX_CFG_TCU_TYPE_WGMMA` |
 
 ### 1.2 Asynchronous WGMMA
 
@@ -73,8 +78,9 @@ A WGMMA then passes three milestones, and each has its own signal:
 
 A **commit** (`WG_COMMIT`, ⑩) is an instruction that arrives on a local
 barrier once the warp's earlier WGMMAs have read their operands. A **local
-barrier** is a per-CTA barrier of the barrier unit; a **generation** of it
-completes when its expected arrivals are in, and then its **phase** bit flips.
+barrier** is a per-CTA barrier of the [barrier unit](barrier_unit.md); a
+**generation** of it completes when its expected arrivals are in, and then its
+**phase** bit flips.
 A program waits for milestone B with `WG_WAIT` (⑫), a barrier wait that does
 not drain the warp's pipeline. Milestone C needs no instruction: accumulators
 are ordinary scoreboarded registers.
@@ -84,7 +90,7 @@ are ordinary scoreboarded registers.
 | Feature | Knob |
 |---|---|
 | WMMA: A, B, C in registers | `VX_CFG_EXT_TCU_ENABLE` |
-| WGMMA: B from shared memory, A from registers or shared memory, asynchronous issue, `WG_COMMIT`, `WG_WAIT` | `VX_CFG_TCU_WGMMA_ENABLE` |
+| WGMMA: B from shared memory, A from registers or shared memory, asynchronous issue, `WG_COMMIT`, `WG_WAIT` | `VX_CFG_TCU_TYPE_WGMMA` |
 | 2:4 structured sparsity of A | `VX_CFG_TCU_SPARSE_ENABLE` |
 | block-scaled formats (mxfp8, mxbf8, mxfp4, nvfp4, lnsf4) | `VX_CFG_TCU_MX_ENABLE` |
 | zero gate: a dot-product term whose A or B element is zero is dropped, to save dynamic energy (`TFR` backend only) | `VX_CFG_TCU_ZERO_GATE_ENABLE` |
@@ -96,29 +102,39 @@ the device ISA caps.
 
 ### 2.1 Instructions
 
-All tensor instructions are R-type on opcode `0x0B` (custom-0) with
-`funct7 = 2` ([`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv)). The `rd`,
-`rs1`, `rs2` fields are immediates except where marked **register**:
+All tensor instructions are R-type on opcode `0x0B` (custom-0)
+([`decode.cpp`](../../sim/simx/decode.cpp),
+[`VX_decode.sv`](../../hw/rtl/core/VX_decode.sv)). The two MMAs name their
+register groups and carry the input format in `funct7 = {1, sparse, fmt_s}`
+(64 to 127); the other tensor instructions use `funct7 = 2`, where `rd`,
+`rs1`, `rs2` are immediates except where marked **register**:
 
-| `funct3` | instruction | `rd` | `rs1` | `rs2` |
-|---|---|---|---|---|
-| 0 | WMMA | output format `fmt_d` | input format `fmt_s` | flags |
-| 1 | WGMMA | `fmt_d` | `fmt_s` | flags |
-| 2 | TCU_LD | metadata slot | **register**: base address | `fmt_s` |
-| 3 | WG_COMMIT | 0 | **register**: barrier id | **register**: bit 31 = expected phase, bits 30:0 = arrivals |
-| 4 | WG_WAIT | 0 | **register**: barrier id | **register**: phase |
+| `funct7` | `funct3` | instruction | `rd` | `rs1` | `rs2` |
+|---|---|---|---|---|---|
+| `{1, sp, fmt_s}` | 0 | `vx_wmma` | **register**: C/D group | **register**: A group | **register**: B group |
+| `{1, sp, fmt_s}` | 1 | `vx_wgmma` | **register**: C/D group | 0 | flags |
+| 2 | 2 | TCU_LD | metadata slot | **register**: base address | `fmt_s` |
+| 2 | 3 | WG_COMMIT | 0 | **register**: barrier id | **register**: bit 31 = expected phase, bits 30:0 = arrivals |
+| 2 | 4 | WG_WAIT | 0 | **register**: barrier id | **register**: phase |
 
-Any other `funct3`, WGMMA, WG_COMMIT and WG_WAIT on a core built without
-WGMMA, an MMA with the sparse flag on a core built without sparse and TCU_LD on
-a core with neither sparse nor MX formats raise an illegal-instruction
-exception.
+`sp` selects the `_SP` operation (`VX_CFG_TCU_SPARSE_ENABLE`). The output
+format `fmt_d` is not encoded: it follows `fmt_s` (below). `vx_wgmma`'s flags:
 
-| flag bit | meaning |
+| `rs2` bit | meaning |
 |---|---|
-| `rs2[0]` | sparse: selects the `_SP` operation (`VX_CFG_TCU_SPARSE_ENABLE`) |
-| `rs2[2:1]` | `cd_nregs`, accumulator registers: 0 = 8, 1 = 16, 2 = 32 |
-| `rs2[3]` | `a_from_smem`: A from shared memory (WGMMA B always is) |
-| `rs2[4]` | WGMMA only: reserved, `mma_async` sets it to 1; decode ignores it |
+| 0 | reserved, 0 |
+| 2:1 | `cd_nregs`, accumulator registers: 0 = 8, 1 = 16, 2 = 32 |
+| 3 | `a_from_smem`: A from shared memory (B always is) |
+| 4 | reserved, 0 |
+
+Raising an illegal-instruction exception: `funct7 = 2` with `funct3` 0 or 1
+(reserved and never reassigned: a binary built for the fixed-register MMAs of
+toolchains before v3.0.14 traps instead of computing on other registers), any
+other `funct3`; `vx_wgmma`, WG_COMMIT
+and WG_WAIT on a core built without WGMMA; an MMA with `sp` set on a core
+built without sparse, with an `fmt_s` no format has, or with a group that
+breaks §2.3's placement rules; a `vx_wgmma` with a reserved field set; and
+TCU_LD on a core with neither sparse nor MX formats.
 
 Op types ([`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)): `INST_TCU_WMMA` 0,
 `INST_TCU_WGMMA` 1, `INST_TCU_WMMA_SP` 3, `INST_TCU_WGMMA_SP` 4,
@@ -126,9 +142,8 @@ Op types ([`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv)): `INST_TCU_WMMA` 0,
 decoded to the SFU's barrier wait with the drain skipped (⑫).
 
 `fmt_d` is fp32 for float and MX inputs and int32 for integer inputs; there is
-no other output format. `vx_tensor.h` rejects any other output type with a
-`static_assert`; an encoded one trips an assertion in `VX_tcu_core` and in
-SimX.
+no other output format, so decode derives it. `vx_tensor.h` rejects any other
+output type with a `static_assert`.
 
 ### 2.2 Formats
 
@@ -159,15 +174,50 @@ NVFP4:
 
 ### 2.3 Register and metadata operands
 
-| operand | WMMA | WGMMA |
+| operand | `vx_wmma` | `vx_wgmma` |
 |---|---|---|
-| C, accumulator | from `f0` | from `f0`, 8 / 16 / 32 registers |
-| A | from `f10` | `f24`–`f27` (sparse: `f24`, `f25`), or shared memory |
-| B | from `f24` or `f28` | shared memory only |
+| C/D, accumulator | `rd`: 8 registers, first at 0 mod 4 | `rd`: 8 / 16 / 32 registers, first aligned to the count |
+| A | `rs1`: 8 registers, first at 2 mod 4 | `x56`–`x59` (sparse: `x56`, `x57`), or shared memory |
+| B | `rs2`: 4 or 8 registers (`NRB`), first at 0 mod 4 | shared memory only |
 
-A WGMMA with A in registers needs `cd_nregs ≤ 16`: a 32-register accumulator
-covers `f0`–`f31`, A's registers included. `vx_tensor_wgmma.h` rejects it with
-a `static_assert`.
+The fragments are x registers (the FPU is Zfinx). A group field names its
+first register, which the field's window places in the register file
+([register_windows.md](register_windows.md)), and the group lies inside that
+32-register window. No group holds `x0`, and `vx_wmma`'s residues put the
+three operands of every micro-op in different register banks. The compiler
+allocates the groups: `vx_tensor_wmma.h` and `vx_tensor_wgmma.h` call the
+`__builtin_riscv_vx_wmma_*` and `__builtin_riscv_vx_wgmma_*` builtins
+(LLVM feature `xvortextcu`), so fragments that are live together get
+different groups and need no copies. The tensor core needs at least 64
+registers (64 by default; a 32-register build has no register windows and
+refuses the tensor core; `VX_tcu_uops` asserts the count). A `vx_wgmma` with
+A in registers needs `cd_nregs ≤ 16`; `vx_tensor_wgmma.h` rejects 32 with a
+`static_assert`. Its accumulator must not overlap `x56`–`x59`: the result of
+such an instruction is undefined, and the hardware does not check (the
+compiler never allocates one there).
+
+**Packed fragments at XLEN 64.** A 64-bit register holds two 32-bit fragment
+words, word 0 in bits 31:0 and word 1 in bits 63:32, so every dense fragment
+takes half the registers. Sparse fragments (`vx_wmma_sp`, `vx_wgmma_sp`) and
+UMMA/TMEM transfers stay one word a register, sign-extended. Which two words
+share a register is fixed by the thread count:
+
+| instruction | pairs along | used on | C/D | A | B |
+|---|---|---|---|---|---|
+| `vx_wmma` | K | 32, 8 or 2 threads (two B sub-blocks a register), non-MX formats | 4 | 4 | 4 |
+| `vx_wmma` | M | 16, 4 or 64 threads, and every MX format | 4 | 4 | 4 (32/8/2 threads) or 2 |
+| `vx_wgmma` | M | every shape | `cd_nregs / 2`, first aligned to that count | `x56`, `x57` | shared memory |
+
+The packed offsets inside each group (`mtx_pa_off_m` … `mtx_pc_off_k` in
+[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv), `fragment_layout.h` in SimX)
+keep A at 2 mod 4 and B and C at 0 mod 4, so a micro-op's operands meet at
+most two to a register bank, and never under K pairing. `vx_ldm`/`vx_stm`
+move the packed layout: a fragment whose register words are adjacent in
+memory moves as `LD`/`SD`, and one whose words are rows `m` and `m + 1` moves
+as word loads and stores that write or read only their half of the register.
+At XLEN 64, shape codes 6 and 7 (illegal at XLEN 32) are the MX A and B
+fragments on 32, 8 and 2 threads, and shape 6 with `imm[3]` set is a
+register-A WGMMA fragment (two registers, offset `imm[11:4]`).
 
 `TCU_LD` loads metadata, which is not an architectural register. `rd[4]`
 selects the namespace and the scoreboard tracks each with an extra bit:
@@ -186,8 +236,11 @@ writeback. `TCU_LD` writes no general register.
 
 | bits | field |
 |---|---|
-| `[17:0]` | byte offset of the slab in shared memory |
+| `[17:0]` | byte offset of the slab in shared memory; bit 0 marks a swizzled operand, bit 1 is zero |
 | `[31:18]` | row stride in 4-byte words; **0 selects block-major** |
+
+Every legal offset is a multiple of 4 bytes, so the two flag bits cost no
+address range, and the layout is the same whether the swizzle is built or not.
 
 The 18-bit offset limits the shared memory WGMMA can address to 256 KB.
 
@@ -195,6 +248,7 @@ The 18-bit offset limits the shared memory WGMMA can address to 256 KB.
 |---|---|---|
 | block-major (stride 0) | blocks in micro-op order, each contiguous | adjacent bank rows, a whole stripe at once |
 | row-major (stride ≠ 0) | row `r` at `r × stride`; the layout DXA writes | one read per row; dense B reads consecutive rows in one bank row at once |
+| swizzled row-major (bit 0) | row-major, each K-slice moved within its bank row (below) | one read per `P` rows |
 
 **Alignment.** Each local-memory access returns one bank row
 (`NUM_THREADS × XLEN/8` bytes), and a fetch must stay inside it:
@@ -206,6 +260,38 @@ The 18-bit offset limits the shared memory WGMMA can address to 256 KB.
 
 The K-slice divides a bank row in every configuration, and one tile row is a
 multiple of it, so a descriptor stepped along K by `tileK` stays legal.
+
+**Swizzle** (`VX_CFG_TCU_SWIZZLE_ENABLE`). A bank row of `R = LMEM_NUM_BANKS ×
+XLEN/8` bytes holds `P = R / C` K-slices of `C = fedpK × 4` bytes, so `P`
+follows from the bank count, XLEN and FEDP2K: 4 on `h100` (16 banks × 8 B,
+32-byte slices), 2 in the default configuration (4 banks × 4 B, 8-byte slices).
+
+![WGMMA shared-memory swizzle and gather reads](../assets/img/tcu_swizzle_gather.svg)
+
+The slice in column `c` of bank row `q` is stored in column `c ^ (q mod P)`
+(`smem_swizzle`, ①). In the plain layout the slice one micro-op needs from
+`P` consecutive rows sits in the same banks, one access per row (②). Swizzled,
+those slices sit in distinct columns, and one local-memory access with a row
+address per bank (`VX_tcu_swizzle`, carried in the read's data lanes) reads
+all of them (③); the tile buffer puts row `i` back from column `i ^ k` (④).
+The DXA writes the layout itself (⑤, ⑥; [DXA doc §4.3](dxa_async_copy_multicast.md)),
+and bit 0 of the descriptor offset marks the operand (⑦): a plain offset is
+word aligned, so the descriptor layout is the same with the extension or
+without it.
+
+Where `P` is 1 (a slice fills the bank row, as with 4 threads at XLEN 32 and
+FEDP2K, or is narrower than a bank word), the layout is the plain one and the
+flag changes nothing. A swizzled operand must be dense and row-major, with a
+stride of `2^j` slices up to one bank row. Below a bank row, the slices a
+WGMMA reads from its first row stay below the stride:
+`offset mod (P × stride) + k_steps × C ≤ stride`, where `k_steps` is the
+micro-op's K steps (each gather starts `step_k` slices in). Each group of `P`
+rows then takes `P` distinct columns. The flag without the extension, or on a
+sparse or block-major operand, is an error in SimX and an assertion in the RTL.
+With the extension each CTA slot starts a period of the permutation:
+`LMEM_SLOT_ALIGN` is `P` bank rows. Software stores an element at
+`wgmma_context::swizzle(ptr)`; a row-major DXA copy with
+`dxa::Swizzle::Wgmma` writes the layout.
 `smem_desc_check` in [`tensor_cfg.h`](../../sw/common/tensor_cfg.h) states the
 rule; SimX aborts on a descriptor that breaks it and `mma_async` asserts it
 in debug kernel builds.
@@ -215,7 +301,8 @@ in debug kernel builds.
 | API ([`vx_tensor.h`](../../sw/kernel/include/vx_tensor.h)) | purpose |
 |---|---|
 | `wmma_context<…>`, `wgmma_context<NT, It, Ot, is_sparse, NRC, ldst_matrix>` | tile geometry and instruction emitters for a format pair; `NRC` is `cd_nregs` |
-| `vx_make_smem_desc(ptr, leading_bytes)` | build a descriptor (§2.4); zero stride = block-major |
+| `vx_make_smem_desc(ptr, leading_bytes, swizzled)` | build a descriptor (§2.4); zero stride = block-major |
+| `wgmma_context::swizzle(ptr)`, `swizzle_columns` | where the swizzled layout stores the element at row-major `ptr`, and `P` |
 | `wmma_context::mma_sync(D, A, B, C)` | WMMA, all operands in registers |
 | `wgmma_context::mma_async(D, A, B, C)` | WGMMA: A a register fragment or a descriptor, B a descriptor |
 | `commit_groups<Depth>`, `commit`, `make_arrival`, `barrier_wait`, `barrier_init` | completion of asynchronous WGMMAs (§2.6) |
@@ -264,8 +351,8 @@ for (each K tile) {
 
 **Pipelined use.** A producer warp fills a ring of shared-memory stages with
 DXA; consumer warpgroups release each stage with one group per K step
-([`sgemmx_tcu_wg`](../../tests/regression/sgemmx_tcu_wg/kernel.cpp), the
-figure below):
+([`sgemm_tcu_wg`](../../tests/regression/sgemm_tcu_wg/kernel.cpp) with
+`USE_DXA=1`, the figure below):
 
 ```cpp
 // consumer warp
@@ -288,7 +375,7 @@ for (each k-step g) {
 ![A pipelined WGMMA GEMM](../assets/img/tcu_wgmma_pipeline.svg)
 
 **A single arrival.** `ctx::commit(make_arrival(bar, n, phase))` arrives once
-on any barrier, as `sgemmx_tcu_wg` does on its order barriers to let the other
+on any barrier, as `sgemm_tcu_wg` does on its order barriers to let the other
 consumer warpgroup start its next tile.
 
 Rules:
@@ -347,8 +434,28 @@ The expander emits micro-ops `k` outer: WGMMA runs `n` middle, `m` inner
 which keeps the count and changes the lane layout. The A, B and C register
 offsets are a fixed function of `(m, n, k)` that software shares
 (`mtx_ra_off`, `mtx_rb_off`, `mtx_rc_off` in
-[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv); §4.2). WGMMA accumulators
-start at `f0`, A registers at `f24`.
+[`VX_gpu_pkg.sv`](../../hw/rtl/VX_gpu_pkg.sv); §4.2), added to the bases the
+instruction names; a register A fragment starts at `x56`.
+
+At XLEN 64 a dense micro-op computes both words of its C register in two
+FEDP passes, so WMMA and WGMMA emit half the micro-ops (a quarter for a
+K-paired WMMA with `TCU_FEDP2K`, whose passes each take both k-steps on the
+FEDP's two K halves):
+
+| pairing | order (outer → inner) | micro-op steps | pass `p` |
+|---|---|---|---|
+| WMMA, M | `k`, `n`, `m'` | `step_m = 2m'` | m-step `2m' + p`: A and C word `p`, B word `k[0]` |
+| WMMA, K | `k`, `n'`, `m` (with FEDP2K `k'`, `n'`, `m`) | `step_n = 2n'` | n-step `2n' + p` (B sub-block `p`): C word `p`, A and B word `k[0]` (with FEDP2K both, one per K half) |
+| WGMMA | `k`, `n` | `step_m = 0` | m-step `p`: A word `p` (register or A buffer), C word `p` |
+
+The word selects come from registers: the dispatch buffer decodes a WMMA's
+pairing and `k[0]` words (`tcu_pe_sel`) into each FEDP row's control copy,
+and the core's pass register supplies `p`. B's selects are the array's, not
+a row's, since every row reads the same B words.
+
+A register-A WGMMA at XLEN 64 always starts with the setup micro-op, which
+carries the B descriptor (`x11`): its compute micro-ops read A from `x56 + k`,
+and with FEDP2K from `x56` and `x57`.
 
 A micro-op carries `step_m/n/k`, `fmt_s`, `fmt_d`, `cd_nregs`, `a_from_smem`,
 `is_first_uop` / `is_last_uop` (first and last **compute** micro-op; they
@@ -394,8 +501,15 @@ credits; a `WG_COMMIT` takes one like a micro-op.
 
 [`VX_tcu_unit.sv`](../../hw/rtl/tcu/VX_tcu_unit.sv) has `Q = NUM_TCU_BLOCKS`
 blocks ([`VX_tcu_block.sv`](../../hw/rtl/tcu/VX_tcu_block.sv)), one per issue
-slice. `VX_lane_dispatch` (output buffer of 3) feeds each block its slice's
-micro-ops; inside the block, `op_type` steers `TCU_LD` to the address
+slice. `VX_lane_dispatch` feeds each block its slice's micro-ops through a
+3-entry output buffer. Under WGMMA that buffer is
+[`VX_tcu_dispatch_buf.sv`](../../hw/rtl/tcu/VX_tcu_dispatch_buf.sv) (in
+`VX_tcu_unit`, and in `VX_execute_slice` on the GPU path). Beside the
+micro-op it keeps one copy of the control fields (`op_type`, `op_args`) per
+PE-array row, loaded by the same handshake. Each row of `VX_tcu_core` decodes
+its own A-operand selects, step and formats from its copy, so no control
+register fans out across the whole array. The copies add no cycle. Inside the
+block, `op_type` steers `TCU_LD` to the address
 generator (④) and every other micro-op, `WG_COMMIT` included, to its
 `VX_tcu_core`. `VX_tcu_shared` (in `VX_core`) holds `VX_tcu_wgmma`, which
 **observes** every block's execute interface, builds the B-buffer requests and
@@ -467,10 +581,18 @@ resident row waits. A K-major row also matches its descriptor's local-memory
 word address and row stride, the bits its fetch reads: blocks in consecutive
 WGMMAs of a CTA can meet at one `(k, n)` of different tiles.
 
+A swizzled operand is gathered: `VX_tcu_swizzle` gives each bank the bank row
+of the slice it holds for the `P` rows, sent in the read's data lanes, and the
+buffer puts each row's slice back in column order. The A buffer reads a
+k-stripe in `2·tcM / P` gathers; the B buffer reads a block in `tcN / P`, or,
+where all its blocks' rows fit in one gather, the whole B row, as block-major
+does.
+
 The `Q + 1` buffers share the local memory's DMA row-read port through a
 fixed-priority arbiter in `VX_tcu_tbuf`, A buffers first. The copy engine
-writes through the separate DMA row-write port; with both pending, a row write
-and a row read alternate ([`VX_lmem_unit.sv`](../../hw/rtl/mem/VX_lmem_unit.sv)).
+writes through the separate DMA row-write port. When both ports
+have work, [`VX_lmem_unit.sv`](../../hw/rtl/mem/VX_lmem_unit.sv) alternates
+reads and writes, since the banks have one port.
 Only an A buffer's refill leaves its block. Sub-word extraction happens in the
 core.
 
@@ -526,11 +648,21 @@ its leading slices enter and fires with the last; its result completes
 `FEDP latency + 1` cycles after the fire, and earlier slices wait in one
 register each (`(R − 1) × TC_M × TC_N / R` words).
 
+A packed micro-op (XLEN 64) runs its two passes back to back, `2R` cycles:
+the array takes pass 0's slices, then pass 1's, the micro-op firing with
+pass 1's last slice. Pass 0's results wait in one 32-bit register per
+element, and the result leaves as one 64-bit word per lane (pass 0 in
+word 0). At `R = 1` a packed micro-op is two single-slice passes, two
+cycles; the slice counters then stay at slice 0, so a one-slice micro-op
+between packed ones (a commit, a sparse WMMA or WGMMA) leaves the next
+packed micro-op's pass 0 in step. At `R > 1` they wrap at `R` by their
+width, which is why `R` is a power of two.
+
 Each element is one fused dot-product unit (FEDP), fully pipelined with no
-stall input. `TCU_TYPE` selects its backend: the default `TFR` multiplies
+stall input. `TCU_FEDP_TYPE` selects its backend: the default `TFR` multiplies
 exactly, aligns to the largest exponent, adds as integers and rounds once, in
-`TCU_LATENCY` = 4 cycles in simulation, 5 on ASIC and 5 or 6 on FPGA; `DPI`,
-`BHF`, `DSP` and `FPNEW` round every multiply and add. `TfrFedp` in
+`TCU_LATENCY` = 4 cycles in simulation, 5 on ASIC and 5 to 10 on FPGA by tile size and format mix; `DPI`,
+`DSP` and `FPNEW` round every multiply and add. `TfrFedp` in
 [`fedp.h`](../../sw/common/fedp.h) models `TFR` bit for bit. The backends,
 the `TFR` datapath, its numerics contract and its per-target depth are in
 [tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md).
@@ -552,8 +684,9 @@ slot in a result landing queue, so a completing result always lands:
 | admission stall | holds new micro-ops while a completed result waits, so a chained MMA never queues behind other warps |
 
 A `WG_COMMIT` takes a result slot like a micro-op, carries no data and writes
-no register, so results still leave in order. An fp32 result on a 64-bit
-build is NaN-boxed. `VX_lane_gather` returns the result to commit, whose
+no register, so results still leave in order. On a 64-bit build the queue
+holds 64-bit lanes: a packed result carries both words, an unpacked (sparse)
+fp32 or int32 result is sign-extended into its x register. `VX_lane_gather` returns the result to commit, whose
 writeback releases the accumulator in the scoreboard (milestone C).
 
 ### 3.10 ⑩ VX_tcu_wg_bar
@@ -579,12 +712,12 @@ active lane:
 | `is_arrive` | 1: an arrival |
 | `is_done` | 0 (1 marks a copy engine's transaction completion) |
 | `phase` | `rs2[31]`, the phase the program expects |
-| `size_m1` | the arrivals of `rs2` minus one, in `BAR_SIZE_W` bits: the arrivals that complete the generation (at most `NUM_WARPS`) |
+| `size_m1` | the arrivals of `rs2` minus one, in `BAR_SIZE_W` bits: the arrivals that complete the generation (at most `1 << BAR_SIZE_W`; a warp may arrive more than once) |
 
 The updates wait in a 2-entry FIFO. While it is full, the next `WG_COMMIT`
 waits at the block's input, and the micro-ops behind it with it. A simulation
 assertion checks the operands: a local barrier (`rs1[31] = 0`), a slot below
-`NUM_WARPS`, an id below `NUM_BARRIERS`, and 1 to `NUM_WARPS` arrivals.
+`NUM_WARPS`, an id below `NUM_BARRIERS`, and 1 to `1 << BAR_SIZE_W` arrivals.
 
 ### 3.11 ⑪ WG_COMMIT arrivals
 
@@ -592,23 +725,17 @@ The arrival travels as a posted update to the barrier unit:
 
 1. `VX_txbar_arb` in `VX_tcu_shared` takes the `Q` blocks' FIFOs round-robin
    into one output register.
-2. `VX_txbar_arb` in [`VX_core.sv`](../../hw/rtl/core/VX_core.sv) merges them
-   with the copy engine's completions at fixed priority, completions first:
-   a completion cannot wait, as `VX_dxa_completion` queues at most
-   `NUM_WARPS` of them.
-3. [`VX_warp_shared_unit.sv`](../../hw/rtl/core/VX_warp_shared_unit.sv)
-   registers the update and hands it to
-   [`VX_bar_unit.sv`](../../hw/rtl/core/VX_bar_unit.sv) in a cycle with no warp
-   barrier request, as an ordinary arrival.
+2. The barrier unit takes it as a posted update: the core's `VX_txbar_arb`
+   merges it with the copy engine's completions, completions first, and the
+   shared unit applies it as an ordinary arrival in a cycle with no warp
+   barrier request ([barrier unit ①b, ②](barrier_unit.md#32-b-vx_txbar_arb)).
 
 The barrier sees the arrival 3 cycles after the array takes the commit: one in
 the block's FIFO, one in the shared arbiter's register, one in the request
-register. The barrier unit keeps, per CTA slot and barrier, the arrival count,
-the pending transaction count (`events`), the phase and the mask of waiting
-warps. A generation completes when the count reaches its size and no
-transaction is pending; the phase then flips and the waiting warps resume.
-Simulation reports an arrival whose phase differs from the barrier's, and an
-arrival on a barrier whose previous generation still waits for transactions.
+register. How the arrival completes a generation is in the
+[barrier unit §3.5](barrier_unit.md#35--update). Simulation reports an arrival
+whose phase differs from the barrier's, and an arrival on a barrier whose
+previous generation still waits for transactions.
 
 ### 3.12 ⑫ VX_wctl_unit
 
@@ -739,7 +866,8 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   once per dot product
   ([tensor_core_fused_dot_product_unit.md](tensor_core_fused_dot_product_unit.md)).
 - **Gain:** FEDP latency at `TC_K = 4`, from the `VX_config.toml` formulas:
-  `TFR` 4 cycles in simulation, 5 on ASIC, 6 on FPGA; `BHF` 16, `FPNEW` 35,
+  `TFR` 4 cycles in simulation, 5 on ASIC, 6 to 10 on FPGA by format mix
+  ([FEDP §4.10](tensor_core_fused_dot_product_unit.md#410-fpga-latency-by-format-mix)); `FPNEW` 35,
   `DSP` 53.
 - **Cost:** results differ from per-operation rounding; `TfrFedp` in
   `fedp.h` is the bit-exact reference.
@@ -792,7 +920,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   Cycles do not change.
 - **Cost:** zero detectors and one register of `FEDP_K × 8` mask bits per
   element. `TFR` backend only: `VX_define.vh` stops the build if the knob is
-  set without `TCU_TYPE_TFR`. Off by default.
+  set without `TCU_FEDP_TYPE_TFR`. Off by default.
 
 ### 4.11 A landing queue instead of a grid-wide enable
 
@@ -818,19 +946,20 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   reaches its barrier 3 cycles after the array takes it (§3.11).
 - **Bottleneck of a pipelined WGMMA kernel:** the tile-buffer refills, which
   share one local-memory read port among the `Q + 1` buffers and alternate
-  with the copy engine's writes (§3.6). `TCU_TBUF_STALLS` counts the cycles
-  they cost.
+  with the copy engine's writes (§3.6). `TCU_TBUF_STALLS` adds up, over the
+  buffers, the cycles a request waits on them.
 - **Area and timing** are gated in
   [`ci/testcases/fpga_gate.yaml`](../../ci/testcases/fpga_gate.yaml) and
   [`asic_gate.yaml`](../../ci/testcases/asic_gate.yaml): `tcu` (the unit;
   FPGA 300 MHz, ASIC 1000 MHz) and `tensor` (TCU with WGMMA and MX plus DXA
   behind a shared L2). Baselines are in
   `ci/baselines/synthesis/*/tensor.json`.
-- **Cycles:** `ci/baselines/perf/tensor*.json` hold the rtlsim baselines of
-  the `tensor*` categories.
+- **Cycles:** `ci/baselines/sim_gate/sim_tensor.json` and `sim_variants.json`
+  hold the rtlsim baselines of the tensor suites (WGMMA on the shared image,
+  UMMA as a variant).
 - **Counters** (MPM class `TCU`, 11):
-  - `TCU_TBUF_STALLS` (0xB03): cycles a WGMMA micro-op waited on tile-buffer
-    data;
+  - `TCU_TBUF_STALLS` (0xB03): cycles a tile buffer held a request it could
+    not serve yet, summed over the A buffers and the B buffer;
   - `TCU_TBUF_CACHE_HITS` (0xB04): cycles a B request was served by a
     resident row;
   - `TCU_LMEM_READS` (0xB05);
@@ -847,7 +976,7 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   and the B buffer is driven by the block furthest behind (⑥b, §3.6).
 - **Gain:** during a WGMMA the slice issues DXA copies, barrier operations,
   stores and the next WGMMA's setup (figure, §1.2); the kernels' cycle counts
-  are the `perf_gate` baselines (§6).
+  are the `sim_gate` baselines (§6).
 - **Cost:** Beacon, `tcu` entry (one block, `NUM_THREADS = 16`, `TFR`):
   `VX_tcu_wg_bar` takes 99 LUTs, 9 LUTRAM and 7 FFs per block, and the
   `VX_txbar_arb` output register in `VX_tcu_shared` 11 LUTs and 32 FFs:
@@ -870,16 +999,18 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
   doubling it.
 - A block queues the arrivals of 2 commits; a third waits at its input.
 - A commit ring of depth `Depth` uses `Depth` local barriers of the CTA, out of
-  `NUM_BARRIERS` (default 8). `sgemmx_tcu_wg` needs 15 and builds with 16.
+  `NUM_BARRIERS` (default 8). `sgemm_tcu_wg` needs 15 and builds with 16.
 - A warp's exit does not wait for its commits' arrivals; an arrival after its
   CTA has exited counts for the barrier slot's next CTA (§2.6). Copy-engine
   completions have the same window on the same path.
 - Metadata: one fetch per `TCU_LD`, single-buffered; the tile must not lie in
   the interleaved stack window.
 - MX formats use the floating-point path; there are no MX integer formats.
-- No bank-conflict swizzling of shared memory.
-- `NUM_THREADS` must be a power of two; `TCU_PE_RATIO` a power of two
-  dividing it.
+- Swizzle: one pattern (XOR by bank row over `P` columns) for dense row-major
+  operands with a power-of-two stride of at most a bank row; a wider stride
+  (a stage row longer than a bank row) stays linear.
+- `NUM_THREADS` must be a power of two (`VX_config.toml` rejects any other);
+  `TCU_PE_RATIO` a power of two dividing it.
 
 ## 6. How is it checked and configured
 
@@ -888,12 +1019,13 @@ micro-ops (16 at 8 accumulator registers, 64 at 32), from
 | knob | default | meaning |
 |---|---|---|
 | `VX_CFG_EXT_TCU_ENABLE` | false | the extension |
-| `VX_CFG_TCU_TYPE` | `TFR` | FEDP backend ([FEDP doc](tensor_core_fused_dot_product_unit.md)) |
+| `VX_CFG_TCU_FEDP_TYPE` | `TFR` | FEDP backend ([FEDP doc](tensor_core_fused_dot_product_unit.md)) |
 | `VX_CFG_TCU_USE_DSP` | 1 on FPGA synthesis | multipliers on DSP blocks |
 | `VX_CFG_NUM_TCU_BLOCKS` | `ISSUE_WIDTH` | `Q` |
 | `VX_CFG_NUM_TCU_LANES` | `NUM_THREADS` | lanes per block |
 | `VX_CFG_TCU_LATENCY` | per backend | FEDP depth |
-| `VX_CFG_TCU_WGMMA_ENABLE` | false | WGMMA, tile buffers, CTA lock, TCU lock, `WG_COMMIT` and `WG_WAIT` |
+| `VX_CFG_TCU_TYPE` | `WMMA` | `WMMA` for register fragments, `WGMMA` adds warpgroup issue, `UMMA` selects the [asynchronous engine](tensor_memory.md) |
+| `VX_CFG_TCU_WMMA_ENABLE` | true | Include warp WMMA. Only UMMA builds can omit it. |
 | `VX_CFG_TCU_FEDP2K` | false | dense WGMMA dot product of `2 × TC_K` |
 | `VX_CFG_TCU_PE_RATIO` | 1 | cycles per micro-op (§3.8) |
 | `VX_CFG_TCU_SPARSE_ENABLE` | false | 2:4 sparsity |
@@ -913,12 +1045,13 @@ Derived in [`VX_define.vh`](../../hw/rtl/VX_define.vh): the metadata path
 | `tensor` | WMMA across thread counts, issue widths and formats |
 | `tensor_wg` | WGMMA (`sgemm_tcu_wg`, one commit group per K tile), register and memory A, with and without FEDP2K, K-major B, across thread counts and issue widths |
 | `dxa` `perf_gate-sgemmx-tcu-wg` | the pipelined kernel of §2.6: a DXA producer warp, two consumer warpgroups alternating tiles, 4 stages released by `commit_groups<4>` alone, the producer's `wait(g)`, persistent CTAs; rtlsim cycles against its baseline, and SimX against rtlsim in the same run |
-| `dxa` `sgemmx_tcu_wg-late` | the same kernel with one warp of each consumer warpgroup late per k-step, and each released stage poisoned before its reload: a stage released before every reader has read it gives a wrong result, a lost arrival hangs; simx and rtlsim |
-| `dxa` `sgemm_tcu_wg_dxa-late` | one warp per K tile starts its WGMMA late, with K-major B resident across the skew, and the DXA warp poisons a buffer before it reloads it: a lost release hangs; simx and rtlsim |
-| `dxa` `sgemm_tcu_wg_dxa-pe2` | asynchronous WGMMA with commit groups at `TCU_PE_RATIO = 2`, 32 accumulator registers |
+| `dxa` `sgemm_tcu_wg-x-late` | the same kernel with one warp of each consumer warpgroup late per k-step, and each released stage poisoned before its reload: a stage released before every reader has read it gives a wrong result, a lost arrival hangs; simx and rtlsim |
+| `dxa` `sgemm_tcu_wg-x-late-split-tx` | the same, the producer registering a stage's transfers and arriving in separate instructions (`VX_CFG_BAR_ARRIVE_TX_DISABLE`); simx and rtlsim |
+| `dxa` `sgemm_tcu_wg-dxa-late` | the same lateness and poisoning at M = 64; simx and rtlsim |
+| `dxa` `sgemm_tcu_wg-dxa-pe2` | asynchronous WGMMA with commit groups at `TCU_PE_RATIO = 2`, 32 accumulator registers |
 | `tensor_sp/`, `tensor_mx` | sparsity, block-scaled formats, both together |
 | `hw-tcu`, `hw-tcu-dsp` (`unittest.yaml`) | FEDP datapath per format, native TFR and DSP mapping, vs a windowed reference |
-| `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` |
+| `hw-tcu-unit` | `VX_tcu_unit` end to end, bit-exact against `TfrFedp` (both words of packed fragments at XLEN 64); `tcu_uops`: the TCU and `vx_ldm`/`vx_stm` micro-op expanders against SimX's fragment layout and micro-op order |
 | `fpga_gate`, `asic_gate` `tcu`, `tensor` | timing and area |
 
 ## Appendix: SimX model

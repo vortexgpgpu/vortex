@@ -24,6 +24,7 @@ typedef struct {
   uint32_t iterations;
   uint64_t src_addr;
   uint64_t results_addr;
+  uint32_t warmup;      // untimed passes that warm the timed code first
 } kernel_arg_t;
 
 #endif

@@ -75,7 +75,8 @@ not hold, and says why.
 **The order of attention.** A review reads the change in five tiers and spends
 its effort in this order:
 1. **Design:** the right unit and extension point; a better alternative; the
-   budget in area, depth and cycles.
+   budget in area, depth and cycles, area and Fmax as the ASIC flow
+   estimates them (FPGA numbers are secondary).
 2. **Correctness:** contracts, handshakes, forward progress, edge
    configurations, XLEN 32 and 64.
 3. **Evidence:** the change's row of the evidence matrix
@@ -102,7 +103,7 @@ Vortex has one maintainer. No rule below asks for a second human.
 |---|---|---|---|
 | R0 | none | CI | none |
 | R1 | author | the change's own tests | none |
-| R2 | a review of every changed hunk against the rules, with the `rtl-review` or `simx-review` skill for the areas touched | named in the PR: what ran, what did not and why; Beacon (`logic_gate`) for RTL that can move timing; a `model_parity` case for a change that moves cycles | maintainer |
+| R2 | before the PR opens, the author runs the `code-review` skill (and `rtl-review` or `simx-review` for the areas touched) and fixes every finding rated 3 or more | named in the PR: what ran, what did not and why; the gates the diff selects PASS before the PR opens, each with the command that ran it ([X-EV-10](../guidelines/shared/evidence.md)) | maintainer |
 | R3 | R2, plus a review agent that did not write the change | R2, plus the obligation of the contract (§3) | maintainer, recorded in the PR |
 
 An R3 change from an outside contributor needs the maintainer's approval;
@@ -121,7 +122,7 @@ made there and reaches the stacked PRs by rebase.
 |---|---|
 | `rtl-interface`, `gpu-pkg-types` | every instantiation updated in the same change; rtlsim or xrt elaborates; Beacon clean on the units that use it; the SimX mirror of the struct, if any, matches |
 | `isa-localparams`, `isa-decoder`, `isa-encoding` | the RTL decoder, SimX, runtime, kernel library and LLVM agree; an ISA test covers the instruction; a toolchain change follows H-1 |
-| `config-knobs` | the profiles, the CI catalog and the docs that name the knob are updated (X-CFG-1); a moved default names the parity and perf cases that show its effect (X-EV-1) |
+| `config-knobs` | the profiles, the CI catalog and the docs that name the knob are updated (X-CFG-1). A new or changed feature knob is on in `fullgpu64`, and in `fullgpu32` at XLEN 32, or is listed in `ci/config_lint.py` `EXCLUDED` with its category, reason and `measured_by` (checked by `config_lint` completeness in `testcase.py lint`). An `image` exclusion names the change that turns it on. A moved default names the parity and perf cases that show its effect (X-EV-1). |
 | `sw-common-abi`, `installed-api` | C-API-4 |
 | `build-surface` | the installed tree and the toolchain it names are checked from a clean `make install` |
 | `toolchain-pins` | H-1; an LLVM release move also moves `CLANG_FORMAT_MAJOR` in `ci/check_cpp_format.sh` and the `clang-format` pin of the CI `style` job |
@@ -139,7 +140,7 @@ These report; they never raise a change above R2.
 - **SimX/RTL lockstep** (X-EV-3).
 - **Golden-data provenance** (X-EV-1).
 - **Silenced tests** (X-EV-2).
-- **New tests** (X-EV-9): a new app or case names the existing tests it
+- **New tests** (X-EV-9): a new app or case names what only it reaches, and the existing tests it
   considered.
 - **Toolchain pin** (H-1).
 - **configure-copied files.** A Makefile, `*.mk` or `*.in` changed; tests ran

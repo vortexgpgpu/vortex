@@ -249,11 +249,11 @@
 // a power of two so that address bits select the port, and at most one per
 // platform memory channel. A platform top must spell its ports out, so the
 // build resolves this to the literal AFU_MEM_PORTS
-// (hw/scripts/afu_mem_ports.sh) and VX_afu_wrap checks that the two agree.
+// (hw/scripts/afu_mem_ports.sh) and Vortex_gpu checks that the two agree.
 `define AFU_MEM_PORTS_OF(n) `MIN(1 << `CLOG2(n), `VX_CFG_PLATFORM_MEMORY_NUM_BANKS)
 
 // Flat per-field buses connecting a platform top's m_axi_mem_<i> ports to
-// VX_afu_wrap, port i in slice i. They are plain Verilog, so the platform
+// Vortex_gpu, port i in slice i. They are plain Verilog, so the platform
 // tops stay Verilog, which the Vitis and AVED kernel packagers require.
 `define AXI_MEM_BUSES(n) \
     wire [(n)-1:0]                              m_axi_mem_awvalid_bus; \

@@ -18,36 +18,34 @@
 namespace vortex {
 
 enum class Opcode : uint8_t {
-  NONE      = 0b0000000,
-  R         = 0b0110011,
-  L         = 0b0000011,
-  I         = 0b0010011,
-  S         = 0b0100011,
-  B         = 0b1100011,
-  LUI       = 0b0110111,
-  AUIPC     = 0b0010111,
-  JAL       = 0b1101111,
-  JALR      = 0b1100111,
-  SYS       = 0b1110011,
-  FENCE     = 0b0001111,
-  AMO       = 0b0101111,
-  // F Extension
-  FL        = 0b0000111,
-  FS        = 0b0100111,
-  FCI       = 0b1010011,
-  FMADD     = 0b1000011,
-  FMSUB     = 0b1000111,
-  FNMSUB    = 0b1001011,
-  FNMADD    = 0b1001111,
+  NONE = 0b0000000,
+  R = 0b0110011,
+  L = 0b0000011,
+  I = 0b0010011,
+  S = 0b0100011,
+  B = 0b1100011,
+  LUI = 0b0110111,
+  AUIPC = 0b0010111,
+  JAL = 0b1101111,
+  JALR = 0b1100111,
+  SYS = 0b1110011,
+  FENCE = 0b0001111,
+  AMO = 0b0101111,
+  // F Extension (Zfinx: no FP loads or stores)
+  FCI = 0b1010011,
+  FMADD = 0b1000011,
+  FMSUB = 0b1000111,
+  FNMSUB = 0b1001011,
+  FNMADD = 0b1001111,
   // RV64 Standard Extension
-  R_W       = 0b0111011,
-  I_W       = 0b0011011,
+  R_W = 0b0111011,
+  I_W = 0b0011011,
   // Custom Extensions
-  EXT1      = 0b0001011,
-  EXT2      = 0b0101011,
-  EXT3      = 0b1011011,
-  EXT4      = 0b1111011
-};;
+  EXT1 = 0b0001011,
+  EXT2 = 0b0101011,
+  EXT3 = 0b1011011,
+  EXT4 = 0b1111011
+};
 
 enum class InstType {
   R,
@@ -139,6 +137,9 @@ public:
       , parent_uuid_(uuid)
       , fu_type_(fu_type)
       , dst_bytesel_(0xFF)
+#ifdef WB_GROUP_ENABLE
+      , dst_cnt_(1)
+#endif
       , fcsr_rd_(0)
       , fcsr_wr_(0)
       , is_uop_(false)
@@ -146,8 +147,8 @@ public:
       , is_wstall_(false)
       , has_tmask_(false)
       , fu_lock_(true)
-      , fu_unlock_(true)
-      , fs_dirty_(false) {}
+      , fu_unlock_(true) {
+  }
 
   void set_fu_type(FUType fu_type) {
     fu_type_ = fu_type;
@@ -172,6 +173,26 @@ public:
 
   void set_src_reg(uint32_t index, uint32_t srcReg, RegType type) {
     rsrc_[index] = { type, srcReg};
+  }
+
+  // Encoding field a source was read from (0=rd, 1=rs1, 2=rs2, 3=rs3); it
+  // selects the register window. Defaults to rs<index+1>.
+  void set_src_field(uint32_t index, uint8_t field) {
+    rsrc_field_[index] = field;
+  }
+
+  // Widens each register operand by the window of its encoding field; field 0
+  // names x0 only in window 0.
+  void apply_reg_window(uint32_t win) {
+    auto widen = [win](RegOpd &r, uint32_t field) {
+      if (r.type == RegType::None)
+        return;
+      r.idx |= ((win >> (RWIN_BITS * field)) & RWIN_MASK) << 5;
+    };
+    widen(rdest_, 0);
+    for (uint32_t i = 0; i < MAX_REG_SOURCES; ++i) {
+      widen(rsrc_[i], rsrc_field_[i]);
+    }
   }
 
   void set_parent_uuid(uint64_t parent_uuid) {
@@ -235,12 +256,21 @@ public:
   void set_dst_bytesel(uint8_t value) { dst_bytesel_ = value; }
   uint8_t get_dst_bytesel() const { return dst_bytesel_; }
 
+#ifdef WB_GROUP_ENABLE
+  // The registers the instruction writes from its destination register on: 1,
+  // or a register group of 2 or 4, aligned to the count.
+  void set_dest_count(uint32_t count) { dst_cnt_ = uint8_t(count); }
+  uint32_t get_dest_count() const { return dst_cnt_; }
+#endif
+
   // CSR fields the scoreboard orders like GPRs: an instruction naming one,
   // read or written, waits for an older writer to commit. Besides the FP
   // control fields, TRAP_CSRS stands for mstatus/mtvec/mepc/mcause, which a
-  // trap and MRET read or write outside the CSR unit. FCSR_FFLAGS_ACC is
-  // counted instead: FP ops that OR into fflags write it without ordering
-  // among themselves, and a reader waits until none is in flight.
+  // trap and MRET read or write outside the CSR unit; a CSR read of them
+  // claims it as a write, so a younger trap cannot overtake the read (WAR).
+  // FCSR_FFLAGS_ACC is counted instead: FP ops that OR into fflags write it
+  // without ordering among themselves, and a reader waits until none is in
+  // flight.
   enum : uint8_t {
     FCSR_FFLAGS     = 1u << 0,
     FCSR_FRM        = 1u << 1,
@@ -254,10 +284,6 @@ public:
   uint8_t fcsr_reads() const { return fcsr_rd_; }
   uint8_t fcsr_writes() const { return fcsr_wr_; }
 
-  // the instruction may write the F/D state (mstatus.FS becomes Dirty)
-  void set_fs_dirty(bool value) { fs_dirty_ = value; }
-  bool fs_dirty() const { return fs_dirty_; }
-
 private:
 
   uint64_t uuid_;
@@ -266,8 +292,12 @@ private:
   OpType   op_type_;
   IntrArgs args_;
   RegOpd   rsrc_[MAX_REG_SOURCES];
+  uint8_t rsrc_field_[MAX_REG_SOURCES] = {1, 2, 3};
   RegOpd   rdest_;
   uint8_t  dst_bytesel_;
+#ifdef WB_GROUP_ENABLE
+  uint8_t dst_cnt_;
+#endif
   uint8_t  fcsr_rd_;
   uint8_t  fcsr_wr_;
   bool     is_uop_;
@@ -277,7 +307,6 @@ private:
   bool     has_tmask_;
   bool     fu_lock_;
   bool fu_unlock_;
-  bool     fs_dirty_;
 
   friend std::ostream &operator<<(std::ostream &, const Instr &);
 };

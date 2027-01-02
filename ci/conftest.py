@@ -18,6 +18,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
 
 import pytest
 
@@ -31,13 +32,16 @@ def ambient_xlen():
 
 
 def pytest_addoption(parser):
-    # perf_gate record-mode: measure and rewrite the golden cycle
-    # baselines instead of asserting against them. Run per X-EV-1 and reviewed;
-    # CI never passes this flag (every run already writes its measurements to
-    # gate_results/perf). See ci/perf_baseline.py.
+    # sim_gate record-mode: measure and rewrite the golden cycle baselines
+    # of every case with a perf verdict instead of asserting against them. Run
+    # per X-EV-1 and reviewed; CI never passes this flag (every run already
+    # writes its measurements to gate_results/sim_gate). See ci/sim_baseline.py.
     parser.addoption("--update-baselines", action="store_true", default=False,
-                     help="perf_gate: record measured cycles into "
-                          "ci/baselines/perf/ instead of comparing")
+                     help="sim_gate: record measured cycles into "
+                          "ci/baselines/sim_gate/ instead of comparing")
+    parser.addoption("--cases", default=None, metavar="IDS",
+                     help="run only these case ids (space separated) of the selection: "
+                          "a path-scaled CI cell's (testcase.py matrix)")
     parser.addoption("--shard", default=None, metavar="K/N",
                      help="run only shard K of N of the selected cases, split "
                           "on their recorded runtimes (ci/runtimes.json)")
@@ -45,9 +49,10 @@ def pytest_addoption(parser):
 
 @pytest.hookimpl(trylast=True)
 def pytest_collection_modifyitems(config, items):
-    """Keep this --shard's slice of the selection, then run cases that compile
-    the same sim back to back. trylast: both act on what -m selected, which is
-    the set the planner sized the cell from."""
+    """Keep the --cases of the selection and this --shard's slice of them,
+    then run cases that compile the same sim back to back. trylast: all act
+    on what -m selected, which is the set the planner sized the cell from."""
+    _select_cases(config, items)
     _select_shard(config, items)
     _group_by_sim(items)
 
@@ -69,6 +74,20 @@ def _group_by_sim(items):
         keys.append((first[key], pos))
     order = sorted(range(len(items)), key=lambda i: keys[i])
     items[:] = [items[i] for i in order]
+
+
+def _select_cases(config, items):
+    spec = config.getoption("--cases")
+    if spec is None:
+        return
+    want = set(spec.split())
+    keep, drop = [], []
+    for item in items:
+        cid = item.callspec.id if hasattr(item, "callspec") else None
+        (keep if cid in want else drop).append(item)
+    if drop:
+        config.hook.pytest_deselected(items=drop)
+        items[:] = keep
 
 
 def _select_shard(config, items):
@@ -102,20 +121,20 @@ def pytest_sessionfinish(session):
     """Publish what the gate cases measured (gate_results/), and update the
     baselines with it under --update-baselines."""
     import gate_report
-    import perf_baseline
-    perf_baseline.flush(session.config.getoption("--update-baselines"))
+    import sim_baseline
+    sim_baseline.flush(session.config.getoption("--update-baselines"))
     gate_report.write_summary()
 
 
 def _build_vars():
-    """(source root, XLEN) for the build tree pytest is running in.
+    """(source root, XLEN, profile) for the build tree pytest is running in.
 
     config.mk is what configure recorded, so it is authoritative: an ambient
     XLEN in the environment may differ from the one this tree was generated
     with, and regenerating against the wrong width would report every header as
     stale.
     """
-    root, xlen = None, None
+    root, xlen, profile = None, None, ""
     try:
         with open("config.mk") as fh:
             for line in fh:
@@ -125,9 +144,12 @@ def _build_vars():
                 m = re.match(r"\s*XLEN\s*[?:]?=\s*(\S+)", line)
                 if m:
                     xlen = m.group(1)
+                m = re.match(r"\s*PROFILE\s*[?:]?=\s*(\S+)", line)
+                if m:
+                    profile = m.group(1)
     except OSError:
         pass
-    return root, xlen
+    return root, xlen, profile
 
 
 def _assert_config_current():
@@ -141,7 +163,7 @@ def _assert_config_current():
     Regeneration is byte-stable, so comparing against a fresh generation is an
     exact test.
     """
-    source_root, xlen = _build_vars()
+    source_root, xlen, profile = _build_vars()
     if not source_root or not xlen:
         return
     gen = os.path.join(source_root, "ci", "gen_config.py")
@@ -156,6 +178,8 @@ def _assert_config_current():
         for toml in tomls:
             name = os.path.splitext(os.path.basename(toml))[0]
             extra = ["--resolved"] if name == "VX_types" else []
+            if name == "VX_config" and profile:
+                extra = ["--profile=" + profile]
             for subdir, ext, fmt in (("hw", ".vh", "verilog"), ("sw", ".h", "cpp")):
                 built = os.path.join(subdir, name + ext)
                 if not os.path.exists(built):
@@ -179,7 +203,21 @@ def _assert_config_current():
             "configuration that is no longer in the tree.".format(", ".join(stale)))
 
 
+def _assert_xlen_matches():
+    """Fail the session if VX_XLEN names another XLEN than the tree's: the
+    tree's configure decides the width every build and run takes, so a
+    mismatched VX_XLEN would otherwise run the other width under this one's
+    name (case selection, baselines, reports)."""
+    want = os.environ.get("VX_XLEN")
+    _, have, _ = _build_vars()
+    if want and have and int(want) != int(have):
+        raise pytest.UsageError(
+            "VX_XLEN={} but this build tree is configured for XLEN={} (config.mk): "
+            "run from the build tree of that XLEN.".format(want, have))
+
+
 def pytest_configure(config):
+    _assert_xlen_matches()
     _assert_config_current()
     # Register every marker the test cases use, derived from the data — so adding
     # a category/driver needs no edit here. With --strict-markers this also makes
@@ -219,6 +257,76 @@ def pytest_generate_tests(metafunc):
     metafunc.parametrize("case", params)
 
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item, call):
+    """Record a gate case's outcome in the checkout's gate ledger
+    (ci/gate_ledger.py), which ci/precheck.sh reads: its run, or the setup
+    that failed before it. A skip is not a result, and does not replace one.
+    Under --update-baselines a pass is a re-record."""
+    rep = (yield).get_result()
+    case = getattr(getattr(item, "callspec", None), "params", {}).get("case")
+    if rep.when != "call" and (rep.when != "setup" or not rep.failed):
+        return
+    if rep.skipped and not hasattr(rep, "wasxfail"):
+        return
+    import gate_ledger
+    if case is None or case.category not in gate_ledger.GATE_CATEGORIES:
+        return
+    root = _build_vars()[0]
+    if not root:
+        return
+    if hasattr(rep, "wasxfail"):
+        outcome = "xfailed" if rep.skipped else "passed"
+    else:
+        outcome = rep.outcome
+    if outcome == "passed" and item.config.getoption("--update-baselines"):
+        outcome = "recorded"
+    gate_ledger.record(root, case, ambient_xlen(), outcome)
+
+
+@pytest.fixture(autouse=True)
+def _driver_build_time(request):
+    """The seconds a case spent on sim builds, as its junit property
+    `build_s`: the rows blackbox.sh and sim_build appended to VX_BUILD_TIMES
+    while the case ran (cases run serially in a cell). ci/record_runtimes.py
+    holds them apart from the case's own time. A case that builds no sim
+    itself records none. Beside it, `store_warm` (VX_STORE_WARM, ci.yml) says
+    whether the cell restored a class store of these tools: only a warm
+    build is recorded as the build's cost."""
+    path = os.environ.get("VX_BUILD_TIMES")
+    case = getattr(getattr(request.node, "callspec", None), "params", {}).get("case")
+    if not path or case is None or not case.needs_sim:
+        yield
+        return
+    start = os.path.getsize(path) if os.path.exists(path) else 0
+    yield
+    secs = 0.0
+    if os.path.exists(path):
+        with open(path) as fh:
+            fh.seek(start)
+            for row in fh.read().splitlines():
+                cols = row.split("\t")
+                if len(cols) > 3 and cols[3] == "0":
+                    secs += float(cols[2])
+    # user_properties, as record_property fills it, without its warning
+    # under junit_family xunit2: junitxml writes them either way.
+    request.node.user_properties.append(("build_s", round(secs)))
+    warm = os.environ.get("VX_STORE_WARM")
+    if warm in ("0", "1"):
+        request.node.user_properties.append(("store_warm", warm))
+
+
+def _log_build(case, env, secs, rc):
+    """A row of VX_BUILD_TIMES, in blackbox.sh's columns: driver, engine,
+    seconds, exit status, app, CONFIGS."""
+    path = os.environ.get("VX_BUILD_TIMES")
+    if path:
+        with open(path, "a") as fh:
+            fh.write("\t".join([case.marker_driver or "", env.get("SIM_TOOL", "verilator"),
+                                 "%.1f" % secs, str(rc), os.path.basename(case.sim_dir),
+                                 env.get("CONFIGS", "")]) + "\n")
+
+
 # Sim builds are deduped per (driver, configs) build-key. Cases run serially
 # within a cell (parallelism is across GitHub matrix cells, each its own build
 # tree), so this cache builds each sim once and successive CONFIGS never clobber
@@ -247,7 +355,9 @@ def sim_build(case):
         # does the same: `make -C sim/<d> clean && CONFIGS=… make -C sim/<d>`.
         tc.execute(["make", "-C", case.sim_dir, "clean"])
         argv, env = case.build_command(ambient_xlen())
+        t0 = time.time()
         rc = tc.execute(argv, env)
+        _log_build(case, env, time.time() - t0, rc)
         if rc != 0:
             pytest.fail("sim build failed (exit {}): {}".format(rc, " ".join(argv)))
         _BUILT.add(key)

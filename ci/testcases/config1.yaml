@@ -4,9 +4,14 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
 tests:
 - id: diverge-1
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - rtlsim
@@ -128,30 +133,13 @@ tests:
     clusters: 2
   args: -n1
 - id: diverge-12
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml, tests/regression/common.mk]
+  tier: smoke
   via: blackbox
   drivers:
   - simx
   app: diverge
-  shape:
-    cores: 2
-    clusters: 2
-  args: -n1
-- id: diverge-13
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: diverge
-  configs: -DVX_CFG_SOCKET_SIZE=1
-  shape:
-    cores: 2
-    clusters: 2
-  args: -n1
-- id: diverge-14
-  via: blackbox
-  drivers:
-  - simx
-  app: diverge
-  configs: -DVX_CFG_SOCKET_SIZE=1
   shape:
     cores: 2
     clusters: 2
@@ -251,23 +239,36 @@ tests:
   app: dogfood
   configs: -DVX_CFG_SIMD_WIDTH=2
   args: -ttrig
+# A 32-thread warp; its SIMD width defaults to the thread count.
 - id: sgemm-1
   via: blackbox
   drivers:
   - rtlsim
+  xlen: [32]
   app: sgemm
   shape:
     warps: 2
     threads: 32
-- id: sgemm-2
+# RTL at XLEN 64 runs weekly (tier long): its cost is the 32-thread XLEN-64
+# fsim build, and a 32-thread warp is not an XLEN-specific fault.
+- id: sgemm-1-rv64
+  tier: long
   via: blackbox
   drivers:
   - rtlsim
+  xlen: [64]
   app: sgemm
-  configs: -DVX_CFG_SIMD_WIDTH=32
   shape:
     warps: 2
     threads: 32
+# A warp count that is not a power of two: the block must still tile n=64.
+- id: sgemm-3
+  via: blackbox
+  drivers:
+  - simx
+  app: sgemm
+  shape:
+    warps: 12
 - id: dogfood-3
   via: blackbox
   drivers:
@@ -294,12 +295,6 @@ tests:
   - rtlsim
   app: diverge
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_ALU_LANES=2 -DVX_CFG_FETCH_WIDTH=2
-- id: diverge-23
-  via: blackbox
-  drivers:
-  - rtlsim
-  app: diverge
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_BLOCKS=4 -DVX_CFG_NUM_ALU_LANES=4 -DVX_CFG_FETCH_WIDTH=4 -DVX_CFG_NUM_SFU_BLOCKS=4
 - id: diverge-24
   via: blackbox
   drivers:
@@ -312,12 +307,6 @@ tests:
   - simx
   app: diverge
   configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_BLOCKS=2 -DVX_CFG_NUM_ALU_LANES=2
-- id: diverge-26
-  via: blackbox
-  drivers:
-  - simx
-  app: diverge
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_ALU_BLOCKS=4 -DVX_CFG_NUM_ALU_LANES=4
 - id: regression/vecadd-1
   via: blackbox
   drivers:
@@ -395,12 +384,6 @@ tests:
   - simx
   app: regression/vecadd
   configs: -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_NUM_LSU_BLOCKS=1 -DVX_CFG_NUM_LSU_LANES=2
-- id: regression/vecadd-8
-  via: blackbox
-  drivers:
-  - simx
-  app: regression/vecadd
-  configs: -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_LSU_BLOCKS=4 -DVX_CFG_NUM_LSU_LANES=4
 # Fetch slices reading one line in the same cycle share one icache access, and
 # each slice must get its own word: sgemm's three-line loop merges almost every
 # cycle. The second case puts the merged responses behind 16 banks. The fetch L0

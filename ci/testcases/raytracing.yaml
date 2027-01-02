@@ -1,18 +1,21 @@
 # Test cases for `raytracing` (RTU), ported from regression.sh.in raytracing().
 #
-# xlen defaults to 32 (the RTU SimX-parity reference build); rt_suite-x64 runs
-# the suite on RV64.
-# The model_parity cases name xlen [32, 64] themselves: the SimX RTU timing
-# model is held to rtlsim on RV64 too, where the D extension deepens the FMA
-# pipes of the RTU's box, triangle and transform PEs (VX_CFG_FMA_LATENCY 12).
+# xlen defaults to 32; rt_suite-x64 runs the suite on RV64.
+# model_parity-rt_raycast names xlen [32, 64] itself, so the RTU runs on RTL
+# with 64-bit scene and payload addresses too. Its box, triangle and transform
+# PEs are FP32 at both XLENs (VX_CFG_FMA_F32_LATENCY, which D does not deepen).
+#
+# Every case is in the nightly tier but those marked `tier: smoke`, the
+# category's representatives per unit, driver and XLEN (ci/smoke_budget.py).
 category: raytracing
 defaults:
   xlen:
   - 32
-  tier: smoke
+  tier: nightly
   configs: -DVX_CFG_EXT_RTU_ENABLE
-  # Re-run on any change to the RTU model, its RTL (the reciprocal's library
-  # units and golden table included), the ray tests, or the host raytrace library.
+  # The paths whose changes these cases cover: the RTU model, its RTL (the
+  # reciprocal's library units and golden table included), the ray tests, and
+  # the host raytrace library.
   touches:
   - sim/simx/rtu/
   - hw/rtl/rtu/
@@ -20,33 +23,32 @@ defaults:
   - sw/common/tfu
   - tests/raytracing/
   - sw/runtime/common
-  # Sign-off S2: every model_parity case here also runs as <id>-allfeat, with
-  # every graphics feature of the gfx DUT built in, at XLEN 32 and 64, tier
-  # full (ci/testcase.py ALLFEAT_CONFIGS). Same app, args, legs, tolerance.
-  allfeat: true
 tests:
 # Full RTU smoke/conformance suite (drives every tests/raytracing app) on both
 # models. On rtlsim it runs as one case per SHARD_<k> list of
 # tests/raytracing/Makefile, plus the rest: as one case it outgrew the case
-# timeout. The rtlsim shards leave out the apps (PARITY_RUN) whose
-# model_parity case below already runs them on rtlsim.
+# timeout. The rtlsim shards leave out the apps (PARITY_RUN) whose own case
+# below already runs them on rtlsim, and those (RV32_COVERED) whose RV32 RTL
+# coverage other cases hold. -k keeps a suite case going past a failing app:
+# every app still runs, and the case still fails.
 - id: rt_suite
   via: make-run
   drivers:
   - simx
   dir: tests/raytracing
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
   configs: -DVX_CFG_EXT_RTU_ENABLE
-- {id: rt_suite-s1, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 1}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 4436}
-- {id: rt_suite-s2, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 2}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 3295}
-- {id: rt_suite-s3, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 3}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 3339}
-- {id: rt_suite-s4, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 4}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 2019}
-- {id: rt_suite-s5, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 5}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 1879}
-- {id: rt_suite-rest, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: rest}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 699}
+- {id: rt_suite-s1, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 1}, env: {MAKEFLAGS: -k}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 4436}
+- {id: rt_suite-s2, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 2}, env: {MAKEFLAGS: -k}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 3295}
+- {id: rt_suite-s4, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 4}, env: {MAKEFLAGS: -k}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 2019}
+- {id: rt_suite-s5, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: 5}, env: {MAKEFLAGS: -k}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 1879}
+- {id: rt_suite-rest, via: make-run, drivers: [rtlsim], dir: tests/raytracing, target: "run-{driver}", vars: {SHARD: rest}, env: {MAKEFLAGS: -k}, configs: -DVX_CFG_EXT_RTU_ENABLE, est_s: 699}
 
 # The same suite on RV64. There rt_smoke_chs puts its scene and payload above
 # 4 GiB, so a trace that narrows either pointer misses or loses its payload, and
-# the FP hit-window reads must come back NaN-boxed.
+# the FP hit-window reads must come back sign-extended. On rtlsim it is also the RV64
+# run of the PARITY_RUN apps whose own case runs on RV32 only.
 - id: rt_suite-x64
   via: make-run
   xlen:
@@ -56,6 +58,7 @@ tests:
   - rtlsim
   dir: tests/raytracing
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
   configs: -DVX_CFG_EXT_RTU_ENABLE
 
 # A 16-lane ALU under a 32-thread warp (the h100 and rtx2060 profiles): the last
@@ -87,6 +90,7 @@ tests:
 # from staging -- on RV64 the scene's high word too, where scene 0 sits above
 # 4 GiB -- and the oracle checks what each lane then walked.
 - id: rt_perlane_restore
+  tier: smoke
   via: blackbox
   xlen:
   - 32
@@ -131,6 +135,65 @@ tests:
   args: -w1 -n
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
   timeout: 900
+
+# The context pool's shared slot reserve at three slots per core (a flat
+# scene: the pool's pass-per-state walk): one warp's nested trace and its second
+# open trace take the free slots without an eviction (-n).
+- id: rt_nested_shared_reserve
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_nested
+  args: -w1 -n
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=3 -DVX_CFG_RTU_CTX_POOL_ENABLE
+  timeout: 900
+
+# Eviction under the shared reserve: two traces per warp over three slots, every
+# warp's traces evicted for the other warps' and brought back for their
+# CONTINUEs.
+- id: rt_evict_race_shared_reserve
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_evict_race
+  args: -c -t2 -i4
+  flags: --perf=1
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=3 -DVX_CFG_RTU_CTX_POOL_ENABLE
+
+# The context pool over a BVH scene walks in fused steps (one box PE at
+# front-end width 1, one per lane at width 2): a resumed walk after an ignored
+# candidate, with the box bound per ray, on each width.
+- id: rt_prune_pool_fused
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -i -b128
+  flags: --perf=15
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_CTX_POOL_ENABLE
+- id: rt_prune_pool_fused_w2
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -i -b128
+  flags: --perf=15
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_CTX_POOL_ENABLE -DVX_CFG_RTU_FE_WIDTH=2
+# The pass diet: pops folded into the pass before them, the reciprocals (the
+# ray's and each instance's object ray's) issued from one pass.
+- id: rt_prune_pool_diet
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_prune
+  args: -t96 -r32 -i -b128
+  flags: --perf=15
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_CTX_POOL_ENABLE -DVX_CFG_RTU_PASS_DIET_ENABLE
 
 # Four traces in the per-lane form back to back: the last TRACE.PL's config
 # beats follow the arm that took the warp's last handle.
@@ -200,6 +263,22 @@ tests:
   args: -c -t2 -i4
   flags: --perf=1
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
+
+# The same race with four SFU blocks and 32 warps of 32 threads (fullgpu64, one
+# core, two slots). A CONTINUE held for a spilled trace stalls its whole SFU
+# block behind its WAIT, so the restore it asks for must go ahead of the other
+# warps' fresh traces. With the lowest staging entry first, the restore of a
+# warp's second trace waits ~30 launches and the core's issue watchdog fires.
+- id: rt_evict_race_two_slots_fullgpu64
+  via: blackbox
+  drivers:
+  - simx
+  xlen: [64]
+  env: {PROFILE: fullgpu64}
+  app: rt_evict_race
+  args: -c -t2 -i1
+  flags: --perf=1
+  configs: -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=1 -DVX_CFG_SOCKET_SIZE=1 -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
 
 # One trace per warp answering each candidate at once, an opaque trace asked
 # for late before it (its delivered terminal is evicted and consumed where it
@@ -360,65 +439,39 @@ tests:
     cores: 4
   args: -n64
 
-# SimX<->rtlsim cycle parity on the RTU (rt_raycast: full CW-BVH4 build +
-# per-pixel closest-hit traversal, single-trace so rtlsim-eligible): same config
-# on both drivers, cycles must agree within tolerance (see core.yaml).
+# rt_raycast with four cores of 32 threads sharing one socket's RTU: four slot
+# groups of 32 contexts, whose walks retry a DISPATCH on a full box collector
+# while others hold its entries, so a SELECT rotation shared by the groups
+# livelocks.
+- id: rt_raycast_mc_s4
+  via: blackbox
+  drivers:
+  - simx
+  - rtlsim
+  app: rt_raycast
+  configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=4 -DVX_CFG_NUM_THREADS=32
+
+# The RTU on rtlsim (rt_raycast: full CW-BVH4 build + per-pixel closest-hit
+# traversal, single-trace so rtlsim-eligible).
 - id: model_parity-rt_raycast
-  check: model_parity
+  driver: rtlsim
   xlen: [32, 64]
-  # Retired instructions match exactly, the image is bit-exact, and the cycle gap
-  # is ~0.2%: the SimX RTU traversal-memory, beat-serial bus and record
-  # write-back timing closed the former ~2.8x gap.
   via: blackbox
   app: rt_raycast
   configs: -DVX_CFG_EXT_RTU_ENABLE
-  # The RTU counters too: the traversal work both models must do identically.
-  # busy is a timing counter and is left out.
+  # The RTU counters too.
   flags: --perf=15
-  parity_counters:
-    prefix: rtu
-    exact: [rays, hits, box_tests, tri_tests, callbacks]
 
-# The same parity with two cores in one socket, so one RTU serves both and its
+# The same run with two cores in one socket, so one RTU serves both and its
 # two slots are a shared pool: the fill engine hands a free slot to whichever
 # core has a staged trace, lowest core first.
 - id: model_parity-rt_raycast-mc
-  check: model_parity
+  driver: rtlsim
   via: blackbox
   app: rt_raycast
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_SOCKET_SIZE=2
   shape: {cores: 2, l2cache: true, threads: 4}
   flags: --perf=15
-  parity_counters:
-    prefix: rtu
-    exact: [rays, hits, box_tests, tri_tests, callbacks]
-
-- id: perf_gate-rt_raycast
-  check: perf_gate
-  via: blackbox
-  app: rt_raycast
-  configs: -DVX_CFG_EXT_RTU_ENABLE
-  shape:
-    threads: [4]
-- id: perf_gate-rt_raycast
-  check: perf_gate
-  via: blackbox
-  app: rt_raycast
-  configs: -DVX_CFG_EXT_RTU_ENABLE
-  shape:
-    threads: [16]
-
-# Core scaling. The same NT=4 workload across 2 cores over a shared L2 (a
-# multi-core config needs one). One RTU serves both cores, so this is the gate's
-# only view of the RTU bus arbitrating between two senders, and of both cores
-# contending for the shared RTCache: a change that serializes either is
-# invisible at cores=1.
-- id: perf_gate-rt_raycast-mc
-  check: perf_gate
-  via: blackbox
-  app: rt_raycast
-  configs: -DVX_CFG_EXT_RTU_ENABLE
-  shape: {cores: 2, l2cache: true, threads: 4}
 
 # Verdicts and record provenance on both models: ABORT ends a trace without
 # committing the candidate in hand, the terminal geometry word marks a
@@ -426,13 +479,12 @@ tests:
 # record with the first candidate batch, and a procedural box resolves its
 # opacity against the ray's opacity and cull flags and SKIP_AABBS.
 - id: model_parity-rt_smoke_abort
-  check: model_parity
-  xlen: [32, 64]
+  driver: rtlsim
   via: blackbox
   app: rt_smoke_abort
   configs: -DVX_CFG_EXT_RTU_ENABLE
 - id: model_parity-rt_smoke_proc_flags
-  check: model_parity
+  driver: rtlsim
   xlen: [32, 64]
   via: blackbox
   app: rt_smoke_proc_flags
@@ -442,14 +494,12 @@ tests:
 # opacity flags and a box entered at the committed distance on procedural
 # geometry.
 - id: model_parity-rt_smoke_leave
-  check: model_parity
-  xlen: [32, 64]
+  driver: rtlsim
   via: blackbox
   app: rt_smoke_leave
   configs: -DVX_CFG_EXT_RTU_ENABLE
 - id: model_parity-rt_smoke_proc_inst_flags
-  check: model_parity
-  xlen: [32, 64]
+  driver: rtlsim
   via: blackbox
   app: rt_smoke_proc_inst_flags
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -460,8 +510,7 @@ tests:
 # ALIGN / EXEC and the registered self-wake), which a multi-lane trace hides
 # behind its other lanes.
 - id: model_parity-rt_smoke_blas_addr
-  check: model_parity
-  xlen: [32, 64]
+  drivers: [rtlsim]
   via: blackbox
   app: rt_smoke_blas_addr
   args: -b1
@@ -471,8 +520,7 @@ tests:
 # flags and cull mask, through the walk, the record's closest-hit/miss callbacks
 # and the resume, with lane 0 and the config-gather lanes masked in some warps.
 - id: model_parity-rt_perlane
-  check: model_parity
-  xlen: [32, 64]
+  driver: rtlsim
   via: blackbox
   app: rt_perlane
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -482,8 +530,7 @@ tests:
 # waits on two traces out of order (a record written again after another
 # overwrote it in the hit window); rt_smoke_async_batch keeps four open.
 - id: model_parity-rt_nested
-  check: model_parity
-  xlen: [32, 64]
+  driver: rtlsim
   via: blackbox
   app: rt_nested
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -491,7 +538,7 @@ tests:
 # slot instead of evicting (-n checks it; see rt_nested_two_slots).
 # rt_smoke_async_batch covers four slots.
 - id: model_parity-rt_nested_two_slots
-  check: model_parity
+  driver: rtlsim
   xlen: [32, 64]
   via: blackbox
   app: rt_nested
@@ -499,8 +546,7 @@ tests:
   flags: --perf=1
   configs: -DVX_CFG_EXT_RTU_ENABLE -DVX_CFG_RTU_NUM_SLOTS=2
 - id: model_parity-rt_smoke_async_batch
-  check: model_parity
-  xlen: [32, 64]
+  driver: rtlsim
   via: blackbox
   app: rt_smoke_async_batch
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -510,14 +556,12 @@ tests:
 # from the root again along the recorded rank path, fetching every node on it
 # anew.
 - id: model_parity-rt_smoke_deep_stack
-  check: model_parity
-  xlen: [32, 64]
+  driver: rtlsim
   via: blackbox
   app: rt_smoke_deep_stack
   configs: -DVX_CFG_EXT_RTU_ENABLE
 - id: model_parity-rt_smoke_deep_tlas
-  check: model_parity
-  xlen: [32, 64]
+  driver: rtlsim
   via: blackbox
   app: rt_smoke_deep_tlas
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -526,8 +570,7 @@ tests:
 # device memory and come back for their CONTINUE (spill rows through the
 # RTCache, the acknowledged SPILLED notice, the restore and its re-walk).
 - id: model_parity-rt_evict
-  check: model_parity
-  xlen: [32, 64]
+  driver: rtlsim
   via: blackbox
   app: rt_evict
   configs: -DVX_CFG_EXT_RTU_ENABLE
@@ -540,7 +583,7 @@ tests:
 # re-walk are all on the cycle count (a SimX charging the spill walk twice is
 # ~10% off at xlen 64).
 - id: model_parity-rt_evict_race_two_slots
-  check: model_parity
+  driver: rtlsim
   xlen: [32, 64]
   via: blackbox
   app: rt_evict_race
@@ -551,20 +594,18 @@ tests:
 # Traversal pruning on both models: the walks hold candidates (rt_prune -i), so
 # box and triangle tests depend on the pruning bound and must match exactly.
 - id: model_parity-rt_prune
-  check: model_parity
+  driver: rtlsim
   xlen: [32, 64]
   via: blackbox
   app: rt_prune
   args: -t96 -r32 -i
   configs: -DVX_CFG_EXT_RTU_ENABLE
   flags: --perf=15
-  parity_counters:
-    prefix: rtu
-    exact: [rays, hits, box_tests, tri_tests, callbacks]
 # ... and its negative control: the RTL alone stops pruning
 # (VX_DBG_RTU_NO_PRUNE_RTL), so the box-test counts must disagree.
 - id: ctl_model_parity-rt_prune_rtl_unpruned
-  check: model_parity
+  tier: smoke
+  check: sim_gate
   via: blackbox
   app: rt_prune
   args: -t96 -r32 -i

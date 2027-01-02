@@ -19,7 +19,9 @@
 
 module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     parameter `STRING INSTANCE_ID = "",
-    parameter GMEM_TAG_WIDTH = SOCKET_MEM_TAG_WIDTH
+    parameter GMEM_TAG_WIDTH = SOCKET_MEM_TAG_WIDTH,
+    // SMEM write output buffer (`TO_OUT_BUF_*` encoding)
+    parameter SMEM_OUT_BUF = 0
 ) (
     input wire clk,
     input wire reset,
@@ -27,8 +29,13 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     output dxa_perf_t dxa_perf,
 `endif
     VX_dxa_worker_req_if.slave req_if,
+    // no transfer is running: a request accepted now starts at once instead
+    // of waiting staged behind the running one
+    output wire xfer_idle,
     VX_mem_bus_if.master gmem_bus_if,
-    VX_mem_bus_if.master smem_bus_if
+    VX_mem_bus_if.master smem_bus_if,
+    // the shared-memory output holds a head, going or held (DXA_LMEM_ROW)
+    output wire          smem_head
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -40,16 +47,12 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     localparam SMEM_BYTES      = DXA_LMEM_WORD_SIZE;
     localparam SMEM_ADDR_WIDTH = DXA_LMEM_ADDR_W;
 
-    localparam MAX_OUTSTANDING = `VX_CFG_DXA_MAX_INFLIGHT;
-    localparam TAG_W = `CLOG2(MAX_OUTSTANDING);
-    localparam SEQ_W = `CLOG2(MAX_OUTSTANDING + 1);
+    localparam SEQ_W = DXA_LINE_CNT_W;
     localparam CTXS  = `VX_CFG_DXA_CONTEXTS;
     localparam CTX_W = `LOG2UP(CTXS);
     // contexts are compared by index, never decoded from a mask of address
     // bits, so any count of at least one works
     `STATIC_ASSERT (CTXS >= 1, ("invalid parameter"))
-    // the outstanding-request queue and its tags need a power of two of at least 2
-    `STATIC_ASSERT (`IS_POW2(MAX_OUTSTANDING) && (MAX_OUTSTANDING >= 2), ("invalid parameter"))
 
     // ════════════════════════════════════════════════════════════════════
     // Inter-module wires
@@ -57,6 +60,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     // setup → downstream
     wire                        transfer_active;
+    assign xfer_idle = ~transfer_active;
     wire                        pipeline_start;
     dxa_setup_params_t          setup_params;
     wire [CTX_W-1:0]            agu_ctx;
@@ -71,9 +75,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire                        ag_valid;
     wire                        ag_ready;
     wire [GMEM_ADDR_WIDTH-1:0]  ag_cl_addr;
-    wire [DXA_SMEM_ADDR_W-1:0]  ag_smem_byte_addr;
-    wire [GMEM_OFF_BITS-1:0]    ag_byte_offset;
-    wire [GMEM_OFF_BITS:0]      ag_valid_length;
+    dxa_line_tag_t              ag_tag;
     wire                        ag_oob;
     wire                        ag_last;
     wire [31:0]                 ag_cfill;
@@ -85,30 +87,24 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     wire [3:0]                  ag_lg_tcN;
     wire [3:0]                  ag_lg_nsteps;
     wire [3:0]                  ag_lg_bkK;
-    wire [15:0]                 ag_k_row;
-    wire [15:0]                 ag_n_base;
     wire [DXA_SMEM_ADDR_W-1:0]  ag_smem_base;
 
     // gmem_req → smem_wr (direct-drain channel).
     wire                        sw_valid;
     wire                        sw_ready;
-    wire [TAG_W-1:0]            sw_tag;
     wire [GMEM_DATAW-1:0]       sw_data;
     wire [DXA_SMEM_ADDR_W-1:0]  sw_smem_byte_addr;
     wire [GMEM_OFF_BITS-1:0]    sw_byte_offset;
     wire [GMEM_OFF_BITS:0]      sw_valid_length;
     wire                        sw_oob;
     wire                        sw_last;
-    wire [15:0]                 sw_k_row;
-    wire [15:0]                 sw_n_base;
     wire [SEQ_W-1:0]            sw_outstanding;
     wire [CTX_W-1:0]            sw_ctx;
     wire [CTXS-1:0]             ctx_last;
     wire [31:0]                 sw_cfill;
 
-    // smem_wr → gmem_req (release)
+    // smem_wr → gmem_req (line drained)
     wire                        sw_release_en;
-    wire [TAG_W-1:0]            sw_release_tag;
     wire [CTX_W-1:0]            sw_release_ctx;
 
     // smem_wr → setup (completion)
@@ -170,9 +166,7 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .out_valid            (ag_valid),
         .out_ready            (ag_ready),
         .out_cl_addr          (ag_cl_addr),
-        .out_smem_byte_addr   (ag_smem_byte_addr),
-        .out_byte_offset      (ag_byte_offset),
-        .out_valid_length     (ag_valid_length),
+        .out_tag              (ag_tag),
         .out_oob              (ag_oob),
         .out_last             (ag_last),
         .out_cfill            (ag_cfill),
@@ -184,8 +178,6 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .out_lg_tcN           (ag_lg_tcN),
         .out_lg_nsteps        (ag_lg_nsteps),
         .out_lg_bkK           (ag_lg_bkK),
-        .out_k_row            (ag_k_row),
-        .out_n_base           (ag_n_base),
         .out_smem_base        (ag_smem_base)
     );
 
@@ -196,7 +188,6 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // The request issuer registers its own gmem output (VX_mem_bus_slice), so
     // gmem_bus_if is already a clean flopped producer boundary here.
     VX_dxa_gmem_req #(
-        .MAX_OUTSTANDING (MAX_OUTSTANDING),
         .GMEM_ADDR_WIDTH (GMEM_ADDR_WIDTH),
         .GMEM_TAG_WIDTH  (GMEM_TAG_WIDTH),
         .CL_OFF_BITS     (GMEM_OFF_BITS),
@@ -215,31 +206,23 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .ag_valid           (ag_valid),
         .ag_ready           (ag_ready),
         .ag_cl_addr         (ag_cl_addr),
-        .ag_smem_byte_addr  (ag_smem_byte_addr),
-        .ag_byte_offset     (ag_byte_offset),
-        .ag_valid_length    (ag_valid_length),
+        .ag_tag             (ag_tag),
         .ag_oob             (ag_oob),
         .ag_last            (ag_last),
-        .ag_k_row           (ag_k_row),
-        .ag_n_base          (ag_n_base),
         .ag_ctx             (agu_ctx),
         .gmem_bus_if        (gmem_bus_if),
         .sw_valid           (sw_valid),
         .sw_ready           (sw_ready),
-        .sw_tag             (sw_tag),
         .sw_data            (sw_data),
         .sw_smem_byte_addr  (sw_smem_byte_addr),
         .sw_byte_offset     (sw_byte_offset),
         .sw_valid_length    (sw_valid_length),
         .sw_oob             (sw_oob),
         .sw_last            (sw_last),
-        .sw_k_row           (sw_k_row),
-        .sw_n_base          (sw_n_base),
         .sw_outstanding     (sw_outstanding),
         .sw_ctx             (sw_ctx),
         .ctx_last           (ctx_last),
         .release_en         (sw_release_en),
-        .release_tag        (sw_release_tag),
         .release_ctx        (sw_release_ctx),
         .gmem_req_fire      (gmem_req_fire),
         .stall_no_slot      (stall_no_slot)
@@ -260,12 +243,12 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     end
 
     VX_dxa_smem_wr #(
-        .MAX_OUTSTANDING (MAX_OUTSTANDING),
         .CL_SIZE         (GMEM_BYTES),
         .SMEM_WORD_SIZE  (SMEM_BYTES),
         .SMEM_ADDR_WIDTH (SMEM_ADDR_WIDTH),
         .GMEM_DATAW      (GMEM_DATAW),
-        .CTXS            (CTXS)
+        .CTXS            (CTXS),
+        .OUT_BUF         (SMEM_OUT_BUF)
     ) smem_wr (
         .clk                   (clk),
         .reset                 (reset),
@@ -278,22 +261,19 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         .ctx_meta              (ctx_meta),
         .sw_valid              (sw_valid),
         .sw_ready              (sw_ready),
-        .sw_tag                (sw_tag),
         .sw_data               (sw_data),
         .sw_smem_byte_addr     (sw_smem_byte_addr),
         .sw_byte_offset        (sw_byte_offset),
         .sw_valid_length       (sw_valid_length),
         .sw_oob                (sw_oob),
         .sw_last               (sw_last),
-        .sw_k_row              (sw_k_row),
-        .sw_n_base             (sw_n_base),
         .sw_outstanding        (sw_outstanding),
         .sw_ctx                (sw_ctx),
         .ctx_last              (ctx_last),
         .release_en            (sw_release_en),
-        .release_tag           (sw_release_tag),
         .release_ctx           (sw_release_ctx),
         .smem_bus_if           (smem_bus_if),
+        .smem_head             (smem_head),
         .transfer_done         (transfer_done),
         .done_ctx              (done_ctx),
         .wr_done_count         (wr_done_count),
@@ -335,12 +315,20 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     // ════════════════════════════════════════════════════════════════════
 
 `ifdef PERF_ENABLE
+    localparam PERF_READS_W = 16;
     reg [PERF_CTR_BITS-1:0] perf_transfers_r;
     reg [PERF_CTR_BITS-1:0] perf_gmem_reads_r;
     reg [PERF_CTR_BITS-1:0] perf_gmem_dedup_r;
     reg [PERF_CTR_BITS-1:0] perf_lmem_writes_r;
     reg [PERF_CTR_BITS-1:0] perf_gmem_lt_r;
     reg [PERF_CTR_BITS-1:0] perf_noslot_r;
+    reg [PERF_CTR_BITS-1:0] perf_active_r;
+    reg [PERF_CTR_BITS-1:0] perf_port_stalls_r;
+    reg [PERF_CTR_BITS-1:0] perf_drain_stalls_r;
+    reg [PERF_CTR_BITS-1:0] perf_outstanding_r;
+    reg [PERF_READS_W-1:0]  perf_reads_r;    // GMEM reads issued and not yet returned
+
+    wire perf_read_ret = gmem_bus_if.rsp_valid && gmem_bus_if.rsp_ready;
 
     // This cycle's contribution of each counter. One transfer at a time: its
     // totals, added at completion. Several overlap, so their events are added
@@ -350,7 +338,6 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign perf_gmem_reads_inc  = transfer_done ? perf_gmem_reqs : '0;
         assign perf_lmem_writes_inc = transfer_done ? perf_lmem_writes : '0;
         assign perf_gmem_lt_inc     = transfer_done ? perf_gmem_span_cycles : '0;
-        `UNUSED_VAR (ctx_active)
     end else begin : g_ctxn_perf
         assign perf_gmem_reads_inc  = 32'(gmem_req_fire);
         assign perf_lmem_writes_inc = 32'(smem_req_fire);
@@ -368,6 +355,11 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             perf_lmem_writes_r <= '0;
             perf_gmem_lt_r     <= '0;
             perf_noslot_r      <= '0;
+            perf_active_r      <= '0;
+            perf_port_stalls_r <= '0;
+            perf_drain_stalls_r <= '0;
+            perf_outstanding_r <= '0;
+            perf_reads_r       <= '0;
         end else begin
             if (stall_no_slot) begin
                 perf_noslot_r <= perf_noslot_r + PERF_CTR_BITS'(1);
@@ -376,6 +368,11 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
             perf_gmem_reads_r  <= perf_gmem_reads_r + PERF_CTR_BITS'(perf_gmem_reads_inc);
             perf_lmem_writes_r <= perf_lmem_writes_r + PERF_CTR_BITS'(perf_lmem_writes_inc);
             perf_gmem_lt_r     <= perf_gmem_lt_r + PERF_CTR_BITS'(perf_gmem_lt_inc);
+            perf_active_r      <= perf_active_r + PERF_CTR_BITS'(|ctx_active);
+            perf_port_stalls_r <= perf_port_stalls_r + PERF_CTR_BITS'(ag_valid && ~ag_oob && ~ag_ready);
+            perf_drain_stalls_r <= perf_drain_stalls_r + PERF_CTR_BITS'(sw_valid && ~sw_ready);
+            perf_outstanding_r <= perf_outstanding_r + PERF_CTR_BITS'(perf_reads_r);
+            perf_reads_r       <= perf_reads_r + PERF_READS_W'(gmem_req_fire) - PERF_READS_W'(perf_read_ret);
         end
     end
     assign dxa_perf.transfers    = perf_transfers_r;
@@ -384,6 +381,10 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
     assign dxa_perf.lmem_writes  = perf_lmem_writes_r;
     assign dxa_perf.gmem_latency = perf_gmem_lt_r;
     assign dxa_perf.noslot_stalls = perf_noslot_r;
+    assign dxa_perf.active       = perf_active_r;
+    assign dxa_perf.port_stalls  = perf_port_stalls_r;
+    assign dxa_perf.drain_stalls = perf_drain_stalls_r;
+    assign dxa_perf.outstanding  = perf_outstanding_r;
 `else
     `UNUSED_VAR (stall_no_slot)
     `UNUSED_VAR (ctx_active)
@@ -406,8 +407,8 @@ module VX_dxa_worker import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
                     `TRACE(2, ("%t: %s gmem-req-fire\n", $time, INSTANCE_ID))
                 end
                 if (sw_valid && sw_ready) begin
-                    `TRACE(2, ("%t: %s sw-deliver: tag=%0d, oob=%0d, last=%0d\n",
-                        $time, INSTANCE_ID, sw_tag, sw_oob, sw_last))
+                    `TRACE(2, ("%t: %s sw-deliver: ctx=%0d, smem=0x%0h, oob=%0d, last=%0d\n",
+                        $time, INSTANCE_ID, sw_ctx, sw_smem_byte_addr, sw_oob, sw_last))
                 end
                 if (smem_req_fire) begin
                     `TRACE(2, ("%t: %s smem-wr-fire: count=%0d\n",

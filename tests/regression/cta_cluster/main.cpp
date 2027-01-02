@@ -191,7 +191,33 @@ static int run_launch(uint32_t K, uint32_t G, uint32_t lmem_size,
         // to land on the same core so the DXA multicast in the kernel
         // can deliver scale[cluster_id] to all of them in one shot.
         li.cluster_dim[0] = K;
+#ifdef TMEM_CLUSTER_CHECK
+        vx_launch_tmem_t storage = {sizeof(storage), li.next, VX_STRUCT_TYPE_LAUNCH_TMEM, 0};
+        li.next = &storage;
+        storage.tmem_cols = TMEM_CLUSTER_CHECK;
+#endif
+#if defined(TMEM_CLUSTER_CHECK) && !defined(TMEM_CLUSTER_FITS)
+        vx_command_t cmd = {};
+        cmd.type = VX_COMMAND_LAUNCH;
+        cmd.data.launch = &li;
+        auto result = vx_enqueue_launch(queue, &li, 0, nullptr, &launch_ev);
+        if (result == VX_ERR_INVALID_VALUE) {
+            result = vx_enqueue_commands(queue, &cmd, 1, 0, nullptr, &launch_ev);
+        }
+        if (result == VX_ERR_INVALID_VALUE) {
+            release_buffers();
+            return 0;
+        }
+        std::cerr << "Expected rejection of an oversubscribed TMEM cluster, got " << result << std::endl;
+        if (result == VX_SUCCESS) {
+            RT_CHECK(vx_event_wait_value(launch_ev, 1, VX_TIMEOUT_INFINITE));
+            vx_event_release(launch_ev);
+        }
+        release_buffers();
+        return 1;
+#else
         RT_CHECK(vx_enqueue_launch(queue, &li, 0, nullptr, &launch_ev));
+#endif
     }
 
     std::vector<TYPE> hOut(num_elems, 0);

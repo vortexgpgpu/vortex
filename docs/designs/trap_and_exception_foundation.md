@@ -31,13 +31,14 @@ interrupts.
 - **Trap uop:** the branch-unit micro-op decode makes of an instruction that
   must trap; it reads and writes no register.
 - **Trap CSRs:** `mstatus`, `mtvec`, `mepc`, `mcause`, `mtval`.
-- **`FS`:** the `mstatus` field that enables the floating-point state.
+- **`FS`:** the `mstatus` field that enables the floating-point state; the
+  FPU is Zfinx, so it reads 0 and gates nothing.
 
 ## 2. How do you use it
 
 | CSR (address) | Stored | Reads |
 |---|---|---|
-| `mstatus` (0x300) | `MIE` (3), `MPIE` (7), `FS` (14:13) | those fields; `MPP` (12:11) = `11`; `SD` (XLEN−1) = (`FS` == Dirty); other bits 0 |
+| `mstatus` (0x300) | `MIE` (3), `MPIE` (7) | those fields; `MPP` (12:11) = `11`; `FS` (14:13) and `SD` (XLEN−1) = 0; other bits 0 |
 | `mtvec` (0x305) | `[XLEN-1:2]`, one per core | `MODE` (1:0) = 0 (Direct) |
 | `mscratch` (0x340) | the kernel argument pointer at launch ([kernel_entry_and_dispatch.md](kernel_entry_and_dispatch.md)) | |
 | `mepc` (0x341) | `[XLEN-1:1]` with C, `[XLEN-1:2]` without | low bits 0 |
@@ -57,9 +58,9 @@ bit. `misa` ignores writes. Addresses and field positions
 | 6 store/AMO address misaligned | `SC`/AMO alignment check uop | the atomic |
 | 11 environment call from M | `ECALL` | the instruction |
 
-`FS` resets to Initial (`01`) when F is enabled, read-only `00` otherwise,
-and resets only with the core, not per launch: a kernel that turns FP off
-must turn it back on before it ends.
+`FS` is read-only `00` with or without F: Zfinx keeps the FP state in the x
+registers, so there is no separate FP state to enable or track, and FP
+instructions and `fflags`/`frm`/`fcsr` accesses run whatever `mstatus` holds.
 
 ## 3. How does it work
 
@@ -71,7 +72,9 @@ Decode turns into a trap uop (`INST_BR_ILLEGAL`, stalling its warp like
 `ECALL`):
 
 - an unknown major opcode, including those of extensions the core is built
-  without (F, A, wide and matrix loads and stores, TFU);
+  without (F, A, wide and matrix loads and stores, TFU), and the FP load and
+  store opcodes (`FLW`, `FSW`, `FLD`, `FSD`, `FLH`, `FSH`), which Zfinx does
+  not have;
 - an encoding in a Vortex custom opcode that its arm does not decode, such as
   a TFU function above `tanh`, a TCU `funct3` that names no instruction the
   core has, a sparse MMA on a core built without sparse, a reserved matrix
@@ -79,7 +82,8 @@ Decode turns into a trap uop (`INST_BR_ILLEGAL`, stalling its warp like
   aligned to its width, or the instruction of a graphics unit (TEX, RASTER,
   OM, RTU) the core is built without (§5 lists the exceptions);
 - a reserved F/D encoding (unsupported format, reserved `funct5`, reserved
-  `funct3` of `FCLASS`/`FMV`);
+  `funct3` of `FCLASS`), and the FP-integer moves `FMV.X.*` and `FMV.*.X`,
+  which Zfinx does not have;
 - a shift immediate with `shamt[5]` set on RV32 or in an RV64 word shift;
 - a conditional branch with `funct3` 2 or 3;
 - a `SYSTEM` instruction other than a CSR access, `ECALL`, `EBREAK`, `URET`,
@@ -87,33 +91,32 @@ Decode turns into a trap uop (`INST_BR_ILLEGAL`, stalling its warp like
 - a CSR write to a read-only CSR (0xC00–0xFFF);
 - with C, a reserved compressed encoding (including `0x0000`), which the
   decompressor expands to the all-zero word; the `rd`=x0 HINT forms are
-  no-ops;
-- an FP instruction while `FS` = Off: F/D instructions, any access to
-  `fflags`/`frm`/`fcsr`, and the Vortex extensions on FP registers (packed,
-  wide and matrix FP loads and stores, TCU MMA, TFU, RTU `GETWF`/`CB_RET`).
+  no-ops.
 
 `minstret` lags commit by one cycle in the RTL: the scheduler registers
 each cycle's commit count before it adds it to the 44-bit counter, so the
 population count and the wide add are not in series. A `csrr minstret`
 issued the cycle after an instruction commits can miss it. Commits from
 other functional units are unordered with respect to the CSR read anyway.
-The final count is exact, and `model_parity` asserts it.
+The final count is exact, and `sim_gate` asserts it.
 
-An instruction that writes an FP register or `fflags`/`frm` sets `FS` to
-Dirty at decode, whether or not it raises a flag. Both the `FS` check and the
-Dirty update happen at decode, so any CSR access to `mstatus` stalls its warp
-at decode until the CSR request fires.
-
-Trap uops and `MRET` read the scoreboard bit `XREG_2`; CSR writes to
-`mstatus`, `mtvec` and `mepc` write it.
+Trap uops, `MRET` and, without C, the jumps and branches that can trap read
+the scoreboard bit `XREG_2`. Every CSR access to `mstatus`, `mtvec`, `mepc`
+and `mcause`, a read as well as a write, writes it.
 
 ### 3.2 ② Issue
 
-`XREG_2` makes a trap or `MRET` wait for the warp's earlier writes to those
-CSRs, so a handler's `csrw mepc` lands before its `MRET` reads it. A
-misaligned-target trap comes from an ordinary jump or branch, which does not
-read `XREG_2`: a jump right after the warp's own `mtvec` write can trap
-through the previous `mtvec`.
+`XREG_2` makes a trap or `MRET` wait for the warp's earlier accesses to those
+CSRs. A handler's `csrw mepc` lands before its `MRET` reads it (RAW). A
+`csrr mcause` or `csrr mepc` right before a trap reads the value from before
+the trap (WAR): the read executes in the CSR unit, behind the SFU's queue, and
+the trap in the ALU, which would otherwise run ahead of it and overwrite the
+CSR first (`tests/regression/trap_war`). Without C, a jump or taken branch to
+a misaligned target traps. The PC is then 4-byte aligned, so only a `JALR`,
+or a `JAL` or branch whose offset has bit 1 set, can reach one: those read
+`XREG_2` too. Compiled code has no such `JAL` or branch, and a `JALR` waits
+only when a trap-CSR access is still in flight. With C none of them traps and
+none waits.
 
 ### 3.3 ③ Branch unit raises
 
@@ -183,14 +186,14 @@ ordinary jump does not wait (§3.2).
 **Problem.** Five full XLEN-bit trap CSRs per warp cost 5 × XLEN flip-flops per
 warp.
 
-**Mechanism.** Each warp keeps `MIE`, `MPIE`, `FS` (4 bits), `mepc`
+**Mechanism.** Each warp keeps `MIE`, `MPIE` (2 bits), `mepc`
 (XLEN − 1 or XLEN − 2 bits) and `mcause` (4 bits, `TRAP_CAUSE_BITS`);
 `mtval` is not stored; `mtvec` is one register per core, because every warp
 runs the same handler ([`VX_warp_sched_ctx.sv`](../../hw/rtl/core/VX_warp_sched_ctx.sv),
 [`VX_scheduler.sv`](../../hw/rtl/core/VX_scheduler.sv)). The read values
 of §2 are rebuilt from these bits.
 
-**Gain.** Estimate at XLEN 32 without C: 38 bits per warp instead of 160,
+**Gain.** Estimate at XLEN 32 without C: 36 bits per warp instead of 160,
 plus 30 bits per core for `mtvec` instead of 32 per warp. Not measured.
 
 **Cost.** `mtval` always reads 0 and `mtvec` is shared by the core's warps.
@@ -210,8 +213,10 @@ inside the `core` logic-gate and synthesis entries.
   extension, and a wide or matrix load/store on a core built with only the
   other one, stops the run at a decode-time assertion (SimX: an error)
   instead of trapping.
-- A trap saves only the trap CSRs, not the register file or the IPDOM stack,
-  so it cannot switch contexts.
+- A trap saves only the trap CSRs and the warp's register windows (one level,
+  restored by MRET; the handler runs in window 0), not the register file or
+  the IPDOM stack, so it cannot switch contexts
+  ([register_windows.md](register_windows.md)).
 - Lane-divergent JALR targets are not supported.
 
 ## 6. How is it checked and configured
@@ -219,7 +224,7 @@ inside the `core` logic-gate and synthesis entries.
 | Test | Covers |
 |---|---|
 | `tests/riscv/isa`, `make run-{simx,rtlsim}-{32,64}mi` (`isa-mi` in `ci/testcases/isa/riscv.yaml`, C disabled) | `rv32mi-p`/`rv64mi-p`: `mcsr`, `scall`, `sbreak`, `illegal`, `shamt` (RV32), `csr`, `ma_fetch` |
-| `tests/regression/trap_illegal` (`trap-illegal`; `trap-illegal-tfu` with the TFU; `trap-illegal-ext` with the RTU, the TCU and the wide and matrix loads and stores) | `FS` gating and Dirty tracking; reserved branch, `SYSTEM` and custom-opcode encodings |
+| `tests/regression/trap_illegal` (`trap-illegal`; `trap-illegal-tfu` with the TFU; `trap-illegal-ext` with the RTU, the TCU and the wide and matrix loads and stores) | Zfinx: FP instructions and `fflags` accesses with `mstatus.FS` cleared run (no `FS` gate), and `FS` and `SD` read 0 before and after FP work; an f-register load (`FLW`) and move (`FMV.X.W`) trap; wide loads and stores with a misaligned register group or offset trap; reserved branch, `SYSTEM` and custom-opcode encodings |
 
 The skipped riscv-tests and the reason for each are in
 [`tests/riscv/isa/Makefile`](../../tests/riscv/isa/Makefile): misaligned
@@ -239,4 +244,4 @@ and `csr_unit.cpp` (the same write masks and read values).
 | Knob | Effect |
 |---|---|
 | `VX_CFG_EXT_C_ENABLE` | with C, no target is misaligned and `mepc` keeps bit 1 |
-| `VX_CFG_EXT_F_ENABLE` | without F, `FS` reads `00` |
+| `VX_CFG_EXT_F_ENABLE` | without F the FP opcodes trap; `FS` reads `00` either way |

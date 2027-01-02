@@ -54,6 +54,37 @@ public:
   virtual int verify(uint32_t n, uint32_t iters,
                      const uint32_t* shared, const uint32_t* per_hart) = 0;
 
+  // A retry loop on one contended word (an LR/SC or compare-and-swap counter)
+  // has one winner per round, and a round costs an attempt from every hart
+  // that contends for the word, so its work grows as c * c * iters for c
+  // contenders in either model: at 1024 harts on one word and -n32 an LR/SC
+  // counter runs for hundreds of millions of cycles. Such a test holds the
+  // updates of a word, c * iters, to CONTENDED_UPDATES, with at least one
+  // iteration per hart; the others run -n as given.
+  //
+  // The harts that contend for one word: all `harts` of the launch for a
+  // global counter, the `block` for a local-memory one (each block has its
+  // own word), 0 for a test without a retry loop.
+  virtual uint32_t contenders(uint32_t harts, uint32_t block) const {
+    (void)harts;
+    (void)block;
+    return 0;
+  }
+
+  // The per-hart iterations the test runs for -n `requested`.
+  uint32_t iters(uint32_t harts, uint32_t block, uint32_t requested) const {
+    const uint32_t c = contenders(harts, block);
+    if (c == 0 || (uint64_t)c * requested <= CONTENDED_UPDATES) {
+      return requested;
+    }
+    return std::max<uint32_t>(1, CONTENDED_UPDATES / c);
+  }
+
+  // The most updates a contended word takes in a launch: the largest the amo
+  // suite's configurations reach (256 harts at -n8). The default build's 16
+  // harts stay under it at the Makefile's -n32 and the binary's -n64.
+  static constexpr uint32_t CONTENDED_UPDATES = 2048;
+
 protected:
   TestSuite* suite_;
   const char* const name_;
@@ -210,6 +241,7 @@ public:
 // 7) LR/SC counter (lock-free): final = n * iters.
 class Test_LRSC_COUNTER : public ITestCase {
 public:
+  uint32_t contenders(uint32_t harts, uint32_t /*block*/) const override { return harts; }
   Test_LRSC_COUNTER(TestSuite* s) : ITestCase(s, "lrsc_counter") {}
   void setup(uint32_t n, uint32_t* shared, uint32_t* per_hart) override {
     *shared = 0;
@@ -248,6 +280,7 @@ public:
 //    Validates the .aq / .rl encoding paths.
 class Test_LRSC_COUNTER_AQRL : public ITestCase {
 public:
+  uint32_t contenders(uint32_t harts, uint32_t /*block*/) const override { return harts; }
   Test_LRSC_COUNTER_AQRL(TestSuite* s) : ITestCase(s, "lrsc_counter_aqrl") {}
   void setup(uint32_t /*n*/, uint32_t* shared, uint32_t*) override {
     *shared = 0;
@@ -380,6 +413,7 @@ public:
 //     to n * iters, independent of how the launch was shaped into groups.
 class Test_LRSC_LMEM : public ITestCase {
 public:
+  uint32_t contenders(uint32_t /*harts*/, uint32_t block) const override { return block; }
   Test_LRSC_LMEM(TestSuite* s) : ITestCase(s, "lrsc_lmem") {}
   void setup(uint32_t n, uint32_t* /*shared*/, uint32_t* per_hart) override {
     for (uint32_t h = 0; h < n; ++h) per_hart[h] = 0;
@@ -670,6 +704,7 @@ private:
 //     base + n * iters only if every swap compared against the word it read.
 class Test_CAS_COUNTER : public ITestCase {
 public:
+  uint32_t contenders(uint32_t harts, uint32_t /*block*/) const override { return harts; }
   Test_CAS_COUNTER(TestSuite* s) : ITestCase(s, "cas_counter") {}
   void setup(uint32_t, uint32_t* shared, uint32_t*) override {
     *shared = CAS_COUNTER_BASE;
@@ -690,6 +725,7 @@ public:
 //     nonzero base; the leaders' published increments sum to n * iters.
 class Test_CAS_COUNTER_LMEM : public ITestCase {
 public:
+  uint32_t contenders(uint32_t /*harts*/, uint32_t block) const override { return block; }
   Test_CAS_COUNTER_LMEM(TestSuite* s) : ITestCase(s, "cas_counter_lmem") {}
   void setup(uint32_t n, uint32_t* /*shared*/, uint32_t* per_hart) override {
     for (uint32_t h = 0; h < n; ++h) per_hart[h] = 0;
@@ -927,6 +963,7 @@ public:
 #if VX_CFG_EXT_ZACAS_ENABLED
 class Test_AMO64_CAS_COUNTER : public ITestCase {
 public:
+  uint32_t contenders(uint32_t harts, uint32_t /*block*/) const override { return harts; }
   Test_AMO64_CAS_COUNTER(TestSuite* s) : ITestCase(s, "amo64_cas_counter") {}
   void setup(uint32_t, uint32_t* shared, uint32_t*) override {
     set_word64(shared, 0, AMO64_CAS_BASE);
@@ -939,6 +976,7 @@ public:
 
 class Test_AMO64_CAS_COUNTER_LMEM : public ITestCase {
 public:
+  uint32_t contenders(uint32_t /*harts*/, uint32_t block) const override { return block; }
   Test_AMO64_CAS_COUNTER_LMEM(TestSuite* s) : ITestCase(s, "amo64_cas_counter_lmem") {}
   void setup(uint32_t, uint32_t*, uint32_t*) override {}
   int verify(uint32_t n, uint32_t iters,
@@ -1341,6 +1379,54 @@ private:
 };
 
 
+// Atomics to the I/O window trap with a store/AMO access fault and change
+// nothing, one lane in the window is enough, a misaligned lane traps first,
+// LR reads the window without a trap, and an aligned atomic to ordinary
+// memory still runs.
+class Test_AMO_IO : public ITestCase {
+public:
+  Test_AMO_IO(TestSuite* s, uint32_t num_threads_per_warp)
+    : ITestCase(s, "amo_io"), num_threads_(num_threads_per_warp) {}
+  void setup(uint32_t n, uint32_t* shared, uint32_t*) override {
+    for (uint32_t h = 0; h < n; ++h)
+      for (uint32_t k = 0; k < AMO_MIS_BYTES / 4; ++k)
+        shared[h * (AMO_MIS_BYTES / 4) + k] = amo_mis_word(h, k);
+  }
+  int verify(uint32_t n, uint32_t,
+             const uint32_t* shared, const uint32_t* per_hart) override {
+    const uint32_t f = AMO_ACC_CAUSE_AMO;
+    const uint32_t d = (VX_CFG_XLEN == 64) ? f : 0u;
+    // a warp of one thread has no lane 1 to be misaligned
+    const uint32_t m = (num_threads_ > 1) ? AMO_MIS_CAUSE_AMO : f;
+    const uint32_t expected = f | (f << 4) | (f << 8) | (d << 12) | (f << 16) | (m << 20);
+    const uint32_t last = AMO_MIS_BYTES / 4 - 1;
+    int errors = 0;
+    for (uint32_t h = 0; h < n; ++h) {
+      if (per_hart[h] != expected && errors++ < 4) {
+        std::cout << "  hart " << h << " causes=0x" << std::hex << per_hart[h]
+                  << " expected=0x" << expected << std::dec << std::endl;
+      }
+      for (uint32_t k = 0; k < AMO_MIS_BYTES / 4; ++k) {
+        // word 3 takes the aligned atomic, word 6 the lanes in the packets
+        // ahead of the window lane
+        const uint32_t lane = h % num_threads_;
+        const bool added = (k == 3) || (k == 6 && lane < VX_CFG_NUM_LSU_LANES);
+        const uint32_t want = (k == last) ? 0x3ffu : amo_mis_word(h, k) + (added ? 1u : 0u);
+        if (shared[h * (AMO_MIS_BYTES / 4) + k] != want && errors++ < 4) {
+          std::cout << "  hart " << h << " word " << k << "=0x" << std::hex
+                    << shared[h * (AMO_MIS_BYTES / 4) + k] << " expected=0x" << want
+                    << std::dec << std::endl;
+        }
+      }
+    }
+    return errors;
+  }
+
+private:
+  uint32_t num_threads_;
+};
+
+
 inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   // Test_ATOMIC_CRITICAL needs to know VX_CFG_NUM_THREADS to compute the
   // expected count; query it from the device caps.
@@ -1404,6 +1490,7 @@ inline TestSuite::TestSuite(vx_device_h device) : device_(device) {
   add_test(new Test_AMO_LINE_BURST(this));
   add_test(new Test_AMOADD_MIXED(this));
   add_test(new Test_AMO_MISALIGNED(this, (uint32_t)num_threads));
+  add_test(new Test_AMO_IO(this, (uint32_t)num_threads));
 #if AMO64_TESTS
   add_test(new Test_AMO64_LMEM_STREAM(this));
 #endif

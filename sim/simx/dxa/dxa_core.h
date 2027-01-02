@@ -37,6 +37,10 @@ public:
     uint64_t lmem_writes    = 0;
     uint64_t total_latency  = 0;
     uint64_t noslot_stalls  = 0;
+    uint64_t active         = 0;  // worker-cycles with a transfer running
+    uint64_t port_stalls    = 0;  // worker-cycles a ready read is refused by its port
+    uint64_t drain_stalls   = 0;  // worker-cycles a returned line waits for the LMEM writer
+    uint64_t outstanding    = 0;  // sum over worker-cycles of the GMEM reads in flight
 
     PerfStats& operator+=(const PerfStats& rhs) {
       transfers     += rhs.transfers;
@@ -45,6 +49,10 @@ public:
       lmem_writes   += rhs.lmem_writes;
       total_latency += rhs.total_latency;
       noslot_stalls += rhs.noslot_stalls;
+      active        += rhs.active;
+      port_stalls   += rhs.port_stalls;
+      drain_stalls  += rhs.drain_stalls;
+      outstanding   += rhs.outstanding;
       return *this;
     }
   };
@@ -80,10 +88,6 @@ public:
   // LocalMem::DmaInputs[p] here. Write-only — no rsp.
   SimPortOutArray<MemReq>  lmem_req_out;
   static constexpr uint32_t LMEM_WRITE_DELAY = 1;
-
-  // Per-core barrier release (size = VX_CFG_SOCKET_SIZE): the raw barrier id
-  // of a transfer's notify_done write, delivered as LMEM receives the write.
-  std::vector<SimEventLink<uint32_t>> bar_release_out;
 
   DxaCore(const SimContext& ctx, const char* name, Socket* socket);
   virtual ~DxaCore();

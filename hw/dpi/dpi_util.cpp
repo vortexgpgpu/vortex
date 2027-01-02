@@ -11,15 +11,15 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-#include <stdio.h>
+#include <iostream>
 #include <math.h>
+#include <mutex>
+#include <stdarg.h>
+#include <stdio.h>
 #include <unordered_map>
 #include <vector>
-#include <mutex>
-#include <iostream>
 
 #include "svdpi.h"
-#include "verilated_vpi.h"
 
 #ifndef VX_DBG_DEBUG_LEVEL
 #define VX_DBG_DEBUG_LEVEL 3

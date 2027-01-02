@@ -60,7 +60,8 @@ struct fixed_t {
   int32_t bits;
 
   constexpr fixed_t() : bits(0) {}
-  constexpr explicit fixed_t(int v) : bits(int32_t(v) << F) {}
+  constexpr explicit fixed_t(int v)
+      : bits(shl(v, F)) {}
   constexpr explicit fixed_t(float f)
     : bits(static_cast<int32_t>(f * static_cast<float>(ONE))) {}
 
@@ -69,8 +70,14 @@ struct fixed_t {
   // converting-ctor behaviour); left-shift extends precision losslessly.
   template <int F2>
   constexpr explicit fixed_t(fixed_t<F2> other)
-    : bits(F >= F2 ? (other.bits << (F - F2))
-                   : (other.bits >> (F2 - F))) {}
+      : bits(F >= F2 ? shl(other.bits, F - F2)
+                     : (other.bits >> (F2 - F))) {}
+
+  // A left shift of the two's-complement bits: shifting a negative int32_t
+  // is undefined, its unsigned bits are not.
+  static constexpr int32_t shl(int32_t v, int n) {
+    return static_cast<int32_t>(static_cast<uint32_t>(v) << n);
+  }
 
   static constexpr fixed_t make(int32_t raw) {
     fixed_t x; x.bits = raw; return x;
@@ -104,11 +111,11 @@ struct fixed_t {
   }
   constexpr fixed_t operator/(fixed_t r) const {
     return make(static_cast<int32_t>(
-        (static_cast<int64_t>(bits) << F) / r.bits));
+        static_cast<int64_t>(static_cast<uint64_t>(static_cast<int64_t>(bits)) << F) / r.bits));
   }
 
   // Shifts
-  constexpr fixed_t operator<<(int n) const { return make(bits << n); }
+  constexpr fixed_t operator<<(int n) const { return make(shl(bits, n)); }
   constexpr fixed_t operator>>(int n) const { return make(bits >> n); }
 
   // Compound

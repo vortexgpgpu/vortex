@@ -68,9 +68,32 @@ static_assert(!((VX_CFG_L2_ENABLED != 0) && (VX_CFG_L3_ENABLED == 0) && VX_CFG_L
 
 inline constexpr uint32_t MAX_NUM_CORES   = 1024;
 inline constexpr uint32_t MAX_NUM_WARPS   = 64;
-inline constexpr uint32_t MAX_NUM_REGS    = 32;
-inline constexpr uint32_t LOG_NUM_REGS    = 5;
+inline constexpr uint32_t MAX_NUM_REGS = VX_CFG_NUM_RV_REGS;
+inline constexpr uint32_t LOG_NUM_REGS = log2ceil(MAX_NUM_REGS);
+static_assert(MAX_NUM_REGS >= 32 && MAX_NUM_REGS <= 256 && (MAX_NUM_REGS & (MAX_NUM_REGS - 1)) == 0,
+              "VX_CFG_NUM_RV_REGS must be 32, 64, 128 or 256");
+// The scoreboard's in-flight table, as the RTL sizes it (SB_TABLE_SIZE and
+// SB_TABLE_SECTOR in VX_gpu_pkg.sv): entries per warp and registers per entry.
+// Up to 128 registers the entries cover every register (direct-mapped).
+inline constexpr uint32_t SB_TABLE_SIZE = (MAX_NUM_REGS <= 128) ? (MAX_NUM_REGS / 8) : 12;
+inline constexpr uint32_t SB_TABLE_SECTOR = 8;
+// Entries are sectored, as VX_scoreboard_table asserts: a pending bit per
+// register of the sector, held in a 64-bit word.
+static_assert(SB_TABLE_SIZE != 0 && SB_TABLE_SECTOR >= 4 && SB_TABLE_SECTOR <= 64 && (SB_TABLE_SECTOR & (SB_TABLE_SECTOR - 1)) == 0,
+              "the scoreboard table has entries of 4 to 64 registers, a power of two");
 inline constexpr uint32_t NUM_SRC_REGS    = 3;
+
+// Register windows: high register bits per encoding field (rd, rs1, rs2, rs3).
+// At 32 registers there are none (RWIN_EN in VX_gpu_pkg.sv): the fetch word is
+// 4 bytes, and vx_rwin and vx_rpfx are illegal instructions.
+inline constexpr uint32_t RWIN_BITS = LOG_NUM_REGS - 5;
+inline constexpr uint32_t RWIN_MASK = (1u << RWIN_BITS) - 1;
+inline constexpr uint32_t RWIN_FIELDS = 4;
+inline constexpr bool RWIN_EN = (RWIN_BITS != 0);
+// The tensor core's and the wide and matrix load/store register groups sit
+// above x31, in register windows.
+static_assert(RWIN_EN || !(VX_CFG_EXT_TCU_ENABLED || VX_CFG_EXT_LDST_WIDE_ENABLED || VX_CFG_EXT_LDST_MATRIX_ENABLED),
+              "the TCU and the wide and matrix loads and stores need register windows (VX_CFG_NUM_RV_REGS of 64 or more)");
 
 inline constexpr uint32_t LSU_WORD_SIZE   = (VX_CFG_XLEN / 8);
 inline constexpr uint32_t LSU_CHANNELS    = VX_CFG_NUM_LSU_LANES;
@@ -83,8 +106,16 @@ inline constexpr uint32_t LSU_QUEUE_OUT_SIZE = (VX_CFG_LSU_PENDING_SIZE > (VX_CF
 // is decoupled from LSU_LINE_SIZE via VX_CFG_DCACHE_WORD_SIZE so channels/banks
 // scale independently of the LSU pipe count (Feature A). Default = LSU_LINE_SIZE.
 inline constexpr uint32_t DCACHE_WORD_SIZE= VX_CFG_DCACHE_WORD_SIZE;
-inline constexpr uint32_t DCACHE_CHANNELS = __UP((VX_CFG_NUM_LSU_LANES * XLENB) / DCACHE_WORD_SIZE);
-inline constexpr uint32_t VX_CFG_DCACHE_NUM_REQS	= (VX_CFG_NUM_LSU_BLOCKS * DCACHE_CHANNELS);
+inline constexpr uint32_t DCACHE_CHANNELS = VX_CFG_DCACHE_CHANNELS;
+static_assert(DCACHE_CHANNELS != 0 && (VX_CFG_NUM_LSU_LANES % DCACHE_CHANNELS) == 0,
+              "DCACHE_CHANNELS must divide NUM_LSU_LANES");
+static_assert((VX_CFG_NUM_LSU_LANES > 1 && DCACHE_WORD_SIZE > LSU_WORD_SIZE)
+           || DCACHE_CHANNELS == VX_CFG_NUM_LSU_LANES,
+              "without a coalescer, DCACHE_CHANNELS must equal NUM_LSU_LANES");
+// A private, directly linked cache holds a merged read in its own register.
+inline constexpr uint32_t DCACHE_CLIENT_RSP_SLOTS =
+    (VX_CFG_DCACHE_ENABLED && VX_CFG_NUM_DCACHES == VX_CFG_SOCKET_SIZE
+     && VX_CFG_L1_LINK_LATENCY == 0 && VX_CFG_DCACHE_READ_MERGE && DCACHE_CHANNELS > 1) ? 2 : 3;
 
 inline constexpr uint32_t NUM_SOCKETS     = __UP(VX_CFG_NUM_CORES / VX_CFG_SOCKET_SIZE);
 static_assert((VX_CFG_NUM_CORES % VX_CFG_SOCKET_SIZE) == 0,
@@ -98,12 +129,61 @@ inline constexpr uint32_t SOCKET_IMMU_IDX = 1;
 inline constexpr uint32_t SOCKET_NUM_L1_MMUS = 2;
 inline constexpr uint32_t SOCKET_UMMU_IDX = SOCKET_NUM_L1_MMUS;
 
-// Under VM, the idle levels of a core's dcache path that its barrier waits
-// on: its lanes of the socket dMMU, then, with an L1 link, each lane's
-// request and response buffers (lane j's at 1 + 2j and 2 + 2j).
+// A barrier counts the core's stores until the dcache's input arbiters pass
+// them on (cores share the arbiters) or until they leave a port's request
+// stage (more than four ports). The port count is known only to the
+// compiler, so the fence's ports exist in every build with a dcache and the
+// constants below say what acts.
+inline constexpr bool DCACHE_STAGED = (VX_CFG_NUM_DCACHES > 0) && (VX_CFG_DCACHE_NUM_REQS > 4);
+#if VX_CFG_SOCKET_SIZE > ((VX_CFG_NUM_DCACHES > 0) ? VX_CFG_NUM_DCACHES : 1)
+inline constexpr bool DCACHE_SHARED = true;
+#else
+inline constexpr bool DCACHE_SHARED = false;
+#endif
+inline constexpr bool DCACHE_STORE_TRACKING = DCACHE_SHARED || DCACHE_STAGED;
+// With VM a barrier waits for the whole core's requests at its ports and on
+// the path past them. Otherwise, with a link, a shared dcache or more than
+// four ports, it waits for its warp's LSU blocks only: for their stores at the
+// ports, in the arbiters and in the port stages, and for all their requests
+// and responses on a link.
+#ifdef VX_CFG_VM_ENABLE
+inline constexpr bool DCACHE_PATH_CORE = true;
+#else
+inline constexpr bool DCACHE_PATH_CORE = false;
+#endif
+inline constexpr bool DCACHE_PATH_FENCED = DCACHE_PATH_CORE || DCACHE_SHARED || DCACHE_STAGED || (VX_CFG_L1_LINK_LATENCY != 0);
+#if defined(VX_CFG_VM_ENABLE) || (VX_CFG_L1_LINK_LATENCY != 0) || (VX_CFG_SOCKET_SIZE > 1) || (VX_CFG_NUM_DCACHES > 0)
+#define FENCE_DCACHE_PATH
+#endif
+
+// Level 0 stays idle without a dMMU. Each link reports its request and
+// response buffers (lane j's at DCACHE_PATH_LINK_BASE + 2j and + 2j + 1), and
+// each lane its stores in the dcache (at DCACHE_PATH_ARB_BASE + j).
 inline constexpr uint32_t DCACHE_PATH_DMMU_LEVEL = 0;
+inline constexpr uint32_t DCACHE_PATH_LINK_BASE = 1;
+inline constexpr uint32_t DCACHE_PATH_ARB_BASE =
+    DCACHE_PATH_LINK_BASE + ((VX_CFG_L1_LINK_LATENCY != 0) ? 2 * VX_CFG_DCACHE_NUM_REQS : 0);
 inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS =
-    1 + ((VX_CFG_L1_LINK_LATENCY != 0) ? 2 * VX_CFG_DCACHE_NUM_REQS : 0);
+    DCACHE_PATH_ARB_BASE + (DCACHE_STORE_TRACKING ? VX_CFG_DCACHE_NUM_REQS : 0);
+inline constexpr uint32_t DCACHE_BLOCK_PORTS = VX_CFG_DCACHE_NUM_REQS / VX_CFG_NUM_LSU_BLOCKS;
+static_assert(DCACHE_BLOCK_PORTS * VX_CFG_NUM_LSU_BLOCKS == VX_CFG_DCACHE_NUM_REQS,
+              "the dcache ports must split evenly among the LSU blocks");
+// The LSU block a dcache path level belongs to, or DCACHE_PATH_CORE_LEVEL for
+// the core-wide ones: the dMMU's, and with VM the links' and, on a shared
+// dcache without port stages, the stores', which count from the arbiters on.
+// A barrier waits on the core-wide levels and on its warp's blocks.
+inline constexpr uint32_t DCACHE_PATH_CORE_LEVEL = VX_CFG_NUM_LSU_BLOCKS;
+inline constexpr uint32_t dcache_path_level_block(uint32_t level) {
+  return (level < DCACHE_PATH_LINK_BASE)                         ? DCACHE_PATH_CORE_LEVEL
+         : DCACHE_PATH_CORE && (level < DCACHE_PATH_ARB_BASE)    ? DCACHE_PATH_CORE_LEVEL
+         : (level < DCACHE_PATH_ARB_BASE)                        ? ((level - DCACHE_PATH_LINK_BASE) / 2) / DCACHE_BLOCK_PORTS
+         : (DCACHE_PATH_CORE && DCACHE_SHARED && !DCACHE_STAGED) ? DCACHE_PATH_CORE_LEVEL
+                                                                 : (level - DCACHE_PATH_ARB_BASE) / DCACHE_BLOCK_PORTS;
+}
+// A cluster's row arbiter over two or more caches serves first, every this
+// many cycles, the cores that waited through all of them: a progress bound,
+// not a performance option. VX_cache_cluster's CORE_ARB_EPOCH.
+inline constexpr uint32_t CLUSTER_ARB_EPOCH = 1024;
 
 // Under VM, a socket's unit MMU translates the memory ports of its
 // socket-resident units (tcache and rtcache misses, DXA gmem reads), in socket
@@ -114,7 +194,7 @@ inline constexpr uint32_t DCACHE_PATH_NUM_LEVELS =
 inline constexpr uint32_t UMMU_TCACHE_IDX  = 0;
 inline constexpr uint32_t UMMU_RTCACHE_IDX = UMMU_TCACHE_IDX + VX_CFG_EXT_TEX_ENABLED;
 inline constexpr uint32_t UMMU_DXA_IDX     = UMMU_RTCACHE_IDX + VX_CFG_EXT_RTU_ENABLED;
-inline constexpr uint32_t UMMU_NUM_REQS    = VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED + VX_CFG_EXT_DXA_ENABLED;
+inline constexpr uint32_t UMMU_NUM_REQS = VX_CFG_EXT_TEX_ENABLED + VX_CFG_EXT_RTU_ENABLED + VX_CFG_EXT_DXA_ENABLED * VX_CFG_DXA_MEM_PORTS;
 
 // Under VM, the cluster unit MMU translates the rcache and ocache memory ports.
 #if defined(VX_CFG_VM_ENABLE) && (defined(VX_CFG_EXT_RASTER_ENABLE) || defined(VX_CFG_EXT_OM_ENABLE))
@@ -128,25 +208,36 @@ inline constexpr uint32_t CMMU_OCACHE_IDX  = CMMU_RCACHE_IDX + VX_CFG_EXT_RASTER
 inline constexpr uint32_t CMMU_GEOM_IDX = CMMU_OCACHE_IDX + VX_CFG_EXT_OM_ENABLED;
 inline constexpr uint32_t CMMU_NUM_REQS = VX_CFG_EXT_RASTER_ENABLED + VX_CFG_EXT_OM_ENABLED + VX_CFG_EXT_GEOM_ENABLED * GEOM_MEM_PORTS;
 
-// Demand clients of the cluster L2 (sockets and gfx caches), excluding the
+// The cluster L2's inputs: the socket ports (with SM groups, each group's
+// uplink lanes), then the rcache, the ocache and the geometry port, then the
 // walker's PTE-fetch slot.
-inline constexpr uint32_t VX_CFG_L2_DEMAND_REQS  = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
-#ifdef VX_CFG_VM_ENABLE
+inline constexpr uint32_t NOC_GROUP_PORTS = VX_CFG_NOC_GROUP_SIZE * VX_CFG_L1_MEM_PORTS;
+inline constexpr uint32_t NOC_NUM_GROUPS  = (VX_CFG_NOC_GROUP_SIZE != 0) ? (NUM_SOCKETS / VX_CFG_NOC_GROUP_SIZE) : 0;
+inline constexpr uint32_t L2_SOCKET_REQS = (VX_CFG_NOC_GROUP_SIZE != 0)
+                                               ? NOC_NUM_GROUPS * VX_CFG_NOC_UPLINK_PORTS
+                                               : NUM_SOCKETS * VX_CFG_L1_MEM_PORTS;
+static_assert((VX_CFG_NOC_GROUP_SIZE == 0) || (NUM_SOCKETS % VX_CFG_NOC_GROUP_SIZE) == 0,
+              "NOC_GROUP_SIZE must divide the socket count");
+#if (VX_CFG_NOC_GROUP_SIZE != 0) && (defined(VX_CFG_EXT_OM_ENABLE) || defined(VX_CFG_EXT_RASTER_ENABLE))
+#error "SM groups do not carry the cluster-resident graphics caches"
+#endif
+inline constexpr uint32_t L2_GFX_REQS = CMMU_NUM_REQS;
+inline constexpr uint32_t L2_GFX_RASTER_IDX = L2_SOCKET_REQS + CMMU_RCACHE_IDX;
+inline constexpr uint32_t L2_GFX_OM_IDX = L2_SOCKET_REQS + CMMU_OCACHE_IDX;
+inline constexpr uint32_t L2_GFX_GEOM_IDX = L2_SOCKET_REQS + CMMU_GEOM_IDX;
 // With one cluster, an L2 and no L3, the cluster L2 is the LLC and carries
 // the device walker's PTE fetches on one extra client slot; in every other
 // topology the walker is one more LLC client on the last requestor slot.
-inline constexpr uint32_t PTW_ON_L2              = ((VX_CFG_NUM_CLUSTERS == 1)
-                                                 && (VX_CFG_L2_ENABLED != 0)
-                                                 && (VX_CFG_L3_ENABLED == 0)) ? 1 : 0;
-inline constexpr uint32_t VX_CFG_L2_NUM_REQS     = VX_CFG_L2_DEMAND_REQS + PTW_ON_L2;
-inline constexpr uint32_t VX_CFG_L2_PTW_IDX      = VX_CFG_L2_DEMAND_REQS;
-inline constexpr uint32_t VX_CFG_L3_NUM_REQS     = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS
-                                                 + ((PTW_ON_L2 == 0) ? 1u : 0u);
-inline constexpr uint32_t VX_CFG_L3_PTW_IDX      = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS;
-#else
-inline constexpr uint32_t VX_CFG_L2_NUM_REQS     = VX_CFG_L2_DEMAND_REQS;
-inline constexpr uint32_t VX_CFG_L3_NUM_REQS     = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS;
-#endif
+inline constexpr uint32_t PTW_ON_L2 = ((VX_CFG_VM_ENABLED != 0) && (VX_CFG_NUM_CLUSTERS == 1) && (VX_CFG_L2_ENABLED != 0) && (VX_CFG_L3_ENABLED == 0)) ? 1 : 0;
+inline constexpr uint32_t PTW_ON_L3 = ((VX_CFG_VM_ENABLED != 0) && (PTW_ON_L2 == 0)) ? 1 : 0;
+inline constexpr uint32_t L2_PTW_IDX = L2_SOCKET_REQS + L2_GFX_REQS;
+// The request counts the configuration leaves to the model: the L2's inputs,
+// its bank requesters (every socket port, before SM groups merge them), and
+// the L3's inputs.
+inline constexpr uint32_t VX_CFG_L2_NUM_REQS = L2_PTW_IDX + PTW_ON_L2;
+inline constexpr uint32_t VX_CFG_L2_BANK_REQS = NUM_SOCKETS * VX_CFG_L1_MEM_PORTS + L2_GFX_REQS + PTW_ON_L2;
+inline constexpr uint32_t L3_PTW_IDX = VX_CFG_NUM_CLUSTERS * VX_CFG_L2_MEM_PORTS;
+inline constexpr uint32_t VX_CFG_L3_NUM_REQS = L3_PTW_IDX + PTW_ON_L3;
 
 // With VX_CFG_CP_ON_LLC the command processor's DMA is one more client of the
 // shared last-level cache: the cluster L2 when it is the LLC of one cluster,

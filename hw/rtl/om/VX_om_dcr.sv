@@ -27,7 +27,8 @@ module VX_om_dcr import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // Output
     output om_dcrs_t        om_dcrs,
     output om_rt_dcrs_t     om_rt_dcrs [`VX_OM_MAX_RT],
-    output wire             occ_enable
+    output wire             occ_enable,
+    output wire [OM_EARLYZ_MODE_BITS-1:0] earlyz_mode
 );
     `UNUSED_SPARAM (INSTANCE_ID)
 
@@ -64,13 +65,15 @@ module VX_om_dcr import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // single attachment never has to name one.
     reg [OM_RT_IDX_BITS-1:0] rt_sel;
     reg occ_enable_r;
+    reg [OM_EARLYZ_MODE_BITS-1:0] earlyz_mode_r;
 
     // DCRs write
 
     always @(posedge clk) begin
         if (reset) begin
-            rt_sel       <= '0;
-            occ_enable_r <= 1'b0;
+            rt_sel        <= '0;
+            occ_enable_r  <= 1'b0;
+            earlyz_mode_r <= OM_EARLYZ_MODE_BITS'(`VX_OM_EARLYZ_OFF);
         end else if (write_valid) begin
             if (write_addr == `VX_DCR_OM_RT_SELECT) begin
                 rt_sel <= write_data[0 +: OM_RT_IDX_BITS];
@@ -78,6 +81,11 @@ module VX_om_dcr import VX_gpu_pkg::*, VX_om_pkg::*; #(
             if (write_addr == `VX_DCR_OM_OCC_CTRL) begin
                 occ_enable_r <= write_data[0];
             end
+        `ifdef VX_CFG_RASTER_EARLYZ_ENABLE
+            if (write_addr == `VX_DCR_OM_EARLYZ_SAFE) begin
+                earlyz_mode_r <= write_data[0 +: OM_EARLYZ_MODE_BITS];
+            end
+        `endif
         end
     end
 
@@ -234,6 +242,7 @@ module VX_om_dcr import VX_gpu_pkg::*, VX_om_pkg::*; #(
     // DCRs read
     assign om_dcrs    = dcrs;
     assign occ_enable = occ_enable_r;
+    assign earlyz_mode = earlyz_mode_r;
 
     for (genvar i = 0; i < `VX_OM_MAX_RT; ++i) begin : g_rt_dcrs
         assign om_rt_dcrs[i] = rt_dcrs[i];

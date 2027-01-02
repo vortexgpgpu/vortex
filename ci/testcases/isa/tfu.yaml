@@ -7,14 +7,11 @@ defaults:
   xlen:
   - 32
   - 64
-  tier: smoke
+  tier: nightly
   touches: [hw/rtl/tfu, hw/rtl/libs/VX_fp_interp.sv, hw/rtl/libs/VX_fp_interp_rom.sv, hw/rtl/libs/VX_fp_rcp_reduce.sv, hw/rtl/core/VX_sfu_unit.sv, hw/rtl/core/VX_sfu_block.sv, sim/simx/tfu_unit.cpp, sim/simx/sfu_unit.cpp, sw/common/tfu.cpp, sw/common/tfu_tables.h, sw/kernel/include/vx_tfu.h, tests/regression/common.mk, tests/regression/tfu]
 tests:
-- id: tfu-1
-  via: blackbox
-  drivers:
-  - simx
-  app: tfu
+# The app at the default build is the regression suite's run
+# (regression:isa-1 on SimX, isa-2 on rtlsim).
 # Wide warp: 16 threads serialized onto 1 TFU lane, 16 issue cycles per warp.
 - id: tfu-nt16
   via: blackbox
@@ -25,6 +22,7 @@ tests:
   configs: -DVX_CFG_NUM_THREADS=16 -DVX_CFG_NUM_WARPS=16
 # One TFU lane per SFU lane (non-default): nothing is serialized.
 - id: tfu-full-lanes
+  tier: smoke
   via: blackbox
   drivers:
   - simx
@@ -40,32 +38,36 @@ tests:
   - simx
   app: tfu_fastmath
 - id: tfu-xrt
+  tier: smoke
   via: blackbox
   drivers:
   - xrt
   app: tfu
 
 # ---------------------------------------------------------------------------
-# check: model_parity — SimX vs rtlsim (see core.yaml). Each run is sized to
-# >=~300k cycles so steady-state TFU throughput dominates.
+# TFU runs on rtlsim, each sized to >=~300k cycles so steady-state TFU
+# throughput dominates.
 # ---------------------------------------------------------------------------
 
 # Default shape: 4 threads over the 1 lane, repeated ex2 (~620k cycles).
 - id: parity-tfu
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: tfu
   args: -n1024 -r256 -tex2
 # 8 threads serialized onto the 1 lane, repeated sinpi (~547k cycles).
 - id: parity-tfu-nt8
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: tfu
   args: -n2048 -r256 -tsinpi
   configs: -DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8
-# 16 threads serialized onto the 1 lane, the fpga_gate shape (~532k cycles).
+# 16 threads serialized onto the 1 lane, the 1-lane shape (~532k cycles).
 - id: parity-tfu-nt16
-  check: model_parity
+  driver: rtlsim
+  xlen: [32]
   via: blackbox
   app: tfu
   args: -n2048 -r256 -tsinpi

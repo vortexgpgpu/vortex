@@ -17,6 +17,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     parameter `STRING INSTANCE_ID= "",
     parameter BANK_HASH         = 0,        // hashed bank select (cache_bank_hash)
     parameter SET_HASH          = 0,        // hashed set index (cache_set_hash)
+    parameter bit SLICE_BIND        = 0,
+    parameter SLICE_GRANULE     = 1,
     parameter NUM_REQS          = 1,
     parameter CACHE_SIZE        = 1024,     // cache size in bytes
     parameter LINE_SIZE         = 16,       // line size in bytes
@@ -157,6 +159,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     typedef struct packed {            // S0-computed lookup delta (commit side)
         logic                          is_hit, is_dirty, mshr_pending;
         logic                          is_refill; // fill into an already-resident line (sector refill)
+        logic                          repl_allocate;
         logic [`CS_SECTORS_PER_LINE-1:0] evict_dirty_mask; // per-sector dirty of the evict way
         logic [`CS_TAG_SEL_BITS-1:0]   evict_tag;
         logic [MSHR_ADDR_WIDTH-1:0]    mshr_previd;
@@ -367,7 +370,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 
     // ========================================================================
     // Input arbitration
-    //   priority: init > replay > fill(mem_rsp) > flush > core-req
+    //   priority: init > replay > fill > flush > core-req
     // replay maximizes utilization (guaranteed hit); fill precedes flush/creq to
     // avoid deadlock on a miss; flush precedes creq for consistency.
     // ========================================================================
@@ -397,7 +400,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire replay_link_hold = replay_link_hold_ns && ~pipe_stall;
 
     // Lazy fetch: a write-miss root's fill loops back (lazyq) as a data-less
-    // fill below memory fills. A load/AMO head of a partial chain parks and
+    // fill. A load/AMO head of a partial chain parks and
     // refetches. A refetch merges into its resident sector one stage late, at
     // stC; one whose sector was evicted installs nothing and retries as a
     // plain fill (nothing can dirty an absent sector, so its data is current).
@@ -405,7 +408,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // loops back as a data-less refetch instead of going to memory.
     wire lazyq_valid = ~lazyq_empty;
     wire [MSHR_ADDR_WIDTH-1:0] lazyq_id;
-    wire lazy_sel    = ~mem_rsp_valid && lazyq_valid;
+    wire prefer_lazy;
+    wire lazy_turn = lazyq_valid && prefer_lazy;
+    wire lazy_sel  = lazy_turn || (lazyq_valid && ~mem_rsp_valid);
     wire chain_partial, chain_retry;
     // Lazy-fetch request flavors, folded to constants when the feature is off.
     lazy_req_t lz_sel, lz_st0, lz_st1, lz_stc;
@@ -471,8 +476,9 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // out, since a stall also holds stage 0 and its lookups count for nothing
     assign replay_ready_ns = replay_grant && ~fwd_head_ns && ~replay_link_hold_ns && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full);
     assign replay_ready   = replay_grant && ~fwd_head_g && ~replay_link_hold_g && ~(!WRITEBACK && replay_rw && mreq_queue_alm_full) && ~pipe_stall;
-    assign mem_rsp_ready  = fill_grant_ns && ~fwd_pending && ~replay_link_hold_g && ~amo_wbq_full && ~refetch_inflight
+    wire   fill_ready     = fill_grant_ns && ~fwd_pending && ~replay_link_hold_g && ~amo_wbq_full && ~refetch_inflight
                          && ~replay_block && ~pipe_stall;
+    assign mem_rsp_ready  = fill_ready && ~lazy_turn;
     assign flush_ready    = flush_grant_ns && ~(WRITEBACK && mreq_resv_alm_full) && ~pipe_stall;
     // a core request may become a write-miss root, which pushes to lazyq.
     wire   creq_alm_full  = mreq_resv_alm_full || lazyq_alm_full || replay_block;
@@ -496,8 +502,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     wire replay_mux_sf    = replay_valid && ~fwd_head_ns && ~replay_link_hold_ns;
     wire mem_rsp_ready_sf = replay_grant && ~replay_mux_sf && ~fwd_pending && ~replay_link_hold_ns && ~amo_wbq_full
                          && ~refetch_inflight && ~replay_block;
-    wire lazy_fire    = lazy_sel && (STALL_FREE_GRANTS ? mem_rsp_ready : (mem_rsp_ready_sf && ~pipe_stall));
-    wire fill_fire    = (mem_rsp_valid || lazyq_valid) && mem_rsp_ready;
+    wire lazy_fire    = lazy_sel && (STALL_FREE_GRANTS ? fill_ready : (mem_rsp_ready_sf && ~pipe_stall));
+    wire fill_fire    = (mem_rsp_valid || lazyq_valid) && fill_ready;
     wire park_fire    = replay_fire && park_sel;
     wire flush_fire   = flush_valid && flush_ready;
     // amo_wb_path already excludes the cycle a fresh AMO commits at S1, so the
@@ -633,6 +639,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // S0 lookup: replacement + tags + way-encode + MSHR allocate
     // ========================================================================
     wire [`CS_WAY_SEL_WIDTH-1:0] victim_way;
+    wire [NUM_WAYS-1:0] victim_way_oh;
+    wire [NUM_WAYS-1:0] way_valid_st0;
     wire [NUM_WAYS-1:0] tag_matches_st0;
     wire [NUM_WAYS-1:0] line_present_st0;
     wire [`CS_WAY_SEL_WIDTH-1:0] hit_idx_st0;
@@ -665,12 +673,16 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
 
     // Fill way as one-hot, straight from the per-way presence vector: routing
     // it through the binary encode -> evict_way -> per-way compare round trip
-    // put the tag-read cone on the tag store's own write-enable pins. The
-    // victim decode is early (replacement state is registered), and
-    // line_present_st0 is one-hot by the tag-array invariant, so this selects
-    // the exact way the binary path did.
-    wire [NUM_WAYS-1:0] victim_way_oh = NUM_WAYS'(1'b1) << victim_way;
+    // put the tag-read cone on the tag store's own write-enable pins. FIFO
+    // decodes its victim from registered state; tree PLRU also uses the
+    // valid bits read this stage, so its victim is not early. line_present_st0
+    // is one-hot by the tag-array invariant, so this selects the exact way the
+    // binary path did.
     wire [NUM_WAYS-1:0] fill_way_oh_st0 = line_present_any_st0 ? line_present_st0 : victim_way_oh;
+
+    wire repl_allocate_st0 = do_fill_st0 && ~st0.req.is_passthru_fill && ~refetch_first_st0 && ~line_present_any_st0;
+    wire repl_init_st1 = st1.req.valid && st1.req.is_init;
+    wire repl_touch_st1 = repl_init_st1 || (do_lookup_st1 && st1.lk.is_hit) || (st1.req.valid && st1.lk.repl_allocate);
 
     VX_cache_repl #(
         .CACHE_SIZE  (CACHE_SIZE),
@@ -683,16 +695,16 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .reset        (reset),
         .stall        (pipe_stall),
         .init         (do_init_st0),
-        .lookup_valid (do_lookup_st1 && ~pipe_stall),
-        .lookup_hit   (st1.lk.is_hit),
-        .lookup_line  (st1.req.addr[`CS_LINE_SEL_BITS-1:0]),
-        .lookup_way   (st1.req.way_idx),
-        // only a new line takes a victim: a refetch merges into its resident
-        // sector and a sector refill joins its resident line
-        .repl_valid   (do_fill_st0 && ~st0.req.is_passthru_fill && ~refetch_first_st0 && ~line_present_any_st0 && ~pipe_stall),
+        .touch_valid  (repl_touch_st1),
+        .touch_init   (repl_init_st1),
+        .touch_line   (st1.req.addr[`CS_LINE_SEL_BITS-1:0]),
+        .touch_way    (st1.req.way_idx),
+        .repl_valid   (repl_allocate_st0 && ~pipe_stall),
         .repl_line    (line_idx_st0),
         .repl_line_n  (sel_req.req.addr[`CS_LINE_SEL_BITS-1:0]),
-        .repl_way     (victim_way)
+        .way_valid    (way_valid_st0),
+        .repl_way     (victim_way),
+        .repl_way_oh  (victim_way_oh)
     );
 
     wire creq_hit_order_hazard_st0;
@@ -716,6 +728,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .NUM_WAYS   (NUM_WAYS),
         .WORD_SIZE  (WORD_SIZE),
         .SECTOR_SIZE(SECTOR_SIZE),
+        .REPL_POLICY(REPL_POLICY),
         .WRITEBACK  (WRITEBACK),
         .LAZY_FETCH (LAZY_FETCH),
         .AMO_ENABLE ((AMO_ENABLE != 0) && (IS_LLC == 0))
@@ -747,6 +760,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .fill_way_oh (fill_way_oh_st0),
         .victim_way_oh (victim_way_oh),
         .tag_matches (tag_matches_st0),
+        .way_valid   (way_valid_st0),
         .line_present (line_present_st0),
         .evict_dirty (evict_dirty_st0),
         .evict_valid (evict_valid_st0),
@@ -791,6 +805,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         lk_st0.is_hit       = (| tag_matches_st0) && ~partial_miss_st0 && ~creq_hit_order_hazard_st0;
         lk_st0.is_dirty     = evict_dirty_st0;
         lk_st0.is_refill    = st0.req.is_fill && line_present_any_st0;
+        lk_st0.repl_allocate = repl_allocate_st0;
         lk_st0.evict_dirty_mask = evict_dirty_mask_st0;
         lk_st0.evict_tag    = evict_tag_st0;
         lk_st0.mshr_previd  = mshr_previd;
@@ -1163,6 +1178,8 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         .INSTANCE_ID (`SFORMATF(("%s-mshr", INSTANCE_ID))),
         .BANK_HASH   (BANK_HASH),
         .SET_HASH    (SET_HASH),
+        .SLICE_BIND  (SLICE_BIND),
+        .SLICE_GRANULE(SLICE_GRANULE),
         .CACHE_SIZE  (CACHE_SIZE),
         .NUM_WAYS    (NUM_WAYS),
         .LINE_SIZE   (LINE_SIZE),
@@ -1329,7 +1346,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
             .mem_rsp_fire           (mem_rsp_fire),
             .mem_rsp_id             (mem_rsp_id),
             .mem_rsp_data           (mem_rsp_data),
-            .is_fill_sel            (fill_enable),
+            .is_fill_sel            (fill_enable && ((`VX_CFG_CACHE_LAZY_FAIR == 0) || ~lazy_sel)),
             .core_req_valid         (core_req_valid),
             .core_req_is_amo        (core_req_amo.amo_valid),
             .core_req_rw            (core_req_rw),
@@ -1723,7 +1740,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
                 // admitted against the exact bound too (below), the reservation may
                 // pass the queue: it covers every MSHR entry's fill and a held chain
                 localparam RESV_W     = `CLOG2(MREQ_QUEUE_SIZE + SEC * (MSHR_SIZE + 3)) + 1;
-                localparam RESV_LIMIT = MREQ_QUEUE_SIZE - (PIPELINE_STAGES + 1) * SEC;
+                localparam integer RESV_LIMIT = MREQ_QUEUE_SIZE - (PIPELINE_STAGES + 1) * SEC;
                 `STATIC_ASSERT(RESV_LIMIT >= 0, ("invalid parameter: memory request queue below the writeback reservation"))
                 reg  held_r, hold_d, rel_d;
                 // The cycle's stC events without pipe_stall, which gates all of
@@ -1803,7 +1820,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
                 // waits as long as the set's path (RELEASE_DELAY), so no sector is
                 // ever out of both terms.
                 localparam INC           = (LAZY_FETCH != 0) ? 1 : 2;
-                localparam BOUND_LIMIT   = MREQ_QUEUE_SIZE - INC * (PIPELINE_STAGES + 2) - ((LAZY_FETCH != 0) ? 1 : 0);
+                localparam integer BOUND_LIMIT = MREQ_QUEUE_SIZE - INC * (PIPELINE_STAGES + 2) - ((LAZY_FETCH != 0) ? 1 : 0);
                 localparam DS            = NUM_WAYS * SEC;
                 localparam DS_W          = `CLOG2(SEC + 1);
                 localparam DTAG_W        = `MAX(`CLOG2(`CS_LINES_PER_BANK * DS + 1) + 1, DS_W + 2);
@@ -2040,6 +2057,16 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
     // Sized like the memory request queue's reservation: a core request is
     // admitted only while every request already in the pipe still fits.
     if (LAZY_FETCH != 0) begin : g_lazyq
+        reg prefer_lazy_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                prefer_lazy_r <= 1'b0;
+            end else if (fill_fire) begin
+                prefer_lazy_r <= ~lazy_sel;
+            end
+        end
+        assign prefer_lazy = (`VX_CFG_CACHE_LAZY_FAIR != 0) && prefer_lazy_r;
+
         // Room for twice the pipe, so a few queued entries leave the
         // reservation (and the refetch loopback, which needs it) open.
         localparam LAZYQ_SIZE = 1 << `CLOG2(2 * PIPELINE_STAGES);
@@ -2117,6 +2144,7 @@ module VX_cache_bank import VX_gpu_pkg::*; #(
         `RUNTIME_ASSERT (~(do_fill_st0 && ~refetch_first_st0 && ~st0.req.is_passthru_fill && fill_resident_st0),
             ("%t: %s fill into a resident sector: addr=0x%0h", $time, INSTANCE_ID, `CS_BANK_TO_FULL_ADDR(st0.req.addr, bank_id)))
     end else begin : g_no_lazyq
+        assign prefer_lazy    = 1'b0;
         assign lazyq_id       = '0;
         assign lazyq_empty    = 1'b1;
         assign lazyq_alm_full = 1'b0;

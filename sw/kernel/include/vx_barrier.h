@@ -110,15 +110,19 @@ private:
 };
 
 // Cross-CTA barrier for all CTAs in a local group (same core/cluster).
-// Unlike `barrier`, the bar slot does NOT embed the caller's CTA id, so
-// all CTAs sharing the same id/num_peers use one hardware bar_unit slot.
+// Unlike `barrier`, the bar slot does NOT embed the caller's CTA id: it lives
+// in the barrier namespace of CTA slot `cta_slot`, the same from every caller,
+// so all CTAs passing the same id and slot use one hardware bar_unit slot.
 // Used as a rendezvous before DXA multicast: all receiver CTAs must call
 // expect_tx before the issuer fires, and this barrier enforces that ordering.
+// The default slot 0 gives one barrier per core. A launch cluster that can
+// share its core with other clusters passes its rank-0 CTA's slot,
+// get_local_group_id() - get_cluster_rank(), so each cluster rendezvouses on
+// its own barrier; `id` must then be one that CTA does not use for a `barrier`.
 class group_barrier {
 public:
-  group_barrier(uint32_t id, uint32_t num_peers) {
-    // bar_addr = {wid=0, bar_id=id} — same slot from every CTA's perspective.
-    bar_id_ = (id << 8);
+  group_barrier(uint32_t id, uint32_t num_peers, uint32_t cta_slot = 0) {
+    bar_id_ = (id << 8) + cta_slot;
     num_peers_ = num_peers;
   }
 

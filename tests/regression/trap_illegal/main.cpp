@@ -1,8 +1,9 @@
-// Illegal-instruction traps raised at decode: FP instructions, FP loads, FP
-// CSR accesses and FP moves with mstatus.FS=Off, reserved branch and SYSTEM
-// encodings, and custom-opcode encodings no extension decodes or that their
-// extension reserves, each at the faulting pc; WFI runs without trapping. An FP
-// write moves FS from Initial to Dirty and sets SD.
+// Illegal-instruction traps raised at decode: F-register loads and moves (FP is
+// Zfinx), reserved branch and SYSTEM encodings, custom-opcode encodings no
+// extension decodes or that their extension reserves, and the window writes on
+// a device without register windows, each at the faulting pc.
+// WFI, and FP instructions and FP CSR accesses with mstatus.FS cleared, run
+// without trapping: under Zfinx mstatus.FS reads zero and gates nothing.
 #include <vortex2.h>
 #include "common.h"
 #include <cstdint>
@@ -25,30 +26,52 @@ namespace {
 constexpr int64_t CAUSE_ILLEGAL_INSTR = 2;
 constexpr int64_t CAUSE_ECALL_MMODE   = 11;
 constexpr uint64_t MSTATUS_FS_SHIFT = 13;
-constexpr uint64_t FS_INITIAL = 1, FS_DIRTY = 3;
 
 const char* probe_names[] = {
-  "fadd.s with FS=Off", "flw with FS=Off", "csrr fflags with FS=Off", "fmv.x.w with FS=Off",
+  "fadd.s with FS cleared", "csrr fflags with FS cleared", "flw", "fmv.x.w",
   "branch funct3=2", "branch funct3=3", "reserved SYSTEM", "SYSTEM funct3=4", "wfi",
-  "ecall after csrw mcause", "custom-0 funct7=4 funct3=0", "custom-0 funct7=5",
+  "ecall after csrw mcause", "custom-0 funct7=4 funct3=0", "custom-0 funct7=7",
   "custom-1 funct3=2", "custom-1 funct3=4 funct2=2", "custom-2 function 7", "custom-2 funct3=1",
   "custom-3 funct3=1",
   "custom-1 funct3=6 funct2=1", "custom-1 funct3=7 funct2=3",
   "custom-0 funct7=2 funct3=3", "custom-0 funct7=2 funct3=4", "sparse WMMA",
+  "fixed-register vx_wmma", "fixed-register vx_wgmma", "vx_wmma format 6",
+  "vx_wmma C/D at x21", "vx_wmma A at x12", "vx_wmma C/D at x28", "vx_wmma A at x30", "vx_wmma C/D at x0",
+  "vx_wmma B at x0", "MMA funct3=2", "vx_wgmma rs1=1", "vx_wgmma 16-register C/D at x8",
+  "vx_wgmma cd_nregs=3", "vx_wgmma in a UMMA build", "vx_tmem_ld of 8 at x28", "vx_tmem_st of 8 at x25",
   "vx_ldm shape 6", "vx_stm shape 7", "vx_flw.d f1", "vx_flw.q f2",
   "vx_fsw.d f1", "vx_fsw.q f2", "vx_flw.d offset 4", "vx_flw.q offset 8",
   "vx_fsw.d offset 4", "vx_fsw.q offset 8",
+  "vx_rwin without windows", "vx_rpfx without windows",
 };
 
 // Whether the kernel runs probe i: some need the extension that owns the encoding,
-// and a sparse WMMA is legal where sparse is built.
+// a sparse WMMA is legal where sparse is built, the MMA probes need the warp
+// MMAs, and a well-formed vx_wgmma and the TMEM transfers need a UMMA build.
+// The window writes trap only on a device without register windows.
 bool probe_runs(int i, uint64_t isa) {
+#if defined(VX_CFG_TCU_WGMMA_ENABLE) && !defined(VX_CFG_TCU_UMMA_ENABLE)
+  // WG_COMMIT and WG_WAIT
+  if (i == PROBE_TCU_FUNCT3_3 || i == PROBE_TCU_FUNCT3_4) {
+    return false;
+  }
+#endif
 #ifdef VX_CFG_TCU_SPARSE_ENABLE
   if (i == PROBE_TCU_SPARSE) {
     return false;
   }
 #endif
-  if (i >= PROBE_TCU_FUNCT3_3 && i <= PROBE_TCU_SPARSE) {
+#ifndef VX_CFG_TCU_WMMA_ENABLE
+  if (i >= PROBE_TCU_SPARSE && i <= PROBE_WGMMA_CD_NREGS) {
+    return false;
+  }
+#endif
+#ifndef VX_CFG_TCU_UMMA_ENABLE
+  if (i >= PROBE_WGMMA_UMMA && i <= PROBE_TMEM_ST_WINDOW) {
+    return false;
+  }
+#endif
+  if (i >= PROBE_TCU_FUNCT3_3 && i <= PROBE_TMEM_ST_WINDOW) {
     return (isa & VX_ISA_EXT_TCU) != 0;
   }
   if (i >= PROBE_LDM_SHAPE && i <= PROBE_STM_SHAPE) {
@@ -56,6 +79,9 @@ bool probe_runs(int i, uint64_t isa) {
   }
   if (i >= PROBE_FLW_D_REG && i <= PROBE_FSW_Q_OFFSET) {
     return (isa & VX_ISA_EXT_LDST_WIDE) != 0;
+  }
+  if (i == PROBE_RWIN || i == PROBE_RPFX) {
+    return VX_ISA_RV_REGS(isa) == 32;
   }
   return true;
 }
@@ -113,7 +139,9 @@ int main(int argc, char** argv) {
   int errors = 0;
   for (int i = 0; i < NUM_PROBES; ++i) {
     const probe_t& p = out.probes[i];
-    bool traps = (i != PROBE_WFI) && probe_runs(i, isa);
+    // At XLEN 64 a dense vx_wmma's C/D group is 4 registers: at x28 it is legal.
+    bool traps = (i != PROBE_WFI) && (i != PROBE_FS_OFF_FADD) && (i != PROBE_FS_OFF_FFLAGS)
+              && !(i == PROBE_WMMA_C_X28 && xlen == 64) && probe_runs(i, isa);
     int64_t expected = !traps ? -1
                      : (i == PROBE_ECALL_MCAUSE) ? CAUSE_ECALL_MMODE
                      : CAUSE_ILLEGAL_INSTR;
@@ -128,17 +156,16 @@ int main(int argc, char** argv) {
 
   auto fs = [](uint64_t ms) { return (ms >> MSTATUS_FS_SHIFT) & 3; };
   auto sd = [xlen](uint64_t ms) { return (ms >> (xlen - 1)) & 1; };
-  if (fs(out.mstatus_initial) != FS_INITIAL || sd(out.mstatus_initial) != 0) {
-    std::printf("*** before an FP write: expected FS=%llu SD=0, actual FS=%llu SD=%llu (mstatus=0x%llx)\n",
-                (unsigned long long)FS_INITIAL, (unsigned long long)fs(out.mstatus_initial),
-                (unsigned long long)sd(out.mstatus_initial), (unsigned long long)out.mstatus_initial);
-    ++errors;
-  }
-  if (fs(out.mstatus_dirty) != FS_DIRTY || sd(out.mstatus_dirty) != 1) {
-    std::printf("*** after an FP write: expected FS=%llu SD=1, actual FS=%llu SD=%llu (mstatus=0x%llx)\n",
-                (unsigned long long)FS_DIRTY, (unsigned long long)fs(out.mstatus_dirty),
-                (unsigned long long)sd(out.mstatus_dirty), (unsigned long long)out.mstatus_dirty);
-    ++errors;
+  // FS and SD are read-only zero: neither a write of FS nor an FP write sets them
+  const uint64_t* ms[] = {&out.mstatus_initial, &out.mstatus_dirty};
+  const char* when[] = {"after a write of FS=Initial", "after an FP write"};
+  for (int k = 0; k < 2; ++k) {
+    if (fs(*ms[k]) != 0 || sd(*ms[k]) != 0) {
+      std::printf("*** %s: expected FS=0 SD=0, actual FS=%llu SD=%llu (mstatus=0x%llx)\n", when[k],
+                  (unsigned long long)fs(*ms[k]), (unsigned long long)sd(*ms[k]),
+                  (unsigned long long)*ms[k]);
+      ++errors;
+    }
   }
 
   vx_buffer_release(dst);

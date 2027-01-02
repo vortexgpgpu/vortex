@@ -13,7 +13,21 @@
 
 #include "xrt_sim.h"
 
+// The model of the top, by the build's engine (SIM_TOOL): Verilator's
+// (VERILATED_MODEL) or fsim's (SIM_TOOL_FSIM), the same ports as members of
+// its model class, of the same C++ types up to 64 bits.
+#ifdef SIM_TOOL_FSIM
+#include "vortex_afu_shim_model.h"
+typedef vortex_afu_shimModel Device;
+typedef uint8_t CData;
+typedef uint16_t SData;
+typedef uint32_t IData;
+typedef uint64_t QData;
+#else
+#define VERILATED_MODEL
 #include "Vvortex_afu_shim.h"
+typedef Vvortex_afu_shim Device;
+#endif
 
 #ifdef VCD_OUTPUT
 #include <verilated_vcd_c.h>
@@ -24,6 +38,10 @@
 
 #if defined(VCD_OUTPUT) && defined(SAIF_OUTPUT)
 #error "VCD_OUTPUT and SAIF_OUTPUT cannot both be defined"
+#endif
+
+#if !defined(VERILATED_MODEL) && (defined(VCD_OUTPUT) || defined(SAIF_OUTPUT))
+#error "only SIM_TOOL=verilator writes a waveform: VCD and SAIF need it"
 #endif
 
 #include <algorithm>
@@ -39,6 +57,12 @@
 #include <VX_config.h>
 #include <future>
 #include <thread>
+#include <type_traits>
+#ifdef XRTSIM_MEM_BANK
+#include <dram_bank_model.h>
+#include <map>
+#include <memory>
+#endif
 #include <atomic>
 #include <list>
 #include <queue>
@@ -114,8 +138,10 @@ static inline uint64_t axi_beat_addr(uint64_t addr, uint32_t beat) {
        + uint64_t(beat) * VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
 }
 
-#if VX_CFG_PLATFORM_MEMORY_DATA_SIZE > 8
-  typedef VlWide<(VX_CFG_PLATFORM_MEMORY_DATA_SIZE/4)> Vl_m_data_t;
+#ifndef VERILATED_MODEL
+typedef fsim::Bits<(VX_CFG_PLATFORM_MEMORY_DATA_SIZE * 8)> Vl_m_data_t;
+#elif VX_CFG_PLATFORM_MEMORY_DATA_SIZE > 8
+typedef VlWide<(VX_CFG_PLATFORM_MEMORY_DATA_SIZE / 4)> Vl_m_data_t;
 #else
 #if VX_CFG_PLATFORM_MEMORY_DATA_SIZE > 4
   typedef QData Vl_m_data_t;
@@ -123,6 +149,12 @@ static inline uint64_t axi_beat_addr(uint64_t addr, uint32_t beat) {
   typedef IData Vl_m_data_t;
 #endif
 #endif
+
+// Each AXI port drives its own DRAM channel here. A mixed interleave hashes
+// addresses across channels (DramSim::Config::locate), which only SimX and
+// rtlsim model, so this build would time another memory.
+static_assert(VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE <= VX_CFG_PLATFORM_MEMORY_DATA_SIZE,
+              "xrt_sim does not model a mixed interleave: use rtlsim or simx, or set VX_CFG_PLATFORM_MEMORY_INTERLEAVE_SIZE = VX_CFG_PLATFORM_MEMORY_DATA_SIZE");
 
 using namespace vortex;
 
@@ -239,28 +271,31 @@ public:
     // restart sim time so a re-created model registers at time zero
     timestamp = 0;
 
+#ifdef VERILATED_MODEL
     // force random values for uninitialized signals
     Verilated::randReset(VERILATOR_RESET_VALUE);
     Verilated::randSeed(50);
 
     Verilated::assertOn(false);
+#endif
+    // (fsim: 2-state, a register without a reset starts at 0)
 
-    device_ = new Vvortex_afu_shim();
+    device_ = new Device();
 
-  #ifdef VCD_OUTPUT
+#ifdef VCD_OUTPUT
     Verilated::traceEverOn(true);
     tfp_ = new VerilatedVcdC();
     device_->trace(tfp_, 99);
     const char* vcd_file = std::getenv("VCD_FILE");
     tfp_->open(vcd_file ? vcd_file : "trace.vcd");
-  #endif
-  #ifdef SAIF_OUTPUT
+#endif
+#ifdef SAIF_OUTPUT
     Verilated::traceEverOn(true);
     sfp_ = new VerilatedSaifC();
     device_->trace(sfp_, 99);
     const char* saif_file = std::getenv("SAIF_FILE");
     sfp_->open(saif_file ? saif_file : "trace.saif");
-  #endif
+#endif
 
     // Each AXI port owns an equal, contiguous share of device memory.
     mem_bank_size_ = (1ull << VX_CFG_PLATFORM_MEMORY_ADDR_WIDTH) / AFU_MEM_PORTS;
@@ -303,8 +338,10 @@ public:
     // reset the device
     this->reset();
 
+#ifdef VERILATED_MODEL
     // Turn on assertion after reset
     Verilated::assertOn(true);
+#endif
 
     // launch execution thread
     future_ = std::async(std::launch::async, [&]{
@@ -557,12 +594,16 @@ private:
     device_->vid_rst_n = 1;
   #endif
 
+#ifdef XRTSIM_MEM_BANK
+    this->bank_reset();
+#else
     // this AXI device is always ready to accept new requests
     for (int b = 0; b < AXI_SLAVE_PORTS; ++b) {
       *m_axi_mem_[b].arready = 1;
       *m_axi_mem_[b].awready = 1;
       *m_axi_mem_[b].wready  = 1;
     }
+#endif
 
     // Deasserting ap_rst_n does not release the design: the AFU stretches it
     // through a reset shift register, and the relays beneath that add further
@@ -599,14 +640,24 @@ private:
   void tick() {
     this->clock(0);
 
+#ifdef XRTSIM_MEM_BANK
+    this->bank_sample();
+#else
     this->axi_mem_bus_eval(0);
+#endif
     this->axi_host_bus_eval(0);
 
     this->clock(1);
 
+#ifdef XRTSIM_MEM_BANK
+    this->bank_step();
+#else
     this->axi_mem_bus_eval(1);
+#endif
     this->axi_host_bus_eval(1);
 
+#ifndef XRTSIM_MEM_BANK
+    // DramSim behind the AXI glue; the bank endpoint keeps its own timing.
     dram_sim_.tick();
 
     for (int b = 0; b < AXI_SLAVE_PORTS; ++b) {
@@ -625,10 +676,11 @@ private:
         dram_queues_[b].pop();
       }
     }
+#endif
 
-  #ifndef NDEBUG
+#ifndef NDEBUG
     fflush(stdout);
-  #endif
+#endif
   }
 
   // Port addresses are physical: the AFU gives each port its own contiguous
@@ -1009,6 +1061,144 @@ private:
     }
   }
 
+#ifdef XRTSIM_MEM_BANK
+  // XRTSIM_MEM_BANK: each device port is Foldsim's memory endpoint, cycle for
+  // cycle: the shell's DRAM bank model behind an AXI4 port with INCR bursts
+  // (DramBankAxi with `bursts`, foldsim_mem SPEC 0), configured as the Foldsim
+  // runtime writes the endpoint's registers. Timing is the model's; data is
+  // kept here: a W beat lands at its handshake, a read's beats are read as R
+  // carries them, in each id's order (foldsim_mem hands an answered read the
+  // id's oldest read's data).
+  static DramBankAxi::Config bank_config() {
+    auto dram = DramSim::platform_config();
+    DramBankAxi::Config c;
+    const char *refresh = getenv("VORTEX_DRAM_REFRESH");
+    c.model = DramBankModel::Config::make(dram.type, dram.data_rate, dram.block_size,
+                                          DramBankModel::Config::parse_refresh(refresh ? refresh : ""));
+    c.core_clock = dram.core_clock;
+    c.data_rate = dram.data_rate;
+    c.latency = dram.latency;
+    c.queue = dram.queue_size;
+    c.read_slots = 32;
+    c.write_slots = 16;
+    c.bursts = true;
+    c.beat = VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+#if VX_CFG_PLATFORM_MEMORY_INTERLEAVE == 1
+    c.ch_shift = log2ceil(AFU_MEM_PORTS);
+#else
+    c.ch_shift = 0;
+#endif
+    return c;
+  }
+
+  struct bank_port_t {
+    std::unique_ptr<DramBankAxi> mem;
+    DramBankAxi::Inputs in;
+    std::deque<std::pair<uint64_t, uint32_t>> aw;                 // AW bursts: address, beats left
+    std::map<uint32_t, std::deque<std::pair<uint64_t, bool>>> rd; // per id: beat address, last
+  };
+  bank_port_t bank_[AFU_MEM_PORTS];
+
+  void bank_reset() {
+    for (int b = 0; b < AFU_MEM_PORTS; ++b) {
+      bank_[b].mem = std::make_unique<DramBankAxi>(bank_config());
+      bank_[b].in = DramBankAxi::Inputs();
+      bank_[b].aw.clear();
+      bank_[b].rd.clear();
+    }
+    this->bank_drive();
+  }
+
+  void bank_sample() {
+    for (int b = 0; b < AFU_MEM_PORTS; ++b) {
+      auto &p = bank_[b];
+      auto &mem = *p.mem;
+      auto &in = p.in;
+      auto &m = m_axi_mem_[b];
+      in.ar_valid = *m.arvalid;
+      in.ar_id = *m.arid;
+      in.ar_addr = uint64_t(*m.araddr);
+      in.ar_len = *m.arlen;
+      in.aw_valid = *m.awvalid;
+      in.aw_id = *m.awid;
+      in.aw_addr = uint64_t(*m.awaddr);
+      in.aw_len = *m.awlen;
+      in.w_valid = *m.wvalid;
+      in.w_last = *m.wlast;
+      in.r_ready = *m.rready;
+      in.b_ready = *m.bready;
+      if (in.aw_valid && mem.aw_ready()) {
+        check_port_range(b, "write", in.aw_addr, in.aw_len);
+        p.aw.push_back({in.aw_addr, in.aw_len + 1});
+      }
+      if (in.w_valid && mem.w_ready()) {
+        assert(!p.aw.empty());
+        auto &aw = p.aw.front();
+        uint64_t addr = aw.first;
+        auto data = reinterpret_cast<const uint8_t *>(m.wdata->data());
+        uint64_t strb = uint64_t(*m.wstrb);
+        for (int i = 0; i < VX_CFG_PLATFORM_MEMORY_DATA_SIZE; ++i) {
+          if ((strb >> i) & 0x1) {
+            (*ram_[b])[addr + i] = data[i];
+          }
+        }
+        aw.first += VX_CFG_PLATFORM_MEMORY_DATA_SIZE;
+        if (--aw.second == 0) {
+          p.aw.pop_front();
+        }
+      }
+      if (in.ar_valid && mem.ar_ready()) {
+        check_port_range(b, "read", in.ar_addr, in.ar_len);
+        auto &q = p.rd[in.ar_id];
+        for (uint32_t k = 0; k <= in.ar_len; ++k) {
+          q.push_back({axi_beat_addr(in.ar_addr, k), k == in.ar_len});
+        }
+      }
+      if (mem.r_valid() && in.r_ready) {
+        auto &q = p.rd[mem.r_id()];
+        assert(!q.empty());
+        q.pop_front();
+      }
+    }
+  }
+
+  void bank_step() {
+    for (int b = 0; b < AFU_MEM_PORTS; ++b) {
+      bank_[b].mem->step(bank_[b].in);
+      if (bank_[b].mem->error()) {
+        fprintf(stderr, "[xrtsim] memory port %d: transaction the bank model does not take\n", b);
+        std::abort();
+      }
+    }
+    this->bank_drive();
+  }
+
+  void bank_drive() {
+    for (int b = 0; b < AFU_MEM_PORTS; ++b) {
+      auto &p = bank_[b];
+      auto &mem = *p.mem;
+      auto &m = m_axi_mem_[b];
+      *m.arready = mem.ar_ready();
+      *m.awready = mem.aw_ready();
+      *m.wready = mem.w_ready();
+      *m.rvalid = mem.r_valid();
+      *m.rresp = 0;
+      if (mem.r_valid()) {
+        auto &q = p.rd[mem.r_id()];
+        assert(!q.empty());
+        *m.rid = mem.r_id();
+        *m.rlast = q.front().second;
+        ram_[b]->read(m.rdata->data(), q.front().first, VX_CFG_PLATFORM_MEMORY_DATA_SIZE);
+      }
+      *m.bvalid = mem.b_valid();
+      *m.bresp = 0;
+      if (mem.b_valid()) {
+        *m.bid = mem.b_id();
+      }
+    }
+  }
+#endif
+
   // One accepted write beat, held until the burst's B response retires it.
   typedef struct {
     std::array<uint8_t, VX_CFG_PLATFORM_MEMORY_DATA_SIZE> data;
@@ -1112,11 +1302,21 @@ private:
     return eligible[pick];
   }
 
+  // AXI id ports: Verilator sizes them by width (CData to 8 bits, SData to 16,
+  // IData to 32), so a matched-topology run at the Foldsim flow's id width (7
+  // at one port) needs the narrower pointer type.
+#ifndef PLATFORM_MEMORY_ID_WIDTH
+#define PLATFORM_MEMORY_ID_WIDTH 32
+#endif
+  typedef std::conditional_t<(PLATFORM_MEMORY_ID_WIDTH <= 8), CData,
+                             std::conditional_t<(PLATFORM_MEMORY_ID_WIDTH <= 16), SData, IData>>
+      Vl_m_id_t;
+
   typedef struct {
     CData* awvalid;
     CData* awready;
     QData* awaddr;
-    IData* awid;
+    Vl_m_id_t *awid;
     CData* awlen;
     CData* wvalid;
     CData* wready;
@@ -1126,21 +1326,21 @@ private:
     CData* arvalid;
     CData* arready;
     QData* araddr;
-    IData* arid;
+    Vl_m_id_t *arid;
     CData* arlen;
     CData* rvalid;
     CData* rready;
     Vl_m_data_t* rdata;
     CData* rlast;
-    IData* rid;
+    Vl_m_id_t *rid;
     CData* rresp;
     CData* bvalid;
     CData* bready;
     CData* bresp;
-    IData* bid;
+    Vl_m_id_t *bid;
   } m_axi_mem_t;
 
-  Vvortex_afu_shim* device_;
+  Device *device_;
   RAM* ram_[AXI_SLAVE_PORTS];
   RAM* host_ram_;
   MemoryAllocator* host_alloc_;

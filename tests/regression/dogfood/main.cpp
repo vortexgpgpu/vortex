@@ -75,6 +75,32 @@ static void parse_args(int argc, char **argv) {
   }
 }
 
+// Every -t and -x name must be a test of the -s/-e range: a name that matches
+// nothing would otherwise be dropped without a word.
+static bool check_test_names() {
+  std::unordered_set<std::string> in_range;
+  for (int t = testid_s; t <= testid_e; ++t) {
+    in_range.insert(testSuite->get_test(t)->name());
+  }
+  bool ok = true;
+  for (auto* names : {&selected, &excluded}) {
+    for (auto& name : *names) {
+      if (in_range.count(name) == 0) {
+        std::cerr << "Error: no test '" << name << "' in the -s/-e range" << std::endl;
+        ok = false;
+      }
+    }
+  }
+  if (!ok) {
+    std::cerr << "Available tests:";
+    for (int t = testid_s; t <= testid_e; ++t) {
+      std::cerr << " " << testSuite->get_test(t)->name();
+    }
+    std::cerr << std::endl;
+  }
+  return ok;
+}
+
 void cleanup() {
   if (testSuite) {
     delete testSuite;
@@ -151,6 +177,10 @@ int main(int argc, char *argv[]) {
   if (testid_e == 0) {
     testid_e = (testSuite->size() - 1);
   }
+  if (!check_test_names()) {
+    cleanup();
+    return 1;
+  }
 
   // load kernel module
   std::cout << "load kernel module" << std::endl;
@@ -203,7 +233,7 @@ int main(int argc, char *argv[]) {
     {
       uint32_t n = (uint32_t)num_tasks;
       uint32_t grid_dim[1], block_dim[1];
-      RT_CHECK(vx_device_max_occupancy_grid(device, 1, &n, grid_dim, block_dim));
+      RT_CHECK(vx_kernel_max_occupancy_grid(kernel, 1, &n, 0, grid_dim, block_dim));
       vx_launch_info_t li = {};
       li.struct_size  = sizeof(li);
       li.kernel       = kernel;

@@ -30,6 +30,8 @@ struct kmu_req_t {
   uint32_t block_dim[3];
   uint32_t grid_dim[3];
   uint32_t lmem_size;
+  uint32_t slot_limit = 0; // Additional occupancy bound, zero for unrestricted launches.
+  uint32_t num_regs;
   uint32_t block_size;
   uint32_t warp_step[3];
   uint32_t cluster_dim[3];
@@ -49,7 +51,7 @@ struct kmu_req_t {
 // A launch lane's return message from the core's dispatcher, sent when either
 // field changes: `admitted` marks the admission of a launch the lane carried,
 // and `idle_ready` is the dispatcher's ready while no launch is presented to
-// it, whether it would admit a CTA alone in its cluster now.
+// it, whether it would admit and start a CTA alone in its cluster now.
 struct kmu_credit_t {
   bool admitted;
   bool idle_ready;
@@ -78,6 +80,10 @@ public:
   // Per-cluster draw kicks: a grid-less start sends its context to every
   // raster engine.
   std::vector<SimEventLink<FrameKick>> kick_out;
+#ifdef VX_CFG_EXT_GEOM_ENABLE
+  // The same kicks to every cluster's geometry front end.
+  std::vector<SimEventLink<FrameKick>> geom_kick_out;
+#endif
 #endif
 
   Kmu(const SimContext& ctx, const char* name, uint32_t num_cores, uint32_t num_clusters);
@@ -121,6 +127,8 @@ private:
   uint32_t block_dim_[3];
   uint32_t grid_dim_[3];
   uint32_t lmem_size_;
+  uint32_t tmem_cols_;
+  uint32_t num_regs_;
   uint32_t block_size_;
   uint32_t warp_step_[3];
   uint32_t cluster_dim_[3];
@@ -144,10 +152,13 @@ private:
   // Each dispatcher's last reported idle ready. A message of the grid's tail
   // binds only to a core that reported it can start a CTA now (late binding).
   std::vector<bool> idle_ready_;
-  // The tail: the last CTAs of a grid, as many as the device has warp slots.
-  // Earlier ones fill the lanes by room: while CTAs remain for any core that
-  // frees a slot, binding early costs nothing.
+  // The tail: the grid's last wave, the CTAs the device holds at once (the
+  // cores times the CTAs whose slots and warps a core fits; every warp slot
+  // if a CTA fits none). Earlier ones fill the lanes by room: while CTAs
+  // remain for any core that frees a slot, binding early costs nothing.
   uint32_t tail_ctas_;
+  // The wave of the launch's descriptor (VX_kmu counts it as the DCRs land).
+  uint32_t wave_ctas() const;
   // Whether the CTA presented in the last cycle was in the tail: steering
   // decides late binding one cycle behind the CTA it sends.
   bool tail_seen_;

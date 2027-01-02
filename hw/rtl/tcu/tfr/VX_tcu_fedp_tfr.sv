@@ -82,17 +82,26 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
     // correctly at DEPTH 1. Further cycles go to the deepest stage first: the
     // normalize stage (normalized sum | rounding), then the accumulate
     // (carry-save sum | carry-propagate adders), then the align (max exponent
-    // and shift distances | shifters).
-    localparam MUL_LATENCY = (`VX_CFG_TCU_LATENCY >= 5) ? 2 : 1;
-    localparam EXTRA_LATENCY = `VX_CFG_TCU_LATENCY - MUL_LATENCY - 3;
+    // and shift distances | shifters). VX_tcu_pkg places the other two cuts:
+    // the join register adds to the multiply stage here, and the PE fan-out
+    // copy sits in VX_tcu_pe, so this unit's own depth is VX_CFG_TCU_LATENCY
+    // minus it.
+    localparam BASE_LATENCY = `VX_CFG_TCU_LATENCY - TCU_TFR_JOIN_REG - TCU_TFR_PE_FANOUT;
+    localparam MUL_BASE    = (BASE_LATENCY >= 5) ? 2 : 1;
+    localparam EXTRA_LATENCY = BASE_LATENCY - MUL_BASE - 3;
     localparam NRM_LATENCY = 1 + ((EXTRA_LATENCY >= 1) ? 1 : 0);
     localparam ACC_LATENCY = 1 + ((EXTRA_LATENCY >= 2) ? 1 : 0);
     localparam ALN_LATENCY = 1 + ((EXTRA_LATENCY >= 3) ? 1 : 0);
-    localparam PROD_REG    = MUL_LATENCY - 1;
+    localparam PROD_REG    = MUL_BASE - 1;
+    localparam JOIN_REG    = TCU_TFR_JOIN_REG;
+    localparam MUL_LATENCY = 1 + PROD_REG + JOIN_REG;
     localparam TOTAL_LATENCY = MUL_LATENCY + ALN_LATENCY + ACC_LATENCY + NRM_LATENCY;
 
-    `STATIC_ASSERT (`VX_CFG_TCU_LATENCY >= 4 && `VX_CFG_TCU_LATENCY <= 8,
-        ("invalid VX_CFG_TCU_LATENCY! expected 4 to 8, actual=%0d", `VX_CFG_TCU_LATENCY))
+    `STATIC_ASSERT (`VX_CFG_TCU_LATENCY >= 4 && `VX_CFG_TCU_LATENCY <= 10,
+        ("invalid VX_CFG_TCU_LATENCY! expected 4 to 10, actual=%0d", `VX_CFG_TCU_LATENCY))
+    `STATIC_ASSERT (TOTAL_LATENCY + TCU_TFR_PE_FANOUT == `VX_CFG_TCU_LATENCY,
+        ("stage allocation does not add up! stages=%0d, PE copy=%0d, VX_CFG_TCU_LATENCY=%0d",
+         TOTAL_LATENCY, TCU_TFR_PE_FANOUT, `VX_CFG_TCU_LATENCY))
     `STATIC_ASSERT (LATENCY == 0 || LATENCY == TOTAL_LATENCY,
         ("invalid latency! expected=%0d, actual=%0d", TOTAL_LATENCY, LATENCY))
 
@@ -157,7 +166,8 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
         .EXP_W (EXP_W),
         .SF (SF),
         .USE_DSP (USE_DSP),
-        .PROD_REG (PROD_REG)
+        .PROD_REG (PROD_REG),
+        .JOIN_REG (JOIN_REG)
     ) shared_mul (
         .clk(clk),
         .enable(enable),
@@ -185,7 +195,7 @@ module VX_tcu_fedp_tfr import VX_tcu_pkg::*; #(
     wire [C_HI_W-1:0] cval_hi_r;
     VX_pipe_register #(
         .DATAW (1 + 2 + C_HI_W),
-        .DEPTH (PROD_REG)
+        .DEPTH (PROD_REG + JOIN_REG)
     ) pipe_ctrl (
         .clk      (clk),
         .reset    (1'b0),

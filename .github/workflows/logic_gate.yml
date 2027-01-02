@@ -9,10 +9,11 @@
 # a unit deeper is named on the change that does it, not the next night.
 #
 # The gate itself runs in ci.yml, as the logic_gate cell planned with
-# perf_gate's rtlsim cells. This workflow is the manual entry point: a subset of
-# the catalog on a hosted runner, on the FPGA or the ASIC flow, optionally
-# against another revision; or the full-GPU builds (group gpu), which need
-# ~95 GB per build and run only on the self-hosted machine.
+# sim_gate's rtlsim cells (trigger: rtl). This workflow is the manual entry
+# point: a subset of the catalog on a hosted runner, on the fpga or the asic
+# platform, optionally against another revision; or, on the self-hosted
+# machine, the full-GPU builds (group gpu, 36-43 GB per build) or the split
+# builds the synthesis gates measure (group split, fpga platform).
 #
 # See docs/designs/continuous_integration.md §4.6.
 
@@ -25,16 +26,17 @@ on:
         description: "build ids/groups, space separated (blank = all)"
         default: ""
       asic:
-        description: "measure asic_gate.yaml's builds on the ASIC flow (case gate_asic) instead"
+        description: "measure the asic platform (case gate_asic, or gpu_asic with group gpu) instead of fpga"
         type: boolean
         default: false
       against:
         description: "also compare each build with the same build on this revision's RTL (blank = none)"
         default: ""
-      gpu:
-        description: "run the full-GPU builds (group gpu) on the self-hosted machine instead"
-        type: boolean
-        default: false
+      group:
+        description: "run a self-hosted group instead: gpu (full-GPU builds) or split (the synthesis gates' split builds, fpga only)"
+        type: choice
+        options: ["", gpu, split]
+        default: ""
 
 concurrency:
   group: logic-gate-${{ github.ref }}
@@ -45,7 +47,7 @@ env:
 
 jobs:
   beacon:
-    if: ${{ !inputs.gpu }}
+    if: ${{ !inputs.group }}
     runs-on: ubuntu-22.04
     timeout-minutes: 90
     env:
@@ -57,6 +59,13 @@ jobs:
           submodules: recursive
           fetch-depth: ${{ inputs.against && '0' || '1' }}
 
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 0 --need 10) && echo "left=$left" >> "$GITHUB_OUTPUT"
       # Restores the prebuilt toolchain (CIRCT among it) and exports TOOLDIR;
       # prepare=true installs it on a cache miss.
       - name: Setup Vortex
@@ -89,8 +98,12 @@ jobs:
           ARGS=()
           for b in ${IN_BUILDS:-}; do ARGS+=(-b "$b"); done
           [ -n "${IN_AGAINST:-}" ] && ARGS+=(--against-rev "$IN_AGAINST")
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # at most 80 min of the job's 90.
+          LEFT=${{ steps.deadline.outputs.left }}
+          LIMIT=$(( LEFT < 85 ? LEFT - 5 : 80 ))
           rc=0
-          $CMD "${ARGS[@]}" --timeout 3600 || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --timeout 3600 || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 
@@ -109,13 +122,13 @@ jobs:
           path: |
             logic_gate*.json
             logic_gate_report.md
-            build32_logic_gate/hw/syn/xilinx/dut/logic_gate_*/build.log
-            build32_logic_gate/hw/syn/xilinx/dut/logic_gate_*/beacon_*
-            build32_logic_gate/hw/syn/xilinx/dut/logic_gate_*/beacon/report.txt
-            build32_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/build.log
-            build32_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/beacon_*
-            build32_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/beacon/report.txt
-            build32_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/beacon/area.txt
+            build*_logic_gate/hw/syn/xilinx/dut/logic_gate_*/build.log
+            build*_logic_gate/hw/syn/xilinx/dut/logic_gate_*/beacon_*
+            build*_logic_gate/hw/syn/xilinx/dut/logic_gate_*/beacon/report.txt
+            build*_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/build.log
+            build*_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/beacon_*
+            build*_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/beacon/report.txt
+            build*_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/beacon/area.txt
           if-no-files-found: warn
 
       - name: Verdict
@@ -126,18 +139,29 @@ jobs:
             *) echo "::error::logic_gate build error (see logs)"; exit 1 ;;
           esac
 
-  # The full-GPU builds: ~30 min and ~95 GB each, run one at a time, which no
-  # hosted runner has the memory for. Manual dispatch only (gpu: true), on the
-  # self-hosted machine the FPGA gate uses.
+  # The full-GPU builds: ~30 min and 36-43 GB each, run one at a time, which no
+  # hosted runner has the memory for; and the split builds at fullgpu64 (group
+  # split), Beacon's read of what asic_gate synthesizes. Manual
+  # dispatch only (group: gpu or split), on the self-hosted machine the FPGA
+  # gate uses.
   gpu:
-    if: ${{ inputs.gpu }}
+    if: ${{ inputs.group }}
     runs-on: [self-hosted, linux, vivado]
-    timeout-minutes: 480
+    timeout-minutes: 180
+    env:
+      CASE: ${{ inputs.group == 'gpu' && inputs.asic && 'gpu_asic' || inputs.group }}
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
 
+      # No workflow runs more than 3 h: a job that starts late stops here, and
+      # `left` bounds what follows (ci/run_deadline.py).
+      - name: Check the run's 3 h budget
+        id: deadline
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: left=$(python3 ci/run_deadline.py --reserve 0 --need 30) && echo "left=$left" >> "$GITHUB_OUTPUT"
       - name: Setup Vortex
         uses: ./.github/actions/setup-vortex
         with:
@@ -150,21 +174,32 @@ jobs:
           ../configure --tooldir=$TOOLDIR
           ci/toolchain_install.sh --beacon
 
-      # The catalog's `gpu` case; a dispatch's builds narrow it.
+      # The catalog's `gpu`, `gpu_asic` or `split` case; a dispatch's builds
+      # narrow it.
       - name: Gate
         id: run
         env:
           IN_BUILDS: ${{ github.event.inputs.builds }}
+          IN_ASIC: ${{ inputs.asic }}
         run: |
           set -uo pipefail
-          CMD=$(python3 -c "import yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/logic_gate.yaml'))['tests'] if t['id'] == 'gpu'))")
+          # The split builds are not on the asic platform.
+          if [ "$CASE" = split ] && [ "$IN_ASIC" = true ]; then
+            echo "::error::group split has no asic case"
+            echo "rc=2" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          CMD=$(python3 -c "import os, yaml; print(next(t['run'] for t in yaml.safe_load(open('ci/testcases/logic_gate.yaml'))['tests'] if t['id'] == os.environ['CASE']))")
           ARGS=()
           for b in ${IN_BUILDS:-}; do ARGS+=(-b "$b"); done
           # -b selections add up, so the dispatched builds replace the
-          # catalog's `-b gpu` instead of joining it.
-          [ ${#ARGS[@]} -gt 0 ] && CMD=$(echo "$CMD" | sed -E 's/(^| )-b gpu( |$)/ /')
+          # catalog's `-b <group>` instead of joining it.
+          [ ${#ARGS[@]} -gt 0 ] && CMD=$(echo "$CMD" | sed -E 's/(^| )-b (gpu|split)( |$)/ /')
+          # The limit is what the run's 3 h budget leaves (the deadline step),
+          # less the steps after this one.
+          LIMIT=$(( ${{ steps.deadline.outputs.left }} - 10 ))
           rc=0
-          $CMD "${ARGS[@]}" --report logic_gate_gpu.json || rc=$?
+          timeout -s INT -k 2m ${LIMIT}m $CMD "${ARGS[@]}" --report logic_gate_gpu.json || rc=$?
           echo "rc=$rc" >> "$GITHUB_OUTPUT"
           exit 0
 
@@ -179,19 +214,22 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: logic-gate-gpu
+          name: logic-gate-${{ env.CASE }}
           path: |
             logic_gate_gpu.json
             logic_gate_gpu_report.md
-            build*_logic_gate/hw/syn/xilinx/dut/logic_gate_gpu*/build.log
-            build*_logic_gate/hw/syn/xilinx/dut/logic_gate_gpu*/beacon_*
-            build*_logic_gate/hw/syn/xilinx/dut/logic_gate_gpu*/beacon/report.txt
+            build*_logic_gate/hw/syn/xilinx/dut/logic_gate_*/build.log
+            build*_logic_gate/hw/syn/xilinx/dut/logic_gate_*/beacon_*
+            build*_logic_gate/hw/syn/xilinx/dut/logic_gate_*/beacon/report.txt
+            build*_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/build.log
+            build*_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/beacon/report.txt
+            build*_logic_gate_asic/hw/syn/yosys/logic_gate_asic_*/beacon/area.txt
           if-no-files-found: warn
 
       - name: Verdict
         run: |
           case "${{ steps.run.outputs.rc }}" in
-            0) echo "logic_gate gpu passed" ;;
-            1) echo "::error::logic_gate gpu FAILED — a unit got deeper, an area grew, or a baseline is stale or missing (see the summary)"; exit 1 ;;
-            *) echo "::error::logic_gate gpu build error (see logs)"; exit 1 ;;
+            0) echo "logic_gate $CASE passed" ;;
+            1) echo "::error::logic_gate $CASE FAILED — a unit got deeper, an area grew, or a baseline is stale or missing (see the summary)"; exit 1 ;;
+            *) echo "::error::logic_gate $CASE build error (see logs)"; exit 1 ;;
           esac

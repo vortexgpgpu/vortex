@@ -6,18 +6,28 @@ defaults:
   - 64
   tier: smoke
 tests:
+# The suite cases run make with -k: a failing app does not stop the apps after
+# it, and the case still fails.
 - id: kernel-1
+  touches: [sim/simx/, sim/common/, sw/runtime/simx/, sw/kernel/, sw/common/, sw/runtime/common/,
+    sw/runtime/include/, VX_config.toml, VX_types.toml]
   via: make-run
   drivers:
   - simx
   dir: tests/kernel
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 - id: kernel-2
+  touches: [hw/rtl/VX_, hw/rtl/Vortex, hw/rtl/libs/, hw/rtl/interfaces/, hw/rtl/core/, hw/rtl/mem/,
+    hw/rtl/vm/, hw/rtl/cache/, hw/rtl/fpu/, hw/dpi/, sim/rtlsim/, sim/common/, sw/runtime/rtlsim/,
+    sim/common.mk, sim/engine.mk, sw/kernel/, sw/common/, sw/runtime/common/, sw/runtime/include/,
+    VX_config.toml, VX_types.toml]
   via: make-run
   drivers:
   - rtlsim
   dir: tests/kernel
   target: run-{driver}
+  env: {MAKEFLAGS: -k}
 # Each tensor header compiles on its own: no TCU, WMMA, WGMMA, and matrix
 # load/store without a TCU (X-LAY-3).
 - id: tensor-headers

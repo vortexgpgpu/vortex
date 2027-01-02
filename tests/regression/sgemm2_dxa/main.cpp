@@ -187,15 +187,17 @@ int main(int argc, char* argv[]) {
     return -1;
   }
 
-  // Single-buffer mode always uses full-K (one shot, no K-loop).
-  // Double-buffer mode uses chunk_k (user-specified or auto-bounded by SMEM).
+  // Single-buffer mode always uses full-K (one shot, no K-loop), so its
+  // tiles are never shortened: a block larger than the thread-limited share
+  // only lowers co-residency. Double-buffer mode uses chunk_k (user-specified
+  // or bounded by that share).
   if (mode == 1) {
     chunk_k = size;
   }
 
   // Determine chunk_k bounded by SMEM capacity and divisibility.
   uint32_t chunk_k_target = (chunk_k != 0) ? std::min(chunk_k, size) : size;
-  uint32_t chunk_k_cap = max_localmem / bytes_per_k;
+  uint32_t chunk_k_cap = (mode == 1) ? size : (max_localmem / bytes_per_k);
   chunk_k_cap = std::max(1u, std::min(chunk_k_cap, size));
   uint32_t chosen_chunk_k = std::min(chunk_k_target, chunk_k_cap);
   while (chosen_chunk_k > 1 && (size % chosen_chunk_k) != 0) {

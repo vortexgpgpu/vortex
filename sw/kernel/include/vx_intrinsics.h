@@ -27,6 +27,30 @@
 #include <stdint.h>
 #include <VX_types.h>
 
+// Register-group builtins. A 32-bit kernel built for the wide or matrix loads
+// and stores moves whole register groups through the compiler's builtins, which
+// let it choose each group (any aligned group, in any register window). They
+// need the Vortex compiler of this release; a 64-bit kernel has no such
+// builtins (a 64-bit core's wide loads use 8-byte slots) and keeps the inline
+// asm with pinned registers. Kernels without those extensions need neither.
+#if defined(__cplusplus) && defined(__riscv) && (__riscv_xlen == 32) && \
+    (defined(VX_CFG_EXT_LDST_WIDE_ENABLE) || defined(VX_CFG_EXT_LDST_MATRIX_ENABLE))
+#if !defined(__has_builtin) || !__has_builtin(__builtin_riscv_vx_ldm8_j4)
+#error "vx_intrinsics.h: this compiler lacks the Vortex register-group builtins (__builtin_riscv_vx_ldm*); build kernels with the Vortex LLVM toolchain"
+#endif
+#define __VX_GROUP_LDST 1
+#endif
+
+// Without those builtins, the wide and matrix forms pin their groups to x32
+// up. A kernel compiled for fewer than 64 registers per thread
+// (VX_KERNEL_MAX_REGS, the -riscv-vortex-max-regs of its build) has no such
+// register: there the wide forms move their words with plain loads and
+// stores, the matrix forms are refused, and vx_tensor.h's contexts load their
+// fragments without them (vortex::tensor::ldst_matrix_enabled).
+#if !defined(__VX_GROUP_LDST) && defined(VX_KERNEL_MAX_REGS) && (VX_KERNEL_MAX_REGS < 64)
+#define __VX_NO_PINNED_GROUPS 1
+#endif
+
 #if defined(__clang__)
 #define __UNIFORM__   __attribute__((annotate("vortex.uniform")))
 #else
@@ -208,6 +232,12 @@ inline __attribute__((const)) int vx_num_threads() {
 // Return the number of warps per core
 inline __attribute__((const)) int vx_num_warps() {
     return (int)csr_read_nv(VX_CSR_NUM_WARPS);
+}
+
+// Return the number of warps of the running kernel the register file holds
+// at once (at most vx_num_warps()): a wspawn activates none past them
+inline __attribute__((const)) int vx_resident_warps() {
+  return (int)csr_read_nv(VX_CSR_RESIDENT_WARPS);
 }
 
 // Return the number of cores across all clusters
@@ -574,7 +604,8 @@ vx_wgather(size_t self_val, size_t v1, size_t v2, size_t v3) {
 
 // Async Barrier Arrive: non-blocking, returns a phase (generation number)
 // barrier_id: identifier of the barrier
-// num_warps: number of warps participating in the barrier
+// num_warps: arrivals that complete the barrier: the participating warps, plus
+//   one when a UMMA tc.commit also arrives on it
 // returns: number representing the barrier phase for this arrive
 inline int vx_barrier_arrive(int barrier_id, int num_warps) {
     int phase;
@@ -621,8 +652,7 @@ inline void vx_barrier_expect_tx(int barrier_id, int count) {
 // completion, not a byte count.
 // barrier_id: identifier of a local barrier (transaction completions release
 //   local barriers only)
-// num_arrivals: arrivals that complete the barrier, as vx_barrier_arrive's
-//   num_warps (1 to the number of warps)
+// num_arrivals: 1 to the number of warps, plus one for a UMMA tc.commit
 // count: transactions to register, 1 to the barrier's event capacity
 //   (VX_CFG_MAX_BAR_EVENTS)
 // returns: the barrier phase, sampled before this arrival, for vx_barrier_wait
@@ -654,9 +684,8 @@ inline int vx_barrier_arrive_expect_tx(int barrier_id, int num_arrivals, int cou
 __attribute__((always_inline))
 inline float vx_packlb_f(const void* base, size_t stride) {
     float out;
-    __asm__ volatile (
-        ".insn r %1, 1, 4, %0, %2, %3" : "=f"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory"
-    );
+    __asm__ volatile(
+        ".insn r %1, 1, 4, %0, %2, %3" : "=&r"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory");
     return out;
 }
 
@@ -668,9 +697,8 @@ inline float vx_packlb_f(const void* base, size_t stride) {
 __attribute__((always_inline))
 inline float vx_packlh_f(const void* base, size_t stride) {
     float out;
-    __asm__ volatile (
-        ".insn r %1, 2, 4, %0, %2, %3" : "=f"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory"
-    );
+    __asm__ volatile(
+        ".insn r %1, 2, 4, %0, %2, %3" : "=&r"(out) : "i"(RISCV_CUSTOM0), "r"(base), "r"(stride) : "memory");
     return out;
 }
 
@@ -680,14 +708,60 @@ inline float vx_packlh_f(const void* base, size_t stride) {
 
 #ifdef __cplusplus
 
-#if defined(VX_CFG_EXT_LDST_WIDE_ENABLE) || defined(VX_CFG_EXT_LDST_MATRIX_ENABLE)
-// FP register lists for the register-pinned operands of the wide and matrix
-// loads and stores; a list expands before the emitter splits it into names.
-#define __VX_FREGS2(a, b)                   "f" #a, "f" #b
-#define __VX_FREGS4(a, b, c, d)             "f" #a, "f" #b, "f" #c, "f" #d
-#define __VX_FREGS8(a, b, c, d, e, f, g, h) "f" #a, "f" #b, "f" #c, "f" #d, \
-                                            "f" #e, "f" #f, "f" #g, "f" #h
+#ifdef __VX_GROUP_LDST
+// The register-group builtins of the wide and matrix loads and stores take
+// and return groups as vectors of 32-bit lanes. With them the FD and Q
+// template arguments, which only bind the 64-bit asm operands, are ignored.
+typedef unsigned int __vx_u32x2 __attribute__((vector_size(8)));
+typedef unsigned int __vx_u32x4 __attribute__((vector_size(16)));
+typedef unsigned int __vx_u32x8 __attribute__((vector_size(32)));
 #endif
+
+// Register lists for the register-pinned operands of the wide and matrix loads
+// and stores and the TMEM transfers: group fd is x(32 + fd) up, so the
+// instruction names x(fd) under a one-shot vx_rpfx that sets that field's
+// window to 1. A list is the field's
+// name, then the pinned registers; it expands before the emitter splits it.
+#define __VX_HI_0 "x32"
+#define __VX_HI_1 "x33"
+#define __VX_HI_2 "x34"
+#define __VX_HI_3 "x35"
+#define __VX_HI_4 "x36"
+#define __VX_HI_5 "x37"
+#define __VX_HI_6 "x38"
+#define __VX_HI_7 "x39"
+#define __VX_HI_8 "x40"
+#define __VX_HI_9 "x41"
+#define __VX_HI_10 "x42"
+#define __VX_HI_11 "x43"
+#define __VX_HI_12 "x44"
+#define __VX_HI_13 "x45"
+#define __VX_HI_14 "x46"
+#define __VX_HI_15 "x47"
+#define __VX_HI_16 "x48"
+#define __VX_HI_17 "x49"
+#define __VX_HI_18 "x50"
+#define __VX_HI_19 "x51"
+#define __VX_HI_20 "x52"
+#define __VX_HI_21 "x53"
+#define __VX_HI_22 "x54"
+#define __VX_HI_23 "x55"
+#define __VX_HI_24 "x56"
+#define __VX_HI_25 "x57"
+#define __VX_HI_26 "x58"
+#define __VX_HI_27 "x59"
+#define __VX_HI_28 "x60"
+#define __VX_HI_29 "x61"
+#define __VX_HI_30 "x62"
+#define __VX_HI_31 "x63"
+#define __VX_HI(n) __VX_HI_##n
+#define __VX_FREGS2(a, b) "x" #a, __VX_HI(a), __VX_HI(b)
+#define __VX_FREGS4(a, b, c, d) "x" #a, __VX_HI(a), __VX_HI(b), __VX_HI(c), __VX_HI(d)
+#define __VX_FREGS8(a, b, c, d, e, f, g, h) "x" #a, __VX_HI(a), __VX_HI(b), __VX_HI(c), __VX_HI(d), \
+                                            __VX_HI(e), __VX_HI(f), __VX_HI(g), __VX_HI(h)
+// vx_rpfx rd, rs1, rs2, rs3 windows: the load's rd, the store's rs2.
+#define __VX_PFX_RD "vx_rpfx 1, 0, 0, 0\n\t"
+#define __VX_PFX_RS2 "vx_rpfx 0, 0, 1, 0\n\t"
 
 #ifdef VX_CFG_EXT_LDST_WIDE_ENABLE
 
@@ -696,43 +770,78 @@ inline float vx_packlh_f(const void* base, size_t stride) {
 //
 
 // vx_flw.d/.q fd, OFF(addr) and vx_fsw.d/.q fs2, OFF(addr): 2 or 4 consecutive
-// words to or from the FP register group fd = FD (a multiple of 2 or 4); OFF is
+// words to or from the x-register group fd = FD (a multiple of 2 or 4); OFF is
 // a multiple of 8 or 16. Each word needs 4-byte alignment, except that on a
 // 64-bit core a load reads its words in 8-byte slots and needs 8-byte
-// alignment (each word lands NaN-boxed in its own register). FD only binds the asm
+// alignment (each word lands sign-extended in its own register). FD only binds the asm
 // operands: values live at once in the same group stay correct but cost
 // register copies, so they are best given different FD.
 typedef float vx_float2 __attribute__((vector_size(8), aligned(4)));
 typedef float vx_float4 __attribute__((vector_size(16), aligned(4)));
 
+// Without pinned groups, the words move with plain loads and stores: the same
+// values (word k at addr + OFF + 4k, sign-extended at XLEN 64), each in a
+// register the compiler chooses, with the 4-byte alignment of lw/sw.
+#ifdef __VX_NO_PINNED_GROUPS
+typedef float __vx_word_t __attribute__((may_alias));
+template <typename V, int N>
+__attribute__((always_inline)) inline V __vx_words_load(const void *addr) {
+  const __vx_word_t *w = static_cast<const __vx_word_t *>(addr);
+  V v;
+  for (int k = 0; k < N; ++k) {
+    v[k] = w[k];
+  }
+  return v;
+}
+template <typename V, int N>
+__attribute__((always_inline)) inline void __vx_words_store(void *addr, V v) {
+  __vx_word_t *w = static_cast<__vx_word_t *>(addr);
+  for (int k = 0; k < N; ++k) {
+    w[k] = v[k];
+  }
+}
+#endif
+
 #define __VX_FLW(funct3, ...) __VX_FLW_(funct3, __VA_ARGS__)
-#define __VX_FLW_(funct3, r0, r1, ...) {                                              \
-    register float x0 __asm__(r0); register float x1 __asm__(r1);                     \
-    __asm__ volatile (".insn i %[op], " #funct3 ", %[x0], %[a], %[off]"              \
-      : [x0]"=f"(x0), "=f"(x1)                                                       \
-      : [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF) : "memory");            \
-    return vx_float2{x0, x1}; }
+#define __VX_FLW_(funct3, lo, r0, r1, ...)                                                 \
+  {                                                                                        \
+    register float x0 __asm__(r0);                                                         \
+    register float x1 __asm__(r1);                                                         \
+    __asm__ volatile(__VX_PFX_RD ".insn i %[op], " #funct3 ", " lo ", %[a], %[off]"        \
+                     : [x0] "=r"(x0), "=r"(x1)                                             \
+                     : [op] "i"(RISCV_CUSTOM3), [a] "r"(addr), [off] "i"(OFF) : "memory"); \
+    return vx_float2{x0, x1};                                                              \
+  }
 #define __VX_FLW4(funct3, ...) __VX_FLW4_(funct3, __VA_ARGS__)
-#define __VX_FLW4_(funct3, r0, r1, r2, r3, ...) {                                     \
-    register float x0 __asm__(r0); register float x1 __asm__(r1);                     \
-    register float x2 __asm__(r2); register float x3 __asm__(r3);                     \
-    __asm__ volatile (".insn i %[op], " #funct3 ", %[x0], %[a], %[off]"              \
-      : [x0]"=f"(x0), "=f"(x1), "=f"(x2), "=f"(x3)                                   \
-      : [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF) : "memory");            \
-    return vx_float4{x0, x1, x2, x3}; }
+#define __VX_FLW4_(funct3, lo, r0, r1, r2, r3, ...)                                        \
+  {                                                                                        \
+    register float x0 __asm__(r0);                                                         \
+    register float x1 __asm__(r1);                                                         \
+    register float x2 __asm__(r2);                                                         \
+    register float x3 __asm__(r3);                                                         \
+    __asm__ volatile(__VX_PFX_RD ".insn i %[op], " #funct3 ", " lo ", %[a], %[off]"        \
+                     : [x0] "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3)                         \
+                     : [op] "i"(RISCV_CUSTOM3), [a] "r"(addr), [off] "i"(OFF) : "memory"); \
+    return vx_float4{x0, x1, x2, x3};                                                      \
+  }
 #define __VX_FSW(funct3, ...) __VX_FSW_(funct3, __VA_ARGS__)
-#define __VX_FSW_(funct3, r0, r1, ...) {                                              \
-    register float x0 __asm__(r0) = value[0]; register float x1 __asm__(r1) = value[1]; \
-    __asm__ volatile (".insn s %[op], " #funct3 ", %[x0], %[off](%[a])"             \
-      :: [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF), [x0]"f"(x0), "f"(x1)  \
-      : "memory"); }
+#define __VX_FSW_(funct3, lo, r0, r1, ...)                                                                                                                           \
+  {                                                                                                                                                                  \
+    register float x0 __asm__(r0) = value[0];                                                                                                                        \
+    register float x1 __asm__(r1) = value[1];                                                                                                                        \
+    __asm__ volatile(__VX_PFX_RS2 ".insn s %[op], " #funct3 ", " lo ", %[off](%[a])" ::[op] "i"(RISCV_CUSTOM3), [a] "r"(addr), [off] "i"(OFF), [x0] "r"(x0), "r"(x1) \
+                     : "memory");                                                                                                                                    \
+  }
 #define __VX_FSW4(funct3, ...) __VX_FSW4_(funct3, __VA_ARGS__)
-#define __VX_FSW4_(funct3, r0, r1, r2, r3, ...) {                                     \
-    register float x0 __asm__(r0) = value[0]; register float x1 __asm__(r1) = value[1]; \
-    register float x2 __asm__(r2) = value[2]; register float x3 __asm__(r3) = value[3]; \
-    __asm__ volatile (".insn s %[op], " #funct3 ", %[x0], %[off](%[a])"             \
-      :: [op]"i"(RISCV_CUSTOM3), [a]"r"(addr), [off]"i"(OFF), [x0]"f"(x0), "f"(x1),  \
-         "f"(x2), "f"(x3) : "memory"); }
+#define __VX_FSW4_(funct3, lo, r0, r1, r2, r3, ...)                                                                                                                   \
+  {                                                                                                                                                                   \
+    register float x0 __asm__(r0) = value[0];                                                                                                                         \
+    register float x1 __asm__(r1) = value[1];                                                                                                                         \
+    register float x2 __asm__(r2) = value[2];                                                                                                                         \
+    register float x3 __asm__(r3) = value[3];                                                                                                                         \
+    __asm__ volatile(__VX_PFX_RS2 ".insn s %[op], " #funct3 ", " lo ", %[off](%[a])" ::[op] "i"(RISCV_CUSTOM3), [a] "r"(addr), [off] "i"(OFF), [x0] "r"(x0), "r"(x1), \
+                     "r"(x2), "r"(x3) : "memory");                                                                                                                    \
+  }
 
 #define __VX_WIDE_Q(EMIT, ...) \
   if constexpr (FD == 0) { EMIT(__VX_FREGS4(0,1,2,3), __VA_ARGS__) } else \
@@ -772,25 +881,49 @@ typedef float vx_float4 __attribute__((vector_size(16), aligned(4)));
 template <uint32_t FD = 30, int32_t OFF = 0>
 __attribute__((always_inline)) inline vx_float2 vx_flw_d(const void* addr) {
   static_assert(OFF % 8 == 0 && OFF >= -2048 && OFF <= 2040, "a pair's offset is a multiple of 8");
+#ifdef __VX_GROUP_LDST
+  return __builtin_bit_cast(vx_float2, __builtin_riscv_vx_flw_d(static_cast<const char *>(addr) + OFF));
+#elif defined(__VX_NO_PINNED_GROUPS)
+  return __vx_words_load<vx_float2, 2>(static_cast<const char *>(addr) + OFF);
+#else
   __VX_WIDE_D(__VX_EMIT_FLW_D, _)
+#endif
 }
 
 template <uint32_t FD = 28, int32_t OFF = 0>
 __attribute__((always_inline)) inline vx_float4 vx_flw_q(const void* addr) {
   static_assert(OFF % 16 == 0 && OFF >= -2048 && OFF <= 2032, "a quad's offset is a multiple of 16");
+#ifdef __VX_GROUP_LDST
+  return __builtin_bit_cast(vx_float4, __builtin_riscv_vx_flw_q(static_cast<const char *>(addr) + OFF));
+#elif defined(__VX_NO_PINNED_GROUPS)
+  return __vx_words_load<vx_float4, 4>(static_cast<const char *>(addr) + OFF);
+#else
   __VX_WIDE_Q(__VX_EMIT_FLW_Q, _)
+#endif
 }
 
 template <uint32_t FD = 30, int32_t OFF = 0>
 __attribute__((always_inline)) inline void vx_fsw_d(void* addr, vx_float2 value) {
   static_assert(OFF % 8 == 0 && OFF >= -2048 && OFF <= 2040, "a pair's offset is a multiple of 8");
+#ifdef __VX_GROUP_LDST
+  __builtin_riscv_vx_fsw_d(__builtin_bit_cast(__vx_u32x2, value), static_cast<char *>(addr) + OFF);
+#elif defined(__VX_NO_PINNED_GROUPS)
+  __vx_words_store<vx_float2, 2>(static_cast<char *>(addr) + OFF, value);
+#else
   __VX_WIDE_D(__VX_EMIT_FSW_D, _)
+#endif
 }
 
 template <uint32_t FD = 28, int32_t OFF = 0>
 __attribute__((always_inline)) inline void vx_fsw_q(void* addr, vx_float4 value) {
   static_assert(OFF % 16 == 0 && OFF >= -2048 && OFF <= 2032, "a quad's offset is a multiple of 16");
+#ifdef __VX_GROUP_LDST
+  __builtin_riscv_vx_fsw_q(__builtin_bit_cast(__vx_u32x4, value), static_cast<char *>(addr) + OFF);
+#elif defined(__VX_NO_PINNED_GROUPS)
+  __vx_words_store<vx_float4, 4>(static_cast<char *>(addr) + OFF, value);
+#else
   __VX_WIDE_Q(__VX_EMIT_FSW_Q, _)
+#endif
 }
 
 #undef __VX_FLW
@@ -818,12 +951,20 @@ __attribute__((always_inline)) inline void vx_fsw_q(void* addr, vx_float4 value)
 // fragment of NR registers in the fragment register layout, the A/B/C operand
 // layouts of the warp MMA; imm[11:3] is a byte offset.
 enum vx_ldm_shape_t : int32_t {
-  VX_LDM_A    = 0, // A, row-major
+  VX_LDM_A = 0,    // A, row-major
   VX_LDM_A_SP = 1, // sparse A, row-major
-  VX_LDM_B    = 2, // B, col-major
+  VX_LDM_B = 2,    // B, col-major
   VX_LDM_B_SP = 3, // symmetric sparse B, col-major
-  VX_LDM_C    = 4, // C, row-major
-  VX_LDM_WG_C = 5  // warp-group C, row-major, one 8-register chunk
+  VX_LDM_C = 4,    // C, row-major
+  VX_LDM_WG_C = 5, // warp-group C, row-major, one 8-register chunk
+  // XLEN 64, NT 32/8/2 only: the M-paired A and B of the block-scaled (MX)
+  // formats; their C is a WG_C chunk
+  VX_LDM_AM = 6, // MX A, row-major
+  VX_LDM_BM = 7, // MX B, col-major
+  // imm[3] on VX_LDM_AM (XLEN 64, NT 32/8/2): the two-k-step M-paired A of a
+  // register-A (RS) warpgroup MMA, 2 registers (AMh); its byte offset is
+  // imm[11:4]
+  VX_LDM_AM_HALF = 8
 };
 
 #ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
@@ -839,39 +980,59 @@ typedef uint64_t __vx_gpr_pair_t;
 #endif
 
 #define __VX_LDM8(...) __VX_LDM8_(__VA_ARGS__)
-#define __VX_LDM8_(r0, r1, r2, r3, r4, r5, r6, r7, ...)                                  \
-    register float x0 __asm__(r0); register float x1 __asm__(r1);                         \
-    register float x2 __asm__(r2); register float x3 __asm__(r3);                         \
-    register float x4 __asm__(r4); register float x5 __asm__(r5);                         \
-    register float x6 __asm__(r6); register float x7 __asm__(r7);                         \
-    __asm__ volatile (".insn i %[op], 0, %[x0], %[g], %[imm]"                             \
-      : [x0]"=f"(x0), "=f"(x1), "=f"(x2), "=f"(x3), "=f"(x4), "=f"(x5), "=f"(x6), "=f"(x7)\
-      : [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), __VA_ARGS__ : "memory");                   \
-    v[0] = x0; v[1] = x1; v[2] = x2; v[3] = x3; v[4] = x4; v[5] = x5; v[6] = x6; v[7] = x7;
+#define __VX_LDM8_(lo, r0, r1, r2, r3, r4, r5, r6, r7, ...)                                              \
+  register float x0 __asm__(r0);                                                                         \
+  register float x1 __asm__(r1);                                                                         \
+  register float x2 __asm__(r2);                                                                         \
+  register float x3 __asm__(r3);                                                                         \
+  register float x4 __asm__(r4);                                                                         \
+  register float x5 __asm__(r5);                                                                         \
+  register float x6 __asm__(r6);                                                                         \
+  register float x7 __asm__(r7);                                                                         \
+  __asm__ volatile(__VX_PFX_RD ".insn i %[op], 0, " lo ", %[g], %[imm]"                                  \
+                   : [x0] "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3), "=r"(x4), "=r"(x5), "=r"(x6), "=r"(x7) \
+                   : [op] "i"(RISCV_CUSTOM3), [imm] "i"(IMM), __VA_ARGS__ : "memory");                   \
+  v[0] = x0;                                                                                             \
+  v[1] = x1;                                                                                             \
+  v[2] = x2;                                                                                             \
+  v[3] = x3;                                                                                             \
+  v[4] = x4;                                                                                             \
+  v[5] = x5;                                                                                             \
+  v[6] = x6;                                                                                             \
+  v[7] = x7;
 #define __VX_LDM4(...) __VX_LDM4_(__VA_ARGS__)
-#define __VX_LDM4_(r0, r1, r2, r3, ...)                                                  \
-    register float x0 __asm__(r0); register float x1 __asm__(r1);                         \
-    register float x2 __asm__(r2); register float x3 __asm__(r3);                         \
-    __asm__ volatile (".insn i %[op], 0, %[x0], %[g], %[imm]"                             \
-      : [x0]"=f"(x0), "=f"(x1), "=f"(x2), "=f"(x3)                                        \
-      : [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), __VA_ARGS__ : "memory");                   \
-    v[0] = x0; v[1] = x1; v[2] = x2; v[3] = x3;
+#define __VX_LDM4_(lo, r0, r1, r2, r3, ...)                                            \
+  register float x0 __asm__(r0);                                                       \
+  register float x1 __asm__(r1);                                                       \
+  register float x2 __asm__(r2);                                                       \
+  register float x3 __asm__(r3);                                                       \
+  __asm__ volatile(__VX_PFX_RD ".insn i %[op], 0, " lo ", %[g], %[imm]"                \
+                   : [x0] "=r"(x0), "=r"(x1), "=r"(x2), "=r"(x3)                       \
+                   : [op] "i"(RISCV_CUSTOM3), [imm] "i"(IMM), __VA_ARGS__ : "memory"); \
+  v[0] = x0;                                                                           \
+  v[1] = x1;                                                                           \
+  v[2] = x2;                                                                           \
+  v[3] = x3;
 #define __VX_STM8(...) __VX_STM8_(__VA_ARGS__)
-#define __VX_STM8_(r0, r1, r2, r3, r4, r5, r6, r7, ...)                                  \
-    register float x0 __asm__(r0) = v[0]; register float x1 __asm__(r1) = v[1];           \
-    register float x2 __asm__(r2) = v[2]; register float x3 __asm__(r3) = v[3];           \
-    register float x4 __asm__(r4) = v[4]; register float x5 __asm__(r5) = v[5];           \
-    register float x6 __asm__(r6) = v[6]; register float x7 __asm__(r7) = v[7];           \
-    __asm__ volatile (".insn s %[op], 2, %[x0], %[imm](%[g])"                             \
-      :: [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), [x0]"f"(x0), "f"(x1), "f"(x2), "f"(x3),    \
-         "f"(x4), "f"(x5), "f"(x6), "f"(x7), __VA_ARGS__ : "memory");
+#define __VX_STM8_(lo, r0, r1, r2, r3, r4, r5, r6, r7, ...)                                                                                                  \
+  register float x0 __asm__(r0) = v[0];                                                                                                                      \
+  register float x1 __asm__(r1) = v[1];                                                                                                                      \
+  register float x2 __asm__(r2) = v[2];                                                                                                                      \
+  register float x3 __asm__(r3) = v[3];                                                                                                                      \
+  register float x4 __asm__(r4) = v[4];                                                                                                                      \
+  register float x5 __asm__(r5) = v[5];                                                                                                                      \
+  register float x6 __asm__(r6) = v[6];                                                                                                                      \
+  register float x7 __asm__(r7) = v[7];                                                                                                                      \
+  __asm__ volatile(__VX_PFX_RS2 ".insn s %[op], 2, " lo ", %[imm](%[g])" ::[op] "i"(RISCV_CUSTOM3), [imm] "i"(IMM), [x0] "r"(x0), "r"(x1), "r"(x2), "r"(x3), \
+                   "r"(x4), "r"(x5), "r"(x6), "r"(x7), __VA_ARGS__ : "memory");
 #define __VX_STM4(...) __VX_STM4_(__VA_ARGS__)
-#define __VX_STM4_(r0, r1, r2, r3, ...)                                                  \
-    register float x0 __asm__(r0) = v[0]; register float x1 __asm__(r1) = v[1];           \
-    register float x2 __asm__(r2) = v[2]; register float x3 __asm__(r3) = v[3];           \
-    __asm__ volatile (".insn s %[op], 2, %[x0], %[imm](%[g])"                             \
-      :: [op]"i"(RISCV_CUSTOM3), [imm]"i"(IMM), [x0]"f"(x0), "f"(x1), "f"(x2), "f"(x3),    \
-         __VA_ARGS__ : "memory");
+#define __VX_STM4_(lo, r0, r1, r2, r3, ...)                                                                                                                  \
+  register float x0 __asm__(r0) = v[0];                                                                                                                      \
+  register float x1 __asm__(r1) = v[1];                                                                                                                      \
+  register float x2 __asm__(r2) = v[2];                                                                                                                      \
+  register float x3 __asm__(r3) = v[3];                                                                                                                      \
+  __asm__ volatile(__VX_PFX_RS2 ".insn s %[op], 2, " lo ", %[imm](%[g])" ::[op] "i"(RISCV_CUSTOM3), [imm] "i"(IMM), [x0] "r"(x0), "r"(x1), "r"(x2), "r"(x3), \
+                   __VA_ARGS__ : "memory");
 
 #define __VX_MTX8(EMIT, ...) \
   if constexpr (FD == 0) { EMIT(__VX_FREGS8(0,1,2,3,4,5,6,7), __VA_ARGS__) } else \
@@ -958,14 +1119,175 @@ typedef uint64_t __vx_gpr_pair_t;
       __VX_MTX(EMIT8, EMIT4, [g]"r"(q0), "r"(q1), "r"(q2), "r"(q3))                       \
     }
 
+#ifdef __VX_GROUP_LDST
+// The row-group addresses as one register group.
+template <uint32_t J>
+__attribute__((always_inline)) inline auto __vx_addr_group(const uintptr_t (&g)[J]) {
+  static_assert(J == 2 || J == 4, "a fragment has 2 or 4 row groups");
+  if constexpr (J == 2) {
+    return __vx_u32x2{g[0], g[1]};
+  } else {
+    return __vx_u32x4{g[0], g[1], g[2], g[3]};
+  }
+}
+
+// vx_ldm/vx_stm through the register-group builtins: the fragment is one
+// group of NR registers, the addresses one group of J.
+template <uint32_t NR, uint32_t J, int32_t IMM>
+__attribute__((always_inline)) inline void __vx_ldm_group(float (&v)[NR], const uintptr_t (&g)[J]) {
+  static_assert(NR == 4 || NR == 8, "a fragment has 4 or 8 registers");
+  auto a = __vx_addr_group<J>(g);
+  if constexpr (NR == 8) {
+    __vx_u32x8 r;
+    if constexpr (J == 2)
+      r = __builtin_riscv_vx_ldm8_j2(a, IMM);
+    else
+      r = __builtin_riscv_vx_ldm8_j4(a, IMM);
+    for (uint32_t i = 0; i < 8; ++i)
+      v[i] = __builtin_bit_cast(float, r[i]);
+  } else {
+    __vx_u32x4 r;
+    if constexpr (J == 2)
+      r = __builtin_riscv_vx_ldm4_j2(a, IMM);
+    else
+      r = __builtin_riscv_vx_ldm4_j4(a, IMM);
+    for (uint32_t i = 0; i < 4; ++i)
+      v[i] = __builtin_bit_cast(float, r[i]);
+  }
+}
+
+template <uint32_t NR, uint32_t J, int32_t IMM>
+__attribute__((always_inline)) inline void __vx_stm_group(const float (&v)[NR], const uintptr_t (&g)[J]) {
+  static_assert(NR == 4 || NR == 8, "a fragment has 4 or 8 registers");
+  auto a = __vx_addr_group<J>(g);
+  if constexpr (NR == 8) {
+    __vx_u32x8 r;
+    for (uint32_t i = 0; i < 8; ++i)
+      r[i] = __builtin_bit_cast(uint32_t, v[i]);
+    if constexpr (J == 2)
+      __builtin_riscv_vx_stm8_j2(r, a, IMM);
+    else
+      __builtin_riscv_vx_stm8_j4(r, a, IMM);
+  } else {
+    __vx_u32x4 r;
+    for (uint32_t i = 0; i < 4; ++i)
+      r[i] = __builtin_bit_cast(uint32_t, v[i]);
+    if constexpr (J == 2)
+      __builtin_riscv_vx_stm4_j2(r, a, IMM);
+    else
+      __builtin_riscv_vx_stm4_j4(r, a, IMM);
+  }
+}
+#endif // __VX_GROUP_LDST
+
+// vx_ldm/vx_stm on RV64, where a fragment register holds two 32-bit fragment
+// words (the packed tensor-core layout, XB = 8): NR packed registers in J row
+// groups, through the compiler's i64 register-group builtins. A compiler
+// without them leaves __VX_PACKED_LDM undefined, and the tensor contexts move
+// packed fragments with scalar loads and stores.
+#if defined(__cplusplus) && (__riscv_xlen == 64) && defined(__has_builtin)
+#if __has_builtin(__builtin_riscv_vx_ldm4p_j2)
+#define __VX_PACKED_LDM 1
+typedef uint64_t __vx_u64x2 __attribute__((vector_size(16)));
+typedef uint64_t __vx_u64x4 __attribute__((vector_size(32)));
+typedef uint64_t __vx_u64x8 __attribute__((vector_size(64)));
+
+template <uint32_t J>
+__attribute__((always_inline)) inline auto __vx_addr_group_p(const uintptr_t (&g)[J]) {
+  static_assert(J == 2 || J == 4, "a fragment has 2 or 4 row groups");
+  if constexpr (J == 2) {
+    return __vx_u64x2{g[0], g[1]};
+  } else {
+    return __vx_u64x4{g[0], g[1], g[2], g[3]};
+  }
+}
+
+template <uint32_t NR, uint32_t J, int32_t IMM>
+__attribute__((always_inline)) inline void vx_ldm_p(uint64_t (&v)[NR], const uintptr_t (&g)[J]) {
+  static_assert(NR == 2 || NR == 4 || NR == 8, "a packed fragment has 2, 4 or 8 registers");
+  auto a = __vx_addr_group_p<J>(g);
+  if constexpr (NR == 8) {
+    __vx_u64x8 r;
+    if constexpr (J == 2)
+      r = __builtin_riscv_vx_ldm8p_j2(a, IMM);
+    else
+      r = __builtin_riscv_vx_ldm8p_j4(a, IMM);
+    for (uint32_t i = 0; i < 8; ++i)
+      v[i] = r[i];
+  } else if constexpr (NR == 2) {
+    __vx_u64x2 r;
+    if constexpr (J == 2)
+      r = __builtin_riscv_vx_ldm2p_j2(a, IMM);
+    else
+      r = __builtin_riscv_vx_ldm2p_j4(a, IMM);
+    v[0] = r[0];
+    v[1] = r[1];
+  } else {
+    __vx_u64x4 r;
+    if constexpr (J == 2)
+      r = __builtin_riscv_vx_ldm4p_j2(a, IMM);
+    else
+      r = __builtin_riscv_vx_ldm4p_j4(a, IMM);
+    for (uint32_t i = 0; i < 4; ++i)
+      v[i] = r[i];
+  }
+}
+
+template <uint32_t NR, uint32_t J, int32_t IMM>
+__attribute__((always_inline)) inline void vx_stm_p(const uint64_t (&v)[NR], const uintptr_t (&g)[J]) {
+  static_assert(NR == 2 || NR == 4 || NR == 8, "a packed fragment has 2, 4 or 8 registers");
+  auto a = __vx_addr_group_p<J>(g);
+  if constexpr (NR == 8) {
+    __vx_u64x8 r;
+    for (uint32_t i = 0; i < 8; ++i)
+      r[i] = v[i];
+    if constexpr (J == 2)
+      __builtin_riscv_vx_stm8p_j2(r, a, IMM);
+    else
+      __builtin_riscv_vx_stm8p_j4(r, a, IMM);
+  } else if constexpr (NR == 2) {
+    __vx_u64x2 r{v[0], v[1]};
+    if constexpr (J == 2)
+      __builtin_riscv_vx_stm2p_j2(r, a, IMM);
+    else
+      __builtin_riscv_vx_stm2p_j4(r, a, IMM);
+  } else {
+    __vx_u64x4 r;
+    for (uint32_t i = 0; i < 4; ++i)
+      r[i] = v[i];
+    if constexpr (J == 2)
+      __builtin_riscv_vx_stm4p_j2(r, a, IMM);
+    else
+      __builtin_riscv_vx_stm4p_j4(r, a, IMM);
+  }
+}
+#endif // __has_builtin(__builtin_riscv_vx_ldm4p_j2)
+#endif // RV64
+
 template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
 __attribute__((always_inline)) inline void vx_ldm(float (&v)[NR], const uintptr_t (&g)[J]) {
+#ifdef __VX_GROUP_LDST
+  __vx_ldm_group<NR, J, IMM>(v, g);
+#elif defined(__VX_NO_PINNED_GROUPS)
+  static_assert(FD != FD, "vx_ldm at XLEN 64 needs a kernel compiled for 64 registers or more");
+  (void)v;
+  (void)g;
+#else
   __VX_MTX_GROUP(__VX_LDM8, __VX_LDM4)
+#endif
 }
 
 template <uint32_t FD, uint32_t NR, uint32_t J, uint32_t Q, int32_t IMM>
 __attribute__((always_inline)) inline void vx_stm(const float (&v)[NR], const uintptr_t (&g)[J]) {
+#ifdef __VX_GROUP_LDST
+  __vx_stm_group<NR, J, IMM>(v, g);
+#elif defined(__VX_NO_PINNED_GROUPS)
+  static_assert(FD != FD, "vx_stm at XLEN 64 needs a kernel compiled for 64 registers or more");
+  (void)v;
+  (void)g;
+#else
   __VX_MTX_GROUP(__VX_STM8, __VX_STM4)
+#endif
 }
 
 #undef __VX_LDM8

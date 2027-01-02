@@ -12,33 +12,34 @@
 // limitations under the License.
 
 #include "fpu_unit.h"
-#include <iostream>
-#include <iomanip>
-#include <algorithm>
-#include <string.h>
-#include <assert.h>
-#include <util.h>
-#include <rvfloats.h>
-#include <nan_box.h>
-#include "debug.h"
+#include "constants.h"
 #include "core.h"
 #include "csr_unit.h"
-#include "constants.h"
+#include "debug.h"
+#include <algorithm>
+#include <assert.h>
+#include <iomanip>
+#include <iostream>
+#include <rvfloats.h>
+#include <string.h>
+#include <util.h>
 
 using namespace vortex;
 
 namespace {
+// Zfinx (and Zhinxmin): single- and half-precision values sit unboxed in the
+// x registers, sign-extended to XLEN; inputs ignore the upper bits.
 inline uint64_t nan_box(uint32_t value) {
-  return nanbox::box32(value);
+  return uint64_t(int64_t(int32_t(value)));
 }
 inline int64_t check_boxing(int64_t a) {
-  return nanbox::box32(nanbox::unbox32(a, 0x7fc00000));
+  return uint32_t(a);
 }
 inline uint64_t nan_box16(uint16_t value) {
-  return nanbox::box16(value);
+  return uint64_t(int64_t(int16_t(value)));
 }
 inline uint16_t check_boxing16(uint64_t a) {
-  return nanbox::unbox16(a, 0x7e00);
+  return uint16_t(a);
 }
 }
 
@@ -100,8 +101,6 @@ uint32_t FpuUnit::latency_of(const instr_trace_t *trace, uint32_t lanes) const {
   case FpuType::FCMP:
   case FpuType::FSGNJ:
   case FpuType::FCLASS:
-  case FpuType::FMVXW:
-  case FpuType::FMVWX:
   case FpuType::FMINMAX:
     return VX_CFG_FNCP_LATENCY;
   case FpuType::FADD:
@@ -156,8 +155,6 @@ uint32_t FpuUnit::pipe_of(const instr_trace_t* trace) const {
   case FpuType::FCMP:
   case FpuType::FSGNJ:
   case FpuType::FCLASS:
-  case FpuType::FMVXW:
-  case FpuType::FMVWX:
   case FpuType::FMINMAX:
     return kPipeNcp;
   default:
@@ -171,8 +168,6 @@ uint32_t FpuUnit::batches_of(const instr_trace_t *trace, uint32_t lanes) const {
   case FpuType::FCMP:
   case FpuType::FSGNJ:
   case FpuType::FCLASS:
-  case FpuType::FMVXW:
-  case FpuType::FMVWX:
   case FpuType::FMINMAX:
     return pe_batches(lanes, VX_CFG_FNCP_PE_RATIO);
   case FpuType::FADD:
@@ -425,35 +420,6 @@ uint32_t FpuUnit::execute(instr_trace_t *trace) {
       result_fflags |= fflags;
     }
 	} break;
-	case FpuType::FMVXW: {
-		for (uint32_t t = thread_start; t < num_threads; ++t) {
-			if (!tmask.test(t)) continue;
-			uint32_t fflags = 0;
-			if (fpuArgs.is_f16) {
-				rd_data[t].i = sext((uint64_t)uint16_t(rs1_data[t].u64), 16);
-			} else if (fpuArgs.is_f64) {
-				rd_data[t].u64 = rs1_data[t].u64;
-			} else {
-				uint32_t result = (uint32_t)rs1_data[t].u64;
-				rd_data[t].i = sext((uint64_t)result, 32);
-			}
-      result_fflags |= fflags;
-    }
-	} break;
-	case FpuType::FMVWX: {
-		for (uint32_t t = thread_start; t < num_threads; ++t) {
-			if (!tmask.test(t)) continue;
-			uint32_t fflags = 0;
-			if (fpuArgs.is_f16) {
-				rd_data[t].u64 = nan_box16(uint16_t(rs1_data[t].i));
-			} else if (fpuArgs.is_f64) {
-				rd_data[t].u64 = rs1_data[t].i;
-			} else {
-				rd_data[t].u64 = nan_box((uint32_t)rs1_data[t].i);
-			}
-      result_fflags |= fflags;
-    }
-	} break;
 	case FpuType::FMADD: {
 		for (uint32_t t = thread_start; t < num_threads; ++t) {
 			if (!tmask.test(t)) continue;
@@ -524,16 +490,35 @@ void FpuUnit::on_reset() {
     }
   }
   num_results_.fill(0);
+  for (auto &held : held_) {
+    held.fill(false);
+  }
+  for (auto &stalled : stalled_) {
+    stalled.fill(false);
+  }
   // the arbiter's reset seed gives its first input the first grant
   rsp_grant_.fill(kRspInputs - 1);
 }
 
 void FpuUnit::respond(uint32_t b) {
   auto& pipes = results_.at(b);
+  auto &held = held_.at(b);
+  auto &stalled = stalled_.at(b);
   uint64_t now = SimPlatform::instance().cycles();
+  // whether a result is at the class's last stage, behind its held one if any
+  std::array<bool, kNumPipes> at_last{};
+  std::array<bool, kNumPipes> was_held{};
+  for (uint32_t p = 0; p < kNumPipes; ++p) {
+    auto &q = pipes.at(p);
+    size_t i = held.at(p) ? 1 : 0;
+    at_last.at(p) = (q.size() > i) && (q.at(i).ready <= now);
+    was_held.at(p) = held.at(p);
+    stalled.at(p) = false;
+  }
   auto ready = [&](uint32_t p) {
-    return !pipes.at(p).empty() && pipes.at(p).front().ready <= now;
+    return was_held.at(p) || at_last.at(p);
   };
+  uint32_t granted = kNumPipes;
   for (uint32_t i = 1; i <= kRspInputs; ++i) {
     uint32_t input = (rsp_grant_.at(b) + i) % kRspInputs;
     uint32_t p = input;
@@ -559,8 +544,29 @@ void FpuUnit::respond(uint32_t b) {
       pipes.at(p).pop_front();
       --num_results_.at(b);
       rsp_grant_.at(b) = input;
+      granted = p;
     }
+    break;
+  }
+  if (!kPipeStall) {
     return;
+  }
+  for (uint32_t p = 0; p < kNumPipes; ++p) {
+    if (was_held.at(p)) {
+      // The full bypass buffer takes nothing: a result at the last stage
+      // holds the pipeline, every operation in it one cycle later.
+      if (at_last.at(p)) {
+        stalled.at(p) = true;
+        auto &q = pipes.at(p);
+        for (size_t i = (granted == p) ? 0 : 1; i < q.size(); ++i) {
+          ++q.at(i).ready;
+        }
+      }
+      held.at(p) = (granted != p);
+    } else if (at_last.at(p) && granted != p) {
+      // the result that lost arbitration moves into the bypass buffer
+      held.at(p) = true;
+    }
   }
 }
 
@@ -634,8 +640,8 @@ void FpuUnit::on_tick() {
       auto& output = Outputs.at(b);
       auto trace = input.peek();
       // A full response port (every tag in use) stalls admission even though
-      // the arithmetic pipelines are deeper.
-      if (!output.full() && output.size() + num_results_.at(b) < output.capacity()) {
+      // the arithmetic pipelines are deeper; a held pipeline takes nothing.
+      if (!output.full() && output.size() + num_results_.at(b) < output.capacity() && !stalled_.at(b).at(this->pipe_of(trace))) {
         // The operation holds the block's input, whatever its class, until its
         // last batch of lanes enters the pipeline.
         if (batch_idx_.at(b) + 1 < this->batches_of(trace, VX_CFG_NUM_FPU_LANES)) {

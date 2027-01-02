@@ -25,22 +25,26 @@ public:
 	std::vector<SimPortOut<MemReq>*> mem_req_out;
 	std::vector<SimPortIn<MemRsp>*> mem_rsp_in;
 
-	CacheCluster(const SimContext& ctx,
-							const char* name,
-							uint32_t num_inputs,
-							uint32_t num_units,
-							const Cache::Config& cache_config);
-	~CacheCluster();
+  CacheCluster(const SimContext &ctx,
+               const char *name,
+               uint32_t num_inputs,
+               uint32_t num_units,
+               const Cache::Config &cache_config, bool track_stores = false);
+  ~CacheCluster();
+  void bind_response_peer(unsigned port, SimPortIn<MemRsp> &peer);
 
-	Cache::PerfStats perf_stats() const;
+  void bind_store_idle(uint32_t core, uint32_t port, SimPortIn<bool> &idle);
 
-	void flush_begin(uint32_t fence_op = VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
-	bool flush_done() const;
+  Cache::PerfStats perf_stats() const;
+
+  void flush_begin(uint32_t fence_op = VX_FENCE_ACQ | VX_FENCE_REL | VX_FENCE_SYS);
+  bool flush_done() const;
 
 private:
-	std::vector<Cache::Ptr> caches_;
+  std::vector<SimPortOut<bool> *> store_idle_;
+  std::vector<Cache::Ptr> caches_;
 
-	friend class SimObject<CacheCluster>;
+  friend class SimObject<CacheCluster>;
 };
 
 }

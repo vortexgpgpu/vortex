@@ -49,7 +49,7 @@ deterministic — including across thread counts — which makes them ideal for
 debugging functional failures in large workloads or conformance suites
 before switching to a timed build for cycle-level analysis. Cycle counts in
 a functional run are non-physical: never use them for performance
-comparisons, `perf_gate`, or `model_parity`.
+comparisons or `sim_gate`.
 
 For the fastest multi-threaded functional runs, add `-DSIMX_QUANTUM=<Q>`:
 domains run `Q` cycles between barriers and a cross-domain call waits for

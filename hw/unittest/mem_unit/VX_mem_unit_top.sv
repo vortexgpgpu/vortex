@@ -51,6 +51,7 @@ module VX_mem_unit_top import VX_gpu_pkg::*; #(
         .DATA_SIZE (LSU_WORD_SIZE),
         .TAG_WIDTH (LSU_TAG_WIDTH)
     ) lsu_lmem_if[`VX_CFG_NUM_LSU_BLOCKS]();
+    wire [`VX_CFG_NUM_LSU_BLOCKS-1:0] lmem_store_empty;
 `endif
 
     VX_mem_bus_if #(
@@ -94,9 +95,11 @@ module VX_mem_unit_top import VX_gpu_pkg::*; #(
             .tcu_mem_if    (tcu_mem_if),
         `endif
             `UNUSED_PIN (sched_empty),
+            `UNUSED_PIN (sched_sent),
             `UNUSED_PIN (store_empty),
             `UNUSED_PIN (busy),
         `ifdef VX_CFG_LMEM_ENABLE
+            .lmem_store_empty (lmem_store_empty[i]),
             .lmem_if       (lsu_lmem_if[i]),
         `endif
             .dcache_bus_if (lsu_dcache_bus_if[i * DCACHE_CHANNELS +: DCACHE_CHANNELS])
@@ -146,6 +149,7 @@ module VX_mem_unit_top import VX_gpu_pkg::*; #(
     `endif
     `ifdef VX_CFG_LMEM_ENABLE
         .lmem_if       (lsu_lmem_if),
+        .lmem_store_empty (lmem_store_empty),
     `endif
         .lsu_dcache_bus_if (lsu_dcache_bus_if),
         .dcr_flush_if  (dcr_flush_if),

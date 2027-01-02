@@ -150,10 +150,12 @@ circt()
 }
 
 # Foldsim's runtime (ci/foldsim_install.sh), in parts as circt: bin/ (the
-# driver, foldsim-opt, foldsim-lift, foldsim_cpu.py, the --copies auto
-# calibration), libexec/foldsim_cpu (the CPU backend's circt-opt, arcilator, opt
-# and llc, from the CIRCT Foldsim is built on) and share/foldsim (the FPGA shell
-# hw/syn/foldsim compiles in, the CPU host). lib/ only serves builds on Foldsim.
+# driver, foldsim-opt, foldsim-lift, the --copies auto calibration, and fsim,
+# the RTL engine of SIM_TOOL=fsim), libexec/foldsim_cpu (the circt-opt,
+# arcilator, opt and llc fsim compiles each class with, from the CIRCT Foldsim
+# is built on), share/foldsim (the FPGA shell hw/syn/foldsim compiles in) and
+# share/fsim (the headers and sources a harness compiles with a model). lib/
+# only serves builds on Foldsim.
 foldsim()
 {
     echo "prebuilt foldsim..."

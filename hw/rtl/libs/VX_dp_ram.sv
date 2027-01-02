@@ -15,7 +15,7 @@
 
 `ifndef ASIC
     `define RAM_INITIALIZATION \
-        if (INIT_ENABLE != 0) begin : g_init \
+        if (ENABLE && INIT_ENABLE != 0) begin : g_init \
             if (INIT_FILE != "") begin : g_file \
                 initial $readmemh(INIT_FILE, ram); \
             end else begin : g_value \
@@ -90,7 +90,8 @@ module VX_dp_ram #(
     parameter INIT_ENABLE = 0,
     parameter INIT_FILE   = "",
     parameter [DATAW-1:0] INIT_VALUE = 0,
-    parameter ADDRW       = `LOG2UP(SIZE)
+    parameter ADDRW       = `LOG2UP(SIZE),
+    parameter ENABLE      = 1
 ) (
     input wire               clk,
     input wire               reset,
@@ -110,6 +111,10 @@ module VX_dp_ram #(
 
 `ifdef SYNTHESIS
     localparam FORCE_BRAM = !LUTRAM && `FORCE_BRAM(SIZE, DATAW);
+    if (!ENABLE) begin : g_disabled
+        `UNUSED_VAR ({clk, reset, read, write, wren, waddr, raddr, wdata})
+        assign rdata = '0;
+    end else
 `ifdef ASIC
     // The macro reads synchronously, so a combinational read stays in logic.
     if (`ASIC_SRAM(SIZE, DATAW) && OUT_REG != 0) begin : g_asic
@@ -368,7 +373,7 @@ module VX_dp_ram #(
                 end
             end
         end
-        always @(posedge clk) begin
+        always @(posedge clk) if (ENABLE) begin
             `RAM_RESET_BLOCK
             if (write) begin
                 ram[waddr] <= wdata_n;
@@ -376,12 +381,15 @@ module VX_dp_ram #(
         end
     end else begin : g_no_wren
         `UNUSED_VAR (wren)
-        always @(posedge clk) begin
+        always @(posedge clk) if (ENABLE) begin
             `RAM_WRITE_ALL
         end
     end
 
-    if (OUT_REG != 0) begin : g_sync
+    if (!ENABLE) begin : g_no_read
+        `UNUSED_VAR ({read, raddr})
+        assign rdata = '0;
+    end else if (OUT_REG != 0) begin : g_sync
         if (RDW_MODE == "W") begin : g_write_first
             reg [ADDRW-1:0] raddr_r;
             always @(posedge clk) begin

@@ -1288,6 +1288,7 @@ Parameterized memory primitives with support for FPGA (LUTRAM/BRAM) and ASIC syn
 | `RDW_MODE` | "W" | Read-during-write mode: "W" (write-first), "R" (read-first) |
 | `INIT_ENABLE` | 0 | Enable initialization |
 | `INIT_FILE` | "" | Initialization memory file |
+| `ENABLE` | 1 | Set to 0 to omit storage in synthesis and drive `rdata` to zero. |
 
 **Features:**
 - Separate read and write ports with independent addresses
@@ -1315,6 +1316,7 @@ Parameterized memory primitives with support for FPGA (LUTRAM/BRAM) and ASIC syn
 | `RDW_MODE` | "W" | Read-during-write: "W" (write-first), "R" (read-first), "N" (no-change) |
 | `INIT_ENABLE` | 0 | Enable initialization |
 | `INIT_FILE` | "" | Initialization memory file |
+| `ENABLE` | 1 | Set to 0 to omit storage in synthesis and drive `rdata` to zero. |
 
 **Features:**
 - Single address shared between read and write
@@ -1404,6 +1406,11 @@ cycle (`read` tied high), which reads exactly what the combinational read did:
   is a combinational copy of its clocked block that keeps only the assignments
   to that register; their right-hand sides still read current values. Ports
   and interface signals on the path get twin ports and members.
+- A twin that no copied clocked block drives is a net. The code that reads it
+  is shared by every instance of its module, also those off the path (another
+  generate branch, an interface instance no fold reached), where nothing
+  drives it: an undriven net is `z` to every tool, an undriven variable is one
+  CIRCT cannot lower.
 - The edits only add code, except the RAM's parameters and address
   connection. The patched sources are elaborated again, and the patch is
   dropped if it adds an error.
@@ -1420,6 +1427,8 @@ cycle (`read` tied high), which reads exactly what the combinational read did:
   edits the statement, which all its instances share;
 - a register on the path is written by more than one block, inside a
   concatenation, or on a clock other than the RAM's;
+- an interface signal on the path is written by an always block, or is a
+  2-state or `var` variable: its twin must be a net;
 - the address reaches a signal through a module body slang analyzed only as
   another instance and the signal lies outside it, or a signal on the path has
   no driver.
@@ -1669,6 +1678,30 @@ Complex adapter modules for interfacing between different memory bus protocols a
 - Word-to-byte address translation
 - Complex tag management for outstanding transaction tracking
 - Multi-channel support
+
+---
+
+### VX_mem_from_axi
+
+**File:** `VX_mem_from_axi.sv`  
+**Purpose:** AXI4 slave to Vortex request/response memory master; the inverse of `VX_mem_to_axi`. `VX_membus_from_axi` (`hw/rtl/mem/`) wraps it on a `VX_mem_axi_if`.
+
+| Parameter | Default | Description |
+|-----------|---------|-------------|
+| `ADDR_W` | 64 | AXI byte address width |
+| `DATA_W` | 512 | Data width; one beat is one line |
+| `ID_W` | 6 | AXI ID width |
+| `MEM_ADDR_W` | `ADDR_W - log2(DATA_W/8)` | Line address width out |
+| `MAX_PENDING` | 1 | Transactions accepted per direction, and line reads in flight (power of 2) |
+| `TAG_W` | `ID_W` | Memory tag width, at least `log2(MAX_PENDING)` |
+
+**Features:**
+- INCR bursts of full-width beats (`AxLEN` up to 255) become one request per line; W beats pass through as requests.
+- A burst must stay inside its 4 KB page, as AXI4 requires: only the line's offset in the page counts up, so a burst that crosses a page wraps to the page's start. Simulation asserts against it; the CP's DMA and the display scanout split their bursts at pages.
+- Reads: each line read holds a reorder-buffer slot (its tag) from issue to its R beat; the memory may answer in any order, R leaves in issue order with RLAST per burst, and the response port never backpressures.
+- Writes: a burst's B (in AW order) is queued once the memory has accepted its last line. A Vortex memory answers no write and performs the requests it accepts for one address in acceptance order, so a master that waits for B before a dependent access sees the write.
+- With `MAX_PENDING > 1` a waiting line read and W beat take turns; at 1 writes go first, one transaction at a time per direction.
+- Users: the CP's device master on several memory ports (`Vortex_gpu`), OPAE's host bridge and scanout (1), and OPAE's local-memory ports (16).
 
 ---
 

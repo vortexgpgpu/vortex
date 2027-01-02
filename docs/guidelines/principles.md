@@ -5,6 +5,7 @@ Vortex is a GPU that many configurations share. It is written twice, as RTL and 
 1. **Area first, then performance.**
    - A feature pays for itself: its cycles gain justifies its area and logic depth.
    - With a feature's knob off, the design costs exactly what it cost before.
+   - The ASIC flow is the target: it decides what a change costs in area and Fmax. The FPGA is a test platform, and its numbers are secondary.
    - *Why:* every configuration carries every shared change, and Fmax is set by the deepest path anyone adds.
 
 2. **Align with mainstream GPUs and their software stacks.**
@@ -19,12 +20,12 @@ Vortex is a GPU that many configurations share. It is written twice, as RTL and 
    - *Why:* each change stays local, so the next change stays cheap.
 
 4. **SimX and RTL are one design in two languages.**
-   - SimX models the hardware the RTL builds, cycle for cycle where `model_parity` measures it.
+   - SimX models the hardware the RTL builds, cycle for cycle where `sim_gate` measures it.
    - A change to either side lands with the other.
    - *Why:* SimX is where architecture is explored and where RTL bugs are localised. A model that drifts misleads both.
 
 5. **Evidence over argument.**
-   - Cost and benefit claims come with measurements: Beacon, `perf_gate`, `model_parity`, host instruction counts.
+   - Cost and benefit claims come with measurements: Beacon, `sim_gate`, host instruction counts.
    - Run only the checks whose outcome the change can move.
    - *Why:* plausible stories have been wrong often enough, and tests are expensive.
 

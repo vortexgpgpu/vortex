@@ -30,7 +30,9 @@ extern "C" {
 // open the device and connect to it
 int vx_dev_open(vx_device_h* hdevice);
 
-// Close the device when all the operations are done
+// Close the device when all the operations are done. With VORTEX_PROFILING
+// set, first prints the performance report (vx_dump_perf) to stdout, unless
+// the host printed it with vx_dump_perf after its last launch completed.
 int vx_dev_close(vx_device_h hdevice);
 
 // return device configurations
@@ -79,10 +81,12 @@ int vx_mpm_query(vx_device_h hdevice, uint32_t mpm_class, uint32_t addr, uint32_
 
 ////////////////////////////// UTILITY FUNCTIONS //////////////////////////////
 
-// upload bytes to device
+// upload a kernel image to device; it is checked as vx_module_load_bytes
+// checks it, returning VX_ERR_KERNEL_REGS or VX_ERR_KERNEL_ISA for an image
+// the device cannot run, -1 for a malformed one
 int vx_upload_kernel_bytes(vx_device_h hdevice, const void* content, uint64_t size, vx_buffer_h* hbuffer);
 
-// upload file to device
+// upload a kernel image file to device, as vx_upload_kernel_bytes
 int vx_upload_kernel_file(vx_device_h hdevice, const char* filename, vx_buffer_h* hbuffer);
 
 // upload bytes to device
@@ -100,7 +104,7 @@ int vx_check_occupancy(vx_device_h hdevice, uint32_t block_size, uint32_t max_lo
 int vx_max_occupancy_grid(vx_device_h hdevice, uint32_t ndim, const uint32_t* global_dim,
                            uint32_t* grid_dim, uint32_t* block_dim);
 
-// performance counters
+// Print the performance report to `stream` (vx_device_dump_perf).
 int vx_dump_perf(vx_device_h hdevice, FILE* stream);
 
 #ifdef __cplusplus

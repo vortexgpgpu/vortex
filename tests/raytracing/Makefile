@@ -47,23 +47,24 @@ BACKENDS := simx rtlsim opae xrt
 # test added to TESTS still runs (in the rest case) until it is sized into a
 # list. The lists are contiguous runs of TESTS, sized from measured rtlsim walls
 # (each test's run plus the rtlsim rebuild its CONFIGS change costs).
-SHARD_IDS := 1 2 3 4 5
+SHARD_IDS := 1 2 4 5
 SHARD_1 := rt_smoke rt_smoke_ahs rt_smoke_reform rt_smoke_reform_mw rt_smoke_reform_sbt rt_smoke_multitri rt_smoke_chs rt_smoke_miss rt_smoke_is rt_smoke_sbt rt_smoke_tlas rt_smoke_ahs_mixed rt_smoke_recursive rt_smoke_bvh_basic rt_smoke_bvh_multilevel rt_smoke_bvh_instanced rt_smoke_ahs_bvh rt_smoke_ahs_multi rt_smoke_partial_mask rt_smoke_proc_inst rt_smoke_shadow rt_smoke_cull_back rt_smoke_cull_mask
 SHARD_2 := rt_smoke_proc rt_smoke_bvh6 rt_bvh_multinode rt_smoke_numctx
-SHARD_3 := rt_smoke_inst_flags rt_smoke_tlas_builder rt_smoke_ahs_custom
 SHARD_4 := rt_smoke_fat_leaf rt_smoke_ahs_geom rt_smoke_host_cfg
 SHARD_5 := rt_smoke_leak rt_smoke_blas_addr rt_evict_race rt_prune
 # The sharded rtlsim sweep (rt_suite-s<k>, rt_suite-rest) leaves out the apps
-# whose model_parity case (ci/testcases/raytracing.yaml) runs the same app with
-# the same CONFIGS and no args on rtlsim, at XLEN 32 and 64, and asserts its
-# clean exit; rt_suite-x64 and the simx suite still run them.
+# whose own case (ci/testcases/raytracing.yaml) runs the same app with the same
+# CONFIGS and no args on rtlsim at XLEN 32 and asserts its clean exit
+# (PARITY_RUN), and the apps whose RV32 RTL coverage other cases hold
+# (RV32_COVERED); rt_suite-x64 and the simx suite still run both.
 PARITY_RUN := rt_raycast rt_smoke_abort rt_smoke_proc_flags rt_smoke_leave rt_smoke_proc_inst_flags rt_perlane rt_nested rt_smoke_async_batch rt_smoke_deep_stack rt_smoke_deep_tlas rt_evict
-SHARDED = $(foreach k,$(SHARD_IDS),$(SHARD_$(k))) $(PARITY_RUN)
+RV32_COVERED := rt_smoke_inst_flags rt_smoke_tlas_builder rt_smoke_ahs_custom
+SHARDED = $(foreach k,$(SHARD_IDS),$(SHARD_$(k))) $(PARITY_RUN) $(RV32_COVERED)
 ifneq ($(words $(SHARDED)),$(words $(sort $(SHARDED))))
-$(error a test is in two SHARD_<k> lists)
+$(error a test is in two of the SHARD_<k>, PARITY_RUN and RV32_COVERED lists)
 endif
 ifneq ($(filter-out $(TESTS),$(SHARDED)),)
-$(error SHARD_<k> or PARITY_RUN name tests not in TESTS: $(filter-out $(TESTS),$(SHARDED)))
+$(error SHARD_<k>, PARITY_RUN or RV32_COVERED name tests not in TESTS: $(filter-out $(TESTS),$(SHARDED)))
 endif
 SHARD ?=
 shard = $(if $(SHARD),$(if $(filter rest,$(SHARD)),$(filter-out $(SHARDED),$(1)),$(if $(filter $(SHARD),$(SHARD_IDS)),$(filter $(SHARD_$(SHARD)),$(1)),$(error SHARD=$(SHARD) is neither rest nor one of $(SHARD_IDS)))),$(1))

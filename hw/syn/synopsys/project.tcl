@@ -493,9 +493,8 @@ set SAIF_INST    [getenv SAIF_INST    ""]
 set SRAM_W_PORTS {wdata rdata}
 set SRAM_A_PORTS {addr waddr raddr}
 
-# Change these to calibrate SRAM estimation
-set SRAM_BIT_AREA 0.1   ; # um^2 per bit
-set SRAM_OH_AREA  100.0 ; # um^2 overhead (decoders, sense amps)
+# SRAM area estimation: the constants and the formula
+source [file join [file dirname [file normalize [info script]]] "sram_area.tcl"]
 
 # Validate environment
 if {$TOP eq ""}          { DIE "TOP not set" }
@@ -770,8 +769,11 @@ if {$use_mem_libs} {
           }
 
           if {$w ne "" && $d ne ""} {
-            set total_bits [expr $w * $d]
-            set est_area [expr ($total_bits * $SRAM_BIT_AREA) + $SRAM_OH_AREA]
+            # uniquify gave every instance a design of its own.
+            set inst [get_cells -hier -filter "ref_name==$d_name" -quiet]
+            set ports [sram_port_count [get_attribute [get_pins -of_objects $inst] name] $SRAM_A_PORTS]
+            if {$ports == 0} { DIE "no address port on $d_name: cannot estimate its area" }
+            set est_area [sram_macro_area $w $d $ports]
             set total_sram_area [expr $total_sram_area + $est_area]
 
             if {[catch { set_attribute $des area $est_area } err]} {
@@ -780,7 +782,7 @@ if {$use_mem_libs} {
               catch { set_attribute [current_design] area $est_area }
               current_design $saved_design
             }
-            puts "      > Estimated Area for $d_name ($w x $d): $est_area"
+            puts "      > Estimated Area for $d_name ($w x $d, $ports port(s)): $est_area"
           } else {
             puts "      > WARN: Could not derive DATAW/SIZE for $d_name. Area will be 0."
           }

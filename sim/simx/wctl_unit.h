@@ -22,6 +22,24 @@ class Scheduler;
 class FragOrder;
 #endif
 
+// A warp-control op's effect on the core-wide warp-control resources: the
+// barrier unit and the primitive-order merge. The SFU applies it as the shared
+// unit grants the op's request.
+struct WctlShared {
+  enum Frag : uint8_t { FRAG_NONE,
+                        FRAG_WAIT,
+                        FRAG_RELEASE };
+  uint32_t wid = 0;
+  bool bar_valid = false;
+  BarReq bar_req;
+  Frag frag = FRAG_NONE;
+
+  void set_bar(const BarReq &req) {
+    bar_valid = true;
+    bar_req = req;
+  }
+};
+
 // Warp-control sub-unit of the SFU. Handles WctlType ops (TMC, WSPAWN,
 // SPLIT, JOIN, BAR, PRED, WSYNC). Plain (non-SimObject) class owned by
 // SfuUnit; its tick is driven through SfuUnit's per-block input/output
@@ -33,10 +51,15 @@ public:
       , bar_req_out_(bar_req_out) {}
 
   // Execute `trace` and fill `ctl` with the warp-state update the scheduler
-  // applies. Returns whether a plain release (RELEASE) is due after the eop
-  // fires. Caller is responsible for the input/output channel push, sending
-  // `ctl` and the latency.
-  bool process(instr_trace_t *trace, WarpCtl *ctl);
+  // applies and `shared` with its effect on the shared resources. Returns
+  // whether a plain release (RELEASE) is due after the eop fires. Caller is
+  // responsible for the input/output channel push, sending `ctl` and the
+  // latency, and applying `shared`.
+  bool process(instr_trace_t *trace, WarpCtl *ctl, WctlShared *shared);
+
+  // Apply a granted request's effect on the barrier unit and the
+  // primitive-order merge.
+  void apply(const WctlShared &shared);
 
   // Whether `trace` needs a core-wide warp-control resource (the barrier unit,
   // wspawn, or warp retirement), which takes one request per cycle across all

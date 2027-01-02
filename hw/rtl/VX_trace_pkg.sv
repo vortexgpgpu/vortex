@@ -20,6 +20,10 @@ package VX_trace_pkg;
 
 `ifdef SIMULATION
 
+`ifdef SV_DPI
+    `include "dpi_trace.vh"
+`endif
+
     import VX_gpu_pkg::*;
 
     task trace_reg_idx(input int level, input logic [NUM_REGS_BITS-1:0] reg_id);

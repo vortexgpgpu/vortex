@@ -164,15 +164,22 @@ struct op_string_t {
 enum class RegType {
   None,
   Integer,
-  Float,
   Count
 };
+
+// Zfinx: FP operands name x registers. The one TCU operand a macro-op still
+// addresses implicitly, vx_wgmma's register A fragment, sits in block 1 (x56
+// up); the RTU ray window is a0..a7.
+inline constexpr RegType FpRegType = RegType::Integer;
+inline constexpr uint32_t FP_IMPLICIT_BASE = 32;
+inline constexpr uint32_t RTU_RAY_REG = 10;
 
 inline std::ostream &operator<<(std::ostream &os, const RegType& type) {
   switch (type) {
   case RegType::None: break;
-  case RegType::Integer: os << "x"; break;
-  case RegType::Float:   os << "f"; break;
+  case RegType::Integer:
+    os << "x";
+    break;
   default: assert(false);
   }
   return os;
@@ -416,6 +423,14 @@ enum class LsuType {
 #define LSU_WIDE_ENABLE
 #endif
 
+// An instruction may write a register group: 2 or 4 consecutive registers
+// aligned to their count, with one unit result. The scoreboard reserves the
+// group and the operand collector writes it, one register per GPR bank.
+// Built for every extension whose unit returns a group.
+#if defined(LSU_WIDE_ENABLE)
+#define WB_GROUP_ENABLE
+#endif
+
 struct IntrLsuArgs {
   uint32_t width : 3;
   uint32_t stride : 4;  // per-uop multiplier: 0 = regular LD/ST; 0..N-1 = packLD uop_idx
@@ -426,6 +441,7 @@ struct IntrLsuArgs {
   uint8_t wide = 0; // a wide load's words per thread (2, 4); width is the slot's (LW, LD)
 #endif
   uint8_t export_mask = 0; // vx_om_export: bit 0 = colour (rs2), bit 1 = depth (rs3)
+  uint8_t src_word = 0;    // a store's data word of rs2 (a packed fragment word, XLEN 64)
 };
 
 inline std::ostream &operator<<(std::ostream &os, const LsuType& type) {
@@ -600,8 +616,6 @@ enum class FpuType {
   FCMP,
   FSGNJ,
   FCLASS,
-  FMVXW,
-  FMVWX,
   FMINMAX,
 };
 
@@ -628,9 +642,9 @@ inline std::ostream &operator<<(std::ostream &os, const FpuType& type) {
   case FpuType::F2F:    os << "F2F"; break;
   case FpuType::FCMP:   os << "FCMP"; break;
   case FpuType::FSGNJ:  os << "FSGNJ"; break;
-  case FpuType::FCLASS: os << "FCLASS"; break;
-  case FpuType::FMVXW:  os << "FMVXW"; break;
-  case FpuType::FMVWX:  os << "FMVWX"; break;
+  case FpuType::FCLASS:
+    os << "FCLASS";
+    break;
   case FpuType::FMINMAX: os << "FMIN_MAX"; break;
   default:
     assert(false);
@@ -771,14 +785,14 @@ inline std::ostream &operator<<(std::ostream &os, const TexType& type) {
 //   sub-op=4 CB_RET release a yielded ray with an action code
 //                   (ACCEPT / IGNORE / TERMINATE). rs1 = action.
 enum class GfxwType {
-  CB_RET,     // funct3=6 sub0: release a parked callback context
-  TRACE,    // single-issue trace macro-op (expands to CFG/ORIGIN/DIR/ARM uops)
-  WAIT,     // single-op block — parks until terminal, returns status
-            // (parks/revives so it survives an async callback trap)
-  GETWF,    // FP windowed regfile read (collapses N contiguous
-            // float-slot vx_rt_get into one macro-op; callback read path)
-  GETW,     // GP twin of GETWF (integer slots, no NaN-box). vx_rt_wait
-            // reads t/u/v via GETWF and the IDs via GETW after the WAIT block.
+  CB_RET, // funct3=6 sub0: release a parked callback context
+  TRACE,  // single-issue trace macro-op (expands to CFG/ORIGIN/DIR/ARM uops)
+  WAIT,   // single-op block — parks until terminal, returns status
+          // (parks/revives so it survives an async callback trap)
+  GETWF,  // FP windowed regfile read (collapses N contiguous
+          // float-slot vx_rt_get into one macro-op; callback read path)
+  GETW,   // integer twin of GETWF (raw slots, no sign extension). vx_rt_wait
+          // reads t/u/v via GETWF and the IDs via GETW after the WAIT block.
 };
 
 struct IntrGfxwArgs {
@@ -832,10 +846,17 @@ inline std::ostream &operator<<(std::ostream &os, const CsrType& type) {
 enum class TcuType {
   WMMA,
   WGMMA,
-  WMMA_SP,   // Sparse variants live in distinct op_types so IntrTcuArgs
-  WGMMA_SP,  // doesn't carry a per-uop is_sparse bit.
-  TCU_LD,    // Warp-level metadata load. rd[4] selects sparse/MX namespace.
-  WG_COMMIT, // barrier arrival once the warp's earlier MMAs have read their operands
+  WMMA_SP,      // Sparse variants live in distinct op_types so IntrTcuArgs
+  WGMMA_SP,     // doesn't carry a per-uop is_sparse bit.
+  TCU_LD,       // Warp-level metadata load. rd[4] selects sparse/MX namespace.
+  WG_COMMIT,    // barrier arrival once the warp's earlier MMAs have read their operands
+  TMEM_LD,      // TMEM -> FP registers, one uop per register.
+  TMEM_ST,      // FP registers -> TMEM, one uop per register.
+  TMEM_ALLOC,   // rd = first column of rs1 TMEM columns, owned by the CTA; waits until they fit.
+  TMEM_DEALLOC, // Frees rs2 TMEM columns from column rs1.
+  TC_MMA,       // tcgen05.mma, one K step: rs1 instruction descriptor, rs2 A, rs3 B.
+  TC_COMMIT,    // tcgen05.commit: arrive (count rs2) on barrier rs1 after earlier ops.
+  TC_CP,        // tcgen05.cp: rs1 {columns, taddr}, rs2 source.
 };
 
 struct IntrTcuArgs {
@@ -849,6 +870,9 @@ struct IntrTcuArgs {
   uint32_t is_first_uop : 1; // set per-uop by tcu_uops expansion (C4)
   uint32_t is_last_uop  : 1;
   uint32_t is_setup_uop : 1; // WGMMA descriptor setup uop, no FEDP compute
+  uint32_t tmem_n : 6;       // TMEM_LD/ST register count
+  uint32_t tmem_idx : 5;     // TMEM_LD/ST uop register offset
+  uint32_t tmem_row : 1;     // TMEM_LD/ST: fragment shape (else one lane per thread)
 };
 
 // Helper: is_sparse derived from op_type (no per-uop bit).
@@ -859,6 +883,16 @@ inline bool tcu_is_sparse(TcuType t) {
 // Helper: WGMMA family (covers dense + sparse).
 inline bool tcu_is_wgmma(TcuType t) {
   return t == TcuType::WGMMA || t == TcuType::WGMMA_SP;
+}
+
+// Helper: TMEM transfers.
+inline bool tcu_is_tmem(TcuType t) {
+  return t == TcuType::TMEM_LD || t == TcuType::TMEM_ST;
+}
+
+// Helper: ops of the tensor-memory port (TMEM transfers, allocation, tc.*).
+inline bool tcu_is_tj_op(TcuType t) {
+  return tcu_is_tmem(t) || t == TcuType::TMEM_ALLOC || t == TcuType::TMEM_DEALLOC || t == TcuType::TC_MMA || t == TcuType::TC_COMMIT || t == TcuType::TC_CP;
 }
 
 // Helper: WMMA family (covers dense + sparse).
@@ -875,6 +909,27 @@ inline std::ostream &operator<<(std::ostream &os, const TcuType& type) {
   case TcuType::TCU_LD:     os << "TCU_LD"; break;
   case TcuType::WG_COMMIT:
     os << "WG_COMMIT";
+    break;
+  case TcuType::TMEM_LD:
+    os << "TMEM_LD";
+    break;
+  case TcuType::TMEM_ST:
+    os << "TMEM_ST";
+    break;
+  case TcuType::TMEM_ALLOC:
+    os << "TMEM_ALLOC";
+    break;
+  case TcuType::TMEM_DEALLOC:
+    os << "TMEM_DEALLOC";
+    break;
+  case TcuType::TC_MMA:
+    os << "TC_MMA";
+    break;
+  case TcuType::TC_COMMIT:
+    os << "TC_COMMIT";
+    break;
+  case TcuType::TC_CP:
+    os << "TC_CP";
     break;
   default:
     assert(false);
@@ -945,8 +1000,15 @@ enum class AddrType {
   IO
 };
 
+// The I/O window takes no atomic: an atomic other than LR there traps with a
+// store/AMO access fault (the atomic's check, as for a register-pair atomic
+// in the stack window) and performs nothing.
+inline bool in_io_window(uint64_t addr) {
+  return addr >= VX_MEM_IO_BASE_ADDR && addr < VX_MEM_IO_END_ADDR;
+}
+
 inline AddrType get_addr_type(uint64_t addr) {
-  if (addr >= VX_MEM_IO_BASE_ADDR && addr < VX_MEM_IO_END_ADDR) {
+  if (in_io_window(addr)) {
      return AddrType::IO;
   }
 #ifdef VX_CFG_EXT_OM_ENABLE
@@ -1331,6 +1393,18 @@ struct BarReq {
 #define BAR_ARRIVE_TX_ENABLE
 #endif
 
+// The RTL keeps a barrier's arrival count - 1 in BAR_SIZE_W bits, and an
+// arrive.expect_tx's in BAR_LOCAL_W bits (VX_gpu_pkg.sv). A larger count would
+// complete a generation early in the RTL and never in SimX, so both models stop
+// on it. The count is of arrivals, not warps: a warp may arrive more than once.
+constexpr uint32_t BAR_LOCAL_W = VX_CFG_TCU_UMMA_ENABLED ? log2ceil(VX_CFG_NUM_WARPS + 1)
+                                                         : std::max<uint32_t>(1, log2ceil(VX_CFG_NUM_WARPS));
+constexpr uint32_t BAR_NUM_CORES = VX_CFG_NUM_CORES * VX_CFG_NUM_CLUSTERS;
+constexpr uint32_t BAR_SIZE_W = std::max({BAR_LOCAL_W, std::max<uint32_t>(1, log2ceil(BAR_NUM_CORES)),
+                                          log2ceil(VX_CFG_MAX_BAR_EVENTS)});
+constexpr uint32_t BAR_MAX_ARRIVALS = 1u << BAR_SIZE_W;
+constexpr uint32_t BAR_MAX_TX_ARRIVALS = 1u << BAR_LOCAL_W;
+
 // A posted arrival on a local barrier, from a unit outside the warp-control
 // path (a TCU block's WG_COMMIT) to the barrier unit.
 struct BarArrive {
@@ -1338,6 +1412,7 @@ struct BarArrive {
   uint32_t count = 0;
   uint32_t phase = 0; // the phase the kernel expects the barrier to be in
   uint32_t wid = 0;
+  bool check_phase = true; // TC_COMMIT carries no phase.
 };
 
 struct GbarResume {
@@ -1383,10 +1458,13 @@ struct WarpCtl {
 
 // The draw kick from the KMU to a cluster's raster engine: a grid-less launch
 // is a draw, and its fragment launches belong to the draw's context and start
-// at the program image base, as a CTA does.
+// at the program image base, as a CTA does. The fragment shader is in the same
+// image, so its launches take the image's register count (VX_DCR_KMU_NUM_REGS,
+// which the RTL raster launch snoops).
 struct FrameKick {
   uint8_t ctx_id;
   uint64_t startup_pc;
+  uint32_t num_regs;
 };
 
 // The RTU and the primitive-order merge observe warp starts: a warp's active
@@ -1415,5 +1493,6 @@ using MemArbiter  = TxRxArbiter<MemReq, MemRsp>;
 using MemCrossBar = TxRxCrossBar<MemReq, MemRsp>;
 using MemReqSlice = RegSlice<MemReq>;
 using MemRspSlice = RegSlice<MemRsp>;
+using MemReqMerge = RegMerge<MemReq>;
 
 }

@@ -65,7 +65,10 @@ subsystem has five load-bearing properties:
    (`VX_DCR_MMU_SATP_LO/HI`) the runtime programs once before the first launch.
    The high write commits the address space: it fans `satp` to every
    walker, flushes every TLB level through a done-tree, and arms a clean
-   fault report. The per-core `satp` CSR is a readback mirror only.
+   fault report. Every high write flushes, the same root included, and
+   nothing else does: the TLBs and the walk cache keep their entries
+   across kernel launches, in SimX as in the RTL. The per-core `satp` CSR
+   is a readback mirror only.
 
 Faults are **reported, not trapped**. A structural fault in the walker
 (invalid PTE, no leaf, misaligned superpage) kills the parked accesses so the
@@ -292,10 +295,16 @@ is `{lane, req_fields}`). Its four operations:
    kept per entry for the drain.
 4. **Drain.** One token per cycle. The drain selection is computed one cycle
    ahead from `(valid ∧ filled) | landing fill`, rotated by a pointer that
-   advances past each pop, and presented as the RAM read address — so the
-   token and payload RAMs read with registered addresses and add no latency,
-   and an entry fed a steady join stream cannot starve the others. An entry
-   frees when its queue empties.
+   advances past each pop a cycle late (an entry can win two pops in a row),
+   and presented as the RAM read address — so the token and payload RAMs
+   read with registered addresses and add no latency, and an entry fed a
+   steady join stream cannot starve the others. A pop waits for the token's
+   lane (`drain_ready`): its output stage for a replay, its kill-response
+   buffer for a kill; until then the pointer holds, so the held entry
+   stays selected unless a fill lands on an entry nearer the pointer, and
+   one token drains a cycle. The selected entry frees
+   when its queue empties with no push that cycle; an entry freeing this
+   cycle can still be selected for one dead cycle.
 
 The associative state (`valid`, `vpn`, `issued`, `filled`, `fault`) is
 flip-flops, because an all-entry parallel compare cannot come from an
@@ -446,8 +455,8 @@ flush sequencer takes it as a device-scope round, draining the OM's fragments an
 the ocache's writes into the L2 before invalidating. Only then does the
 cluster flush the `cmmu` TLB those writes went through; the cluster's
 `mmu_flush_done` waits on the L2 TLB and on `cmmu`. `cmmu.empty` joins the
-cluster `busy`. With both units, the raster's early-Z depth reads go through
-the ocache and so through `cmmu` too; its enable (`OM_EARLYZ_SAFE`) and depth
+cluster `busy`. With both units, the raster's early-Z depth reads and writes go
+through the ocache and so through `cmmu` too; its mode (`OM_EARLYZ_SAFE`) and depth
 function reset off, so a draw that never programs the OM depth state reads no
 depth buffer. As for TEX, the raster and OM buffer-base fields
 (`RASTER_ADDR_BITS`, `OM_ADDR_BITS`) widen to 26 bits on Sv32 under VM.
@@ -475,11 +484,13 @@ elastic slice (`OUT_BUF = 3`). The id therefore grows deterministically
 ```
 L1_TLB_ID_WIDTH      = clog2(L1_TLB_MSHR_SIZE)                 the L1 miss-station slot
 TLB_SOCKET_ID_WIDTH  = L1_TLB_ID_WIDTH + sel(SOCKET_NUM_MMUS)   + {dMMU, iMMU[, unit MMU]}
-TLB_CLUSTER_ID_WIDTH = TLB_SOCKET_ID_WIDTH + sel(CLUSTER_NUM_TLB_PORTS) + socket [or cluster unit MMU]
+TLB_CLUSTER_ID_WIDTH = TLB_SOCKET_ID_WIDTH + sel(L2_TLB_PORT_INPUTS)    + socket [or cluster unit MMU] within its port
+L2_TLB_PORT_INPUTS   = cdiv(CLUSTER_NUM_TLB_PORTS, L2_TLB_NUM_PORTS)
 ```
 
 The socket arbiter merges the dMMU, iMMU and (when present) unit MMU ports onto `cluster_tlb_bus_if`,
-the cluster arbiter merges every socket onto the cluster TLB's client port.
+the cluster arbiter merges every socket onto the cluster TLB's client port (with `L2_TLB_NUM_PORTS`
+above 1, one arbiter per lookup port, over the sockets that port serves; §5).
 A fill routes back to exactly one L1 slot with no table lookups anywhere.
 
 ---
@@ -498,8 +509,21 @@ one-request-per-cycle lookup engine in front of the walker:
 - **Main array.** `NUM_ENTRIES / NUM_WAYS` sets
   (`VX_CFG_L2_TLB_SIZE` 512, `VX_CFG_L2_TLB_NUM_WAYS` 4), one LUTRAM row per
   set holding every way's `{tag, ppn, flags}`, `set = vpn[SET_SEL_BITS-1:0]`,
-  `tag = vpn[VPN_W-1:SET_SEL_BITS]`. 4 KB pages only. Victim: first invalid
+  `tag = vpn[VPN_W-1:SET_SEL_BITS]`. 4 KB pages only by default. Victim: first invalid
   way, else first non-MRU, else way 0 with the set's MRU bits cleared.
+- **2 MB entries in the main array** (`VX_CFG_L2_TLB_MEGA_IN_SET`, off). A
+  level-1 fill also installs in the main array, indexed and tagged by its 2 MB
+  page number `mvpn = vpn >> LEVEL_BITS` and marked by a per-way level bit
+  (`{lvl, tag, ppn, flags}`). A copy of the array gives a second read port
+  that probes set `mvpn[SET_SEL_BITS-1:0]` on the same pipe tail as the 4 KB
+  set, so the lookup latency is unchanged; a 4 KB way matches only with
+  `lvl = 0`, a 2 MB way only with `lvl = 1`. The megapage side array still
+  takes the fill as it lands, which covers the one-cycle install window. Use:
+  working sets above `MEGA_SIZE × 2 MB` (16 MB) mapped with 2 MB pages
+  (`VORTEX_VM_MEGAPAGE_HEAP=1`), which otherwise walk on every side-array
+  miss; with it the array reaches 512 × 2 MB. Cost: the second LUTRAM copy
+  and four tag compares. (The sizes are Sv39's; a level-1 page is 4 MB on
+  Sv32, where the same mechanism applies.)
 - **Megapage side array.** A `VX_tlb_cam` of `VX_CFG_L2_TLB_MEGA_SIZE` (8)
   entries, probed in parallel with the set array, holds every fill whose
   `level ≠ 0`. One entry covers its whole superpage. The head retires
@@ -515,6 +539,21 @@ one-request-per-cycle lookup engine in front of the walker:
   the copy its walk id selects, not through the id → VPN → set-row select.
 - **Response arbitration.** Pipe-head hits and miss-station drains share the
   single client response port through a `VX_stream_arb` (`OUT_BUF = 2`).
+- **Lookup ports** (`VX_CFG_L2_TLB_NUM_PORTS`, 1). With `N > 1` ports the
+  cluster arbiter splits into `N`: port `p` arbitrates the sockets
+  `s ≡ p (mod N)` (the cluster unit MMU counts as socket `NUM_SOCKETS`).
+  Each port has its own lookup pipe, its own copy of the main array (and of
+  the 2 MB probe copy with `L2_TLB_MEGA_IN_SET`) as its read port, its own
+  stage R and its own response arbiter, so the TLB takes, retires and
+  answers `N` lookups a cycle. The ports share the install path, the per-set
+  `{valid, mru}` state (each port bumps its own hit), the megapage CAM (one
+  probe per port) and the miss station: one miss allocates per cycle,
+  granted round-robin over the ports, and the token carries the port index,
+  so a fill's responses drain through the response arbiter of each
+  requester's port. Use: many SMs whose L1/unit TLBs miss at once into a
+  cluster TLB that hits (random texture or BVH traffic over 2 MB pages, after
+  `L2_TLB_MEGA_IN_SET`), where one lookup a cycle for all SMs is the bound.
+  Cost: `N − 1` more array copies, compares, pipes and response arbiters.
 - **Update order.** A fill and a same-set hit in one cycle resolve
   fill-before-hit; `set_hit_fire` bumps MRU only when the head actually
   retires.
@@ -623,7 +662,8 @@ through a `VX_stream_arb` (`OUT_BUF = 2`). `empty = no walker active`;
    One line read per level through the L2 cache; stepping from level 1 to 0
    writes the walk cache. The leaf returns `{id = k, level, ppn, flags}`.
 7. **Cluster fill.** The entry installs into the set array (level 0) or the
-   megapage CAM, and slot `k` drains one response per attached token through
+   megapage CAM (and, with `L2_TLB_MEGA_IN_SET`, a level-1 entry also into
+   the set array), and slot `k` drains one response per attached token through
    the response arbiter.
 8. **L1 fill.** The arbiters peel their index bits; `{id = s, …}` lands in
    the L1 miss station, installs into the CAM, and slot `s` drains token A
@@ -641,7 +681,7 @@ T_L2hit ≈ T_arb↑ + LATENCY + T_arb↓ + T_drain
 T_walk  ≈ T_L2hit + Σ_levels (T_L2cache(PTE) + 3)      levels = PT_LEVELS, or 1 after a walk-cache hit
 ```
 
-The SimX model charges the same shape (§9), and the `model_parity` cases in
+The SimX model charges the same shape (§9), and the `sim_gate` cases in
 §12 keep the two within tolerance.
 
 ---
@@ -691,12 +731,12 @@ already drained, so no completion handshake crosses the socket boundary. This
 is what keeps `satp`, flush, and fault ports off the socket interface — only
 the miss/fill bus crosses it.
 
-### 8.3 The kernel's `csrw satp`
+### 8.3 The `satp` CSR
 
-`__vx_cta_entry` in [`vx_start.S`](../../sw/kernel/src/vx_start.S) still
-writes the `satp` CSR with the page-table base and mode. In RTL
-`sched_csr_if.csr_satp` is a readback mirror that `VX_core` explicitly
-ignores; in SimX `CsrUnit` stores it for `csrr` and drives nothing. The DCR
+The kernel does not write `satp`: the host programs the DCR pair, and every
+core's `VX_dcr_data` keeps a copy that the `satp` CSR reads back
+(`sched_csr_if.csr_satp`, a stable CSR value). A `csrw satp` is ignored. SimX
+fans the DCR value to every core's `CsrUnit` from `Socket::set_satp`. The DCR
 pair is the single source of truth on both targets, which is what makes a
 launch-time root change atomic across every TLB level.
 
@@ -767,17 +807,36 @@ units bound through ports:
 - **`Mmu`** ([`mmu.cpp`](../../sim/simx/mem/mmu.cpp)) — the L1 stage.
   `ReqIn/ReqOut` per port, a `Tlb` CAM (`mmu_tlb.cpp`, MRU replacement,
   superpage splice), an `L1_TLB_MSHR_SIZE`-entry miss station with two parked
-  requests per entry, per-port replay queues that drain ahead of new input,
-  per-port kill-response queues, a one-entry permission-fault slot per port
+  requests per entry, a two-entry kill-response buffer per port, a one-entry
+  permission-fault slot per port
   (a port stalls its next fault while it is full), and the
   `TlbMissOut/TlbFillIn` link. Fills install, then re-check each parked
-  request's own permission and either replay it translated or kill it. With
+  request's own permission and either replay it translated or kill it. An
+  install is seen by lookups from the cycle after its fill, as the RTL's
+  registered entries and match vectors are. The drain selection and its
+  lagging pointer, an entry's queue room and each port's parked count are
+  taken as the cycle starts, as the RTL registers them, so a port's hit joins
+  its page's entry while the port's last parked request is draining. The
+  drain waits for its lane, as the RTL's `drain_ready`: a replay pops only
+  when the lane's output stage takes it, a kill that owes a response only
+  while the lane's kill buffer held fewer than two as the cycle started.
+  Until then the entry stays live and the pointer holds: the held entry
+  stays selected unless a fill lands on an entry nearer the pointer. With
   writing data-side clients a flush token holds while its port has requests
-  in the miss station. With a registered reply (the unit MMU) each response
-  leaves a cycle late; otherwise responses pass through. The DXA's gmem
+  in the miss station. Each port is its client's two-entry output buffer,
+  ahead of the lane's two-entry input stage; both readies are registers, so a
+  slot the lookup frees reaches the client two cycles later, as in the RTL.
+  A new request spends a cycle in the input stage, then
+  is looked up at its port's head: a hit or bypass takes the output register
+  that cycle and a miss bids to park, one request a cycle per lane, as in the
+  RTL's lane. A replay takes the output register first, and the hit or bypass
+  it displaces follows a cycle later. With a
+  registered reply (the unit MMU) each response leaves a cycle late;
+  otherwise responses pass through. The DXA's gmem
   output carries its own request register under VM, as in the RTL.
-  The dcache flush needs no MMU wait: SimX flushes the caches from the host
-  after the run has drained, when every MMU is already empty. The socket's
+  A core's dcache flush token waits, as its barrier does, for the core's dMMU
+  lanes and links ([cache_subsystem.md §7](cache_subsystem.md#7-the-simx-model)).
+  The socket's
   dMMU and iMMU serve all its cores, core `c` on ports `c × N` to
   `c × N + N − 1`; the dMMU sends each core's SFU the level of its own lanes
   (`ClientIdleOut`: nothing in their input stages, in their output registers
@@ -793,15 +852,35 @@ units bound through ports:
   as the RTL's barrier reads the core's same-cycle dcache request valids
   beside `dcache_path_fenced`.
 - **`L2Tlb`** ([`tlb_l2.cpp`](../../sim/simx/mem/tlb_l2.cpp)) — one request
-  per tick accepted round-robin over clients into a pipe that retires after
-  `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first, then the
-  set-associative array; an MSHR with up to four requesters per entry; fills
-  fan out one response per tick.
+  per tick per lookup port (`L2_TLB_NUM_PORTS`; a client's port is its
+  socket's, as in the RTL) accepted round-robin over the port's clients into
+  that port's pipe, which retires after
+  `VX_CFG_L2_TLB_LATENCY` ticks; megapage `Tlb` probed first (an install
+  seen from the cycle after its fill, as in the L1), then the
+  set-associative array (with `L2_TLB_MEGA_IN_SET`, its 4 KB set and its
+  2 MB set in the same tick); an MSHR with up to four requesters per entry,
+  one allocation per tick granted round-robin over the ports, a new entry
+  issuing its walk from the next cycle (its valid bit is registered). A
+  filled entry drains one requester a cycle on the RTL's registered schedule
+  (the selection a cycle ahead, its pointer a cycle late) and stays joinable,
+  a faulted one included, until the drain selects it empty. Each port's
+  response arbiter takes its lookup hit or the drained response for one of
+  its requesters, round-robin, into a two-entry buffer whose ready is a
+  register; the drain waits for it, as the RTL's `drain_ready`.
 - **`Ptw`** ([`ptw.cpp`](../../sim/simx/mem/ptw.cpp)) — `PTW_NUM_WALKERS`
   walkers with the `W_IDLE/W_REQ/W_WAIT/W_FILL` machine, the same structural
   fault rules, the same walk cache (tag = `vpn >> LEVEL_BITS`, written on the
-  1 → 0 step), PTE fetches on a dedicated `MemReqOut` port demuxed by
-  walker index in the tag, and the first-fault latch.
+  1 → 0 step, seen by the next cycle's dispatch), PTE fetches on a dedicated
+  `MemReqOut` port demuxed by walker index in the tag, one a cycle
+  round-robin, and the first-fault latch. It keeps the RTL's walker cycles
+  (§7): with several walkers a PTE response reaches its walker through the
+  PTE port arbiter's response register, the walker's next state is
+  registered, and its result leaves through the result arbiter's output
+  register, one a cycle round-robin; the walker takes a new walk the cycle
+  after its result leaves. With one walker both registers are wires. The
+  clusters' walker links meet in `PtwMux`, registered both ways as the RTL's
+  device arbiter; with one cluster that arbiter is a wire and the cluster's
+  link binds to the walker directly.
 
 Wiring ([`cluster.cpp`](../../sim/simx/cluster.cpp)): every socket's dMMU and
 iMMU ([`socket.cpp`](../../sim/simx/socket.cpp)), created after its L1 caches
@@ -809,7 +888,13 @@ and ahead of its cores so a response passes through in the cycle it arrives,
 are clients of the cluster `L2Tlb`, followed by each socket's unit
 `Mmu` ([`socket.cpp`](../../sim/simx/socket.cpp)) and the cluster's unit `Mmu`
 in front of the rcache / ocache, placed as in the RTL
-between the tcache / rtcache / DXA gmem ports and the socket arbiter; `set_satp`
+between the tcache / rtcache / DXA gmem ports and the socket arbiter. Each
+client's miss/fill link is bound with the RTL's registered stages: a miss
+pays the miss station's issue register plus one per arbiter level it climbs
+(the socket's, then the cluster's when it has more than one port), a fill
+the same arbiter levels on the way down; a miss parks from the cycle after
+it enters its input stage, and a filled entry drains from the cycle after
+its fill. `set_satp`
 flushes its TLB and invalidates the unit caches (`Cache::invalidate`; the
 ocache writes through and holds no write between launches); the `Ptw` shares L2-cache port 0
 with socket 0 through a **priority** arbiter that favours PTE fetches — every
@@ -867,8 +952,8 @@ Testing knobs: `VORTEX_RANDOMIZE_VA=0|1` and `VORTEX_VA_SEED=N` (§8.4);
 identity VA, as GPU drivers back allocations with 2 MB pages, so a buffer costs
 no TLB entry per 4 KB page (per-buffer access flags are not enforced, and it
 cannot be combined with `VORTEX_RANDOMIZE_VA`);
-`VX_CFG_VM_ADDR_MODE=BARE` in `CONFIGS` builds the VM hardware but runs
-untranslated.
+No build flag selects SATP BARE mode: `VX_VM_ADDR_MODE` (`VX_types.toml`)
+is fixed by XLEN (SV32 or SV39).
 
 ---
 
@@ -884,6 +969,8 @@ untranslated.
 | `VX_CFG_L1_TLB_MSHR_SIZE` | 4 | L1 miss-station entries (distinct outstanding VPNs); 2 tokens each |
 | `VX_CFG_L2_TLB_SIZE` / `NUM_WAYS` | 512 / 4 | cluster TLB set array |
 | `VX_CFG_L2_TLB_MEGA_SIZE` | 8 | cluster TLB superpage CAM |
+| `VX_CFG_L2_TLB_MEGA_IN_SET` | 0 | 1: 2 MB fills also install in the set array (second read port) |
+| `VX_CFG_L2_TLB_NUM_PORTS` | 1 | cluster TLB lookup ports (one array copy each); socket `s` uses port `s mod N` |
 | `VX_CFG_L2_TLB_MSHR_SIZE` | 8 | cluster miss-station entries; 4 tokens each |
 | `VX_CFG_L2_TLB_LATENCY` | 4 | cluster lookup-pipe depth |
 | `VX_CFG_PTW_NUM_WALKERS` | 2 | independent walkers per cluster |
@@ -906,7 +993,6 @@ sizes must be powers of two ≥ 2 (static asserts).
 | case | app / mode | exercises |
 |---|---|---|
 | `isa-1..5` | sgemm, diverge, dogfood, raycast, gfx_draw3d | translated ISA and graphics workloads |
-| `isa-6..10` | same, `VX_CFG_VM_ADDR_MODE=BARE` | VM hardware built, translation off |
 | `tlb-stress-l1/l2/walk` | `vm_test -t0 -p1/32/128` | strided pages fitting L1 / L2 / neither, randomized VA |
 | `vm-fence` | `vm_test -t1` | stores + fence + peer reads across pages |
 | `vm-drain` | `vm_test -t2` | trailing stores visible to the host with no fence |
@@ -916,16 +1002,17 @@ sizes must be powers of two ≥ 2 (static asserts).
 | `tlb-concurrent`, `mc-l2-amo`, `mc-l3` | 2–4 cores, L2 / L3 | shared cluster TLB and walker across cores and cache levels |
 | `vm-fault` | `vm_fault -t0` | unmapped page → device error and first-fault report |
 | `vm-sparse` | `vm_sparse`, `EXT_A` | null translations: unbound pages read 0 and drop stores and atomics, rebinds, two pages on one, CP copies; code at the end of a page before an unmapped one |
-| `parity-vm-sgemm/vecadd/sparse` | `check: model_parity` | exact instret + cycles within tolerance, simx vs rtlsim |
-| `parity-vm-vecadd-wide-socket2` | `check: model_parity`, two cores per socket | the socket dMMU and iMMU shared by both cores' lanes |
+| `parity-vm-sgemm/vecadd/sparse` | `check: sim_gate` | exact instret + cycles within tolerance, simx vs rtlsim |
+| `parity-vm-vecadd-wide-socket2` | `check: sim_gate`, two cores per socket | the socket dMMU and iMMU shared by both cores' lanes |
 | `vm-rtu` | `rt_smoke`, `EXT_RTU`, randomized VA | rtcache misses through the socket unit MMU |
 | `vm-dxa` | `sgemm2_dxa`, `EXT_DXA`, randomized VA | DXA gmem reads through the socket unit MMU |
-| `parity-vm-rt_raycast`, `parity-vm-dxa_copy` | `check: model_parity`, RTU + DXA | unit-MMU timing, simx vs rtlsim |
+| `vm-dxa_overlap-row` | `dxa_overlap`, 3 DXA workers on 2 ports, row packing, 2 contexts, randomized VA | translation on both DXA read ports, an uneven worker split |
+| `parity-vm-rt_raycast`, `parity-vm-dxa_copy` | `check: sim_gate`, RTU + DXA | unit-MMU timing, simx vs rtlsim |
 | `vm-tex` | `gfx_tex`, `EXT_TEX`, randomized VA | tcache misses through the socket unit MMU |
-| `parity-vm-gfx_tex` | `check: model_parity`, TEX | unit-MMU texture timing, simx vs rtlsim |
+| `parity-vm-gfx_tex` | `check: sim_gate`, TEX | unit-MMU texture timing, simx vs rtlsim |
 | `vm-raster` | `gfx_raster`, `EXT_RASTER` + `EXT_OM`, randomized VA | rcache misses through the cluster unit MMU |
 | `vm-om` | `gfx_om -d -b`, `EXT_RASTER` + `EXT_OM`, randomized VA | ocache reads and write-throughs through the cluster unit MMU |
-| `parity-vm-gfx_raster`, `parity-vm-gfx_om` | `check: model_parity`, RASTER + OM | cluster-unit-MMU timing, simx vs rtlsim |
+| `parity-vm-gfx_raster`, `parity-vm-gfx_om` | `check: sim_gate`, RASTER + OM | cluster-unit-MMU timing, simx vs rtlsim |
 
 `vm_fault -t1` (a store to a read-only page) is not in CI: it needs the
 L1 permission-fault *report*, which the RTL does not surface (§9, §13).
@@ -955,7 +1042,7 @@ Grades: ✅ done · ⚠️ partial · ❌ pending.
 | Multi-walker, level-counted PTW with walk cache | ✅ | Sv32 and Sv39 from one RTL |
 | Superpage fills preserved at every level | ✅ | level stored, splice on hit |
 | Structural fault kill + first-fault DCR report | ✅ | walker faults only |
-| Single DCR translation root, flush done-tree, socket snoop | ✅ | `csrw satp` is a mirror |
+| Single DCR translation root, flush done-tree, socket snoop | ✅ | the `satp` CSR reads the DCR value back |
 | Host-shadowed page tables, batched PT flush, randomized VA | ✅ | `VMManager` |
 | Emulation CP MMU-aware DMA | ✅ | `cp_translate_page`, per page |
 | Null translations for sparse reservations | ✅ | RTL + SimX + CP; `VX_MEM_SPARSE`, `vx_buffer_bind` |

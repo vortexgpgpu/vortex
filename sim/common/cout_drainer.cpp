@@ -46,7 +46,7 @@ void CoutDrainer::tick() {
   bool advanced = false;
   for (uint32_t s = 0; s < SLOTS; ++s) {
     const uint32_t rd = rd_[s];
-    // Surface lost-byte deltas — kernel atomically bumps lost[slot] on a
+    // Surface lost-byte deltas — kernel bumps lost[slot] on a
     // full-ring drop; host reports the delta and remembers the latest.
     if (lost[s] != lost_seen_[s]) {
       uint32_t delta = lost[s] - lost_seen_[s];

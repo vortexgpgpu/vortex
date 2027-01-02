@@ -18,7 +18,11 @@
 module VX_mem_req_pending #(
     parameter NUM_INPUTS  = 1,
     parameter NUM_OUTPUTS = 1,
-    parameter SIZE        = 8 * NUM_OUTPUTS + 2 * NUM_INPUTS // bound on the requests the section can hold
+    parameter SIZE        = 8 * NUM_OUTPUTS + 2 * NUM_INPUTS, // bound on the requests the section can hold
+    // empty after the count's registers, for a reader whose path is already
+    // deep: never early, and at most one cycle late (true once nothing is
+    // held and nothing entered in the last cycle)
+    parameter LAG_EMPTY   = 0
 ) (
     input wire                   clk,
     input wire                   reset,
@@ -40,10 +44,55 @@ module VX_mem_req_pending #(
         end
     end
 
-    // Over a few inputs their count is one LUT and the sum after it is
-    // shallow. Over more, the count is a tree, and empty is kept to one
-    // compare after it.
-    if (NUM_INPUTS <= 5) begin : g_narrow
+    if (LAG_EMPTY != 0) begin : g_lag
+
+        localparam INCRW = `CLOG2(NUM_INPUTS+1);
+        localparam DECRW = `CLOG2(NUM_OUTPUTS+1);
+        localparam SIZEW = `CLOG2(SIZE+1);
+
+        wire [INCRW-1:0] in_cnt;
+        wire [DECRW-1:0] out_cnt;
+        `POP_COUNT(in_cnt, in_fire_r);
+        `POP_COUNT(out_cnt, out_fire_r);
+
+        // The counts are registered and the count steps from registers, so
+        // count_r holds the requests as of the handshakes three cycles back.
+        // A request leaves no earlier than the cycle it enters, so the count
+        // never goes below zero.
+        reg [INCRW-1:0] in_cnt_r;
+        reg [DECRW-1:0] out_cnt_r;
+        reg [SIZEW-1:0] count_r;
+        wire [SIZEW-1:0] count_n = count_r + SIZEW'(in_cnt_r) - SIZEW'(out_cnt_r);
+
+        // Nothing held after the handshakes two cycles back and nothing taken
+        // since: outputs since then can only have emptied the section
+        // further. The compare reads only registers, so it is registered from
+        // their next values: the same value on every cycle, and empty is that
+        // register and the last cycle's inputs.
+        reg held_none_r;
+        always @(posedge clk) begin
+            if (reset) begin
+                in_cnt_r    <= '0;
+                out_cnt_r   <= '0;
+                count_r     <= '0;
+                held_none_r <= 1'b1;
+            end else begin
+                in_cnt_r    <= in_cnt;
+                out_cnt_r   <= out_cnt;
+                count_r     <= count_n;
+                held_none_r <= ((SIZEW+1)'(count_n) + (SIZEW+1)'(in_cnt) == (SIZEW+1)'(out_cnt));
+            end
+        end
+        `RUNTIME_ASSERT(held_none_r == ((SIZEW+1)'(count_r) + (SIZEW+1)'(in_cnt_r) == (SIZEW+1)'(out_cnt_r)),
+            ("runtime error: registered empty compare differs from the counters"))
+
+        assign empty = held_none_r && ~(| in_fire_r);
+
+    end else if (NUM_INPUTS <= 5) begin : g_narrow
+
+        // Over a few inputs their count is one LUT and the sum after it is
+        // shallow. Over more (g_wide), the count is a tree, and empty is kept
+        // to one compare after it.
 
         localparam INCRW = `CLOG2(NUM_INPUTS+1);
         localparam DECRW = `CLOG2(NUM_OUTPUTS+1);

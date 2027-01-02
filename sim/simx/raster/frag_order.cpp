@@ -44,7 +44,7 @@ FragOrder::Footprint FragOrder::footprint(const FragLaunch &launch) {
   const uint32_t quads = launch.lanes / kQuadLanes;
   Footprint fp;
   for (uint32_t q = 0; q < quads && q < VX_CFG_NUM_THREADS / kQuadLanes; ++q) {
-    uint64_t stamp = frag_stamp::gather(launch.lane_words, q * kQuadLanes);
+    const auto stamp = frag_stamp::gather(launch.lane_words, q * kQuadLanes);
     uint32_t qy = uint32_t(stamp >> (frag_stamp::kPidBits + frag_stamp::kMaskBits)) & kPosMask;
     uint32_t qx = uint32_t(stamp >> (frag_stamp::kPidBits + frag_stamp::kMaskBits + frag_stamp::kPosBits)) & kPosMask;
     fp.sig |= uint64_t(1) << ((qy & (kSigDim - 1)) * kSigDim + (qx & (kSigDim - 1)));

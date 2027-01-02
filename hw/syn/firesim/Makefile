@@ -189,7 +189,7 @@ include $(VORTEX_HOME)/hw/syn/extensions.mk
 # resolved XCONFIGS here replaces those computations with the generator's report
 # values -- which sets the memory port counts to zero and yields a design with no
 # memory interface at all.
-TYPE_DEFINES := $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
+TYPE_DEFINES := $(filter -DVX_CFG_TCU_FEDP_TYPE_% -DVX_CFG_FPU_TYPE_%,$(XCONFIGS))
 
 # The same defines every other synthesis flow passes (hw/syn/xilinx, hw/syn/altera).
 # VX_dp_ram and VX_sp_ram gate all block-RAM inference behind SYNTHESIS, and
@@ -266,7 +266,7 @@ endif
 # Synthesis resolves the unit types as a synthesis build: TYPE_DEFINES comes from
 # a resolution without SYNTHESIS, which picks the simulation FPU (STD) over the
 # FPGA one (DSP) and would hand synthesis a different design than Vortex's.
-SYNTH_TYPE_DEFINES := $(filter -DVX_CFG_TCU_TYPE_% -DVX_CFG_FPU_TYPE_%,$(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN) $(SYNTH_DEFINES) $(PLATFORM_DEFINES)))
+SYNTH_TYPE_DEFINES := $(filter -DVX_CFG_TCU_FEDP_TYPE_% -DVX_CFG_FPU_TYPE_%,$(call vx_xconfigs,$(CONFIGS) -DVX_CFG_XLEN=$(XLEN) $(SYNTH_DEFINES) $(PLATFORM_DEFINES)))
 GEN_CFLAGS := -DVX_CFG_XLEN=$(XLEN) -DVX_CFG_XLEN_$(XLEN) $(CONFIGS) $(SYNTH_TYPE_DEFINES) $(PLATFORM_DEFINES) $(SYNTH_DEFINES) $(RTL_INCLUDE)
 
 # Defines arrive on the command line, which no file timestamp reflects, so a
@@ -329,7 +329,7 @@ incdirs:
 # the constant-parameter failure that ruled flattening out for Verilator is an
 # elaboration behaviour, not a synthesis one.
 
-# The shared AFU shell (VX_afu_wrap and its control, demux, drain and reset
+# The shared AFU shell (Vortex_gpu and its control, demux, drain and reset
 # modules) is a second kernel top. It arrives here only because its directory is
 # on the include path for the shared port macros in vortex_afu.vh, and leaving it
 # in gives Vivado two candidate tops, which makes it elaborate modules standalone
@@ -367,11 +367,8 @@ $(VIVADO_SRCS_LIST): $(RTL_SRCS)
 	@# the RAM fold runs here, not in gen_sources.sh (-F), so it patches the sources as read
 	$(RAM_FOLD_PYTHON) $(SCRIPT_DIR)/ram_fold.py --top VX_firesim_wrap --report $(VIVADO_SRCS_DIR)/ram_fold.rpt \
 		--diff $(VIVADO_SRCS_DIR)/ram_fold.diff $$(grep -E '\.s?v$$' $(VIVADO_SRCS_LIST))
-	@# gen_sources.sh lists packages in find(1) order, which is directory order,
-	@# not dependency order. Synthesis reorders on its own; a simulator compiles
-	@# the list as given. Under -DSIMULATION VX_trace_pkg imports VX_gpu_pkg, and
-	@# with trace first xsim failed on "'VX_gpu_pkg' is not declared". Put the
-	@# packages in the dependency order the metasim list already uses.
+	@# gen_sources.sh lists packages in import order; this puts them in the
+	@# metasim list's order too, so both lists compile the packages alike.
 	@{ grep '^+' $(VIVADO_SRCS_LIST); \
 	   for p in $(PKG_ORDER); do grep "/$$p$$" $(VIVADO_SRCS_LIST); done; \
 	   grep -v '^+' $(VIVADO_SRCS_LIST) | grep -vE '/($(subst $(space),|,$(PKG_ORDER)))$$'; \
