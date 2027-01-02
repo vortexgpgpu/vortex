@@ -479,7 +479,7 @@ address generator (⑥).
 ### 4.3 Swizzled destination
 
 With `VX_CFG_TCU_SWIZZLE_ENABLE`, a row-major transfer whose `SWIZZLE` field
-is `Wgmma` lands in the layout a swizzled WGMMA descriptor reads
+is `Wgmma` lands in the layout a swizzled WGMMA or `tc.mma` descriptor reads
 ([tensor_core_wgmma_engine.md §2.4](tensor_core_wgmma_engine.md)): the byte at
 row-major LMEM address `a` goes to `a ^ (((a / R) mod P) * S)`, `S` the WGMMA
 K-slice, `R` the LMEM bank row and `P = R / S` (1 when a slice is narrower

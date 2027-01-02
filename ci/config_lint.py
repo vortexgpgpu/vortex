@@ -272,7 +272,7 @@ def completeness_errors(ctx):
 
 def _requires_of(ctx, enum):
     """The knobs whose [[require]] names a knob the toml derives from `enum`
-    (one side of the choice needs them, e.g. the swizzle needs WGMMA)."""
+    (one side of the choice needs them, e.g. the swizzle needs WGMMA or UMMA)."""
     derived = {k for k, v in ctx.cfg.toml_defs.items()
                if isinstance(v, str) and re.search(r"\$%s(_\w+)?\b" % re.escape(enum), v)}
     return {name for name, deps in ctx.cfg.requires if set(deps) & derived}

@@ -1,8 +1,8 @@
 # sim_gate, variants: the image of the pull-request suites (see sim_simt.yaml)
 # with one exclusive hardware choice taken the other way, one image per
-# variant. A choice that excludes the image's own (UMMA has no WGMMA
-# swizzling) cannot be a variant of the one image, but its cycles and its
-# SimX model still need the gate; nor can a memory mechanism the image leaves
+# variant. A choice that excludes the image's own (UMMA drives the tile
+# buffers in place of WGMMA) cannot be a variant of the one image, but its
+# cycles and its SimX model still need the gate; nor can a memory mechanism the image leaves
 # off (the H200 profiles' LMEM row engines, DXA ports and row packing, SM
 # groups and slice binding), an opt-in mode it leaves off, whose gain only a
 # case with it on holds, or a register file the image does not build. A case
@@ -41,6 +41,20 @@ tests:
   app: sgemm_tcu_umma
   args: -m64 -n64 -k256
   configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE -DUMMA -DUMMA_SPARSE -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2
+# UMMA with swizzled A and B: the tile buffers gather their rows, B's through
+# the ahead fetcher, which no other variant builds. A stage row fills a bank
+# row. The warps first read a stage the DXA wrote back with ordinary loads.
+- id: umma-swizzle
+  tier: nightly
+  app: sgemm_tcu_umma
+  args: -m64 -n64 -k256
+  touches: [hw/rtl/tcu/, hw/rtl/dxa/, hw/rtl/VX_gpu_pkg.sv, sim/simx/tcu/, sim/simx/dxa/, sim/simx/fragment_layout.h,
+            sw/kernel/include/vx_tensor, sw/kernel/include/vx_umma.h, sw/common/tensor_cfg.h, sw/common/lmem_slot.h,
+            sw/common/dxa_meta.h, sw/runtime/include/dxa.h, VX_config.toml, profiles/fullgpu64.json, ci/testcase.py,
+            ci/test_runner.py, ci/sim_baseline.py, ci/testcases/sim_variants.yaml, tests/regression/sgemm_tcu_umma/,
+            hw/rtl/core/VX_core.sv, hw/rtl/core/VX_warp_shared_unit.sv, sim/simx/barrier_unit,
+            hw/rtl/mem/VX_lmem, sim/simx/mem/local_mem]
+  configs+: -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DUMMA -DITYPE=fp16 -DOTYPE=fp32 -DWGMMA_NRC=32 -DPIPE_N=2 -DKB=4 -DSWIZZLE=3 -DSWIZZLE_CHECK
 
 # The LMEM row engines: LSU stores and loads take whole bank rows. With store
 # merging on, as in the image, they need VX_CFG_LMEM_STORE_MERGE_UNIT=1.

@@ -18,6 +18,15 @@ using wg_cfg = vt::wgmma_config_t<VX_CFG_NUM_THREADS, vt::ITYPE, vt::OTYPE, UMMA
 // One K step: fedpK words per A row and per B column.
 constexpr uint32_t kStepBytes = wg_cfg::fedpK * 4;
 
+// Where a warp stores the staged word at row-major address `p`.
+static inline __attribute__((always_inline)) uint32_t* stage_word(uint32_t* p) {
+#if SWIZZLE != 0
+  return ctx::swizzle(p);
+#else
+  return p;
+#endif
+}
+
 // The tc.commits on the done barrier, each one arrival beside the warps',
 // and the count each carries (another count than the barrier's is a negative
 // control for the tc.commit count check).
@@ -139,13 +148,13 @@ static inline __attribute__((always_inline)) void run(kernel_arg_t* __UNIFORM__ 
     const uint32_t w1 = src[i + num_threads];
     const uint32_t w2 = src[i + 2 * num_threads];
     const uint32_t w3 = src[i + 3 * num_threads];
-    smem[i] = w0;
-    smem[i + num_threads] = w1;
-    smem[i + 2 * num_threads] = w2;
-    smem[i + 3 * num_threads] = w3;
+    *stage_word(&smem[i]) = w0;
+    *stage_word(&smem[i + num_threads]) = w1;
+    *stage_word(&smem[i + 2 * num_threads]) = w2;
+    *stage_word(&smem[i + 3 * num_threads]) = w3;
   }
   for (; i < src_words; i += num_threads) {
-    smem[i] = src[i];
+    *stage_word(&smem[i]) = src[i];
   }
   vx_barrier(sync_bar, num_warps);
   const uint32_t taddr = *tmem_slot;
@@ -184,8 +193,8 @@ static inline __attribute__((always_inline)) void run(kernel_arg_t* __UNIFORM__ 
       for (uint32_t i = 0; i < iters; ++i) {
         uint32_t s = i & (slabs - 1);
         vortex::umma::mma(vt::make_idesc<vt::ITYPE>(n_frag, taddr, i == 0),
-                vt::smem_desc(a_off + s * a_bytes, kStepBytes),
-                vt::smem_desc(b_off + s * b_step, ldb));
+                vt::smem_desc(a_off + s * a_bytes, kStepBytes, SWIZZLE != 0),
+                vt::smem_desc(b_off + s * b_step, ldb, SWIZZLE != 0));
       }
     }
     for (uint32_t c = 0; c < UMMA_COMMITS; ++c)

@@ -123,6 +123,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Operand reads.** `VX_CFG_TCU_UMMA_B_AHEAD` prefetches B. `VX_CFG_TCU_UMMA_A_BANKROW` combines A reads.
   *Why:* Reduce operand waits. In the [RV32 measurement](https://github.com/vortexgpgpu/vortex/issues/823) (8 threads,
   issue width 4, 64×64×256 GEMM), B ahead by two cut RTL cycles by 4%. Combining A reads alone increased them by 0.96%.
+- **UMMA reads swizzled shared memory (`VX_CFG_TCU_SWIZZLE_ENABLE`).** `tensor::smem_desc(offset, stride, true)` marks a dense
+  A or B that the DXA wrote swizzled; `tc.mma` gathers its rows. *Why:* A_BANKROW's A-read savings for +0.8% cells, not +9.1%
+  (ASIC, RV32 core, 16 banks), and +0.20% with the DXA's writes, not +1.8%, on `h200s`; a 512³ GEMM ran 1.26× faster (RTL).
 
 - **`SIM_TOOL=fsim`: rtlsim, xrtsim, avedsim and opaesim on Foldsim's fsim engine; CI's RTL cases run on it.** Same harness
   and RTL (`blackbox.sh --sim_tool=fsim`), identical instructions and cycles. Verilator stays the default and the engine of

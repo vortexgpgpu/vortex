@@ -377,6 +377,17 @@ def test_the_tensor_core_takes_one_block_per_issue_slot(xlen):
     gc.resolve_config(VX_CONFIG, "-DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_NUM_WARPS=16 -DVX_CFG_NUM_TCU_BLOCKS=1", xlen=xlen)
 
 
+@pytest.mark.parametrize("xlen", [32, 64])
+def test_the_swizzle_excludes_bank_row_reads_of_a(xlen):
+    flags = ("-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA "
+             "-DVX_CFG_NUM_THREADS=8 -DVX_CFG_NUM_WARPS=8 -DVX_CFG_ISSUE_WIDTH=4 -DVX_CFG_LMEM_NUM_BANKS=8")
+    swizzle, bankrow = " -DVX_CFG_TCU_SWIZZLE_ENABLE", " -DVX_CFG_TCU_UMMA_A_BANKROW=1"
+    with pytest.raises(ValueError, match="set VX_CFG_TCU_UMMA_A_BANKROW=0 with the swizzle"):
+        gc.resolve_config(VX_CONFIG, flags + swizzle + bankrow, xlen=xlen)
+    gc.resolve_config(VX_CONFIG, flags + swizzle, xlen=xlen)
+    gc.resolve_config(VX_CONFIG, flags + bankrow, xlen=xlen)
+
+
 def test_only_umma_can_drop_the_warp_datapath():
     with pytest.raises(ValueError, match="Disabling warp MMA"):
         gc.resolve_config(VX_CONFIG, "-DVX_CFG_TCU_WMMA_DISABLE", xlen=32)

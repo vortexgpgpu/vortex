@@ -19,6 +19,11 @@ constexpr uint32_t kDescVT = 2;
 constexpr uint32_t kPipeN = PIPE_N;
 constexpr uint32_t kBK    = KB * ctx::tileK;  // K per stage
 static_assert(VX_CFG_NUM_THREADS == ctx::xtileM, "one column per register");
+constexpr bool kSwizzleA = (SWIZZLE & 1) != 0;
+constexpr bool kSwizzleB = (SWIZZLE & 2) != 0;
+#if SWIZZLE != 0
+static_assert(kBK * sizeof(ctx::input_t) <= ctx::swizzle_row_bytes, "a swizzled stage row fits an LMEM bank row");
+#endif
 
 // tmem.ld/st use fixed registers f0.., so the softmax moves 8 columns at a time
 // to leave the rest of the FP registers to the compiler.
@@ -85,11 +90,11 @@ static inline __attribute__((always_inline)) void mma_steps(
     for (uint32_t kt = 0; kt < kSteps; ++kt) {
       const uint32_t gk = (k / kBK) * kSteps + kt;
       const auto idesc = vt::make_idesc<vt::ITYPE>(n_frag, taddr, acc_init && gk == 0);
-      const auto b = vt::smem_desc(b_base + kt * kKtBytes, kLd);
+      const auto b = vt::smem_desc(b_base + kt * kKtBytes, kLd, kSwizzleB);
       if (a_tmem) {
         vortex::umma::mma(idesc, tm::tmem_col{a_col + gk * wg_cfg::fedpK}, b);
       } else {
-        vortex::umma::mma(idesc, vt::smem_desc(a_off + kt * kKtBytes, kLd), b);
+        vortex::umma::mma(idesc, vt::smem_desc(a_off + kt * kKtBytes, kLd, kSwizzleA), b);
       }
     }
     vortex::umma::commit(cta_id | ((kPipeN + s) << 8), 2);

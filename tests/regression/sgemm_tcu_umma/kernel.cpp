@@ -62,6 +62,10 @@ constexpr uint32_t kKtPerTile = kSparse ? 1 : wg_cfg::k_steps;
 constexpr uint32_t kAK    = kSparse ? (kBK / 2) : kBK;  // A is compressed along K
 constexpr uint32_t kBLdmBytes = kBK * sizeof(ctx::input_t);
 
+constexpr bool kSwizzleA = (SWIZZLE & 1) != 0;
+constexpr bool kSwizzleB = (SWIZZLE & 2) != 0;
+static_assert(SWIZZLE == 0 || (!kSparse && !(kATmem && kSwizzleA)), "the swizzle is for dense operands in shared memory");
+
 // Full, empty, done and TMEM-load barriers of a CTA.
 static_assert(2 * kPipeN + 2 <= VX_CFG_NUM_BARRIERS, "not enough barriers for PIPE_N");
 
@@ -115,6 +119,19 @@ constexpr uint32_t kStoreCols = ctx::fragment_acc::NR * kThreadsPerLane;
   }
   tm::wait_st();
 }
+
+#ifdef SWIZZLE_CHECK
+// This thread's share of a swizzled stage of `rows` rows against the operand's
+// rows at `src`, K elements apart.
+static bool read_back(ctx::input_t* stage, const ctx::input_t* src, uint32_t rows, uint32_t K,
+                      uint32_t tid, uint32_t num_threads) {
+  bool ok = true;
+  for (uint32_t i = tid; i < rows * kBK; i += num_threads) {
+    ok &= (*ctx::swizzle(stage + i) == src[(i / kBK) * K + i % kBK]);
+  }
+  return ok;
+}
+#endif
 
 __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
   auto pC = reinterpret_cast<ctx::output_t *>(arg->C_addr);
@@ -203,6 +220,22 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     vx_dxa_issue_2d_wg(kDescB, full_bar(s), stage_B(s), b_coord0(k, tile_col), b_coord1(k, tile_col));
   };
 
+#ifdef SWIZZLE_CHECK
+  static_assert(!kATmem, "the check stages both operands");
+  if (warp_rank == 0) {
+    vx_barrier_expect_tx(load_bar, 2);
+    vx_dxa_issue_2d_wg(kDescA, load_bar, stage_A(0), 0, tile_row);
+    vx_dxa_issue_2d_wg(kDescB, load_bar, stage_B(0), b_coord0(0, tile_col), b_coord1(0, tile_col));
+  }
+  vx_barrier(load_bar, num_warps);
+  const bool swizzle_ok =
+      (!kSwizzleA || read_back(stage_A(0), reinterpret_cast<const ctx::input_t*>(arg->A_addr) + tile_row * K,
+                               cta_M, K, tid, num_threads))
+      && (!kSwizzleB || read_back(stage_B(0), reinterpret_cast<const ctx::input_t*>(arg->B_addr) + tile_col * K,
+                                  kTileN, K, tid, num_threads));
+  vx_barrier(load_bar, num_warps);
+#endif
+
   if (warp_rank == 0) {
     if constexpr (kCopyMeta) {
       // The copy runs ahead of every tc.mma; the stages that hold the staged
@@ -254,11 +287,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
         const uint32_t gk = i * kSteps + kt;
         const auto idesc = vt::make_idesc<vt::ITYPE>(kTileN / ctx::tcN, taddr, gk == 0,
                                                      kSparse, kSparse ? (meta_col + gk * kFragCols) : 0);
-        const auto b = vt::smem_desc(b_off + kt * kBStepBytes, kBLdmBytes);
+        const auto b = vt::smem_desc(b_off + kt * kBStepBytes, kBLdmBytes, kSwizzleB);
         if constexpr (kATmem) {
           vortex::umma::mma(idesc, tm::tmem_col{a_col + gk * wg_cfg::fedpK}, b);
         } else {
-          vortex::umma::mma(idesc, vt::smem_desc(a_off + kt * kKtBytes, kALd), b);
+          vortex::umma::mma(idesc, vt::smem_desc(a_off + kt * kKtBytes, kALd, kSwizzleA), b);
         }
       }
       vortex::umma::commit(empty_bar(s), 2);
@@ -322,6 +355,11 @@ __kernel void kernel_main(kernel_arg_t* __UNIFORM__ arg) {
     // The WGMMA accumulator layout: the WGMMA context stores it.
     tm::load<tm::FRAGMENT>(fragC, tm::make_taddr(lane, col));
     ctx::store_matrix_sync(pChunkC, fragC, N);
+  #endif
+  #ifdef SWIZZLE_CHECK
+    if (!swizzle_ok) {
+      reinterpret_cast<float*>(pChunkC)[0] = __builtin_nanf("");
+    }
   #endif
   #ifdef UMMA_MIX_WMMA
     if (!mix_ok) {

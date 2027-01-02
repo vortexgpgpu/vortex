@@ -677,6 +677,23 @@ builds:
     -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
     -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_UMMA_A_BANKROW=1
 
+# tcu_umma_tbuf with swizzled operands (VX_CFG_TCU_SWIZZLE_ENABLE) and B fetched
+# two blocks ahead: the A buffer's gather and the ahead fetcher's one gather per
+# B block, which excludes the A bank-row reads of tcu_umma_tbuf_opts. Beacon
+# only, like tcu_umma_tbuf_opts: the deepest path is the ahead fetcher's slot
+# write enable from g_pf.pf_ldm_r, 20 levels as without the swizzle.
+- id: tcu_umma_tbuf_swz
+  platforms: [fpga]
+  group: split
+  dut: tcu_umma_tbuf
+  xlen: 64
+  fpga: {opt_in: true}
+  configs: >-
+    -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR
+    -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16
+    -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE
+    -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_SWIZZLE_ENABLE
+
 # The tensor core's per-block datapath (VX_tcu_core: the FEDP array, operand
 # and metadata paths) with every format, sparsity and the zero gate, at
 # fullgpu64's FEDP. TCU_PE_RATIO=4 time-shares each dot-product unit over four

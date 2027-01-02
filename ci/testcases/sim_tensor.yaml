@@ -4,8 +4,8 @@
 # types, sparsity, MX formats, DXA and multicast are each app's own variants.
 #
 # The image's tensor core is the fullgpu64 profile's (WGMMA, which keeps warp
-# MMA). UMMA excludes WGMMA swizzling, so it is another machine: its kernels
-# (sgemm_tcu_umma) are not a variant of this image.
+# MMA). UMMA drives the tile buffers in place of WGMMA, so it is another
+# machine: its kernels (sgemm_tcu_umma) are not a variant of this image.
 category: sim_tensor
 defaults:
   check: sim_gate

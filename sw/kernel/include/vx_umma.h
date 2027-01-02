@@ -200,9 +200,11 @@ inline uint32_t smem_offset(const void *ptr) {
 // Shared-memory matrix descriptor (tensor::smem_matrix_desc) from a byte
 // offset and the leading bytes (row stride; nonzero: A is row-major, B K-major). The
 // offset form keeps the LMEM base read out of a K loop; vx_make_smem_desc
-// builds one from a pointer.
-inline constexpr tensor::smem_matrix_desc smem_desc(uint32_t offset, uint32_t leading_bytes) {
-  return {tensor::smem_desc_pack(offset, leading_bytes)};
+// builds one from a pointer. swizzled marks a dense operand stored in the
+// swizzled layout (vx_make_smem_desc's, VX_CFG_TCU_SWIZZLE_ENABLE); one K step
+// is one slice of each row, so any slice below the stride may start it.
+inline constexpr tensor::smem_matrix_desc smem_desc(uint32_t offset, uint32_t leading_bytes, bool swizzled = false) {
+  return {tensor::smem_desc_pack(offset, leading_bytes, swizzled)};
 }
 
 } // namespace tensor
