@@ -21,7 +21,8 @@
 // Random beats (one part, several parts, completing or not) arrive at random
 // times and the output stalls at random, so writes back up through every
 // buffer. Every cycle the model's ready, valid and write must equal the RTL's,
-// and every beat must leave exactly once.
+// and every beat must leave exactly once. Directed shots first pin the order
+// on their own: the lead, its partner and each part's writer, written out.
 
 #include "VVX_dxa_lmem_arb_top.h"
 #include "vl_simulator.h"
@@ -30,6 +31,8 @@
 #include <cstdio>
 #include <deque>
 #include <random>
+#include <utility>
+#include <vector>
 
 #ifndef TRACE_START_TIME
 #define TRACE_START_TIME 0ull
@@ -97,6 +100,138 @@ struct RegBuf {
   bool ready() const { return q.size() < 2; }
 };
 
+// Directed shots that pin the arbitration order, independent of the model
+// below: beats arrive together at inputs of the first group (and the second
+// one's first input), and the writes must name the expected lead and take
+// each part from the expected beat. The round-robins carry from shot to shot.
+struct Shot {
+  struct In {
+    uint32_t in, parts;
+    bool last;
+    uint32_t value;
+    bool hold;
+  };
+  std::vector<In> beats;
+  std::vector<std::pair<uint32_t, int>> writes; // {lead, partner or -1}
+};
+
+static uint64_t beat_data(uint32_t in) { return 0x0101010101010101ull * (in + 1); }
+
+static uint32_t part_byteen(uint32_t parts) {
+  uint32_t b = 0;
+  for (uint32_t p = 0; p < kParts; ++p) {
+    if ((parts >> p) & 1) {
+      b |= ((1u << kPartSize) - 1) << (p * kPartSize);
+    }
+  }
+  return b;
+}
+
+static void run_shot(const Shot &shot, uint32_t n) {
+  uint32_t valid = 0, hold = 0;
+  uint64_t byteen = 0;
+  uint32_t done = 0, value = 0;
+  uint32_t parts_of[kInputs] = {};
+  for (uint32_t i = 0; i < kInputs; ++i) {
+    sim->in_data[2 * i] = 0;
+    sim->in_data[2 * i + 1] = 0;
+  }
+  for (const auto &b : shot.beats) {
+    valid |= 1u << b.in;
+    hold |= uint32_t(b.hold) << b.in;
+    byteen |= uint64_t(part_byteen(b.parts)) << (b.in * kDataSize);
+    done |= (b.last ? 2u : 0u) << (b.in * kDoneW);
+    value |= b.value << (b.in * 2);
+    sim->in_data[2 * b.in] = uint32_t(beat_data(b.in));
+    sim->in_data[2 * b.in + 1] = uint32_t(beat_data(b.in) >> 32);
+    parts_of[b.in] = b.parts;
+  }
+  sim->in_valid = valid;
+  sim->in_addr = 0;
+  sim->in_byteen = byteen;
+  sim->in_done = done;
+  sim->in_value = value;
+  sim->in_hold = hold;
+  sim->out_ready = 1;
+  sim->eval();
+  tick = sim.step(tick, 2);
+  sim->in_valid = 0;
+  std::vector<std::pair<uint32_t, uint64_t>> got; // {lead, data}
+  for (uint32_t c = 0; c < 12; ++c) {
+    sim->eval();
+    if (sim->out_valid) {
+      got.emplace_back(uint32_t(sim->out_sel), uint64_t(sim->out_data));
+    }
+    tick = sim.step(tick, 2);
+  }
+  sim->in_hold = 0;
+  bool ok = (got.size() == shot.writes.size());
+  for (size_t w = 0; ok && w < got.size(); ++w) {
+    const uint32_t lead = shot.writes[w].first;
+    const int partner = shot.writes[w].second;
+    uint64_t data = beat_data(lead);
+    if (partner >= 0) {
+      for (uint32_t p = 0; p < kParts; ++p) {
+        if ((parts_of[partner] >> p) & 1) {
+          const uint64_t m = ((1ull << (kPartSize * 8)) - 1) << (p * kPartSize * 8);
+          data = (data & ~m) | (beat_data(partner) & m);
+        }
+      }
+    }
+    ok = (got[w].first == lead) && (got[w].second == data);
+  }
+  if (!ok) {
+    std::printf("directed shot %u: writes", n);
+    for (auto &g : got) {
+      std::printf(" {lead %u data %016lx}", g.first, (unsigned long)g.second);
+    }
+    std::printf(", expected");
+    for (auto &w : shot.writes) {
+      std::printf(" {lead %u partner %d}", w.first, w.second);
+    }
+    std::printf("\n");
+    ++errors;
+  }
+}
+
+static void run_directed() {
+  if (kInputs < 4) {
+    return;
+  }
+  // parts: 1 = part 0, 2 = part 1
+  const std::vector<Shot> shots = {
+      // the reset lead is input 0; its partner is the first beat after it
+      // that covers other parts (2, not 3); then 1 leads, with 3
+      {{{0, 1, false, 0, false}, {1, 1, false, 0, false}, {2, 2, false, 0, false}, {3, 2, false, 0, false}},
+       {{0, 2}, {1, 3}}},
+      // the lead follows the last one (2); its partner search wraps past the
+      // overlapping 3 to 0; then 3 alone
+      {{{0, 2, false, 0, false}, {2, 1, false, 0, false}, {3, 1, false, 0, false}},
+       {{2, 0}, {3, -1}}},
+      // a held beat never leads but goes as the partner
+      {{{1, 1, false, 0, true}, {2, 2, false, 0, false}},
+       {{2, 1}}},
+      // a beat completing a transfer goes alone
+      {{{0, 1, true, 0, false}, {1, 2, false, 0, false}},
+       {{0, -1}, {1, -1}}},
+      // a partner targets the lead's core: 3 targets another, 0 goes
+      {{{2, 1, false, 0, false}, {3, 2, false, 1, false}, {0, 2, false, 0, false}},
+       {{2, 0}, {3, -1}}},
+      // the search skips a beat that overlaps the lead: 1 does, so 3 goes
+      {{{0, 2, false, 0, false}, {1, 2, false, 0, false}, {3, 1, false, 0, false}},
+       {{0, 3}, {1, -1}}},
+  };
+  uint32_t n = 0;
+  for (const auto &shot : shots) {
+    run_shot(shot, n++);
+  }
+  if (kInputs > kGroup) {
+    // the groups take turns: the second group's input goes before input 0
+    run_shot({{{kGroup, 1, false, 0, false}, {0, 1, false, 0, false}}, {{kGroup, -1}, {0, -1}}}, n++);
+  }
+  std::printf("%u directed shots\n", n);
+}
+
 int main(int argc, char **argv) {
   Verilated::commandArgs(argc, argv);
   std::mt19937 rng(7);
@@ -126,6 +261,13 @@ int main(int argc, char **argv) {
   }
 
   sim->in_valid = 0;
+  sim->out_ready = 0;
+  tick = sim.reset(tick);
+  tick = sim.step(tick, 2);
+
+  run_directed();
+  sim->in_valid = 0;
+  sim->in_hold = 0;
   sim->out_ready = 0;
   tick = sim.reset(tick);
   tick = sim.step(tick, 2);

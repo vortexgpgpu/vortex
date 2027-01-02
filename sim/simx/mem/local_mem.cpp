@@ -445,7 +445,8 @@ protected:
           }
         }
         // A row write leaves every LR/SC reservation in place. A row spans
-        // the ports; the one that ends a DXA transfer releases its barrier once.
+        // the ports; the one that ends a DXA transfer releases its barrier once,
+        // through the completion queue (VX_dxa_completion), a cycle.
 #ifdef VX_CFG_EXT_DXA_ENABLE
         if (req.flags.dxa_notify_done && !released) {
           simobject_->DxaReleaseOut.send(req.flags.dxa_notify_bar_id, 1);
