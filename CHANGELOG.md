@@ -673,6 +673,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX: a warp waiting on a DXA transfer leaves its stall three cycles after the last row's LMEM bank write, as in the
+  RTL.** *Why:* the completion queue's cycle was counted twice, in LocalMem's release link and in the barrier unit's apply
+  lag, so every DXA consumer woke a cycle late. Case `dxa-ooo` (its completion-wake check).
 - **SimX: a DXA worker's read takes a freed request-buffer slot the cycle after** (registered ready, as VX_dxa_gmem_req's
   VX_stream_buffer). *Why:* the worker arbiters tick before the workers, so behind a stalled memory a staged transfer
   started, and freed its setup slot, a cycle early. Cases `dxa-ooo` (stalled handover) and `hw-dxa-core-handover` (RTL).

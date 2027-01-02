@@ -20,10 +20,13 @@
 #include <memory>
 #include <vector>
 
+#include "barrier_unit.h"
 #include "core.h"
 #include "dxa_core.h"
+#include "local_mem.h"
 #include "mem_block_pool.h"
 #include "processor.h"
+#include "scheduler.h"
 #include "simobject.h"
 #include "socket.h"
 #include <VX_types.h>
@@ -104,6 +107,81 @@ public:
   }
 };
 
+std::shared_ptr<mem_block_t> make_response_data(uint8_t value) {
+  auto data = make_mem_block();
+  std::fill(data->begin(), data->end(), value);
+  return data;
+}
+
+// A DXA transfer's completion, from the LMEM bank write of its last row to
+// the warp waiting on its barrier: the row's completion enters a queue
+// (VX_dxa_completion), whose head addresses the barrier store's registered
+// read; the barrier unit applies it the cycle after and unlocks the warp
+// through a register (VX_bar_unit), so the warp leaves its stall three cycles
+// after the bank write, one more with UMMA's registered posted-update arbiter.
+class WakeBench : public SimObject<WakeBench> {
+public:
+  SimPortOutArray<MemReq> rows{this, LocalMem::DMA_PORTS};
+  SimPortOut<BarReq> bar_req{this};
+  SimPortIn<uint32_t> unlock_in{this, 4};
+  SimPortIn<bool> active_in{this, 4};
+  std::shared_ptr<LocalMem> lmem;
+  std::shared_ptr<BarrierUnit> bar;
+  uint64_t write_cycle = 0;  // the bank write of the completing row
+  uint64_t unlock_cycle = 0; // the warp's unlock reaching the scheduler
+
+  WakeBench(const SimContext &ctx, const char *name, Core *core)
+      : SimObject<WakeBench>(ctx, name) {
+    // The core's local memory configuration (Core::Core).
+    const LocalMem::Config lmem_cfg{VX_CFG_LMEM_SIZE, LSU_WORD_SIZE, VX_CFG_NUM_LSU_BLOCKS, LSU_CHANNELS,
+                                    log2ceil(VX_CFG_LMEM_NUM_BANKS), VX_CFG_EXT_DXA_ENABLED + VX_CFG_TCU_WGMMA_ENABLED};
+    lmem = LocalMem::Create("wake-lmem", lmem_cfg);
+    bar = BarrierUnit::Create("wake-bar", core, &core->scheduler());
+    lmem->DxaReleaseOut.bind(&bar->release_in);
+    bar_req.bind(&bar->req_in);
+    bar->unlock_out.bind(&unlock_in);
+    bar->active_out.bind(&active_in);
+    for (uint32_t p = 0; p < LocalMem::DMA_PORTS; ++p) {
+      rows.at(p).bind(&lmem->DmaInputs.at(p)); // the DXA is DMA client 0
+    }
+  }
+
+  // Ticks after the local memory and the barrier unit, which it creates.
+  void on_tick() {
+    while (!active_in.empty())
+      active_in.pop();
+    if (!write_cycle && lmem->perf_stats().dma_wr_rows != 0)
+      write_cycle = SimPlatform::instance().cycles();
+    if (!unlock_cycle && !unlock_in.empty())
+      unlock_cycle = SimPlatform::instance().cycles();
+  }
+};
+
+void test_completion_wake(WakeBench *bench) {
+  // Warp 0 waits on barrier 0 of CTA 0 for one transaction.
+  bench->bar_req.send(BarReq{BarReq::ATTACH, 0, 1, 0, false, 0});
+  tick(2);
+  bench->bar_req.send(BarReq{BarReq::ARRIVE, 0, 1, 0, true, 0});
+  tick(4);
+  if (bench->unlock_cycle)
+    fail("completion wake: the warp left its barrier before the transaction completed");
+  // The transfer's last row, which carries its completion.
+  for (uint32_t p = 0; p < LocalMem::DMA_PORTS; ++p) {
+    MemReq row(MemOp::ST, VX_MEM_LMEM_BASE_ADDR + p * LocalMem::DMA_PORT_BYTES, make_response_data(0x5a),
+               ~uint64_t(0) >> (64 - LocalMem::DMA_PORT_BYTES));
+    row.flags.dxa_notify_done = 1;
+    row.flags.dxa_notify_bar_id = 0;
+    bench->rows.at(p).send(row);
+  }
+  tick(16);
+  if (!bench->write_cycle || !bench->unlock_cycle)
+    fail("completion wake: missing bank write or unlock");
+  const uint64_t lag = bench->unlock_cycle - bench->write_cycle;
+  std::cout << "completion wake: unlock " << lag << " cycles after the bank write" << std::endl;
+  if (lag != 3 + (VX_CFG_TCU_UMMA_ENABLED != 0))
+    fail("completion wake: the warp must leave its stall three cycles after the bank write, four with UMMA");
+}
+
 bool pop_front(std::deque<MemReq> &queue, MemReq *req) {
   if (queue.empty()) {
     return false;
@@ -122,12 +200,6 @@ MemReq wait_for_lmem_write(Sink *sink, uint32_t limit = 100) {
     }
   }
   fail("timed out waiting for LMEM write");
-}
-
-std::shared_ptr<mem_block_t> make_response_data(uint8_t value) {
-  auto data = make_mem_block();
-  std::fill(data->begin(), data->end(), value);
-  return data;
 }
 
 void send_response(Driver *driver, const MemReq &request, uint8_t value) {
@@ -326,7 +398,10 @@ int main() {
 
   auto direct = PortProbe::Create("direct", false);
   auto noc = PortProbe::Create("noc", true);
+  auto wake = WakeBench::Create("wake", core);
   SimPlatform::instance().reset();
+
+  test_completion_wake(wake.get());
 
   direct->offer(0);
   noc->offer(0);

@@ -19,22 +19,26 @@ tests:
     via: script
     run: "make -C tests/unittest/addr_map run"
     touches: [sim/common/addr_map.h, tests/unittest/addr_map]
-  # The last two runs stage a transfer behind a running one on a stalled
-  # memory: its first read reaches memory three cycles after the running one's
-  # last, as each full worker request buffer takes a read the cycle after a
-  # slot frees. Two workers on one port, then two ports of two workers. The
-  # same case runs on the RTL DXA core in hw-dxa-core-handover.
+  # Runs 3 and 4 stage a transfer behind a running one on a stalled memory:
+  # its first read reaches memory three cycles after the running one's last,
+  # as each full worker request buffer takes a read the cycle after a slot
+  # frees. Two workers on one port, then two ports of two workers. The same
+  # case runs on the RTL DXA core in hw-dxa-core-handover. Run 5 takes UMMA,
+  # where a DXA completion also crosses the posted-update arbiter's output
+  # register, a cycle later to the waiting warp.
   - id: dxa-ooo
     via: script
     touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa, sim/simx/socket.cpp, sim/simx/socket.h, sim/common/simobject_lib.h,
-      sim/common/simobject.h]
+      sim/common/simobject.h, sim/simx/barrier_unit.cpp, sim/simx/mem/local_mem.cpp]
     run: >-
       make -C tests/unittest/dxa_ooo run &&
       make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1" &&
       make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2" &&
       make -C tests/unittest/dxa_ooo run
       CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=4 -DVX_CFG_DCACHE_NUM_BANKS=2
-      -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2"
+      -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2" &&
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_TCU_SWIZZLE_DISABLE"
   # RV64 only: 16 banks of 8 bytes make a row of two 64-byte lines to pack. At
   # RV32 a row is one line, and the check for two packed writes fails.
   - id: dxa-packed-workers
