@@ -1401,6 +1401,10 @@ DxaCore::DxaCore(const SimContext &ctx, const char *name, Socket *socket)
 #endif
       gmem_arb_ = MemArbiter::Create(sname, ArbiterType::RoundRobin, VX_CFG_NUM_DXA_CORES, 1, arb_delay, 0);
       for (uint32_t w = 0; w < VX_CFG_NUM_DXA_CORES; ++w) {
+        // The input is the worker's two-entry request buffer, whose ready is
+        // registered (VX_dxa_gmem_req): a slot the arbiter frees takes a
+        // read the next cycle.
+        gmem_arb_->ReqIn.at(w).set_registered_ready(true);
         worker_req_out.at(w).bind(&gmem_arb_->ReqIn.at(w));
         gmem_arb_->RspOut.at(w).bind(&worker_rsp_in.at(w));
       }
@@ -1410,6 +1414,7 @@ DxaCore::DxaCore(const SimContext &ctx, const char *name, Socket *socket)
       snprintf(sname, 100, "%s-gmem-arb%d", name, i);
       auto arb = DxaReadArb::Create(sname, port_workers(i));
       for (uint32_t j = 0; j < port_workers(i); ++j) {
+        arb->inputs.at(j).set_registered_ready(true); // as gmem_arb_'s inputs
         worker_req_out.at(i + j * kDxaMemPorts).bind(&arb->inputs.at(j));
       }
       gmem_req_out.at(i) = &arb->output;

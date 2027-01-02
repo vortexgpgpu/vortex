@@ -293,6 +293,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **ci.yml writes its caches in one job** (`caches`: the runtimes record, then the three store merges one at a time).
   *Why:* the tail's four jobs each waited up to 43 min for a slot behind other runs' cells on master run 53150673196;
   `complete`, the required check, stays its own 5-minute job.
+- **The DXA row arbiter forms each lead's partner and part writers beside its round-robins** (`VX_dxa_lmem_arb.sv`).
+  *Why:* the partner search drove the part selects (fanout 587). Beacon at 16 workers: the arbiter's output register
+  10 -> 9 levels, 248.8 -> 286 MHz predicted, -3,150 LUT (-1.3%); same order and cycles (`hw-dxa-lmem-arb-eq`).
 - **The LSU scheduler's index buffer takes its next slot from registers** (`IBUF_FREE_REG` in `VX_lsu_scheduler.sv`).
   *Why:* the released slot, two LUTRAM lookups behind the D-cache response tag, fed the free-slot encoder: core_simt's
   deepest ASIC path, 37 -> 35 Beacon stages for 70 cells, with the same full timing and rtlsim cycles.
@@ -679,6 +682,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX releases a barrier a cycle earlier with several SFU blocks, as the RTL does.** The cycle for the block's request
+  register is the warp-control queue's grant; the barrier unit counted it again. *Why:* a warp came back 5 cycles after its
+  barrier, the RTL's 4; cases `regression: bar-latency-*`; sim_gate mean gap 0.78 → 0.70 %.
+- **SimX: a warp waiting on a DXA transfer leaves its stall three cycles after the last row's LMEM bank write, as in the
+  RTL.** *Why:* the completion queue's cycle was counted twice, in LocalMem's release link and in the barrier unit's apply
+  lag, so every DXA consumer woke a cycle late. Case `dxa-ooo` (its completion-wake check).
+- **SimX: a DXA worker's read takes a freed request-buffer slot the cycle after** (registered ready, as VX_dxa_gmem_req's
+  VX_stream_buffer). *Why:* the worker arbiters tick before the workers, so behind a stalled memory a staged transfer
+  started, and freed its setup slot, a cycle early. Cases `dxa-ooo` (stalled handover) and `hw-dxa-core-handover` (RTL).
 - **The configuration refuses fewer TCU blocks than issue slots** (`VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH`), which
   VX_tcu_unit and SimX assert. *Why:* the block-count check accepted any divisor, so a Verilator lint of fullgpu64 at one
   block elaborated a TCU LSU tag one bit too wide (WIDTHTRUNC); the RTL assert fires only in a run. Case `ci-gen-config`.
