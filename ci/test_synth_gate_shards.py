@@ -1,7 +1,11 @@
 #!/usr/bin/env python3
 """synth_gate.py --matrix --shards: the asic gate's jobs, packed longest first
 onto the least-loaded shard, weighed by the previous run's build_time_s where
-it measured one and by the per-DUT estimate where it did not.
+it measured one and by the per-DUT estimate where it did not. A build is
+admitted with the peak memory of its flow, and the lint names a yosys
+impl_strategy the flow does not have. A resumed build reuses its fit-check
+verdict. A re-record drops the baseline entries of builds the catalog no
+longer has in that group.
 
   python3 -m pytest ci/test_synth_gate_shards.py
 """
@@ -83,3 +87,58 @@ def test_a_build_that_did_not_run_is_neither_a_pass_nor_a_regression(tmp_path):
 def test_a_regression_still_reads_as_one(tmp_path):
     assert _report(tmp_path, [{"id": "om", "verdict": "PASS"},
                               {"id": "y", "verdict": "FAIL"}]) == 1
+
+
+def test_admission_memory_follows_the_flow():
+    # The unique-module flow's peak is measured; a flat core build's is not.
+    assert synth_gate.mem_need({"dut": "core", "impl_strategy": "hier"}, TOOL) == 11.9
+    assert synth_gate.mem_need({"dut": "core"}, TOOL) == 0
+
+
+def test_lint_names_an_unknown_yosys_impl_strategy():
+    doc = synth_gate.load_manifest(str(ROOT))
+    assert synth_gate.platform_errors(doc) == []
+    core = next(e for e in doc["builds"] if e["id"] == "core_simt")
+    core["yosys"] = dict(core.get("yosys") or {}, impl_strategy="hierarchical")
+    assert any("impl_strategy 'hierarchical'" in e for e in synth_gate.platform_errors(doc))
+
+
+def test_resume_reuses_the_recorded_flow(tmp_path, monkeypatch):
+    monkeypatch.setattr(TOOL, "work_dir", lambda dut_root, prefix, b: str(tmp_path / prefix))
+    estimated = []
+    monkeypatch.setattr(TOOL, "estimate",
+                        lambda dut_root, b: estimated.append(b["id"]) or ("hier", "estimated"))
+
+    def build():
+        return {"id": "core_simt", "dut": "core", "make_configs": "-DX", "profile": "fullgpu64"}
+    (tmp_path / "asic_gate_core_simt").mkdir()
+    TOOL.save_flow(str(tmp_path / "asic_gate_core_simt"), dict(build(), yosys_flow="hier"))
+
+    b = build()
+    TOOL.resolve("", [b], 1, resume=True)
+    assert estimated == [] and b["impl_strategy"] == "hier"
+    # Without --resume the design may have changed since; with other configs,
+    # the verdict is another build's.
+    TOOL.resolve("", [build()], 1)
+    TOOL.resolve("", [dict(build(), make_configs="-DY")], 1, resume=True)
+    assert estimated == ["core_simt", "core_simt"]
+
+
+def test_a_re_record_drops_the_entries_the_catalog_no_longer_builds(tmp_path):
+    env = {"pdk": "asap7", "vt": "rvt", "corner": "tt", "yosys": "Yosys 0.72", "sta": "3.1.0"}
+    bdir = tmp_path / "yosys"
+    bdir.mkdir()
+    old = {"dut": "om", "clock_mhz": 1000, "result": {}}
+    # `core` left the catalog, `moved` now records under graphics; `om` is
+    # rebuilt, `kept` is not run but still in the catalog.
+    (bdir / "core.json").write_text(json.dumps({"core": old, "kept": old, "moved": old}))
+    (bdir / "tensor.json").write_text(json.dumps({"tensor": old}))
+    catalog = {"om": {"group": "graphics"}, "kept": {"group": "core"},
+               "moved": {"group": "graphics"}}
+    om = {"id": "om", "group": "graphics", "dut": "om", "clock_mhz": 1000, "configs": "",
+          "resolved_configs": "", "xlen": 64}
+    synth_gate.save_baselines(str(ROOT), TOOL, [{"build": om, "metrics": {"fmax_mhz": 1.0}}],
+                              env, catalog, override=str(tmp_path))
+    assert sorted(json.loads((bdir / "core.json").read_text())) == ["kept"]
+    assert sorted(json.loads((bdir / "graphics.json").read_text())) == ["om"]
+    assert not (bdir / "tensor.json").exists()

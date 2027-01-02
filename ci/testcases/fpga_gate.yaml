@@ -1,83 +1,135 @@
-# FPGA gate: the U55C, in two halves.
+# FPGA gate: two whole GPUs on the Alveo U55C, each built end to end as an XRT
+# image, loaded on the card and run with the same kernel set.
 #
-#   components  Vivado out-of-context synthesis and implementation of the
-#               builds that list platform `vivado` in logic_gate.yaml, the one
-#               component list: post-implementation Fmax must hold the build's
-#               clock and LUT its budget (ci/baselines/synthesis/xilinx/).
-#               ci/fpga_gate.py, nightly.
-#   image       the u55c profile built as the native XRT image (direct mode):
-#               the kernel clock closes 300 MHz with no downscaling, the
-#               on-card workloads pass, and their card cycles stay within a
-#               band of ci/baselines/fpga_image/u55c.json.
-#               ci/fpga_image_gate.py, weekly.
+#   fold  the folded image: hw/syn/foldsim threads every instance of a class
+#         (cores, issue slices, blocks) through one physical copy (FAME-5),
+#         so the every-feature machine at 4 cores fits the card
+#   flat  the flat image: the native XRT flow (hw/syn/xilinx/xrt), fold 0,
+#         the largest every-feature machine that closes the gate clock
+#
+# Each image's kernel clock must close at its clock_mhz with no downscaling,
+# each workload must pass on the card, and its card cycles must stay within a
+# band of ci/baselines/fpga_image/<image>.json. Component synthesis is not an
+# FPGA gate: Beacon (logic_gate.yaml, every pull request) and the ASIC flow
+# (asic_gate.yaml) measure the units.
 #
 # Sibling of the sim_gate (ci/sim_baseline.py): the same discipline -- golden
 # baseline, hard threshold, results re-recorded only by the update command
-# (X-EV-1) -- over what synthesis and the card cost rather than what the
-# simulated GPU costs.
+# (X-EV-1) -- over what the card costs rather than what the simulated GPU
+# costs.
 #
-# This file holds only the cases that run the two halves; the build list is
-# logic_gate.yaml's, the image block below is the image's.
-#
-# TIER `fpga` IS OPT-IN. Both halves need a licensed Vivado and hours of a whole
-# machine, and the image needs the card. OPT_IN_TIERS in testcase.py keeps them
-# out of every hosted event; they run only on the self-hosted runner's own
-# workflow (.github/workflows/fpga_gate.yml), or by hand.
+# TIER `fpga` IS OPT-IN. The images need a licensed Vivado, a day of a whole
+# machine and the card. OPT_IN_TIERS in testcase.py keeps them out of every
+# hosted event; they run only on the self-hosted runner's own workflow
+# (.github/workflows/fpga_gate.yml), or by hand.
 #
 # See docs/designs/continuous_integration.md §3.5.
 category: fpga_gate
 defaults:
-  # The tree the cases run from; each build names its own xlen, and the gate
-  # configures that width's tree itself.
+  # The tree the cases run from; each image names its profile, and the gate
+  # configures that profile's tree itself.
   xlen:
   - 32
   tier: fpga
   via: script
-  # Any RTL change can move Fmax or area.
+  # Any RTL change can move timing or area; the runtime and the workloads run
+  # on the card too.
   touches:
   - hw/rtl/
 tests:
-# The components: one command over the whole vivado build set. ci/fpga_gate.py
-# owns the longest-first scheduling (a long build is always in flight, short
-# ones fill the headroom), the resume-from-checkpoint session, the
-# RTL-elaboration watch that fails a config typo in minutes rather than hours,
-# and the per-build verdicts.
-- id: xilinx
-  run: ci/fpga_gate.py -j 2
-
-# The image (direct mode). One card run at a time: the gate refuses to
-# start while another xrt run holds the card. An interrupted build is resumed
-# with --resume-from <vpl step>, never restarted.
-- id: image
+# Both images: built at once, then run on the card one after the other (one
+# card run at a time). An interrupted build is resumed with
+# --resume <image>=<vpl step>, never restarted.
+- id: images
   run: ci/fpga_image_gate.py
+# The module-interface check (V-IF-2) on the full-system top at fullgpu64,
+# one core, with its L2 and without: a Vivado -rtl elaboration, minutes. Run
+# first, ahead of the images.
+- id: interface
+  run: ci/interface_gate.sh
 
 # ---------------------------------------------------------------------------
-# image -- read by ci/fpga_image_gate.py, ignored by the pytest catalog loader.
+# images, workloads -- read by ci/fpga_image_gate.py, ignored by the pytest
+# catalog loader.
 #
-#   profile     the hardware profile the image is built at (profiles/<p>.json):
-#               its configuration, and its xlen
-#   platform    the XRT platform (hw/syn/xilinx/xrt PLATFORM)
-#   clock_mhz   the kernel clock, held with FREQ_SCALING=0: a miss fails the
-#               build instead of programming a slower clock
+#   id          the image's name: its build tree, its baseline file
+#   profile     the machine it is built at (profiles/<p>.json): its
+#               configuration and its xlen
+#   configs     optional -D flags over the profile (they win), for an image
+#               with no profile of its own; the build and the workloads get
+#               them as CONFIGS
+#   flow        xrt (hw/syn/xilinx/xrt, the native image) or foldsim
+#               (hw/syn/foldsim, the folded image)
+#   platform    the flow's PLATFORM: the XRT platform, or the Foldsim card
+#   clock_mhz   the kernel clock, held with no downscaling: a miss fails the
+#               image instead of programming a slower clock
 #   tolerance   card cycles band around the recorded baseline, as a fraction
-#   workloads   what runs on the card: id, app (tests/*/<app>), args; each
-#               must pass and print its PERF line
-#
-# Profile mode (a Foldsim image of a reference part on the U55C) is off until a
-# Foldsim U55C image has run on the card: --profile-mode errors.
+#   workloads   what runs on the images: id, app (tests/*/<app>), args, and
+#               optionally configs (kernel -D flags over the image's CONFIGS)
+#               and images (the images it runs on; default: all); each must
+#               pass and print its PERF line
 # ---------------------------------------------------------------------------
-image:
-  profile: u55c
-  platform: xilinx_u55c_gen3x16_xdma_3_202210_1
-  clock_mhz: 300
+images:
+- id: fold
+  # fullgpu64 at one socket of 4 cores. The TCU keeps FP16/BF16, TF32, INT8,
+  # sparsity and the swizzle (the H100's set without FP8); the narrow formats
+  # are off. Two HBM channels (more congest the bank adapter's crossbars), no
+  # display (the U55C has no video output), a 1 MB L2 in 4 banks (fullgpu's
+  # 16 MB is more than the device's block RAM), one DXA engine, the kernel
+  # clock as the platform clock.
+  profile: fullgpu64
+  configs: >-
+    -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=4
+    -DVX_CFG_TCU_FP8_DISABLE -DVX_CFG_TCU_FP4_DISABLE -DVX_CFG_TCU_INT4_DISABLE
+    -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_MXFP4_DISABLE -DVX_CFG_TCU_NVFP4_DISABLE
+    -DVX_CFG_TCU_LNSF4_DISABLE
+    -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DISPLAY_DISABLE
+    -DVX_CFG_L2_SIZE=1048576 -DVX_CFG_L2_NUM_BANKS=4 -DVX_CFG_NUM_DXA_CORES=1
+    -DVX_CFG_PLATFORM_CLOCK_RATE=250
+  flow: foldsim
+  platform: u55c
+  # The kernel clock Foldsim's default flag set times (hw/syn/foldsim).
+  clock_mhz: 250
   # A first guess, to be set from the spread of the first recordings.
   tolerance: 0.05
+  # The folded GPU runs as a threaded simulator: each target cycle takes as
+  # many kernel cycles as its deepest class has instances.
+  run_timeout_s: 3600
+- id: flat
+  profile: u55c_gate
+  flow: xrt
+  platform: xilinx_u55c_gen3x16_xdma_3_202210_1
+  # fpga_gate's clock, the U55C's kernel_mhz.
+  clock_mhz: 300
+  tolerance: 0.05
   run_timeout_s: 1800
-  workloads:
-  # The SIMT pipeline and the memory system.
-  - {id: vecadd, app: vecadd, args: -n16384}
-  - {id: sgemm, app: sgemm, args: -n128}
-  # WGMMA through the tensor core, operands staged by the DXA.
-  - {id: sgemm_tcu_wg, app: sgemm_tcu_wg, args: -m 128 -n 128 -k 128}
-  # The DXA alone: a 2-D copy.
-  - {id: dxa_copy, app: dxa_copy, args: -d2 -s1 64}
+
+# The kernel set: a core regression smoke, the tensor core, graphics. Sizes
+# are small so the folded image runs them in minutes.
+workloads:
+# The ISA smoke: integer, FP, divergence, barriers.
+- {id: demo, app: demo}
+# The SIMT pipeline and the memory system.
+- {id: vecadd, app: vecadd, args: -n4096}
+- {id: sgemm, app: sgemm, args: -n64}
+# Warp MMA (WMMA) through the tensor core, FP16 in, FP32 out. K is two of the
+# kernel's K blocks.
+- {id: sgemm_tcu, app: sgemm_tcu, args: -m 64 -n 64 -k 128}
+# 2:4 structured sparsity: a sparse A, compressed, with its metadata. On the
+# fold image; the flat image keeps sparsity too, so it can join there.
+- {id: sgemm_tcu_sparse, app: sgemm_tcu, args: -m 64 -n 64 -k 128, configs: -DSPARSE=1, images: [fold]}
+# WGMMA through the tensor core, operands staged by the DXA.
+- {id: sgemm_tcu_wg, app: sgemm_tcu_wg, args: -m 64 -n 64 -k 64}
+# The DXA alone: a 2-D copy.
+- {id: dxa_copy, app: dxa_copy, args: -d2 -s1 64}
+# The texture unit against its reference image.
+- {id: gfx_tex, app: gfx_tex, args: -i toad.png -r toad_ref_f0.png -f 0 -g 0}
+# The rasterizer and the output merger, against the reference image.
+- {id: gfx_raster, app: gfx_raster, args: -w 128 -h 128 -t triangle.cgltrace -r triangle_ref_128.png}
+# The whole graphics pipeline (geometry, raster, texture, output merger),
+# against the reference image.
+- {id: gfx_draw3d, app: gfx_draw3d, args: -w 128 -h 128 -t box.cgltrace -r box_ref_128.png}
+# Ray tracing: a CW-BVH4 build and per-pixel closest-hit traversal on the RTU.
+# The fold image only: the flat image leaves the RTU out to fit (u55c_gate),
+# so the RTU stays covered here. Should the fold image lose it, flat keeps it.
+- {id: rt_raycast, app: rt_raycast, images: [fold]}

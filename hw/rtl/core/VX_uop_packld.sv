@@ -66,7 +66,36 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     wire is_matrix = is_wide;
 `endif
     mtx_ldm_uop_t ldm_uop;
+`ifdef VX_CFG_XLEN_64
+    // A packed fragment (mtx_ldm_uop_pk): a K-paired register moves whole
+    // (LD/SD), every other packed register one word a uop (LW/SW of a word).
+    wire ldm_amh = mtx_ldm_amh(ibuf_in.op_args.lsu.offset[3:0]);
+    mtx_ldm_puop_t ldm_puop;
+    assign ldm_puop = mtx_ldm_uop_pk(ldm_amh, ibuf_in.op_args.lsu.offset[2:0], uop_idx[2:0]);
+    assign ldm_uop = '{grp: ldm_puop.grp, col: ldm_puop.col, reg_off: ldm_puop.reg_off};
+
+    // uop e of every shape moves its register words, a whole register or one
+    // of its words, each word once, in the fragment's packed registers
+    for (genvar a = 0; a < 2; ++a) begin : g_ldm_check_pk
+        for (genvar s = 0; s < 8; ++s) begin : g_shapes
+            if (mtx_ldm_valid(3'(s)) && (a == 0 || mtx_ldm_amh(4'(8 | s)))) begin : g_valid
+                localparam CNT = mtx_ldm_count_pk(1'(a), 3'(s));
+                for (genvar e = 0; e < CNT; ++e) begin : g_uops
+                    for (genvar f = 0; f < e; ++f) begin : g_distinct
+                        localparam mtx_ldm_puop_t UE = mtx_ldm_uop_pk(1'(a), 3'(s), 3'(e));
+                        localparam mtx_ldm_puop_t UF = mtx_ldm_uop_pk(1'(a), 3'(s), 3'(f));
+                        `STATIC_ASSERT ((UE.reg_off != UF.reg_off) || (UE.part && UF.part && (UE.word != UF.word)),
+                            ("packed vx_ldm shape %0d uops %0d and %0d move the same register word", s, f, e))
+                        `STATIC_ASSERT ((UE.dw == UF.dw) && (UE.part == UF.part) && (UE.word || !UF.word),
+                            ("packed vx_ldm shape %0d uops %0d and %0d: one access kind a shape, first words first", s, f, e))
+                    end
+                end
+            end
+        end
+    end
+`else
     assign ldm_uop = mtx_ldm_uop(ibuf_in.op_args.lsu.offset[2:0], uop_idx[2:0]);
+`endif
 
     // uop e of every shape moves its element to or from the register the
     // fragment register layout puts it in, a distinct one per uop
@@ -87,7 +116,12 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     // pair), 1 → 4 (PACKLB, a wide quad), 2 → 4 and 3 → 8 (fragments)
 `ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
     wire cnt8 = ibuf_in.bytesel[1] && ibuf_in.bytesel[0];
+`ifdef VX_CFG_XLEN_64
+    // offset bit 2 marks a 2-uop packed fragment (mtx_ldm_cnt_sel)
+    wire cnt4 = (ibuf_in.bytesel[1] ^ ibuf_in.bytesel[0]) && ~ibuf_in.bytesel[2];
+`else
     wire cnt4 = ibuf_in.bytesel[1] ^ ibuf_in.bytesel[0];
+`endif
 `else
     wire cnt8 = 1'b0;
     wire cnt4 = ibuf_in.bytesel[0];
@@ -118,7 +152,12 @@ module VX_uop_packld import VX_gpu_pkg::*; (
     wire [1:0] pack_idx = is_wide ? 2'b00 : idx2;
 
 `ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+`ifdef VX_CFG_XLEN_64
+    wire [11:0] off_base = is_matrix ? {ibuf_in.op_args.lsu.offset[11:4], ibuf_in.op_args.lsu.offset[3] && ~ldm_amh, 3'd0}
+                                     : ibuf_in.op_args.lsu.offset;
+`else
     wire [11:0] off_base = is_matrix ? {ibuf_in.op_args.lsu.offset[11:3], 3'd0} : ibuf_in.op_args.lsu.offset;
+`endif
     wire [11:0] off_add  = is_matrix ? 12'(ldm_uop.col) : {8'd0, wide_idx, pack_idx};
     wire [4:0]  reg_add  = is_matrix ? 5'(ldm_uop.reg_off) : 5'(wide_idx);
     wire [1:0]  grp      = is_matrix ? ldm_uop.grp : 2'b00;
@@ -141,6 +180,19 @@ module VX_uop_packld import VX_gpu_pkg::*; (
         ibuf_r.rs2 = ibuf_in.rs2 | NUM_REGS_BITS'(wide_idx);
     `endif
         ibuf_r.bytesel = BYTESEL_BITS'({byte_size, byte_off});
+    `ifdef VX_CFG_XLEN_64
+    `ifdef VX_CFG_EXT_LDST_MATRIX_ENABLE
+        // A whole packed register is a doubleword access (LW -> LD, SW -> SD);
+        // a packed word one word, whose bytesel names it: the bytes a load
+        // writes, the word of rs2 a store sends.
+        if (is_matrix && ldm_puop.dw) begin
+            ibuf_r.op_type = ibuf_in.op_type | INST_OP_BITS'(4'b0001);
+        end
+        if (is_matrix && ldm_puop.part) begin
+            ibuf_r.bytesel = BYTESEL_BITS'({XLENB_W'(3), ldm_puop.word, 2'b00});
+        end
+    `endif
+    `endif
         // every uop of a wide store or fragment access but its last continues
         // the sequence unlocked, so several warps' accesses interleave at issue
         // as their scalar accesses do

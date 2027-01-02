@@ -1444,9 +1444,11 @@ private:
             DT(3, this->name() << " mshr-coalesce@admission: " << coalesced);
             // A write joins its chain here rather than at its pipe exit, but
             // its first commit counts in the bound from the cycle that exit
-            // would be, as the RTL's (its stC); its replay releases it.
+            // would be, as the RTL's (its stC); its replay releases it. That
+            // exit is the pipe's latency as the kernel applies it (one cycle
+            // in the functional kernel), as for the replay that follows it.
             if (coalesced.write && config_.write_back) {
-              bnd_k_due_.push_back(SimPlatform::instance().cycles() + config_.latency);
+              bnd_k_due_.push_back(SimPlatform::instance().cycles() + sim_latency(config_.latency));
             }
             // Chain joiners count as misses, matching the pipe-exit chaining
             // they replace.

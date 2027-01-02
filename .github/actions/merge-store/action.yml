@@ -1,0 +1,112 @@
+name: Merge a build store
+description: >
+  One shared build store of a default-branch run (the fsim class store of an
+  XLEN, or the SimX ccache): merge what the cells packed into it, trim it to its
+  limit, save it as one cache entry and delete the entries it superseded
+  (ci/cache_store.py). The store's directory and the cells' tars are removed
+  before and after, so the stores of one job never mix and one store's disk is
+  free for the next. See docs/designs/continuous_integration.md §4.1.
+
+inputs:
+  store:
+    description: "fsim | ccache"
+    required: true
+  xlen:
+    description: "the fsim store's XLEN; blank for the ccache"
+    required: false
+    default: ""
+  path:
+    description: "the store's directory"
+    required: true
+  max:
+    description: "the store's limit (fsim cache prune --max, ccache --max-size)"
+    required: true
+  tools:
+    description: "fsim's tools id (setup's fsim_tools), the fsim store's identity; blank for the ccache"
+    required: false
+    default: ""
+  toolchain:
+    description: "the run's toolchain identity (plan's toolchain)"
+    required: true
+  token:
+    description: "a token that may delete cache entries (actions: write)"
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - name: Clear the store's directory
+      shell: bash
+      run: rm -rf "${{ inputs.path }}" "$RUNNER_TEMP/new"
+    # The cache key of this store without its run suffix, as the cells
+    # restore it (prefix, else release), and the key of its family on the
+    # current tools. The store saved under prefix holds the one restored,
+    # so a release entry goes only after it.
+    - name: Key the store
+      id: key
+      shell: bash
+      env:
+        STORE: ${{ inputs.store }}
+        XLEN: ${{ inputs.xlen }}
+        TOOLS: ${{ inputs.tools }}
+        TOOLCHAIN: ${{ inputs.toolchain }}
+      run: |
+        if [ "$STORE" = fsim ]; then
+          echo "current=fsim-store-$RUNNER_OS-$TOOLS-" >> "$GITHUB_OUTPUT"
+          echo "prefix=fsim-store-$RUNNER_OS-$TOOLS-x86-64-v3-$XLEN-" >> "$GITHUB_OUTPUT"
+          echo "release=fsim-store-$RUNNER_OS-$TOOLCHAIN-x86-64-v3-$XLEN-" >> "$GITHUB_OUTPUT"
+        else
+          echo "current=ccache-$RUNNER_OS-" >> "$GITHUB_OUTPUT"
+          echo "prefix=ccache-$RUNNER_OS-" >> "$GITHUB_OUTPUT"
+          echo "release=ccache-$RUNNER_OS-" >> "$GITHUB_OUTPUT"
+        fi
+    - name: Restore the store
+      uses: actions/cache/restore@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ steps.key.outputs.prefix }}
+        restore-keys: |
+          ${{ steps.key.outputs.prefix }}
+          ${{ steps.key.outputs.release }}
+    # No cell may have compiled anything.
+    - uses: actions/download-artifact@v4
+      continue-on-error: true
+      with:
+        pattern: ${{ inputs.store == 'fsim' && format('fsim-new-{0}-*', inputs.xlen) || 'ccache-new-*' }}
+        path: ${{ runner.temp }}/new
+    - name: Merge and trim
+      id: merge
+      shell: bash
+      env:
+        TOOLS: ${{ inputs.tools }}
+      run: |
+        shopt -s nullglob
+        TOOLDIR=$GITHUB_WORKSPACE/tools python3 ci/cache_store.py merge --kind ${{ inputs.store }} \
+          --store ${{ inputs.path }} --tools "$TOOLS" --xlen "${{ inputs.xlen }}" --max ${{ inputs.max }} \
+          "$RUNNER_TEMP"/new/*/*.tar
+    - name: Save the store
+      if: steps.merge.outputs.save
+      uses: actions/cache/save@v4
+      with:
+        path: ${{ inputs.path }}
+        key: ${{ steps.key.outputs.prefix }}${{ github.run_id }}-${{ github.run_attempt }}
+    # The per-cell fsim entries the stores replaced go with the first store.
+    # An fsim store deletes only its own XLEN's entries of other tools: the
+    # other XLEN's restores its own as its base.
+    - name: Delete the superseded entries
+      if: steps.merge.outputs.save
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        FAMILY: ${{ inputs.store == 'fsim' && 'fsim-store-' || 'ccache-' }}${{ runner.os }}-
+        TAG: ${{ inputs.store == 'fsim' && format('-x86-64-v3-{0}-', inputs.xlen) || '' }}
+        REF: ${{ github.ref }}
+        CURRENT: ${{ steps.key.outputs.current }}
+        PREFIX: ${{ steps.key.outputs.prefix }}
+      run: |
+        python3 ci/cache_store.py entries --ref "$REF" --family "$FAMILY" \
+          --current "$CURRENT" --keep "$PREFIX" --tag="$TAG" --drop fsim-classes-
+    - name: Free the store's disk
+      if: always()
+      shell: bash
+      run: rm -rf "${{ inputs.path }}" "$RUNNER_TEMP/new"

@@ -20,6 +20,9 @@
  * The odd submissions' middle dispatch has a workgroup larger than the device's
  * and shares memory, so it runs on llvmpipe, which writes host memory with no
  * gallium transfer to interpose on. MESA_VORTEX_STRICT is 0 for that reason.
+ * A core whose CTA holds 128 invocations (maxComputeWorkGroupSize[0] >= 128, a
+ * part profile's) runs it on the device too; the submissions then check
+ * coherence across device dispatches only, and the PASS line says so.
  */
 
 #include <vulkan/vulkan.h>
@@ -203,6 +206,7 @@ main(int argc, char **argv)
    while (local_size > 1 && (N % local_size) != 0)
       local_size >>= 1;
    printf("local_size_x=%u big=%u (device max=%u)\n", local_size, BIG_SIZE, dev_max_x);
+   const int big_on_device = BIG_SIZE <= dev_max_x;
 
    VkSpecializationMapEntry sme = { .constantID = 0, .offset = 0, .size = sizeof(uint32_t) };
    VkSpecializationInfo spec = {
@@ -337,7 +341,8 @@ main(int argc, char **argv)
       return 1;
    }
    printf("PASSED (hostcoherent: %u submissions over one persistently mapped buffer, "
-          "host writes between them, llvmpipe dispatch inside every other one)\n",
-          SUBMISSIONS);
+          "host writes between them, %s)\n", SUBMISSIONS,
+          big_on_device ? "every dispatch on the device: the 128-wide one fits one CTA"
+                        : "llvmpipe dispatch inside every other one");
    return 0;
 }

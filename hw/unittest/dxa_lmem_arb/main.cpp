@@ -16,7 +16,8 @@
 // workers form groups of four (the last group smaller), a round-robin picks
 // a group, and in it a round-robin lead goes with the first beat after it that
 // covers other parts, has the same tag value, and neither completes a
-// transfer.
+// transfer. A held beat (one its worker keeps for more of its row) never
+// leads but may go as the partner.
 // Random beats (one part, several parts, completing or not) arrive at random
 // times and the output stalls at random, so writes back up through every
 // buffer. Every cycle the model's ready, valid and write must equal the RTL's,
@@ -138,7 +139,7 @@ int main(int argc, char **argv) {
     lead_rr[g] = std::min(kGroup, kInputs - g * kGroup) - 1;
   }
   bool presenting[kInputs] = {};
-  uint64_t delivered = 0, merged = 0, written = 0, stalled = 0;
+  uint64_t delivered = 0, merged = 0, written = 0, stalled = 0, held_partners = 0;
   const uint64_t total = uint64_t(kBeats) * kInputs;
 
   for (uint64_t cycle = 0; cycle < 400000 && written < total; ++cycle) {
@@ -173,6 +174,15 @@ int main(int argc, char **argv) {
     sim->in_byteen = byteen;
     sim->in_done = done;
     sim->in_value = value;
+    // hold a buffered head now and then; a beat completing a transfer is
+    // never held, as in the row buffer
+    bool held[kInputs] = {};
+    uint32_t hold = 0;
+    for (uint32_t i = 0; i < kInputs; ++i) {
+      held[i] = !ibuf[i].q.empty() && !ibuf[i].q.front().last() && chance(30);
+      hold |= uint32_t(held[i]) << i;
+    }
+    sim->in_hold = hold;
     const bool out_ready = chance(p_ready);
     sim->out_ready = out_ready;
     sim->eval();
@@ -214,7 +224,7 @@ int main(int argc, char **argv) {
       uint32_t lead = UINT32_MAX;
       for (uint32_t k = 1; k <= size; ++k) {
         const uint32_t a = (lead_rr[g] + k) % size;
-        if (!ibuf[base + a].q.empty()) {
+        if (!ibuf[base + a].q.empty() && !held[base + a]) {
           lead = a;
           break;
         }
@@ -261,6 +271,7 @@ int main(int argc, char **argv) {
         ibuf[base + partner].q.pop_front();
       }
       merged += (bp != nullptr);
+      held_partners += (bp != nullptr) && held[base + partner];
       lead_rr[g] = lead;
       group_rr = g;
       obuf.q.push_back(w);
@@ -289,13 +300,18 @@ int main(int argc, char **argv) {
                 (unsigned long)total, (unsigned long)written);
     ++errors;
   }
+  if (held_partners == 0) {
+    std::printf("no held beat went as a partner: the stimulus misses a case\n");
+    ++errors;
+  }
   if (merged == 0 || stalled == 0) {
     std::printf("no packed write (%lu) or no stall (%lu): the stimulus misses a case\n",
                 (unsigned long)merged, (unsigned long)stalled);
     ++errors;
   }
-  std::printf("%lu beats, %lu packed writes, %lu stalled arbitrations\n", (unsigned long)total,
-              (unsigned long)merged, (unsigned long)stalled);
+  std::printf("%lu beats, %lu packed writes (%lu with a held partner), %lu stalled arbitrations\n",
+              (unsigned long)total, (unsigned long)merged, (unsigned long)held_partners,
+              (unsigned long)stalled);
   if (errors) {
     std::printf("FAILED: %u errors\n", errors);
     return 1;

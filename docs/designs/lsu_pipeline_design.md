@@ -354,6 +354,12 @@ each lane's accesses reach the banks in program order. A conflict-free
 request takes one cycle at the banks. Each response carries all lanes
 served in that pass.
 
+The compare stage finds the first pass's winners and also the lanes that pass
+leaves, so the pass stage finds the second pass's winners while the first goes
+out: a two-pass request takes two cycles at the banks, back to back. A later
+pass's winners are found in the cycle after the pass before it, so from the
+third pass on a request replays at one pass per two cycles.
+
 The banks are single-ported. With several blocks sharing one engine,
 the arbiter chooses the block a cycle ahead, so the ready a block sees comes
 from a register. Its round-robin order moves only when the engine takes a
@@ -362,29 +368,101 @@ busy for a multiple of the block count would find the same blocks chosen each
 time it frees, and the others would starve.
 
 **Why one port.** The banks are most of the unit's RAM area, and a second
-port nearly doubles an ASIC macro. A separate tensor read port, which let
-WGMMA read while the DXA or the LSU writes, was removed for that cost
-(2026-12-30):
+port nearly doubles an ASIC macro. A separate tensor read port was removed for
+that cost (2026-12-30). The cycles it saved, and what they cost now:
 
-| `h200s`, one core | Not built | Built | Change |
+| `h200s`, one core | Without the port (now) | With the port | Change |
 |---|---:|---:|---:|
-| RAM macros of the unit, 228 KB in 16 banks (µm², estimated) | 188,378 | 357,917 | +90% |
-| Cells / flip-flops of the unit (Beacon ASIC) | 1,361,198 / 205,590 | 1,362,237 / 205,591 | +0.1% / 0% |
-| Fmax of the unit (Beacon ASIC) | 1318 MHz | 1277 MHz | -3.1% |
+| RAM macros of the unit, 228 KB in 16 banks (µm², estimated) | 188,378 | 357,917 | -47% |
+| Cells / flip-flops of the unit (Beacon ASIC) | 1,361,198 / 205,590 | 1,362,237 / 205,591 | -0.1% / 0% |
+| Fmax of the unit (Beacon ASIC) | 1318 MHz | 1277 MHz | +3.2% |
 | `sgemm_tcu_umma -m64 -n16 -k128` (RTL cycles) | 7,072 | 7,072 | 0.0% |
-| `sgemm_tcu_umma -m128 -n128 -k256` (RTL cycles) | 29,122 | 23,428 | -19.6% |
+| `sgemm_tcu_umma -m128 -n128 -k256` (RTL cycles) | 29,122 | 23,428 | +24.3% |
+| `sgemm_tcu_umma -m256 -n256 -k256` (SimX cycles) | 99,654 | 83,547 | +19.3% |
+| `sgemm_tcu_umma -m128 -n128 -k1024` (SimX cycles) | 83,198 | 66,628 | +24.9% |
+
+| Default profile, one core | Without the port (now) | With the port | Change |
+|---|---:|---:|---:|
+| `sgemm_tcu_wg` RS 128x128x128, RV32 (RTL cycles) | 400,067 | 367,320 | +8.9% |
+| `sgemm_tcu_wg` RS 128x128x128, RV64 (SimX cycles) | 420,812 | 387,702 | +8.5% |
+| `sgemm_tcu_wg` DXA, one LSU block, 128x128x64, RV32 (RTL cycles) | 21,521 | 20,865 | +3.1% |
+| `flashattention4 -l64 -n32 -d64 -b4`, RV32 (SimX cycles) | 42,825 | 40,774 | +5.0% |
+| `sgemm_tcu` (WMMA), `sgemm_tcu_wg` SS 128x128x128 | | | 0% to 0.1% |
+
+Each pair ran the same binary and the same instruction count. The WGMMA RS
+runs use 8 threads, 8 warps, issue width 4, `VX_CFG_TCU_FEDP2K`, and one ALU,
+LSU and FPU block. The `h200s` runs set `-DUMMA -DVX_CFG_NUM_WARPS=64`.
+
+The port saved cycles in two ways:
+- **UMMA on `h200s`: it overlapped narrow DXA writes with tensor reads.**
+  - With a K-tile of 16 fp16 values, each tile row is 32 bytes. One DXA bank-row write therefore fills about 45 of the 128 bytes of a row (14,602 writes for 128x128x256).
+  - A tensor read takes all 16 banks, so on single-ported banks no write can go beside it.
+  - The port let a write and a read to different rows go in the same cycle.
+- **WGMMA with A in registers (RS): it changed the arbitration as well.**
+  - With the port, an LSU load alternated with a pending tensor read.
+  - Without it, a pending direct-memory request stops every LSU pass (below). The `ldmatrix` loads that bring A in then wait behind B refills: the mean load latency rises from 34.8 to 41.8 cycles.
+  - Bank traffic is the same in both builds (294,912 requests, 49,152 bank stalls).
 
 The RAM row follows from the price model, 0.9 of a one-port macro for the
 second port, not from a layout (`hw/syn/yosys/sram_cost.py`). The Beacon rows
-are the `lmem` DUT on a 1000 MHz target; the cycles were measured on
-2026-12-25. An FPGA hides the cost, since its block RAM has two ports anyway.
-If the overlap is needed again, one option, not built or measured, is to split
-each bank into two single-ported halves, so a read and a write to different
-halves proceed together.
+are the `lmem` DUT on a 1000 MHz target. The RTL cycles of the `h200s` rows
+were measured on 2026-12-25, the others on 2026-12-30. An FPGA hides the cost,
+since its block RAM has two ports anyway. If the overlap is needed again, one
+option is to split each bank into two single-ported halves by row parity, so a
+read and a write to different halves proceed together. In SimX that wins back
+about half of the `h200s` UMMA cost; it is not built.
 
 The direct-memory clients (the DXA writes and the tensor unit's reads) take
-whole bank rows. A DMA request seen in one cycle
-stops the passes and gets the banks the next.
+whole bank rows. A DMA request seen in one cycle books the banks for the
+next, because a pass issued in that cycle would reach them then; no pass
+issues in a booking cycle.
+
+A pass that is ready beside a waiting DMA request wins the next cycle's turn.
+In that cycle the pass issues and the DMA request does not book. A DMA request
+gives at most four turns in a row (`PASS_BOUND`) before it books. The count of
+turns restarts only when a DMA access is served outside a turn; an access
+booked before a turn that goes in it, or a read held back by a full response
+buffer, leaves the count running. The turn is decided a cycle ahead and
+registered, so the pass enable stays a function of the DMA valids and flops.
+
+Without the turn, a tensor unit refilling its operands would hold off every
+LSU pass. WGMMA with A in registers (RS) loads its A fragments through the
+LSU, so those loads waited behind the B refills. Measured on 2026-12-31,
+toolchain v3.0.17, one core unless stated, same instruction counts in each
+pair:
+
+| Case | Driver | Without the turn | With | Change |
+|---|---|---:|---:|---:|
+| `fullgpu64`, sim_gate `wgmma-fp16` | RTL | 31,146 | 26,916 | -13.6% |
+| `fullgpu64`, sim_gate `wgmma-fp16` | SimX | 26,954 | 27,675 | +2.7% |
+| default, `sgemm_tcu_wg` RS 128³, RV32 | RTL | 389,128 | 369,879 | -4.9% |
+| default, `sgemm_tcu_wg` RS 128³, RV32 | SimX | 389,085 | 369,938 | -4.9% |
+| default, `sgemm_tcu_wg` RS 128³, RV64 | SimX | 406,472 | 390,679 | -3.9% |
+| `h100`, `sgemm_tcu_wg` RS 256x256x128 | SimX | 338,961 | 338,013 | -0.3% |
+| `h200s`, `sgemm_tcu_umma -m128 -n128 -k256` | SimX | 28,370 | 28,052 | -1.1% |
+| `h200s`, `sgemm_tcu_umma -m256 -n256 -k256` | SimX | 99,666 | 100,413 | +0.7% |
+| `h200s`, `sgemm_tcu_umma -m128 -n128 -k1024` | SimX | 83,210 | 83,299 | +0.1% |
+| `h200s`, `sgemm_tcu_umma -m256 -n256 -k256`, `KB=2` / `KB=4` | SimX | 89,788 / 126,333 | 88,425 / 127,840 | -1.5% / +1.2% |
+| `h200s`, `sgemm2_dxa -n64 -t8 -m2` | SimX | 67,621 | 69,399 | +2.6% |
+| `h200s`, `sgemm2_dxa -n128 -t8 -m2` | SimX | 501,973 | 476,168 | -5.1% |
+| `h200s` at 22 cores, `sgemm2_dxa -n256 -t8 -m2` | SimX | 188,918 | 185,518 | -1.8% |
+| WGMMA fed by the DXA, default UMMA, `umma_ops`, `flashattention4`, `h100` WGMMA with the DXA | SimX | | | 0 |
+
+The turn costs the DXA writes: they wait behind LSU passes. In `sgemm2_dxa`
+the DXA's drain stalls (worker cycles a returned line waits for the LMEM
+writer) go from 558 to 6,332 at `-n64` and from 5,108 to 63,456 at `-n128`. At
+`-n64` on one core the longer drain outweighs the earlier passes; at the
+larger shapes it does not. At 22 cores `-n64` gives each core too few tiles
+for the DXA and the LSU to meet, and the run does not change. The SimX
+`wgmma-fp16` row does not come from the turn's arbitration: with the turn both
+models hold back 148 and 154 passes and stall the tensor buffers alike (11,637
+and 11,618 cycles). Where the remaining difference between the models sits is
+open (#967).
+
+The bound trades the DMA's share for the LSU's. While a DMA request waits, it
+gets at least one bank cycle in `PASS_BOUND + 1`: 20% with four turns. On the
+cases above, five turns (17%) gain more on most rows, up to -10.2% on
+`sgemm2_dxa -n128`, and three (25%) cost the 256³ UMMA +2.0%.
 
 A DMA client reaches the banks around the block queues. A tensor read could
 see a word that a bank-conflicting store has not written yet, and a DXA write
@@ -399,7 +477,7 @@ neither waits for the passes.
 **Store merging** (`VX_CFG_LMEM_STORE_MERGE_ENABLE`, off by default, on in the
 `a100` and `h100` profiles). A store lane takes its bank alone, so at XLEN 64
 two FP32 lanes that write the two halves of one 8-byte bank word need two
-passes, three cycles with the replay's bubble. With the knob they share one:
+passes. With the knob they share one:
 
 ![Store merging](../assets/img/lsu_store_merge.svg)
 

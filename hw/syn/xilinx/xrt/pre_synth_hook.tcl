@@ -8,3 +8,10 @@ if { [info exists ::env(SYNTH_MAX_THREADS)] } {
 }
 set_param general.maxThreads $vx_synth_threads
 puts "INFO: \[VORTEX\] kernel synthesis threads: $vx_synth_threads"
+
+# The replicated modules' wrappers are black boxes until the post-synthesis
+# hook links their netlists in (OOC_DIR), so their critical warning is a false
+# alarm.
+if {[info exists ::env(OOC_DIR)] && [string trim $::env(OOC_DIR)] ne ""} {
+  set_msg_config -id {Project 1-560} -new_severity WARNING
+}

@@ -1,10 +1,10 @@
-"""Every run fits its wall budget: 3 hours, or 7 for a gate that runs once a
-night on its own and for a weekly run.
+"""Every run fits its wall budget: 3 hours, 7 for the ASIC gate and a weekly
+run, 12 for the FPGA gate.
 
 A pull request, a push and a ci.yml nightly leg have 180 minutes; asic_gate.yml
-and fpga_gate.yml (LONG_BUDGET_WORKFLOWS, which pass --budget 420 to their
-deadline steps) and a workflow that runs only weekly (its one automatic trigger
-a weekly cron, which says so to its deadline steps: VX_CI_WEEKLY) have 420.
+and a workflow that runs only weekly (its one automatic trigger a weekly cron,
+which says so to its deadline steps: VX_CI_WEEKLY) have 420, fpga_gate.yml 720
+(GATE_BUDGETS: the gates pass theirs as --budget to their deadline steps).
 Every job states its timeout-minutes, within its workflow's budget and, on a
 hosted runner, within GitHub's 360; along any chain of `needs` the timeouts add
 up to at most the budget, so no run outlasts it by its jobs' own limits. A job
@@ -29,8 +29,9 @@ import testcase as tc
 ROOT = change_impact.ROOT
 BUDGET = run_deadline.BUDGET_MIN
 LONG_BUDGET = run_deadline.LONG_BUDGET_MIN
-# The nightly gates of their own, at the long budget
-LONG_BUDGET_WORKFLOWS = ("asic_gate.yml", "fpga_gate.yml")
+FPGA_BUDGET = run_deadline.FPGA_BUDGET_MIN
+# The nightly gates of their own, each at its budget
+GATE_BUDGETS = {"asic_gate.yml": LONG_BUDGET, "fpga_gate.yml": FPGA_BUDGET}
 # GitHub stops a job on a hosted runner at 6 hours
 HOSTED_JOB_MAX = 360
 WORKFLOWS = sorted(glob.glob(os.path.join(ROOT, ".github", "workflows", "*.yml")))
@@ -114,9 +115,18 @@ def weekly_only(path):
 
 def budget(path):
     """A workflow's run budget, minutes."""
-    if weekly_only(path) or os.path.basename(path) in LONG_BUDGET_WORKFLOWS:
-        return LONG_BUDGET
-    return BUDGET
+    if os.path.basename(path) in GATE_BUDGETS:
+        return GATE_BUDGETS[os.path.basename(path)]
+    return LONG_BUDGET if weekly_only(path) else BUDGET
+
+
+def test_only_the_fpga_gate_has_twelve_hours():
+    wf = lambda name: os.path.join(ROOT, ".github", "workflows", name)
+    assert budget(wf("fpga_gate.yml")) == 720
+    assert budget(wf("asic_gate.yml")) == budget(wf("long_tier.yml")) == 420
+    assert budget(wf("ci.yml")) == 180
+    # must-fail: the ASIC gate's job at the FPGA gate's budget
+    assert chain_minutes({"g": {"timeout-minutes": FPGA_BUDGET}})["g"] > budget(wf("asic_gate.yml"))
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
@@ -141,9 +151,9 @@ def deadline_budgets(path):
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
 def test_a_deadline_step_counts_its_workflows_budget(path):
-    """A long-budget gate passes --budget 420 to each deadline step; a weekly
+    """A gate passes its budget as --budget to each deadline step; a weekly
     workflow's come from VX_CI_WEEKLY, and every other keeps the default."""
-    want = LONG_BUDGET if os.path.basename(path) in LONG_BUDGET_WORKFLOWS else None
+    want = GATE_BUDGETS.get(os.path.basename(path))
     assert set(deadline_budgets(path)) <= {want}, "%s: deadline budgets %s, not %s" % (
         path, deadline_budgets(path), want)
 
@@ -194,10 +204,11 @@ def bounds_from_the_run_start(step):
 
 
 @pytest.mark.parametrize("path", WORKFLOWS, ids=os.path.basename)
-def test_a_seven_hour_run_bounds_its_work_from_the_run_start(path):
-    """A long-budget run fails at its 7 h, not 7 h and its jobs' setup: every
-    step that bounds its work does so from the deadline read where it starts."""
-    if budget(path) != LONG_BUDGET:
+def test_a_long_run_bounds_its_work_from_the_run_start(path):
+    """A run over 3 h fails at its budget, not its budget and its jobs' setup:
+    every step that bounds its work does so from the deadline read where it
+    starts."""
+    if budget(path) == BUDGET:
         pytest.skip("a 3 h run's cells keep their margin (CASE_RESERVE_S)")
     for name, job in jobs(path).items():
         for st in job.get("steps", []):
@@ -252,8 +263,8 @@ def test_every_case_timeout_fits_its_job():
 
 
 def test_the_old_limits_fail_the_check():
-    # must-fail: the timeouts before this rule (the FPGA gate's 720 min, the
-    # tests job's 180 behind a 30 min build) break it
+    # must-fail: the timeouts before this rule (a 720 min job on a 7 h
+    # budget, the tests job's 180 behind a 30 min build) break it
     assert chain_minutes({"g": {"timeout-minutes": 720}})["g"] > LONG_BUDGET
     old = {"build": {"timeout-minutes": 30}, "tests": {"timeout-minutes": 180, "needs": "build"}}
     assert chain_minutes(old)["tests"] > BUDGET
@@ -267,10 +278,46 @@ def test_the_deadline_counts_from_the_run_start():
     assert run_deadline.remaining(None, at(500), 180, 15) == 165
 
 
+def _api(jobs, run_started_at):
+    """A `gh api` stand-in: the attempt's jobs (None: that call fails), and the run."""
+    def gh(*args):
+        if "/attempts/" in args[-1]:
+            return None if jobs is None else "".join(json.dumps(j) + "\n" for j in jobs)
+        return json.dumps({"run_started_at": run_started_at})
+    return gh
+
+
+def test_a_run_that_queued_60_min_keeps_its_whole_budget(monkeypatch):
+    # created at 12:00, pending behind another run, its first job on a runner
+    # at 13:00; a skipped job and a queued one carry a started_at of their own
+    jobs = [{"name": "style", "runner_name": None, "started_at": "2026-12-29T12:00:00Z"},
+            {"name": "plan", "runner_name": "GitHub Actions 1", "started_at": "2026-12-29T13:00:00Z"},
+            {"name": "tests", "runner_name": "GitHub Actions 2", "started_at": "2026-12-29T13:20:00Z"},
+            {"name": "stores", "runner_name": None, "started_at": "2026-12-29T13:20:00Z"}]
+    monkeypatch.setattr(run_deadline, "_gh", _api(jobs, "2026-12-29T12:00:00Z"))
+    start = run_deadline.started_at("r", "1", "1")
+    assert start == datetime.datetime(2026, 12, 29, 13, 0, tzinfo=datetime.timezone.utc)
+    # at 14:40 a cell has 65 of the 165 minutes its reserve leaves; counted
+    # from the run's creation, as before, it had 5
+    now = start + datetime.timedelta(minutes=100)
+    assert run_deadline.remaining(start, now, 180, 15) == 65
+    created = datetime.datetime(2026, 12, 29, 12, 0, tzinfo=datetime.timezone.utc)
+    assert run_deadline.remaining(created, now, 180, 15) == 5
+
+
+def test_without_a_job_start_the_budget_counts_from_the_run_start(monkeypatch):
+    created = datetime.datetime(2026, 12, 29, 12, 0, tzinfo=datetime.timezone.utc)
+    monkeypatch.setattr(run_deadline, "_gh", _api(None, "2026-12-29T12:00:00Z"))
+    assert run_deadline.started_at("r", "1", "1") == created
+    monkeypatch.setattr(run_deadline, "_gh", _api([{"runner_name": None, "started_at": "2026-12-29T12:05:00Z"}],
+                                                  "2026-12-29T12:00:00Z"))
+    assert run_deadline.started_at("r", "1", "1") == created
+
+
 def test_a_weekly_run_has_the_long_budget(monkeypatch, capsys):
     late = lambda m: datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=m)
     argv = ["--repo", "r", "--run-id", "1", "--reserve", "5", "--need", "30"]
-    monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: late(300))
+    monkeypatch.setattr(run_deadline, "started_at", lambda *_: late(300))
     monkeypatch.setenv(run_deadline.WEEKLY_ENV, "true")
     assert run_deadline.main(argv) == 0
     assert capsys.readouterr().out.strip() in ("114", "115")
@@ -281,13 +328,13 @@ def test_a_weekly_run_has_the_long_budget(monkeypatch, capsys):
     assert run_deadline.main(argv + ["--budget", "420"]) == 0
     # a weekly run past 7 h stops too: it is no longer exempt
     monkeypatch.setenv(run_deadline.WEEKLY_ENV, "true")
-    monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: late(500))
+    monkeypatch.setattr(run_deadline, "started_at", lambda *_: late(500))
     assert run_deadline.main(argv) == 1
 
 
 def test_an_expired_budget_can_exit_apart_as_a_warning(monkeypatch, capsys):
     start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=500)
-    monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: start)
+    monkeypatch.setattr(run_deadline, "started_at", lambda *_: start)
     monkeypatch.delenv(run_deadline.WEEKLY_ENV, raising=False)
     assert run_deadline.main(["--repo", "r", "--run-id", "1", "--expired-exit", "3"]) == 3
     assert capsys.readouterr().err.startswith("::warning::")
@@ -308,7 +355,7 @@ def test_weekly_only_tells_a_weekly_cron_from_a_daily_one(tmp_path):
 
 def test_the_deadline_stops_a_late_job(monkeypatch, capsys):
     start = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(minutes=175)
-    monkeypatch.setattr(run_deadline, "started_at", lambda repo, run: start)
+    monkeypatch.setattr(run_deadline, "started_at", lambda *_: start)
     assert run_deadline.main(["--repo", "r", "--run-id", "1", "--need", "10"]) == 1
     assert run_deadline.main(["--repo", "r", "--run-id", "1", "--need", "1"]) == 0
     assert capsys.readouterr().out.strip() in ("4", "5")

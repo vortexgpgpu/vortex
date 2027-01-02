@@ -58,14 +58,17 @@ LAZY3 ?= 0
 FIRSTHIT ?= 0
 # BARRIER=1|2|3: rqmulti_barN.comp, the two queries around a workgroup barrier
 # (a trace issued before it, a trace with lanes still to read their terminal,
-# a candidate awaiting its CONTINUE). Run on the 4x4 core, so a workgroup spans
-# several warps of one core; the acceleration-structure builds then run on
-# llvmpipe and only the query dispatch must run on the device.
+# a candidate awaiting its CONTINUE). Run without WIDE, so a workgroup spans
+# several warps of one core; on the default 4x4 core the acceleration-structure
+# builds then run on llvmpipe and only the query dispatch must run on the device.
 BARRIER ?= 0
 ifneq ($(BARRIER),0)
 SHADERS := $(SRC_DIR)/rqmulti_bar$(BARRIER).comp
 STRICT := 0
-EXPECT_ATTRIB := launches=1/19_draws=0/0
+# The builds' 1024-wide workgroups reach llvmpipe only where they do not fit one
+# CTA; on a core that holds them (a part profile) all 19 launches run on the
+# device.
+EXPECT_ATTRIB = $(if $(call cta_fits,1024),launches=19/19_draws=0/0,launches=1/19_draws=0/0)
 EXPECT_RTU_EVICTIONS := 1
 else ifeq ($(LAZY),1)
 SHADERS := $(SRC_DIR)/rqmulti_lazy.comp

@@ -119,6 +119,12 @@ inline constexpr bool kSimFunctional = true;
 inline constexpr bool kSimFunctional = false;
 #endif
 
+// The cycles a send of `latency` takes: the functional kernel makes every
+// latency above one cycle a single cycle.
+inline constexpr uint64_t sim_latency(uint64_t latency) {
+  return kSimFunctional ? std::min<uint64_t>(latency, 1) : latency;
+}
+
 class SimPlatform;
 
 class SimObjectBase;
@@ -1443,9 +1449,7 @@ private:
   // is touched only by its own domain. Cross-domain producers are credit-
   // gated at a boundary stage, so a deferred packet always finds room.
   void arrive(T&& pkt, uint64_t latency) {
-    if constexpr (kSimFunctional) {
-      latency = std::min<uint64_t>(latency, 1);
-    }
+    latency = sim_latency(latency);
     auto& platform = SimPlatform::instance();
     uint32_t domain = reader_->domain();
     if (platform.is_cross_exec(domain)) {
