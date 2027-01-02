@@ -284,6 +284,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **DXA least-loaded dispatch takes turns among equally loaded workers** (`VX_CFG_DXA_PREFER_IDLE`, RTL and SimX), from
+  a pick registered a cycle ahead. It took the lowest index. *Why:* dxa_h200s Beacon 18 -> 16 levels (1057 -> 741 regs
+  at 8+), +70 LUT; h200s SimX, warp-resident cycles -3.4 to +6.1% by row, no consistent change.
 - **ci.yml writes its caches in one job** (`caches`: the runtimes record, then the three store merges one at a time).
   *Why:* the tail's four jobs each waited up to 43 min for a slot behind other runs' cells on master run 53150673196;
   `complete`, the required check, stays its own 5-minute job.
@@ -826,6 +829,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Aggregate test targets under `make -j`.** An app with its own `CONFIGS` builds its runtime and kernel library in a
   directory of that configuration, under a lock. *Why:* siblings relinked the shared libraries while one loaded them,
   and could load another configuration's simulator (`regression:isa-1:simx`, `sw:hip-1:simx`, ...).
+- **A device open no longer finds the registers of the session before it.** After reset each operand collector zeroes its GPR
+  banks, 64 cycles in the default configuration, before it takes an instruction. *Why:* reset does not clear a RAM, so on a
+  powered device the next session's kernels could read the last one's registers (`reopen_regs`).
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
   (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.

@@ -250,6 +250,13 @@ boundary and a register's bank is its number's low bits whatever the base (a
   base is selected with the request and registered with the stage register,
   so one add is left in front of the bank RAM.
 
+**Clear after reset.** Reset does not clear a RAM, so a device that is opened
+again would still hold the registers of its last session. After reset each
+collector writes zero to its banks through the write port, one row of every bank
+per cycle, and takes no instruction until it is done: `SIMD_COUNT` × the rows of
+a bank, 64 cycles in the default configuration. Launches of one session are not
+separated by a reset, so registers pass from one to the next.
+
 ## 4. How is it made fast and efficient?
 
 ### 4.1 Static set bases on a full file
@@ -337,6 +344,7 @@ default configurations have full files, so occupancy never drops there.
 | the `h100` and `a100` profile cases | [`profiles.yaml`](../../ci/testcases/profiles.yaml) | `vecadd` and `sgemm` on one SM of each profile |
 | the `sim_gate` suites | [`sim_simt.yaml`](../../ci/testcases/sim_simt.yaml), [`sim_tensor.yaml`](../../ci/testcases/sim_tensor.yaml), [`sim_variants.yaml`](../../ci/testcases/sim_variants.yaml) (fullgpu64: 256 registers, `GPR_ROWS=512`) | SimX against RTL cycles, and RTL cycles against their baseline, with packed sets, the resident-warp bound and the sectored scoreboard table |
 | `hw-scoreboard` | [`unittest.yaml`](../../ci/testcases/unittest.yaml), `hw/unittest/scoreboard` | `VX_scoreboard_table` against a reference model under random issue and writeback, every cycle: busy bits and sectored tables, wide loads, and a table small enough to fill |
+| `reopen_regs-1`, `reopen_regs-2` | `regression.yaml`, `tests/regression/reopen_regs` (xrt, warm open) | no register value of one session is left in the next, on the default build and with two SIMD slices and wide loads |
 | `test_footer_regs_range` | [`tests/runtime/test_module_kernel.cpp`](../../tests/runtime/test_module_kernel.cpp) | the `regs` field range and the device-count check |
 
 ### 6.2 SimX model

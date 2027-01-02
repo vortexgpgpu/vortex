@@ -1164,6 +1164,16 @@ tests:
 - id: reopen-3
   via: script
   run: "OPAESIM_WARM_OPEN=1 ./ci/blackbox.sh --driver=opae --app=reopen"
+# The registers of one session are cleared before the next one runs. A new app:
+# reopen builds its kernel with GCC and its own startup, which has no register
+# windows. The second case has two SIMD slices per bank and the wide loads'
+# group write port.
+- id: reopen_regs-1
+  via: script
+  run: "XRTSIM_WARM_OPEN=1 ./ci/blackbox.sh --driver=xrt --app=reopen_regs"
+- id: reopen_regs-2
+  via: script
+  run: "XRTSIM_WARM_OPEN=1 CONFIGS='-DVX_CFG_SIMD_WIDTH=4 -DVX_CFG_EXT_LDST_WIDE_ENABLE' ./ci/blackbox.sh --driver=xrt --app=reopen_regs --threads=8"
 # The post-mortem probe's default: demo's three buffers, allocated as demo
 # allocates them so the runtime hands back demo's addresses, read through the
 # CP DMA path.
