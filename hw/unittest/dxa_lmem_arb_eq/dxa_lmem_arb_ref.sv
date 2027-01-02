@@ -97,6 +97,7 @@ module dxa_lmem_arb_ref import VX_gpu_pkg::*; #(
     integer sel_group;             // -1 when no group has a lead
     logic   write_valid;
     logic [DATAW-1:0] write_data;
+    wire              buf_ready;
 
     always @(*) begin
         for (integer g = 0; g < NUM_GROUPS; ++g) begin
@@ -163,8 +164,6 @@ module dxa_lmem_arb_ref import VX_gpu_pkg::*; #(
             end
         end
     end
-
-    wire buf_ready;
 
     always @(posedge clk) begin
         if (reset) begin
