@@ -320,9 +320,14 @@ inputs.
 3. **Socket engine.** A shared queue feeds a single descriptor read.
    By default the dispatcher sends the result to a ready setup slot, even
    when that worker is draining an earlier copy. With `VX_CFG_DXA_PREFER_IDLE=1`
-   it first tries workers with no active transfer. It uses the previous
-   cycle's availability, excluding slots just offered a request. A stalled
-   offer stays with the selected worker until it accepts the request.
+   it sends it to the least-loaded worker: one with no active transfer, else
+   one whose transfer is running. Workers equally loaded take turns, a
+   round-robin from the last worker picked, so a stream of copies spreads
+   over the workers instead of always starting on worker 0. The pick is made
+   a cycle ahead from registered levels (the previous cycle's free slots and
+   idle workers), excluding slots offered a request since, so the chosen
+   worker is always ready when offered and the pick adds no logic to the
+   queue's pop path.
 4. **Setup.** `VX_dxa_setup` latches metadata, decodes rank/elem/LAYOUT,
    computes the initial GMEM base, row length, rolling-cursor deltas, OOB
    limits, and (LAYOUT=1, rank ≤ 2) `dest_kmajor` + `per_lane_stride_bytes`.

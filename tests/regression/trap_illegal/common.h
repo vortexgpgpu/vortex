@@ -33,7 +33,8 @@ enum {
   PROBE_WMMA_FMT,         // register-named MMAs (funct7 64..127) that break a rule
   PROBE_WMMA_C_ALIGN,
   PROBE_WMMA_A_ALIGN,
-  PROBE_WMMA_C_WINDOW,
+  PROBE_WMMA_C_X28,       // traps at XLEN 32 only: a dense group is half as long at 64
+  PROBE_WMMA_A_WINDOW,
   PROBE_WMMA_C_X0,
   PROBE_WMMA_B_X0,
   PROBE_MMA_FUNCT3_2,
