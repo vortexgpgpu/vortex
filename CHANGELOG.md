@@ -451,9 +451,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Toolchain v3.0.15 (`TOOLCHAIN_REV`).** LLVM with register windows,
   register groups, the register note and an issue-slot scheduling model; frontends for Zfinx. *Why:* SimX geomean cycles vs
   master at 64 registers: -4.6 % (x32) and -3.1 % (x64) on the regression suite, -8.7 % and -5.5 % on OpenCL.
-- **MX formats need the DPI or TFR FEDP in the RTL.** `VX_tcu_pe` refuses MX with the DSP or FPNEW FEDP at elaboration.
-  *Why:* those FEDPs take no scale factors; Verilator stopped on the unused registers. SimX still builds the pair (its
-  `umma_contract` unit test uses the DSP FEDP for its latency).
+- **MX formats need the DPI or TFR FEDP.** `VX_config.toml` refuses MX with the DSP or FPNEW FEDP, for the RTL and SimX.
+  *Why:* those FEDPs take no scale factors; the RTL stopped at elaboration and SimX modelled a build the RTL cannot make.
+- **UMMA needs a dense A block to fill whole LMEM bank rows.** `VX_config.toml` refuses, for example, 8 threads without
+  FEDP2K on 16 banks. *Why:* `VX_tcu_abuf` stopped such an RTL build at elaboration, while SimX ran it.
 - **`WG_COMMIT` counts arrivals up to the local barrier's limit (1 to 2^`BAR_SIZE_W`), on both models.** *Why:* a warp may
   arrive, or commit a group again, in one generation; the count was held to the core's warps.
 - **Slice binding and the DRAM model's bank groups and scheduler window are checked at configuration time.** New `[[check]]`
@@ -886,8 +887,10 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **`--merge-configs` turns an off boolean (`-DX=0`) off for `ifdef`:** `X_DISABLE` for an `X_ENABLE` knob, no flag for one
   off by default, a refusal for one on by default or in the profile with no `_DISABLE` form (`VX_CFG_TCU_FEDP2K` under
   `fullgpu64`, `h100`, `h200*`, where a later merge would restore it). *Why:* `logic_gate.py --configs
-  -DVX_CFG_TCU_FEDP2K=0` built FEDP2K. Flows that take CONFIGS raw (`sim/rtlsim`, direct SimX builds, the Altera, XRT
-  and OPAE flows) still need the `X_DISABLE` form.
+  -DVX_CFG_TCU_FEDP2K=0` built FEDP2K.
+- **A raw off boolean (`-DX=0`, `-DX_DISABLE=0`) is refused** by the flows that resolve CONFIGS without merging them
+  (`sim/rtlsim`, direct SimX, the Altera, XRT and OPAE flows, ...). *Why:* `make -C sim/rtlsim
+  CONFIGS=-DVX_CFG_EXT_F_ENABLE=0` still built F in the RTL.
 - **`PACKAGE_ASSERT` stops the build on a false condition** under Verilator (even with `-Wno-fatal`) and circt-verilog
   (fsim). *Why:* its packed `[-1:0]` range is a legal two-bit type, so the package checks in `VX_gpu_pkg` checked
   nothing under fsim, and Verilator caught one only through a warning.

@@ -666,7 +666,8 @@ doc does.
   ([`hw/unittest/tcu_fedp/`](../../hw/unittest/tcu_fedp/)) builds
   `LANE_MASK = 1`: every lane valid, all lanes masked in its MX cases, and
   lanes masked at random from one product to the next in an fp16 leg.
-- `DSP` and `FPNEW` cover subsets of the formats (§1) and no MX.
+- `DSP` and `FPNEW` cover subsets of the formats (§1) and no MX: the
+  configuration refuses `VX_CFG_TCU_MX_ENABLE` with them.
 
 ## 6. How is it checked and configured?
 
