@@ -72,11 +72,42 @@ void expect_mxfp8(float x, uint8_t expect) {
   }
 }
 
+void check_nvfp4_ue4m3_scales() {
+  // UE4M3 block scale: bit 7 is padding, 0x7F/0xFF are NaN.
+  // E2M1 code 0x2 is +1.0; scaling +1.0 must ignore bit 7 on both decode and encode.
+  for (int sf = 0; sf < 128; ++sf) {
+    const uint8_t lo = uint8_t(sf);
+    const uint8_t hi = uint8_t(sf | 0x80);
+    const uint32_t dec_lo = rv_nvfp4tof_s(0x2, lo, 0, nullptr);
+    const uint32_t dec_hi = rv_nvfp4tof_s(0x2, hi, 0, nullptr);
+    if (sf == 0x7f) {
+      if (!std::isnan(u2f(dec_lo)) || !std::isnan(u2f(dec_hi))) {
+        printf("FAILED: nvfp4 scale 0x%02x/0x%02x expected NaN, got %g / %g\n",
+               lo, hi, u2f(dec_lo), u2f(dec_hi));
+        ++failures;
+      }
+    } else if (dec_lo != dec_hi) {
+      printf("FAILED: nvfp4 decode bit-7 padding mismatch: sf=0x%02x (%g, 0x%08x) vs sf=0x%02x (%g, 0x%08x)\n",
+             lo, u2f(dec_lo), dec_lo, hi, u2f(dec_hi), dec_hi);
+      ++failures;
+    }
+
+    const uint8_t enc_lo = rv_ftonvfp4_s(f2u(1.0f), lo, 0, nullptr);
+    const uint8_t enc_hi = rv_ftonvfp4_s(f2u(1.0f), hi, 0, nullptr);
+    if (enc_lo != enc_hi) {
+      printf("FAILED: nvfp4 encode bit-7 padding mismatch: sf=0x%02x (0x%x) vs sf=0x%02x (0x%x)\n",
+             lo, enc_lo, hi, enc_hi);
+      ++failures;
+    }
+  }
+}
+
 } // namespace
 
 int main() {
   check_round_trip("e4m3", rv_e4m3tof_s, rv_ftoe4m3_s);
   check_round_trip("e5m2", rv_e5m2tof_s, rv_ftoe5m2_s);
+  check_nvfp4_ue4m3_scales();
 
   // rounding near the top of the E4M3 range (round to nearest even)
   expect_e4m3(247.0f, 0x77);
