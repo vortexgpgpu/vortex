@@ -268,6 +268,7 @@ public:
   // control fields, TRAP_CSRS stands for mstatus/mtvec/mepc/mcause, which a
   // trap and MRET read or write outside the CSR unit; a CSR read of them
   // claims it as a write, so a younger trap cannot overtake the read (WAR).
+  // A read of fflags claims FCSR_FFLAGS the same way, for a younger FP op.
   // FCSR_FFLAGS_ACC is counted instead: FP ops that OR into fflags write it
   // without ordering among themselves, and a reader waits until none is in
   // flight.
