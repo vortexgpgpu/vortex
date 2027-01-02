@@ -13,15 +13,6 @@
 
 `include "VX_define.vh"
 
-// reset all GPRs in debug mode
-`ifdef SIMULATION
-`ifndef NDEBUG
-`ifndef GPR_RESET
-`define GPR_RESET
-`endif
-`endif
-`endif
-
 // One GPR bank of an operand collector: a register is in bank rd % NUM_BANKS,
 // at {sid, row}, where the row is the warp's register-set base over NUM_BANKS
 // plus rd / NUM_BANKS (VX_opc_unit). The bank's index is an input, so every
@@ -38,7 +29,8 @@ module VX_opc_gpr_bank import VX_gpu_pkg::*; #(
 
     input wire [SEL_W-1:0]  bank_id,
 
-    // write port
+    // write port; wr_all writes the row in every bank
+    input wire              wr_all,
     input wire              wr_valid,
     input wire [SEL_W-1:0]  wr_bank_idx,
     input wire [ADDRW-1:0]  wr_addr,
@@ -58,9 +50,9 @@ module VX_opc_gpr_bank import VX_gpu_pkg::*; #(
 
     wire gpr_wr_enabled;
     if (BANK_SEL_BITS != 0) begin : g_gpr_wr_enabled_bn
-        assign gpr_wr_enabled = wr_valid && (wr_bank_idx == BANK_SEL_BITS'(bank_id));
+        assign gpr_wr_enabled = wr_all || (wr_valid && (wr_bank_idx == BANK_SEL_BITS'(bank_id)));
     end else begin : g_gpr_wr_enabled_b1
-        assign gpr_wr_enabled = wr_valid;
+        assign gpr_wr_enabled = wr_all || wr_valid;
         `UNUSED_VAR ({wr_bank_idx, bank_id})
     end
 
@@ -76,9 +68,6 @@ module VX_opc_gpr_bank import VX_gpu_pkg::*; #(
         .DATAW (BANK_DATA_WIDTH),
         .SIZE  (BANK_SIZE),
         .WRENW (BANK_DATA_SIZE),
-     `ifdef GPR_RESET
-        .RESET_RAM (1),
-     `endif
         .OUT_REG (1),
         .RDW_MODE ("R")
     ) gpr_ram (

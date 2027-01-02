@@ -284,9 +284,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **DXA least-loaded dispatch takes turns among equally loaded workers** (`VX_CFG_DXA_PREFER_IDLE`, RTL and SimX), from
+  a pick registered a cycle ahead. It took the lowest index. *Why:* dxa_h200s Beacon 18 -> 16 levels (1057 -> 741 regs
+  at 8+), +70 LUT; h200s SimX, warp-resident cycles -3.4 to +6.1% by row, no consistent change.
 - **ci.yml writes its caches in one job** (`caches`: the runtimes record, then the three store merges one at a time).
   *Why:* the tail's four jobs each waited up to 43 min for a slot behind other runs' cells on master run 53150673196;
   `complete`, the required check, stays its own 5-minute job.
+- **The DXA row arbiter forms each lead's partner and part writers beside its round-robins** (`VX_dxa_lmem_arb.sv`).
+  *Why:* the partner search drove the part selects (fanout 587). Beacon at 16 workers: the arbiter's output register
+  10 -> 9 levels, 248.8 -> 286 MHz predicted, -3,150 LUT (-1.3%); same order and cycles (`hw-dxa-lmem-arb-eq`).
 - **The LSU scheduler's index buffer takes its next slot from registers** (`IBUF_FREE_REG` in `VX_lsu_scheduler.sv`).
   *Why:* the released slot, two LUTRAM lookups behind the D-cache response tag, fed the free-slot encoder: core_simt's
   deepest ASIC path, 37 -> 35 Beacon stages for 70 cells, with the same full timing and rtlsim cycles.
@@ -673,6 +679,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX releases a barrier a cycle earlier with several SFU blocks, as the RTL does.** The cycle for the block's request
+  register is the warp-control queue's grant; the barrier unit counted it again. *Why:* a warp came back 5 cycles after its
+  barrier, the RTL's 4; cases `regression: bar-latency-*`; sim_gate mean gap 0.78 → 0.70 %.
 - **SimX: a warp waiting on a DXA transfer leaves its stall three cycles after the last row's LMEM bank write, as in the
   RTL.** *Why:* the completion queue's cycle was counted twice, in LocalMem's release link and in the barrier unit's apply
   lag, so every DXA consumer woke a cycle late. Case `dxa-ooo` (its completion-wake check).
@@ -829,6 +838,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Aggregate test targets under `make -j`.** An app with its own `CONFIGS` builds its runtime and kernel library in a
   directory of that configuration, under a lock. *Why:* siblings relinked the shared libraries while one loaded them,
   and could load another configuration's simulator (`regression:isa-1:simx`, `sw:hip-1:simx`, ...).
+- **A device open no longer finds the registers of the session before it.** After reset each operand collector zeroes its GPR
+  banks, 64 cycles in the default configuration, before it takes an instruction. *Why:* reset does not clear a RAM, so on a
+  powered device the next session's kernels could read the last one's registers (`reopen_regs`).
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
   (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.
