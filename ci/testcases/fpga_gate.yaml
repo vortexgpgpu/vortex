@@ -64,6 +64,8 @@ tests:
 #   clock_mhz   the kernel clock, held with no downscaling: a miss fails the
 #               image instead of programming a slower clock
 #   tolerance   card cycles band around the recorded baseline, as a fraction
+#   slr_floorplan  optional, xrt flow: place the sockets in SLRs
+#               (hw/scripts/xilinx_slr_pblocks.tcl)
 #   workloads   what runs on the images: id, app (tests/*/<app>), args, and
 #               optionally configs (kernel -D flags over the image's CONFIGS)
 #               and images (the images it runs on; default: all); each must
@@ -71,15 +73,20 @@ tests:
 # ---------------------------------------------------------------------------
 images:
 - id: fold
-  # fullgpu64 at one socket of 4 cores. The TCU keeps FP16/BF16, TF32, INT8,
+  # fullgpu64 at two sockets of 2 cores, so the L2 arbitrates between
+  # sockets as it does at scale. The TCU keeps FP16/BF16, TF32, INT8,
   # sparsity and the swizzle (the H100's set without FP8); the narrow formats
   # are off. Two HBM channels (more congest the bank adapter's crossbars), no
   # display (the U55C has no video output), a 1 MB L2 in 4 banks (fullgpu's
-  # 16 MB is more than the device's block RAM), one DXA engine, the kernel
-  # clock as the platform clock.
+  # 16 MB is more than the device's block RAM), one DXA worker in each
+  # socket's engine (fullgpu64 pins two), the kernel clock as the platform
+  # clock. Its Foldsim must carry discovery's one-parent-class rule and the
+  # bounded peel of held registers (toolchain v3.0.20): before the first,
+  # compose stops on VX_fp_rcp's mixed parents; before the second, the
+  # geometry unit's guarded enable registers take all memory.
   profile: fullgpu64
   configs: >-
-    -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=4
+    -DVX_CFG_NUM_CLUSTERS=1 -DVX_CFG_NUM_CORES=4 -DVX_CFG_SOCKET_SIZE=2
     -DVX_CFG_TCU_FP8_DISABLE -DVX_CFG_TCU_FP4_DISABLE -DVX_CFG_TCU_INT4_DISABLE
     -DVX_CFG_TCU_MX_DISABLE -DVX_CFG_TCU_MXFP4_DISABLE -DVX_CFG_TCU_NVFP4_DISABLE
     -DVX_CFG_TCU_LNSF4_DISABLE
@@ -99,6 +106,9 @@ images:
   profile: u55c_gate
   flow: xrt
   platform: xilinx_u55c_gen3x16_xdma_3_202210_1
+  # Each 1-core socket in one SLR: unplaced, the SSI partitioner splits the
+  # cores across SLRs and routing fails at congestion level 7.
+  slr_floorplan: true
   # fpga_gate's clock, the U55C's kernel_mhz.
   clock_mhz: 300
   tolerance: 0.05

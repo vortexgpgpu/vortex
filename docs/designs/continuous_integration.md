@@ -1204,8 +1204,8 @@ the other:
 
 | image | profile | flow | kernel clock |
 |---|---|---|---|
-| `fold` | `fullgpu64` with the image's `configs` (4 cores, the narrow TCU formats off) | Foldsim, the GPU RAM-folded into `bin/foldsim.xclbin` | 250 MHz |
-| `flat` | `u55c_gate` (`fullgpu32` at 2 cores of 8 threads, issue width 1, small L1 caches, no L2, no ray tracing) | the native XRT image, `FREQ_SCALING=0` | 300 MHz |
+| `fold` | `fullgpu64` with the image's `configs` (two sockets of 2 cores sharing a 1 MB L2, the narrow TCU formats off) | Foldsim, the GPU RAM-folded into `bin/foldsim.xclbin` | 250 MHz |
+| `flat` | `u55c_gate` (`fullgpu32` at 2 sockets of 1 core of 8 threads, issue width 1, small L1 caches, no L2, no ray tracing) | the native XRT image, `FREQ_SCALING=0`, each socket in one SLR (`slr_floorplan`) | 300 MHz |
 
 Both cover the core, the tensor core (warp MMA, 2:4 sparsity on `fold`,
 WGMMA), DXA and graphics: the workloads are `demo`, `vecadd`, `sgemm`,

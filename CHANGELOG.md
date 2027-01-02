@@ -331,6 +331,12 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **[Replicated units](docs/synthesis_analysis.md#replicated-units) can be synthesized once in the Vivado flows** (`OOC=1`:
   XRT `VX_core`, DUTs `<dut>_OOC`) and read into every instance. *Why:* image B reaches implementation in 34.5 min, not 54.4
   (+0.31 % LUT); opt-in, as the 2-core DUT `vortex` routes 63 ps worse (WNS -0.147 vs -0.084 ns at 300 MHz).
+- **The `fold` U55C image is two sockets of 2 cores** (`ci/testcases/fpga_gate.yaml`, `SOCKET_SIZE=2`), still 4 cores and
+  a 1 MB, 4-bank L2. *Why:* with one socket the L2 had a single client; now its arbitration between sockets runs on the
+  card. Its baseline is recorded fresh from the card.
+- **The `flat` U55C image is two sockets of one core, each placed in one SLR** (`u55c_gate` `SOCKET_SIZE` 1;
+  `slr_floorplan: true` in `fpga_gate.yaml`). *Why:* the 2-core socket (338k LUT, 78 % of an SLR) was split across
+  SLRs by the placer, and routing failed at congestion level 7.
 - **[XRT](docs/synthesis_analysis.md#xrt-full-platform-flow) platform IP comes from a per-card cache (`IP_CACHE_DIR`),**
   the kernel synthesizes at 4 threads, and the interface check runs beside v++, which it still fails. *Why:* image B
   reached implementation in 70 min, now 54; the 155 IP runs were the long pole, and the check held packaging 4-6 min.
@@ -725,9 +731,18 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Beacon ASIC builds `gpu_full32/64` and `gpu_rtx5080` again**: hw/syn/yosys keeps modports (`gen_sources.sh -K`) for
   `YOSYS_HIER=1` and `make estimate` only, and regenerates its copies when that changes. *Why:* since #1132 the beacon recipe
   read modport-qualified copies, on which CIRCT left `llhd.sig` ops (BUILD-FAIL). Nightly `unittest: ci-yosys-gen-sources`.
+- **A local `fpga_gate` run builds an uncommitted edit of its images' RTL or configuration** (`ci/fpga_image_gate.py`): the
+  images' profile chain and `ci/gen_config.py` count as local edits, and a lone edited file is no longer missed (the status
+  line lost its first column). *Why:* the run built HEAD's design from its pinned clone, silently.
+- **The SLR floorplan (`USE_SLR_PBLOCKS`) places whole sockets and the graphics block, and stops the build when it cannot**
+  (`hw/scripts/xilinx_slr_pblocks.tcl`): 67 % pre-opt LUT ceiling, a DSP48E2 counted once, crossings in Laguna flops. *Why:*
+  image B failed routing 9 h on, one SLR at 97 % CLB, 4 of 18,993 SLLs registered; the geometry unit had no atom.
 - **A U55C image build that fails with implementation checkpoints resumes from its last Vivado step**, at most twice; a
   third failure moves `prj.runs` to `<tree>.failed.<date>`. Only a finished image's tree is deleted. *Why:* a failed build
   read as done, so the next run rebuilt it from scratch and the one after deleted its 4 h placed checkpoint.
+- **A U55C image build that fails after `init_design` resumes from `vpl.impl.opt_design`**, though `init_design` writes no
+  checkpoint; the same cap applies. *Why:* a floorplan hook that stopped before placement marked the tree done, and its
+  synthesis checkpoints would have been rebuilt.
 - **The planner sizes rtlsim shards for the 130-minute cell interrupt** (`SHARD_BUDGET_S` 72 min, was 90 for 170), weighs an
   unmeasured case's sim build, and records a cold run's builds as cold. *Why:* nightly-rtlsim-64's first run lost 3 cells to
   their interrupt: unrecorded cases planned at 120 s with free 10-57 min builds. Runtimes re-recorded from both rtlsim legs.

@@ -102,6 +102,9 @@ PREVIOUS = ".prev"
 # configuration TOMLs. ci/fpga_gate_dispatch.sh reads the same RTL change.
 RTL_INPUTS = ("hw", "VX_config.toml", "VX_types.toml")
 RTL_EXCLUDED = ("hw/syn/yosys/", "hw/syn/synopsys/", "hw/unittest/")
+# What resolves an image's configuration (resolved_configs), with its
+# profile's chain of files (config_inputs).
+CONFIG_TOOL = os.path.join("ci", "gen_config.py")
 PERF = re.compile(r"^PERF: instrs=(\d+), cycles=(\d+), IPC=", re.M)
 # The vpl steps a build resumes from (v++ --from_step).
 RESUME_STEPS = ("vpl.synth", "vpl.impl", "vpl.impl.opt_design", "vpl.impl.place_design",
@@ -126,6 +129,9 @@ CARD_USERS = ("blackbox.sh --driver=xrt", "blackbox.sh --driver=foldsim", "fpga_
 # Each flow: where it builds, what it leaves, and how its image runs. Both link
 # with v++, so both resume from the same vpl steps.
 VPL_RUNS = os.path.join("_x", "link", "vivado", "vpl", "prj", "prj.runs", "impl_1")
+# What the SLR floorplan writes in the implementation run when it stops the
+# build (hw/scripts/xilinx_slr_pblocks.tcl): a resume would stop the same way.
+FLOORPLAN_VERDICT = "slr_floorplan.verdict"
 TIMING_NAME = "impl_1_hw_bb_locked_timing_summary_routed.rpt"
 FLOWS = {
     "xrt": {"dir": os.path.join("hw", "syn", "xilinx", "xrt"),
@@ -144,9 +150,11 @@ FLOWS = {
 
 # `configs` (optional): -D flags over the profile, for an image with no
 # profile of its own; they reach the build and the workloads as CONFIGS.
+# `slr_floorplan` (optional, xrt flow): place each socket in one SLR
+# (USE_SLR_PBLOCKS, hw/scripts/xilinx_slr_pblocks.tcl).
 IMAGE_KEYS = {"id", "profile", "configs", "flow", "platform", "clock_mhz", "tolerance",
-              "run_timeout_s"}
-OPTIONAL_KEYS = {"configs", "run_timeout_s"}
+              "run_timeout_s", "slr_floorplan"}
+OPTIONAL_KEYS = {"configs", "run_timeout_s", "slr_floorplan"}
 # `images` (optional): the images a workload runs on (default: every image).
 # `configs` (optional): -D flags the workload's kernel is built with, on top
 # of its image's CONFIGS (a kernel variant, such as a sparse operand).
@@ -179,6 +187,10 @@ def spec_errors(doc):
         ids.add(name)
         if image.get("flow") and image["flow"] not in FLOWS:
             errors.append("image %s: flow %r is not one of %s" % (name, image["flow"], sorted(FLOWS)))
+        if image.get("slr_floorplan") not in (None, True, False):
+            errors.append("image %s: slr_floorplan is true or false" % name)
+        elif image.get("slr_floorplan") and image.get("flow") != "xrt":
+            errors.append("image %s: slr_floorplan needs the xrt flow" % name)
         if image.get("profile") and not os.path.exists(
                 os.path.join(ROOT, "profiles", image["profile"] + ".json")):
             errors.append("image %s: no profile %r (profiles/%s.json)"
@@ -218,7 +230,7 @@ def load_spec(spec=SPEC):
 
 
 def _gen_config(*args):
-    out = subprocess.run([sys.executable, os.path.join(ROOT, "ci", "gen_config.py"),
+    out = subprocess.run([sys.executable, os.path.join(ROOT, CONFIG_TOOL),
                           "--config=" + os.path.join(ROOT, "VX_config.toml")] + list(args),
                          capture_output=True, text=True, check=True)
     return out.stdout.strip()
@@ -243,9 +255,10 @@ def toolchain_rev():
     return mod.toolchain_rev(ROOT)
 
 
-def _git(*args):
-    return subprocess.run(["git", "-C", ROOT] + list(args), capture_output=True, text=True,
-                          check=True).stdout.strip()
+def _git(*args, strip=True):
+    out = subprocess.run(["git", "-C", ROOT] + list(args), capture_output=True, text=True,
+                         check=True).stdout
+    return out.strip() if strip else out
 
 
 def rtl_input(path):
@@ -254,15 +267,30 @@ def rtl_input(path):
             and not path.startswith(RTL_EXCLUDED))
 
 
-def source_identity():
+def config_inputs(images):
+    """The files resolved_configs reads for the images, besides
+    VX_config.toml: the configuration tool and each profile's chain."""
+    sys.path.insert(0, HERE)
+    import gen_config
+    profiles = os.path.join(ROOT, "profiles")
+    chains = {n for i in images for n in gen_config.load_profile(i["profile"], profiles).chain}
+    return [CONFIG_TOOL] + sorted(os.path.join("profiles", n + ".json") for n in chains)
+
+
+def source_identity(images):
     """(commit, RTL-input hash, toolchain rev) of the source tree a build
     starts from: the hash of RTL_INPUTS' blobs at HEAD (RTL_EXCLUDED left
-    out), marked -dirty when they have local edits."""
+    out), marked -dirty when they or the images' configuration inputs have
+    local edits, which a build pinned at HEAD would not see. A committed
+    configuration change moves the image's build_hash instead."""
     listing = [line for line in _git("ls-tree", "-r", "HEAD", "--", *RTL_INPUTS).splitlines()
                if rtl_input(line.split("\t", 1)[1])]
     rtl = hashlib.sha256("\n".join(listing).encode()).hexdigest()[:16]
-    dirty = [line for line in _git("status", "--porcelain", "--", *RTL_INPUTS).splitlines()
-             if rtl_input(line[3:].split(" -> ")[-1])]
+    inputs = config_inputs(images)
+    # Unstripped: a porcelain line starts with its two status columns.
+    status = _git("status", "--porcelain", "--", *RTL_INPUTS, *inputs, strip=False)
+    dirty = [line for line in status.splitlines()
+             if rtl_input(line[3:].split(" -> ")[-1]) or line[3:] in inputs]
     if dirty:
         rtl += "-dirty"
     return _git("rev-parse", "HEAD"), rtl, toolchain_rev()
@@ -289,11 +317,18 @@ def read_stamp(bdir):
     return out
 
 
+def _identity(image, configs, xlen):
+    fields = [image["flow"], image["platform"], TARGET, str(image["clock_mhz"]),
+              image["profile"], str(xlen), " ".join(configs.split())]
+    if image.get("slr_floorplan"):
+        fields.append("slr_floorplan")
+    return fields
+
+
 def build_hash(image, configs, xlen):
     """What the image's netlist is built from besides the RTL and the tools:
     a build tree of another one is not this image's."""
-    text = "\n".join([image["flow"], image["platform"], TARGET, str(image["clock_mhz"]),
-                      image["profile"], str(xlen), " ".join(configs.split())])
+    text = "\n".join(_identity(image, configs, xlen))
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -301,8 +336,7 @@ def config_hash(image, configs, xlen, rev):
     """The image's identity for its baseline: what it is built from besides
     the RTL, which is what the gate measures, and the toolchain its workloads
     compile with."""
-    text = "\n".join([image["flow"], image["platform"], TARGET, str(image["clock_mhz"]),
-                      image["profile"], str(xlen), " ".join(configs.split()), rev])
+    text = "\n".join(_identity(image, configs, xlen) + [rev])
     return hashlib.sha256(text.encode()).hexdigest()[:16]
 
 
@@ -522,6 +556,9 @@ def build_env(image, xlen, resume_from):
         env.update(FOLDSIM_FREQ=str(image["clock_mhz"]))
     env.pop("VPP_FLAGS", None)
     env.pop("CONFIGS", None)
+    env.pop("USE_SLR_PBLOCKS", None)
+    if image.get("slr_floorplan"):
+        env["USE_SLR_PBLOCKS"] = "1"
     if image.get("configs"):
         env["CONFIGS"] = image["configs"]
     if resume_from:
@@ -573,8 +610,11 @@ def finish_build(image, bdir, log, proc):
     while it waits reaches the caller (KeyboardInterrupt) before DONE is
     written, so the build stays resumable. A build that fails with
     implementation checkpoints stays resumable too (a tool crash loses the step
-    it ran, not the ones before it), up to MAX_FAILED_RESUMES times; then its
-    runs are moved aside, kept, and the failure stands."""
+    it ran, not the ones before it), and so does one that fails after
+    init_design, which writes none (a resume re-runs it from the synthesis it
+    reads), up to MAX_FAILED_RESUMES times; then its runs are moved aside,
+    kept, and the failure stands. A build the SLR floorplan stopped is not
+    resumed: its verdict does not change until its sources do."""
     rc = proc.wait()
     proc.log_handle.close()
     # With the clock held, a kernel clock miss can fail make after the image is
@@ -582,7 +622,10 @@ def finish_build(image, bdir, log, proc):
     imaged = os.path.exists(os.path.join(bdir, FLOWS[image["flow"]]["image"]))
     impl = os.path.join(bdir, FLOWS[image["flow"]]["runs"])
     error = "" if not rc or imaged else "the image build failed (exit %d); see %s" % (rc, log)
-    if error and has_checkpoints(impl):
+    verdict = floorplan_verdict(impl)
+    if error and verdict:
+        error += "; the SLR floorplan stopped it, which a resume repeats: %s" % verdict
+    elif error and (has_checkpoints(impl) or resume_step(bdir, image) == IMPL_RESUME[-1][1]):
         failures = read_failures(bdir) + 1
         with open(os.path.join(bdir, FAILURES), "w") as fh:
             fh.write("%d\n" % failures)
@@ -595,6 +638,15 @@ def finish_build(image, bdir, log, proc):
     with open(os.path.join(bdir, DONE), "w") as fh:
         fh.write("%d\n" % rc)
     return error
+
+
+def floorplan_verdict(impl):
+    """The SLR floorplan's verdict when it stopped the build, else ''."""
+    try:
+        with open(os.path.join(impl, FLOORPLAN_VERDICT)) as fh:
+            return " ".join(fh.read().split())
+    except OSError:
+        return ""
 
 
 def read_failures(bdir):
@@ -958,7 +1010,7 @@ def main(argv=None):
         sys.exit("ERROR: the card is in use:\n  " + "\n  ".join(busy))
 
     start = time.time()
-    source = source_identity()
+    source = source_identity(images)
     builds = []
     for image in images:
         tree = os.path.abspath(os.path.join(args.build_root, image["id"]))

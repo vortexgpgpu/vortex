@@ -1,7 +1,7 @@
 {
   "name": "u55c_gate",
   "extends": "fullgpu32",
-  "description": "The Alveo U55C card image (fpga_gate image flat): fullgpu32 mapped directly onto the card through the native XRT flow, shrunk to fit and close 300 MHz: one socket of 2 cores at 16 warps x 8 threads and issue width 1, small L1 caches and no L2, the WGMMA tensor core at the H100's formats, the raster graphics pipeline (TEX, RASTER, GEOM, OM), the DXA; no ray tracing. Not a reference part: its numbers are the card's own, judged against ci/baselines/fpga_image/flat.json.",
+  "description": "The Alveo U55C card image (fpga_gate image flat): fullgpu32 mapped directly onto the card through the native XRT flow, shrunk to fit and close 300 MHz: two sockets of 1 core at 16 warps x 8 threads and issue width 1, small L1 caches and no L2, the WGMMA tensor core at the H100's formats, the raster graphics pipeline (TEX, RASTER, GEOM, OM), the DXA; no ray tracing. Not a reference part: its numbers are the card's own, judged against ci/baselines/fpga_image/flat.json.",
   "xlen": 32,
   "core": {
     "VX_CFG_NUM_WARPS": 16,
@@ -33,7 +33,7 @@
   "chip": {
     "VX_CFG_NUM_CLUSTERS": 1,
     "VX_CFG_NUM_CORES": 2,
-    "VX_CFG_SOCKET_SIZE": 2,
+    "VX_CFG_SOCKET_SIZE": 1,
     "VX_CFG_L2_ENABLE": false,
     "VX_CFG_NUM_DXA_CORES": 1,
     "VX_CFG_DISPLAY_ENABLE": false
@@ -56,11 +56,11 @@
     "ICACHE, DCACHE": "8 KB and 16 KB, 2 ways, 16 MSHRs: at a 300 MHz core clock HBM latency is a few dozen cycles, so fullgpu's 128 KB data cache buys nothing the card can measure",
     "LMEM_SIZE, LMEM_LOG_SIZE": "32 KB: the kernel set sizes its tiles to the device's local memory (VX_CAPS_LOCAL_MEM_SIZE)",
     "VM_ENABLE": "Off: the XRT runtime gives the device physical buffers, and the cluster MMU was a routing hot spot",
-    "EXT_RTU_ENABLE": "Off: the ray tracing unit is 127k LUT at issue width 1 (Beacon), a sixth of the image, and no workload of the kernel set uses it; without it the image is 635k LUT (49 %). The raster pipeline (TEX, RASTER, GEOM, OM) stays. Ray tracing stays covered by the fpga_gate on the fold image, which keeps the RTU and runs rt_raycast on the card (ci/testcases/fpga_gate.yaml); should the fold image ever lose the RTU, this image keeps it at issue width 1 (781k LUT, 60 %)",
+    "EXT_RTU_ENABLE": "Off: the ray tracing unit is 127k LUT at issue width 1 (Beacon), a sixth of the image, and no workload of the kernel set uses it; without it the image is 719k LUT in Beacon (55 %). The raster pipeline (TEX, RASTER, GEOM, OM) stays. Ray tracing stays covered by the fpga_gate on the fold image, which keeps the RTU and runs rt_raycast on the card (ci/testcases/fpga_gate.yaml); should the fold image ever lose the RTU, this image keeps it at issue width 1 (781k LUT, 60 %)",
     "TCU formats": "WGMMA keeps FP16/BF16, TF32, INT8, sparsity and the swizzle (the H100's set without FP8); FP8, FP4, INT4, the MX formats and LNSF4 are off. One fullgpu TCU block at every format is 2.08M LUT in Beacon (ci/baselines/synthesis/beacon/tensor.json), 1.6x the device",
-    "NUM_CLUSTERS, NUM_CORES, SOCKET_SIZE": "One socket of 2 cores",
+    "NUM_CLUSTERS, NUM_CORES, SOCKET_SIZE": "Two sockets of 1 core, each with its own L1s and TEX core, so the SLR floorplan (USE_SLR_PBLOCKS) holds each socket in one SLR: a 1-core socket is about 199k LUT placed, 46 % of an SLR; a 2-core socket is 338k LUT placed (78 % of an SLR, 12-31) and does not route",
     "L2_ENABLE": "Off: two cores and a short memory latency at 300 MHz leave an L2 nothing to hide, and fullgpu's 16 MB is more than the device's block RAM (9 MB)",
-    "NUM_DXA_CORES": "One DXA engine for the one socket",
+    "NUM_DXA_CORES": "One DXA worker in each socket's engine",
     "DISPLAY_ENABLE": "The U55C has no video output",
     "platform": "The U55C's HBM2 at the two channels the image uses (more banks congest the bank adapter's crossbars), 460 GB/s, and the kernel clock the image is built for"
   }
