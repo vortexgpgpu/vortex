@@ -29,9 +29,9 @@ The components covered here are:
 15. [Foldsim](#15-foldsim) — FAME-5 simulator compiler of `hw/syn/foldsim`, built on CIRCT (optional)
 16. [Beacon](#16-beacon) — logic-level and area screen of `ci/logic_gate.py` and the `<dut>-beacon` targets, built on CIRCT (optional)
 
-## Toolchain v3.0.19
+## Toolchain v3.0.20
 
-`TOOLCHAIN_REV=v3.0.19` (see [VERSION](../VERSION)) is the toolchain this tree's kernels need:
+`TOOLCHAIN_REV=v3.0.20` (see [VERSION](../VERSION)) is the toolchain this tree's kernels need:
 
 | component | what it carries |
 |---|---|
@@ -39,7 +39,7 @@ The components covered here are:
 | libc, compiler-rt | rebuilt by this clang, same targets and ABIs |
 | musl, compiler-rt ([§4](#4-compiler-rt-for-vortex), [§5](#5-musl-libc-for-vortex)) | Zfinx (ilp32) and Zdinx (lp64) builds, without a register count, so they serve every count |
 | PoCL, chipStar, Mesa ([§6](#6-pocl-for-vortex), [§7](#7-chipstar-hip-host-runtime), [§9](#9-mesa-for-vortex-vulkan)) | the Zfinx ABI (ilp32/lp64) and the device's register count, passed to the compiler and kept in the kernel cache key |
-| Foldsim ([§15](#15-foldsim)) | since v3.0.18 (`7af95e95b`): `fsim`'s CPU backend builds wide (XLEN 64, 32-lane) classes in minutes: a replicate past 64 bits is one negation, bit-sliced logic is merged back into words before arcilator, and no SLP vectorizing above 4096-bit integers; since v3.0.19 (`521b622`): nest-mode discovery drops a class whose instances sit under different parent classes, which compose cannot align |
+| Foldsim ([§15](#15-foldsim)) | since v3.0.18 (`7af95e95b`): `fsim`'s CPU backend builds wide (XLEN 64, 32-lane) classes in minutes: a replicate past 64 bits is one negation, bit-sliced logic is merged back into words before arcilator, and no SLP vectorizing above 4096-bit integers; since v3.0.19 (`521b622`): nest-mode discovery drops a class whose instances sit under different parent classes, which compose cannot align; since v3.0.20 (`00f7ce0`): FAME-5 peels a register's holds in bounded, memoized steps, pipeline analysis traces each bit once per value and depth, and a black box whose clock enable is tied high counts as always enabled |
 | Beacon ([§16](#16-beacon)) | since v3.0.18 (`34a5c2b`, on CIRCT `2e9d2577b`): `beacon-interface-check`, the request ports of the container modules' instances and their direct children driven from a register, a memory read or a constant; the area mapping counts each cut's input area flow, so LUT estimates are lower |
 | Yosys | since v3.0.19 (`fef57373c`, 0.72; yosys-slang `2cfcfbe`): the multithreaded `opt_clean` race fixed, so the unique-module flow runs at full threads; `write_rtlil` interns names unless given `-readable`, which the flow's RTLIL readers require; `read_verilog` stops a loop past 4000 iterations |
 
@@ -455,7 +455,7 @@ target. POCL ingests OpenCL-C (and, with SPIR-V enabled,
 SPIR-V via `clCreateProgramWithIL`) and dispatches to the
 Vortex runtime.
 
-> **Branch:** `vortex-v3013-zfinx-max-regs` (`5e1edf49d`), which prebuilts v3.0.14 to v3.0.17 bundle: v3.0.13's PoCL
+> **Branch:** `vortex-v3013-zfinx-max-regs` (`5e1edf49d`), which prebuilts v3.0.14 to v3.0.20 bundle: v3.0.13's PoCL
 > (`7ce9eaadd`) plus the Zfinx kernel library (`rv32ima_zfinx`/`ilp32`, `rv64ima_zdinx`/`lp64`) and the device's
 > register count (`VX_CAPS_NUM_RV_REGS` → `-mllvm -riscv-vortex-max-regs`, ahead of `POCL_VORTEX_CFLAGS`, and part of
 > the program build hash). A PoCL without it builds F-extension kernels, whose FP loads, stores and moves trap on the
@@ -713,7 +713,7 @@ Vulkan driver is built on. The `vortexpipe` Gallium driver
 > manual build for maintainers.
 
 > **Branch:** `vortex_3.1` of `github.com/vortexgpgpu/mesa` (`13d7880eba7`, vortexgpgpu/mesa#13 and #15), which
-> prebuilts v3.0.16 and v3.0.17 bundle. v3.0.14 and v3.0.15 bundle `vortexpipe-v3013-zfinx-only` (`d43e187`): the
+> prebuilts v3.0.16 to v3.0.20 bundle. v3.0.14 and v3.0.15 bundle `vortexpipe-v3013-zfinx-only` (`d43e187`): the
 > v3.0.13 Mesa (`530f10e`) plus the Zfinx ABI and the device's register count (`-march=rv32ima_zfinx`/`rv64ima_zdinx`,
 > `ilp32`/`lp64`, `-riscv-vortex-max-regs` from `VX_CAPS_NUM_RV_REGS`, the count in the shader cache key), and the RTU
 > ray operands in `a0`–`a7`.
