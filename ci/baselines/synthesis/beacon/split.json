@@ -994,5 +994,106 @@
       "watch_endpoints": 10396,
       "watch_levels": 8
     }
+  },
+  "tcu_umma_tbuf_swz": {
+    "clock_mhz": 300,
+    "config_hash": "cfb1d5251947d10d",
+    "configs": "-DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_SWIZZLE_ENABLE",
+    "design": {
+      "digest": "06ab27f6420fb331",
+      "rev": "6a1effb618cae757957b6551aa865d459a326415"
+    },
+    "dut": "tcu_umma_tbuf",
+    "resolved_configs": "-DVX_CFG_EXT_TCU_ENABLE -DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_TCU_TYPE_UMMA -DVX_CFG_NUM_THREADS=32 -DVX_CFG_NUM_WARPS=32 -DVX_CFG_ISSUE_WIDTH=2 -DVX_CFG_TCU_FEDP_TYPE_TFR -DVX_CFG_TCU_FEDP2K=1 -DVX_CFG_LMEM_LOG_SIZE=17 -DVX_CFG_LMEM_SIZE=102400 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_TCU_FP16_ENABLE -DVX_CFG_TCU_ZERO_GATE_ENABLE -DVX_CFG_TCU_UMMA_B_AHEAD=2 -DVX_CFG_TCU_SWIZZLE_ENABLE",
+    "result": {
+      "bram": 58.0,
+      "build_time_s": 121,
+      "deep_endpoints": 1015,
+      "deepest_paths": [
+        "20  tcu_shared/wgmma/tbuf/bbuf/g_pf.pf_ldm_r[0] -> tcu_shared/wgmma/tbuf/bbuf/g_pf.g_slots_0.slot_ram/g_no_asic.g_async.g_write_first.g_wren.ram.we[0]",
+        "20  tcu_shared/wgmma/tbuf/bbuf/g_pf.pf_ldm_r[0] -> tcu_shared/wgmma/tbuf/bbuf/g_pf.g_slots_1.slot_ram/g_no_asic.g_async.g_write_first.g_wren.ram.we[0]",
+        "20  tcu_shared/wgmma/tbuf/bbuf/g_pf.pf_ldm_r[0] -> tcu_shared/wgmma/tbuf/bbuf/g_pf.g_slots_2.slot_ram/g_no_asic.g_async.g_write_first.g_wren.ram.we[0]",
+        "19  tcu_shared/wgmma/tbuf/bbuf/g_pf.pf_ldm_r[0] -> tcu_shared/wgmma/tbuf/bbuf/g_pf.g_slots_0.slot_ram/g_no_asic.g_async.g_write_first.g_wren.ram.wm[0]",
+        "19  tcu_shared/wgmma/tbuf/bbuf/g_pf.pf_ldm_r[0] -> tcu_shared/wgmma/tbuf/bbuf/g_pf.g_slots_0.slot_ram/g_no_asic.g_async.g_write_first.g_wren.ram.wm[1]",
+        "19  tcu_shared/wgmma/tbuf/bbuf/g_pf.pf_ldm_r[0] -> tcu_shared/wgmma/tbuf/bbuf/g_pf.g_slots_0.slot_ram/g_no_asic.g_async.g_write_first.g_wren.ram.wm[2]",
+        "19  tcu_shared/wgmma/tbuf/bbuf/g_pf.pf_ldm_r[0] -> tcu_shared/wgmma/tbuf/bbuf/g_pf.g_slots_0.slot_ram/g_no_asic.g_async.g_write_first.g_wren.ram.wm[3]",
+        "19  tcu_shared/wgmma/tbuf/bbuf/g_pf.pf_ldm_r[0] -> tcu_shared/wgmma/tbuf/bbuf/g_pf.g_slots_0.slot_ram/g_no_asic.g_async.g_write_first.g_wren.ram.wm[4]",
+        "19  tcu_shared/wgmma/tbuf/bbuf/g_pf.pf_ldm_r[0] -> tcu_shared/wgmma/tbuf/bbuf/g_pf.g_slots_0.slot_ram/g_no_asic.g_async.g_write_first.g_wren.ram.wm[5]",
+        "19  tcu_shared/wgmma/tbuf/bbuf/g_pf.pf_ldm_r[0] -> tcu_shared/wgmma/tbuf/bbuf/g_pf.g_slots_0.slot_ram/g_no_asic.g_async.g_write_first.g_wren.ram.wm[6]"
+      ],
+      "dsp": 1,
+      "endpoints": 33208,
+      "env": {
+        "beacon": "beacon bf6d2b5ac",
+        "circt": "CIRCT 2e9d2577b",
+        "device": "xcu55c-fsvh2892-2L-e",
+        "xlen": 64
+      },
+      "ff": 3212,
+      "fix_levels": 12,
+      "interfaces": {},
+      "lut": 45412,
+      "lutram": 7664,
+      "max_levels": 20,
+      "pred_fmax_mhz": 277.7,
+      "risk_endpoints": 5,
+      "tied_bits": 12606,
+      "tied_ports": [
+        {
+          "bits": 6300,
+          "port": "tcu_shared.exec_if_0_data",
+          "width": 6273
+        },
+        {
+          "bits": 6300,
+          "port": "tcu_shared.exec_if_1_data",
+          "width": 6273
+        },
+        {
+          "bits": 1,
+          "port": "g_blocks_0.abuf.req_is_sparse_in",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "g_blocks_1.abuf.req_is_sparse_in",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_0_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_0_valid",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_1_ready",
+          "width": 1
+        },
+        {
+          "bits": 1,
+          "port": "tcu_shared.exec_if_1_valid",
+          "width": 1
+        }
+      ],
+      "units": {
+        "g_blocks_*_abuf/storage_ram": 9,
+        "tcu_shared/umma": 11,
+        "tcu_shared/umma/g_bank_*_g_m_*_mem": 8,
+        "tcu_shared/umma/g_q_*_op_skid/g_eb2_stream_buffer": 10,
+        "tcu_shared/umma/opq_pay": 9,
+        "tcu_shared/wgmma/tbuf/bbuf": 19,
+        "tcu_shared/wgmma/tbuf/bbuf/g_pf_g_slots_*_slot_ram": 20,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_a_ram": 10,
+        "tcu_shared/wgmma/tbuf/bbuf/storage_b_ram": 8
+      },
+      "uram": 0,
+      "watch_endpoints": 1812,
+      "watch_levels": 8
+    }
   }
 }
