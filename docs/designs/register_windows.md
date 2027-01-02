@@ -199,8 +199,11 @@ The toolchain records the registers a kernel needs in an ELF note: section
 `named` is at least the registers per thread the code names, never fewer.
 In version 1 it is 32 × (the highest window that any register operand or
 window write of the code names + 1); the pinned toolchain writes version 1.
-Version 2 carries an exact count instead, any count from 32 up. `built_for`
-is the `-riscv-vortex-max-regs` value. No note means 32.
+Version 2 carries an exact count instead, any count from 32 up, that covers
+every register of a register group (the tensor core's and the wide and matrix
+loads' groups count up to their last register): the register file bounds a
+group by its first register (`VX_opc_unit`). `built_for` is the
+`-riscv-vortex-max-regs` value. No note means 32.
 
 | tool | writes |
 |---|---|
