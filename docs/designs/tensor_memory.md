@@ -330,7 +330,9 @@ Enable `VX_CFG_EXT_TCU_ENABLE` and `VX_CFG_EXT_DXA_ENABLE`, then select
 for the shared tile buffers and `VX_CFG_TCU_UMMA_ENABLE` for the engine.
 Each issue slice needs one TCU block and one fetch lane. The PE ratio must
 be one. A bank row must hold whole fragment rows and a column group must
-hold whole bank rows.
+hold whole bank rows. A dense block of A (`NUM_THREADS` words, twice that
+with FEDP2K) must be a multiple of `LMEM_NUM_BANKS` words: eight threads
+without FEDP2K build with 8 banks and not with 16.
 UMMA drives the tile buffers, so warp-issued WGMMA is unavailable. WMMA
 remains available by default. The [configuration reference](../configuration_reference.md) lists the
 settings generated from [VX_config.toml](../../VX_config.toml).

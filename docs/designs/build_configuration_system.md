@@ -161,9 +161,13 @@ turned off by a flag, and the merge refuses it: a dropped flag would come back
 from the profile at the next merge (`config.mk`, then
 `tests/regression/common.mk` and each sub-make, fold the profile in again).
 `VX_CFG_TCU_FEDP2K` under `fullgpu64`, `h100` and the `h200` profiles is one.
-The flows that take `CONFIGS` raw (`sim/rtlsim`, direct SimX, xrtsim and
-opaesim builds, the Altera, XRT and OPAE flows) do not rewrite it and need the
-`X_DISABLE` form.
+The flows that take `CONFIGS` raw and resolve them with `vx_xconfigs`
+(`sim/rtlsim`, direct SimX, xrtsim and opaesim builds, the Altera, XRT and
+OPAE flows, among others) do not rewrite it: the
+generator refuses the flag there, `X_DISABLE=0` included, and names the one to
+use. Most `hw/unittest` benches hand `CONFIGS` to Verilator without running the
+generator: there the flag still reads as on, and only `X_DISABLE` turns a knob
+off.
 
 ### 4.2 Enum knobs and their companions
 

@@ -202,6 +202,11 @@ rule = "expr: not $VX_CFG_TCU_ZERO_GATE_ENABLE or $VX_CFG_TCU_FEDP_TYPE_TFR"
 error = "VX_CFG_TCU_ZERO_GATE_ENABLE requires VX_CFG_TCU_FEDP_TYPE=TFR"
 
 [[check]]
+# The scale factors enter the DPI and TFR FEDPs only.
+rule = "expr: not $VX_CFG_TCU_MX_ENABLE or $VX_CFG_TCU_FEDP_TYPE_DPI or $VX_CFG_TCU_FEDP_TYPE_TFR"
+error = "VX_CFG_TCU_MX_ENABLE requires VX_CFG_TCU_FEDP_TYPE=DPI or TFR"
+
+[[check]]
 rule = "expr: $VX_CFG_TCU_WMMA_ENABLE or $VX_CFG_TCU_TYPE_UMMA"
 error = "Disabling warp MMA requires VX_CFG_TCU_TYPE=UMMA"
 
@@ -220,6 +225,11 @@ error = "UMMA requires a warp of at least four threads and doubled K requires od
 [[check]]
 rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($umma_row_words % $VX_CFG_NUM_THREADS == 0 and (2 * $VX_CFG_NUM_TCU_BLOCKS * $VX_CFG_NUM_THREADS) % $umma_row_words == 0)"
 error = "UMMA copy requires whole fragment rows per LMEM bank row and whole bank rows per column group"
+
+[[check]]
+# A dense A block is NUM_THREADS words, twice that with FEDP2K; the A buffer fills it from TMEM unpadded.
+rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_NUM_THREADS * (2 if $VX_CFG_TCU_FEDP2K else 1)) % $VX_CFG_LMEM_NUM_BANKS == 0"
+error = "UMMA requires a dense A block (NUM_THREADS words, twice that with FEDP2K) to fill whole LMEM bank rows"
 
 [[check]]
 rule = "expr: not $VX_CFG_TCU_TYPE_UMMA or ($VX_CFG_TCU_TMEM_COLS >= 32 and $VX_CFG_TCU_TMEM_COLS % 32 == 0 and $VX_CFG_TCU_TMEM_COLS <= min(1024, 256 * $tcu_tc_k) and $VX_CFG_TCU_TMEM_COLS % $tcu_tc_k == 0)"

@@ -6,7 +6,8 @@ Builds small ELF files in memory (no toolchain): the notes of several linked
 objects, which the link concatenates into one .note.vortex section, give the
 maxima; other owners' notes are skipped; no note gives no record. Tag_RISCV_arch
 gives Zfinx (x registers), F/D (f registers) or no FP; without it a hard-float
-ABI in e_flags means F/D, and a soft-float one no record.
+ABI in e_flags means F/D, and a soft-float one no record. A version-2 note
+(an exact count) reads like version 1; another version is an error.
 """
 import os
 import re
@@ -89,6 +90,26 @@ def test_two_objects_take_the_maxima(tmp_path):
     assert regs_of(tmp_path, [('.note.vortex', 7, notes)], elf64=True) == (256, 256)
 
 
+def test_version_2_counts_are_exact(tmp_path):
+    # A version-2 note carries the exact count, any value from 32 up; a link of
+    # version-1 and version-2 objects takes the maxima as before.
+    assert regs_of(tmp_path, [('.note.vortex', 7, regs_note(40, 40, version=2))]) == (40, 40)
+    notes = regs_note(44, 64, version=2) + regs_note(64, 64)
+    assert regs_of(tmp_path, [('.note.vortex', 7, notes)]) == (64, 64)
+    notes = regs_note(32, 32) + regs_note(36, 44, version=2)
+    assert regs_of(tmp_path, [('.note.vortex', 7, notes)], elf64=True) == (36, 44)
+
+
+def test_unknown_version_and_short_counts_are_errors(tmp_path):
+    import pytest
+    # a version-1 note below 32 is refused by the count check alone, whatever
+    # the version handling
+    for bad in (regs_note(64, 64, version=3), regs_note(28, 32, version=2),
+                regs_note(32, 0, version=2), regs_note(28, 32)):
+        with pytest.raises(SystemExit):
+            regs_of(tmp_path, [('.note.vortex', 7, bad)])
+
+
 def test_other_owners_are_skipped(tmp_path):
     notes = note(b'GNU', 1, b'\1\2\3\4') + regs_note(64, 64) + note(b'Vortex', 2, b'\0' * 12)
     assert regs_of(tmp_path, [('.note.vortex', 7, notes)]) == (64, 64)
@@ -103,6 +124,8 @@ def test_trailer_layout():
     t = vxbin.build_regs_trailer(224, 256)
     assert len(t) == 20 and t.endswith(b'VXREGS\0\0')
     assert struct.unpack('<III', t[:12]) == (224, 256, 1)
+    # the trailer's own version: build_regs_trailer takes no note version
+    assert struct.unpack('<III', vxbin.build_regs_trailer(40, 44)[:12]) == (40, 44, 1)
 
 
 def test_symtab_regs_field():
@@ -110,6 +133,7 @@ def test_symtab_regs_field():
     assert vxbin.symtab_regs_field(None) == 0
     assert vxbin.symtab_regs_field((32, 32)) == 8
     assert vxbin.symtab_regs_field((33, 64)) == 9
+    assert vxbin.symtab_regs_field((40, 40)) == 10
     assert vxbin.symtab_regs_field((252, 256)) == 63
     assert vxbin.symtab_regs_field((256, 256)) == 0
     assert vxbin.symtab_regs_field((0, 32)) == 0

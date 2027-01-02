@@ -2000,7 +2000,34 @@ def unprefixed_knobs(c: _Config, defs: List[Define]) -> List[str]:
   return bare
 
 
-def _checked_overrides(c: _Config, defs: List[Define]) -> Dict[str, Any]:
+def valued_bool_flags(c: _Config, defs: List[Define], bools: Optional[Dict[str, bool]] = None) -> List[str]:
+  """The flags that turn a boolean knob, or its X_DISABLE form, off with a
+  value, each with the flag to use instead. -DX=0 defines X, which `ifdef X`
+  (the RTL's and the generated header's test) reads as set, so the HDL would
+  build the opposite of what is resolved here. --merge-configs rewrites them
+  (_bool_define) before a flow that uses it gets here. `bools` is bool_knobs()
+  with the build's profile: a knob on by default or in the profile with no
+  _DISABLE form has no flag that turns it off."""
+  bools = bool_knobs(c) if bools is None else bools
+  bad = []
+  for d in defs:
+    if d.value is None or _truthy(_scalar(d.value)):
+      continue
+    enable = d.name[:-len("_DISABLE")] + "_ENABLE" if d.name.endswith("_DISABLE") else None
+    if enable in bools:
+      bad.append(f"-D{d.name}={d.value} (use -D{enable}, or drop the flag for the default)")
+    elif d.name in bools and d.name.endswith("_ENABLE"):
+      bad.append(f"-D{d.name}={d.value} (use -D{d.name[:-len('_ENABLE')]}_DISABLE)")
+    elif d.name in bools and bools[d.name]:
+      bad.append(f"-D{d.name}={d.value} ({d.name} is on by default or in the profile and has no "
+                 f"_DISABLE form: no flag turns it off)")
+    elif d.name in bools:
+      bad.append(f"-D{d.name}={d.value} (drop the flag)")
+  return bad
+
+
+def _checked_overrides(c: _Config, defs: List[Define],
+                       bools: Optional[Dict[str, bool]] = None) -> Dict[str, Any]:
   # Nothing reads a -D for a renamed or removed knob: the build would get the
   # default without a word.
   unknown = unknown_knobs(c, defs)
@@ -2011,6 +2038,9 @@ def _checked_overrides(c: _Config, defs: List[Define]) -> Dict[str, Any]:
   if bare:
     raise ValueError(f"-D flag(s) that name a knob without its VX_CFG_ prefix: {', '.join(bare)} "
                      f"(use {', '.join('-DVX_CFG_' + n for n in bare)})")
+  valued = valued_bool_flags(c, defs, bools)
+  if valued:
+    raise ValueError(f"-D flag(s) that `ifdef` reads the other way: {', '.join(valued)}")
   overrides, _explicit = _apply_overrides(defs, c.enums)
   # - A name declared under [[param]] / [[builtin]] / [[extern]] is a read-only symbol used only for expression evaluation.
   ro = c.params_set | set(c.builtins.keys()) | c.externs_set
@@ -2070,7 +2100,8 @@ def resolve_config(config_path: str, cflags: str = "", xlen: Optional[int] = Non
     cflags = merge_configs(prof, cflags, c.enums, bool_knobs(c, prof))
   if xlen is not None:
     cflags = f"{cflags} -DVX_CFG_XLEN={xlen} -DVX_CFG_XLEN_{xlen}"
-  r, cfg, _deferred = _resolve_all(c, _checked_overrides(c, _parse_defines_from_cflags(cflags)))
+  r, cfg, _deferred = _resolve_all(c, _checked_overrides(c, _parse_defines_from_cflags(cflags),
+                                                        bool_knobs(c, prof)))
   _check_requires_resolved(cfg, c.requires)
   _check_rules_resolved(r, c.checks)
   return ResolvedConfig(values={k: v for k, v in cfg.items() if _has_public_scope(k)}, part_of=c.part_of,
@@ -2130,7 +2161,8 @@ def main(argv: List[str]) -> int:
       for k, v in prof.values.items():
         toml_defs[k] = v
 
-  overrides = _checked_overrides(c, _parse_defines_from_cflags(args.cflags) + _parse_defines(unknown))
+  overrides = _checked_overrides(c, _parse_defines_from_cflags(args.cflags) + _parse_defines(unknown),
+                                 bool_knobs(c, prof))
 
   resolved = True if args.format == "cflags" else args.resolved
 
