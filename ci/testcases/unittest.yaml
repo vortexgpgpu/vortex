@@ -19,12 +19,22 @@ tests:
     via: script
     run: "make -C tests/unittest/addr_map run"
     touches: [sim/common/addr_map.h, tests/unittest/addr_map]
+  # The last two runs stage a transfer behind a running one on a stalled
+  # memory: its first read reaches memory three cycles after the running one's
+  # last, as each full worker request buffer takes a read the cycle after a
+  # slot frees. Two workers on one port, then two ports of two workers. The
+  # same case runs on the RTL DXA core in hw-dxa-core-handover.
   - id: dxa-ooo
     via: script
-    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa, sim/simx/socket.cpp, sim/simx/socket.h, sim/common/simobject_lib.h]
+    touches: [sim/simx/dxa, tests/unittest/dxa_ooo, hw/rtl/dxa, sim/simx/socket.cpp, sim/simx/socket.h, sim/common/simobject_lib.h,
+      sim/common/simobject.h]
     run: >-
       make -C tests/unittest/dxa_ooo run &&
-      make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1"
+      make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_DXA_CONTEXTS=1" &&
+      make -C tests/unittest/dxa_ooo run CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=2" &&
+      make -C tests/unittest/dxa_ooo run
+      CONFIGS="-DVX_CFG_EXT_DXA_ENABLE -DVX_CFG_NUM_DXA_CORES=4 -DVX_CFG_DCACHE_NUM_BANKS=2
+      -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2"
   # RV64 only: 16 banks of 8 bytes make a row of two 64-byte lines to pack. At
   # RV32 a row is one line, and the check for two packed writes fails.
   - id: dxa-packed-workers
@@ -156,6 +166,19 @@ tests:
     run: >-
       make -C hw/unittest/dxa_core clean && make -C hw/unittest/dxa_core run
       CONFIGS="-DVX_CFG_NUM_DXA_CORES=1 -DVX_CFG_LMEM_NUM_BANKS=16 -DVX_CFG_DXA_LMEM_ROW=1"
+    touches: [hw/rtl/dxa, hw/unittest/dxa_core]
+  # The stalled-handover runs of dxa-ooo, on the RTL DXA core. The top's
+  # memory ports are the socket's DXA_MEM_PORTS here (its default, one per
+  # worker, is the Beacon dxa DUT's boundary).
+  - id: hw-dxa-core-handover
+    via: script
+    tier: nightly
+    run: >-
+      make -C hw/unittest/dxa_core clean && make -C hw/unittest/dxa_core run
+      CONFIGS="-DVX_CFG_NUM_DXA_CORES=2" PARAMS="-GGMEM_OUT_PORTS=1" &&
+      make -C hw/unittest/dxa_core clean && make -C hw/unittest/dxa_core run
+      CONFIGS="-DVX_CFG_NUM_DXA_CORES=4 -DVX_CFG_DCACHE_NUM_BANKS=2
+      -DVX_CFG_PLATFORM_MEMORY_NUM_BANKS=2 -DVX_CFG_DXA_MEM_PORTS=2" PARAMS="-GGMEM_OUT_PORTS=2"
     touches: [hw/rtl/dxa, hw/unittest/dxa_core]
   # The DXA worker row buffer against a cycle model of its rule under random
   # tile-row beats, gaps and output stalls: the same ready, valid and write

@@ -673,6 +673,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Fixed
 
+- **SimX: a DXA worker's read takes a freed request-buffer slot the cycle after** (registered ready, as VX_dxa_gmem_req's
+  VX_stream_buffer). *Why:* the worker arbiters tick before the workers, so behind a stalled memory a staged transfer
+  started, and freed its setup slot, a cycle early. Cases `dxa-ooo` (stalled handover) and `hw-dxa-core-handover` (RTL).
 - **The configuration refuses fewer TCU blocks than issue slots** (`VX_CFG_NUM_TCU_BLOCKS == VX_CFG_ISSUE_WIDTH`), which
   VX_tcu_unit and SimX assert. *Why:* the block-count check accepted any divisor, so a Verilator lint of fullgpu64 at one
   block elaborated a TCU LSU tag one bit too wide (WIDTHTRUNC); the RTL assert fires only in a run. Case `ci-gen-config`.

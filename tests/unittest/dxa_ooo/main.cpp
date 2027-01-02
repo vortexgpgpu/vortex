@@ -72,10 +72,13 @@ public:
 };
 
 // Stands in for L2 and LMEM: records every DXA output for the test to inspect.
+// A GMEM port's two slots are the DXA's two-entry output buffer, as in front
+// of the socket's arbiter.
 class Sink : public SimObject<Sink> {
 public:
   std::vector<std::deque<MemReq>> gmem;
   std::vector<std::deque<MemReq>> lmem;
+  bool hold_gmem = false; // refuses GMEM reads: a stalled memory
   SimPortInArray<MemReq> gmem_in;
   SimPortInArray<MemReq> lmem_in;
 
@@ -84,11 +87,13 @@ public:
       : SimObject<Sink>(ctx, name)
       , gmem(gmem_ports)
       , lmem(lmem_ports)
-      , gmem_in(this, gmem_ports, 4, &Sink::take_gmem)
+      , gmem_in(this, gmem_ports, 2, &Sink::take_gmem)
       , lmem_in(this, lmem_ports, 4, &Sink::take_lmem) {
   }
 
   bool take_gmem(uint32_t port, MemReq &req) {
+    if (hold_gmem)
+      return false;
     gmem.at(port).push_back(req);
     return true;
   }
@@ -250,6 +255,54 @@ void test_row_wait(DxaCore *dxa, Driver *driver, Sink *sink, Core *core) {
   }
 }
 
+// A worker's reads enter a two-entry buffer whose ready is registered (the
+// RTL's VX_stream_buffer in VX_dxa_gmem_req): a slot the arbiter frees takes
+// the next read the cycle after. Behind a stalled memory, a transfer staged
+// behind a running one on the same worker starts two cycles after the running
+// one issues its last read, which waits for such a slot, and issues its first
+// read a cycle later; each read takes two cycles to memory. So the staged
+// transfer's first read reaches memory three cycles after the running one's
+// last, as on the RTL DXA core (hw/unittest/dxa_core).
+void test_stalled_handover(DxaCore *dxa, Driver *driver, Sink *sink, Core *core) {
+  constexpr uint32_t line_size = VX_CFG_L2_WORD_SIZE;
+  constexpr uint32_t lines = 8;
+  constexpr uint64_t base = 0x40000;
+  set_desc(dxa, base, 1, lines * line_size, 1, 0, lines * line_size, 1);
+  DxaReq req{};
+  req.core = core;
+  req.desc_slot = 0;
+  req.cta_mask = 1;
+  sink->hold_gmem = true;
+  // Both requests take the first worker: the second reaches it once the first
+  // has started and freed its setup slot, and is staged behind it.
+  req.uuid = 1;
+  req.smem_addr = 0;
+  driver->req_out.send(req);
+  tick(20);
+  req.uuid = 2;
+  req.smem_addr = lines * line_size;
+  driver->req_out.send(req);
+  tick(40);
+  sink->hold_gmem = false;
+  std::vector<uint32_t> at[2];
+  for (uint32_t cycle = 0; cycle < 100; ++cycle) {
+    tick();
+    MemReq read;
+    while (pop_front(sink->gmem.at(0), &read)) {
+      if (read.uuid != 1 && read.uuid != 2)
+        fail("stalled handover: read of an unknown transfer");
+      at[read.uuid - 1].push_back(cycle);
+    }
+  }
+  if (at[0].size() != lines || at[1].size() != lines)
+    fail("stalled handover: unexpected number of reads");
+  const uint32_t gap = at[1].front() - at[0].back();
+  std::cout << "stalled handover: last read of the first transfer at " << at[0].back()
+            << ", first of the second at " << at[1].front() << std::endl;
+  if (gap != 3)
+    fail("stalled handover: the staged transfer's first read must reach memory three cycles after the last");
+}
+
 } // namespace
 
 int main() {
@@ -314,6 +367,13 @@ int main() {
   if constexpr (VX_CFG_DXA_LMEM_ROW && !VX_CFG_DXA_PREFER_IDLE && VX_CFG_NUM_DXA_CORES == 1
                 && DxaCore::LMEM_ROW_SIZE == 2 * VX_CFG_L2_WORD_SIZE) {
     test_row_wait(dxa.get(), driver.get(), sink.get(), core);
+    std::cout << "PASSED" << std::endl;
+    return 0;
+  }
+
+  // The handover case takes workers behind an arbiter, staging by first ready.
+  if constexpr (VX_CFG_NUM_DXA_CORES > 1 && VX_CFG_DXA_MEM_PORTS < VX_CFG_NUM_DXA_CORES && !VX_CFG_DXA_PREFER_IDLE && !VX_CFG_DXA_LMEM_ROW && VX_CFG_DXA_CONTEXTS > 1) {
+    test_stalled_handover(dxa.get(), driver.get(), sink.get(), core);
     std::cout << "PASSED" << std::endl;
     return 0;
   }
