@@ -52,11 +52,13 @@ TARGET ?= hw
 VPP_REPORT_LEVEL ?= 1
 # The card (hw/syn/xilinx/platforms/<card>.toml) and what the flow takes of it:
 # its flow (aved: the SLASH linker; xrt: v++), its part and, for an XRT card,
-# its Vitis platform (the [firesim] device the card names; XSA overrides it).
+# its Vitis platform (the [firesim] device the card names; XSA overrides it),
+# and its memory: the banks and the byte-address width across them.
 PLATFORM ?= v80
 CARD_FACTS := $(shell python3 -c "import sys; sys.path.insert(0, '$(VORTEX_HOME)/hw/scripts'); import gen_platform as g; \
-	c = g.resolve(g.load_all(g.PLATFORM_DIR), '', '', '', '', '$(PLATFORM)'); print(c.flow, c.part, c.firesim.get('device', '-'))" 2>&1)
-ifneq ($(words $(CARD_FACTS)),3)
+	c = g.resolve(g.load_all(g.PLATFORM_DIR), '', '', '', '', '$(PLATFORM)'); \
+	print(c.flow, c.part, c.firesim.get('device', '-'), c.banks, c.addr_width)" 2>&1)
+ifneq ($(words $(CARD_FACTS)),5)
 $(error PLATFORM=$(PLATFORM): $(CARD_FACTS))
 endif
 CARD_FLOW := $(word 1,$(CARD_FACTS))
@@ -65,6 +67,8 @@ $(error PLATFORM=$(PLATFORM) is a $(CARD_FLOW) card: the foldsim image flow buil
 endif
 DEVICE ?= $(word 2,$(CARD_FACTS))
 XSA ?= $(filter-out -,$(word 3,$(CARD_FACTS)))
+CARD_BANKS := $(word 4,$(CARD_FACTS))
+CARD_BANK_BYTES := $(shell python3 -c 'print((1 << $(word 5,$(CARD_FACTS))) // $(CARD_BANKS))')
 ifeq ($(CARD_FLOW)$(XSA),xrt)
 $(error PLATFORM=$(PLATFORM): the card names no Vitis platform; set XSA=<platform>)
 endif
@@ -356,10 +360,12 @@ $(VBIN): $(IP_DIR)/component.xml $(CFG)
 # (Foldsim's flow/xrt/package_xo.tcl), with the floating-point cores the
 # simulator instantiates generated for the card's part and listed after the
 # kernel's sources; then v++ links it into the card's platform. The memory
-# ports' masters span the HBM banks that hold the target's memory (2^XLEN
-# bytes, gen_platform.py --target-bytes); each virtual-memory region master
-# gets a pseudo-channel of its own, whose copy of the region the runtime
-# places by the master's window (FOLDSIM_REG_MWIN).
+# ports' masters span the HBM banks that hold the target's memory
+# (gen_platform.py --target-bytes): its 2^XLEN bytes, at most the card's banks
+# the region masters and lanes leave, so a 64-bit target gets the card's
+# memory; each virtual-memory region master gets a pseudo-channel of its own,
+# whose copy of the region the runtime places by the master's window
+# (FOLDSIM_REG_MWIN).
 XO_DIR := $(BUILD_DIR)/xo
 XO := $(XO_DIR)/foldsim_afu.xo
 XO_SRCS := $(XO_DIR)/kernel_srcs.f
@@ -367,7 +373,6 @@ VPP := $(XILINX_VITIS)/bin/v++
 LINK_CFG := $(BUILD_DIR)/link.cfg
 PLACE_CFG := $(BUILD_DIR)/place.cfg
 VPP_JOBS ?= 8
-TARGET_BYTES := $(shell python3 -c 'print(1 << $(XLEN))')
 package-xo: $(XO)
 $(XO_SRCS): $(KERNEL_SRCS) $(SCRIPT_DIR)/xilinx_ip_gen.tcl
 	@mkdir -p $(@D)
@@ -391,9 +396,10 @@ $(LINK_CFG): $(KERNEL_VH) $(CFG)
 	N=$$(grep -c '\.m_axi_mem_' $(CFG)); P=$$(sed -n 's/^`define FOLDSIM_MEM_MASTERS \([0-9]*\)/\1/p' $(KERNEL_VH)); \
 	HM=$$(sed -n 's/^`define FOLDSIM_HBM_MASTERS \([0-9]*\)/\1/p' $(KERNEL_VH)); \
 	PR=$$(grep -q '^`define FOLDSIM_PROF_RING_PORT' $(KERNEL_VH) && echo 1 || echo 0); \
+	TARGET_BYTES=$$(python3 -c "print(min(1 << $(XLEN), max(1, $(CARD_BANKS) - $$((N - P - PR)) - $${HM:-0}) * $(CARD_BANK_BYTES)))"); \
 	python3 $(FOLDSIM_PATH)/bin/flow/platform/gen_platform.py --card $(PLATFORM) --emit xrt-link --kernel foldsim_afu \
 		--mem-ports $$N --port-masters $$P --region-masters $$((N - P - PR)) --hbm-masters $${HM:-0} \
-		--target-bytes $(TARGET_BYTES) $$(grep -q '^`define FOLDSIM_HOST_PORT$$' $(KERNEL_VH) && echo --host) -o $@
+		--target-bytes $$TARGET_BYTES $$(grep -q '^`define FOLDSIM_HOST_PORT$$' $(KERNEL_VH) && echo --host) -o $@
 $(PLACE_CFG): FORCE
 	@$(FOLDSIM_FLOW) xrt-cfg -o $@.tmp
 	@cmp -s $@.tmp $@ && rm -f $@.tmp || mv -f $@.tmp $@
