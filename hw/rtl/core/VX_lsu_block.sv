@@ -992,8 +992,9 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         wire mem_rsp_eop_pkt_fire= mem_rsp_fire && mem_rsp_eop_pkt;
         wire full;
 
-        // The release (slot read out of the scheduler's index table) arrives
-        // late: keep it off the free-slot encoder.
+        // The release (slot read out of the D-cache coalescer's index table,
+        // or the scheduler's without a coalescer) arrives late: keep it off
+        // the free-slot encoder.
         VX_allocator #(
             .SIZE     (`VX_CFG_LSU_PENDING_SIZE),
             .FREE_REG (1)
@@ -1009,7 +1010,7 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
         );
 
         // Each slot counts on its own: the response's slot (pkt_raddr, read out
-        // of the memory scheduler's index table late in the cycle) only selects
+        // of an index table late in the cycle) only selects
         // which counters step, never the value a counter steps from. A request
         // and a response on the same slot in one cycle cancel.
         for (genvar k = 0; k < `VX_CFG_LSU_PENDING_SIZE; ++k) begin : g_pkt
@@ -1135,11 +1136,14 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
 `endif
 
     // pack memory request tag
+    // the packet slot right below the UUID, in the scheduler's passthrough
+    // section (LSU_PASS_WIDTH)
     assign mem_req_tag = {
-        req_hdr,
+        req_hdr.uuid,
+        pkt_waddr,
+        req_hdr[$bits(header_t)-UUID_WIDTH-1:0],
         execute_if.data.op_type,
         req_align_tag,
-        pkt_waddr,
         req_is_fence
     };
 
@@ -1197,13 +1201,17 @@ module VX_lsu_block import VX_gpu_pkg::*; #(
     `UNUSED_VAR (rsp_op_type)
 
     // unpack memory response tag
+    wire [$bits(header_t)-UUID_WIDTH-1:0] rsp_hdr_lo;
+    wire [UUID_WIDTH-1:0] rsp_uuid;
     assign {
-        rsp_hdr,
+        rsp_uuid,
+        pkt_raddr,
+        rsp_hdr_lo,
         rsp_op_type,
         rsp_align,
-        pkt_raddr,
         rsp_is_fence
     } = mem_rsp_tag;
+    assign rsp_hdr = header_t'({rsp_uuid, rsp_hdr_lo});
 
     wire [SEL_W-1:0] rsp_pair_sel = SEL_W'(rsp_align);
     wire [SEL_W-1:0] rsp_pair_lo  = rsp_pair_sel & ~SEL_W'(1);

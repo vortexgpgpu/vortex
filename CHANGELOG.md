@@ -299,6 +299,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **The DXA row arbiter forms each lead's partner and part writers beside its round-robins** (`VX_dxa_lmem_arb.sv`).
   *Why:* the partner search drove the part selects (fanout 587). Beacon at 16 workers: the arbiter's output register
   10 -> 9 levels, 248.8 -> 286 MHz predicted, -3,150 LUT (-1.3%); same order and cycles (`hw-dxa-lmem-arb-eq`).
+- **The LSU's packet slot returns from the D-cache coalescer's table alone, and a late release selects full/empty last**
+  (`LSU_PASS_WIDTH`, the libraries' `TAG_PASS_WIDTH`; `VX_allocator` `FREE_REG`). *Why:* both sat behind the response's
+  lookups: core_simt 35 -> 29 Beacon ASAP7 stages for 1,252 cells and 50 FF, with the same cycles and D-cache tag.
 - **The LSU scheduler's index buffer takes its next slot from registers** (`IBUF_FREE_REG` in `VX_lsu_scheduler.sv`).
   *Why:* the released slot, two LUTRAM lookups behind the D-cache response tag, fed the free-slot encoder: core_simt's
   deepest ASIC path, 37 -> 35 Beacon stages for 70 cells, with the same full timing and rtlsim cycles.

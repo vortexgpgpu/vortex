@@ -23,6 +23,9 @@ module VX_mem_coalescer #(
     parameter DATA_OUT_SIZE = 64,
     parameter TAG_WIDTH     = 8,
     parameter UUID_WIDTH    = 0, // upper section of the request tag contains the UUID
+    // upper section of the request tag passed through to memory, not held in
+    // the index table; the UUID is its top bits
+    parameter TAG_PASS_WIDTH = UUID_WIDTH,
     parameter QUEUE_SIZE    = 8,
     // the pending table's allocator takes its next slot from registers only
     // (VX_allocator FREE_REG): the response handshake leaves its encoder
@@ -36,7 +39,7 @@ module VX_mem_coalescer #(
     parameter OUT_REQS      = NUM_REQS / DATA_RATIO,
     parameter OUT_ADDR_WIDTH= ADDR_WIDTH - DATA_RATIO_W,
     parameter QUEUE_ADDRW   = `LOG2UP(QUEUE_SIZE),
-    parameter OUT_TAG_WIDTH = UUID_WIDTH + QUEUE_ADDRW
+    parameter OUT_TAG_WIDTH = TAG_PASS_WIDTH + QUEUE_ADDRW
 ) (
     input wire clk,
     input wire reset,
@@ -88,10 +91,12 @@ module VX_mem_coalescer #(
     `STATIC_ASSERT (`IS_DIVISBLE(NUM_REQS * DATA_IN_WIDTH, DATA_OUT_WIDTH), ("invalid parameter"))
     `STATIC_ASSERT ((NUM_REQS * DATA_IN_WIDTH >= DATA_OUT_WIDTH), ("invalid parameter"))
     `STATIC_ASSERT (`IS_DIVISBLE(NUM_REQS, OUT_REQS), ("invalid parameter"))
+    `STATIC_ASSERT ((TAG_WIDTH >= TAG_PASS_WIDTH), ("invalid parameter"))
+    `STATIC_ASSERT ((UUID_WIDTH <= TAG_PASS_WIDTH), ("invalid parameter"))
     `RUNTIME_ASSERT ((~in_req_valid || in_req_mask != 0), ("invalid request mask"))
     `RUNTIME_ASSERT ((~out_rsp_valid || out_rsp_mask != 0), ("invalid request mask"))
 
-    localparam TAG_ID_WIDTH = TAG_WIDTH - UUID_WIDTH;
+    localparam TAG_ID_WIDTH = TAG_WIDTH - TAG_PASS_WIDTH;
     // Each output takes a fixed group of input lanes; more outputs than
     // NUM_REQS / DATA_RATIO give a group fewer lanes than a word has slots.
     localparam GROUP_SIZE   = NUM_REQS / OUT_REQS;
@@ -233,7 +238,7 @@ module VX_mem_coalescer #(
             out_req_user_n  = seed_user_r;
             out_req_byteen_n= req_byteen_merged;
             out_req_data_n  = req_data_merged;
-            out_req_tag_n   = {in_req_tag[TAG_WIDTH-1 -: UUID_WIDTH], ibuf_waddr};
+            out_req_tag_n   = {in_req_tag[TAG_WIDTH-1 -: TAG_PASS_WIDTH], ibuf_waddr};
             req_rem_mask_n  = is_last_batch ? '1 : (req_rem_mask_r & ~current_pmask);
             in_req_ready_n  = is_last_batch;
         end
@@ -345,7 +350,7 @@ module VX_mem_coalescer #(
     assign in_rsp_valid  = out_rsp_valid;
     assign in_rsp_mask   = in_rsp_mask_n;
     assign in_rsp_data   = in_rsp_data_n;
-    assign in_rsp_tag    = {out_rsp_tag[OUT_TAG_WIDTH-1 -: UUID_WIDTH], ibuf_dout_tag};
+    assign in_rsp_tag    = {out_rsp_tag[OUT_TAG_WIDTH-1 -: TAG_PASS_WIDTH], ibuf_dout_tag};
     assign out_rsp_ready = in_rsp_ready;
 
     // Count coalescing misses (partial transfers).

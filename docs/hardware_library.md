@@ -451,7 +451,8 @@ All arbiters (except `VX_gto_arbiter`) share the following port structure:
 | `LINE_SIZE` | - | Cache line size in bytes |
 | `CORE_TAG_WIDTH` | - | Core-side tag width |
 | `MEM_TAG_WIDTH` | - | Memory-side tag width |
-| `UUID_WIDTH` | 0 | UUID width for multi-core tracing |
+| `UUID_WIDTH` | 0 | UUID width for multi-core tracing (the tag's top bits) |
+| `TAG_PASS_WIDTH` | `UUID_WIDTH` | Upper section of the request tag passed through to memory, not held in the index table |
 | `QUEUE_SIZE` | - | Internal queue depth |
 
 **Features:**
@@ -1548,6 +1549,7 @@ RAMs that still read combinationally.
 | `DATAW` | - | Data width |
 | `SIZE` | - | Buffer capacity |
 | `LUTRAM` | 0 | Force LUTRAM |
+| `FREE_REG` | 0 | `VX_allocator`'s, for a late release |
 
 **Features:**
 - Uses `VX_allocator` for free-slot management
@@ -1639,7 +1641,8 @@ Complex adapter modules for interfacing between different memory bus protocols a
 | `DATA_OUT_SIZE` | - | Output data size (bytes, typically cache line) |
 | `TAG_WIDTH` | - | Tag width |
 | `QUEUE_SIZE` | - | Coalescing queue depth |
-| `UUID_WIDTH` | 0 | UUID width for multi-core tracing |
+| `UUID_WIDTH` | 0 | UUID width for multi-core tracing (the tag's top bits) |
+| `TAG_PASS_WIDTH` | `UUID_WIDTH` | Upper section of the request tag passed through to memory, not held in the index table |
 
 **Features:**
 - Merges multiple small (word-sized) requests targeting the same cache line
@@ -1984,6 +1987,7 @@ Resource management primitives for tracking allocations, pending operations, and
 | Parameter | Default | Description |
 |-----------|---------|-------------|
 | `SIZE` | - | Number of allocatable slots |
+| `FREE_REG` | 0 | 1 for a late `release_en`: the next slot comes from the free slots' registers (the released slot only when no other is free), and `full`/`empty` select on the release last; the same `full`/`empty` timing |
 
 | Port | Direction | Width | Description |
 |------|-----------|-------|-------------|
@@ -1993,8 +1997,8 @@ Resource management primitives for tracking allocations, pending operations, and
 | `acquire_addr` | output | LOG2UP(SIZE) | Acquired slot index |
 | `release_en` | input | 1 | Release a slot |
 | `release_addr` | input | LOG2UP(SIZE) | Slot to release |
-| `empty` | output | 1 | No slots available |
-| `full` | output | 1 | All slots available (none in use) |
+| `empty` | output | 1 | All slots available (none in use) |
+| `full` | output | 1 | No slots available |
 
 **Features:**
 - Priority encoder selects the lowest-numbered free slot

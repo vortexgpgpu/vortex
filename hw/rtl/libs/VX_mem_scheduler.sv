@@ -24,6 +24,9 @@ module VX_mem_scheduler #(
     parameter USER_WIDTH    = 0,
     parameter TAG_WIDTH     = 8,
     parameter UUID_WIDTH    = 0, // upper section of the request tag contains the UUID
+    // upper section of the request tag passed through to memory, not held in
+    // the index table; the UUID is its top bits
+    parameter TAG_PASS_WIDTH = UUID_WIDTH,
     parameter CORE_QUEUE_SIZE= 8,
     parameter MEM_QUEUE_SIZE= CORE_QUEUE_SIZE,
     // Outstanding pool depth (read slots in flight), decoupled from the
@@ -62,7 +65,7 @@ module VX_mem_scheduler #(
     parameter MEM_BATCH_BITS= `CLOG2(MEM_BATCHES),
     parameter MEM_QUEUE_ADDRW= `LOG2UP(COALESCE_ENABLE ? MEM_QUEUE_SIZE : PENDING_SIZE),
     parameter MEM_ADDR_WIDTH= ADDR_WIDTH - `CLOG2(PER_LINE_REQS),
-    parameter MEM_TAG_WIDTH = UUID_WIDTH + MEM_QUEUE_ADDRW + MEM_BATCH_BITS,
+    parameter MEM_TAG_WIDTH = TAG_PASS_WIDTH + MEM_QUEUE_ADDRW + MEM_BATCH_BITS,
     parameter PENDING_ADDRW = `LOG2UP(PENDING_SIZE)
 ) (
     input wire clk,
@@ -117,16 +120,17 @@ module VX_mem_scheduler #(
 );
     localparam BATCH_SEL_WIDTH = `UP(MEM_BATCH_BITS);
     localparam STALL_TIMEOUT   = 10000000;
-    localparam TAG_ID_WIDTH    = TAG_WIDTH - UUID_WIDTH;
-    localparam REQQ_TAG_WIDTH  = UUID_WIDTH + PENDING_ADDRW;
-    localparam MERGED_TAG_WIDTH= UUID_WIDTH + MEM_QUEUE_ADDRW;
+    localparam TAG_ID_WIDTH    = TAG_WIDTH - TAG_PASS_WIDTH;
+    localparam REQQ_TAG_WIDTH  = TAG_PASS_WIDTH + PENDING_ADDRW;
+    localparam MERGED_TAG_WIDTH= TAG_PASS_WIDTH + MEM_QUEUE_ADDRW;
     localparam CORE_CHANNELS   = COALESCE_ENABLE ? CORE_REQS : MEM_CHANNELS;
     localparam CORE_BATCHES    = COALESCE_ENABLE ? 1 : MEM_BATCHES;
     localparam CORE_BATCH_BITS = `CLOG2(CORE_BATCHES);
 
     `STATIC_ASSERT ((MEM_CHANNELS <= CORE_REQS), ("invalid parameter"))
     `STATIC_ASSERT (`IS_DIVISBLE(CORE_REQS * WORD_SIZE, LINE_SIZE), ("invalid parameter"))
-    `STATIC_ASSERT ((TAG_WIDTH >= UUID_WIDTH), ("invalid parameter"))
+    `STATIC_ASSERT ((TAG_WIDTH >= TAG_PASS_WIDTH), ("invalid parameter"))
+    `STATIC_ASSERT ((UUID_WIDTH <= TAG_PASS_WIDTH), ("invalid parameter"))
     `STATIC_ASSERT ((REPORT_SENT == 0) || (MEM_OUT_BUF == 0), ("REPORT_SENT requires an unbuffered memory request output"))
     `RUNTIME_ASSERT((~core_req_valid || core_req_mask != 0), ("invalid request mask"))
 
@@ -192,8 +196,8 @@ module VX_mem_scheduler #(
     wire reqq_ready_in;
 
     wire [REQQ_TAG_WIDTH-1:0] reqq_tag_u;
-    if (UUID_WIDTH != 0) begin : g_reqq_tag_u_uuid
-        assign reqq_tag_u = {core_req_tag[TAG_WIDTH-1 -: UUID_WIDTH], ibuf_waddr};
+    if (TAG_PASS_WIDTH != 0) begin : g_reqq_tag_u_pass
+        assign reqq_tag_u = {core_req_tag[TAG_WIDTH-1 -: TAG_PASS_WIDTH], ibuf_waddr};
     end else begin : g_reqq_tag_u
         assign reqq_tag_u = ibuf_waddr;
     end
@@ -343,6 +347,7 @@ module VX_mem_scheduler #(
             .ADDR_WIDTH     (ADDR_WIDTH),
             .USER_WIDTH     (USER_WIDTH),
             .TAG_WIDTH      (REQQ_TAG_WIDTH),
+            .TAG_PASS_WIDTH (TAG_PASS_WIDTH),
             .UUID_WIDTH     (UUID_WIDTH),
             .QUEUE_SIZE     (MEM_QUEUE_SIZE)
         ) coalescer (
@@ -726,8 +731,8 @@ module VX_mem_scheduler #(
         assign crsp_eop = rsp_complete;
     end
 
-    if (UUID_WIDTH != 0) begin : g_crsp_tag
-        assign crsp_tag = {mem_rsp_tag_s[MEM_TAG_WIDTH-1 -: UUID_WIDTH], ibuf_dout};
+    if (TAG_PASS_WIDTH != 0) begin : g_crsp_tag
+        assign crsp_tag = {mem_rsp_tag_s[MEM_TAG_WIDTH-1 -: TAG_PASS_WIDTH], ibuf_dout};
     end else begin : g_crsp_tag_0
         assign crsp_tag = ibuf_dout;
     end

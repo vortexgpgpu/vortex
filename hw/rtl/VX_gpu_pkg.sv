@@ -2687,7 +2687,18 @@ package VX_gpu_pkg;
     localparam LSU_ADDR_WIDTH       = (`VX_CFG_MEM_ADDR_WIDTH - `CLOG2(LSU_WORD_SIZE));
     localparam LSU_MEM_BATCHES      = 1;
     localparam LSU_TAG_ID_BITS      = (`CLOG2(`VX_CFG_LSU_PENDING_SIZE) + `CLOG2(LSU_MEM_BATCHES));
-    localparam LSU_TAG_WIDTH        = (UUID_WIDTH + LSU_TAG_ID_BITS);
+`ifdef TCU_META_ENABLE
+    localparam LSU_CID_BITS         = 1;
+`else
+    localparam LSU_CID_BITS         = 0;
+`endif
+    // The LSU tag's section the memory scheduler passes through (TAG_PASS_WIDTH):
+    // the UUID, its client id and the packet slot, which the D-cache coalescer
+    // then keeps in its index table. Without a coalescer the D-cache carries the
+    // LSU tag itself, so there the scheduler keeps the client id and slot.
+    localparam LSU_COALESCING       = (`VX_CFG_NUM_LSU_LANES > 1) && (`VX_CFG_DCACHE_WORD_SIZE > LSU_WORD_SIZE);
+    localparam LSU_PASS_WIDTH       = LSU_COALESCING ? (LSU_CID_BITS + UUID_WIDTH + `LOG2UP(`VX_CFG_LSU_PENDING_SIZE)) : UUID_WIDTH;
+    localparam LSU_TAG_WIDTH        = (LSU_PASS_WIDTH + LSU_TAG_ID_BITS);
     localparam LSU_NUM_REQS	        = `VX_CFG_NUM_LSU_BLOCKS * `VX_CFG_NUM_LSU_LANES;
 
     // Mem-side queue depth: derived, not a config knob. Its CLOG2 sets the

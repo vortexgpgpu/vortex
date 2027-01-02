@@ -203,12 +203,15 @@ while another instruction is open is a protocol error the slice asserts on.
 Everything the response side needs rides in the request tag:
 
 ```
-{ header, op_type, per-lane alignment, packet slot, is_fence }
+{ uuid, packet slot, rest of header, op_type, per-lane alignment, is_fence }
 ```
 
 The header carries the instruction's identity — uuid, warp, thread mask,
 `pid`, destination register, writeback flag. The width is fixed in the
-package and asserted against the slice, so the two cannot drift.
+package and asserted against the slice, so the two cannot drift. The uuid
+and the packet slot lead: the scheduler passes them through with the memory
+request (section 4.2), so the packet slot returns from the D-cache
+coalescer's table alone, not from the scheduler's pool behind it.
 
 ### 3.6 Instructions with no response
 
@@ -234,8 +237,9 @@ library block also used by the caches' other clients.
 | 0 | the block's `VX_lsu_block` | always |
 | 1 | the tensor unit's warp-level address generator | on block 0, when the tensor metadata path is enabled |
 
-Arbitration is round-robin, and the granted client's index is prepended to
-the tag so the response is routed back. With a single client the arbiter is
+Arbitration is round-robin, and the granted client's index is inserted
+below the uuid, in the section the scheduler passes through, so the response
+is routed back. With a single client the arbiter is
 a pass-through with no tag extension.
 
 Sharing one scheduler is what lets a second memory client reuse the LSU's
@@ -247,11 +251,19 @@ staging, pool, coalescer and cache port rather than owning a port of its own.
 
 The pool is an index buffer — a free list and a RAM. A request that expects
 a response takes a free slot **when it is accepted**, writes its tag there,
-and carries only the slot index onward:
+and carries only the passthrough section (`LSU_PASS_WIDTH`: uuid, client
+index, packet slot) and the slot index onward:
 
 ```
-memory tag = { uuid, slot index, batch index }
+memory tag = { uuid, client index, packet slot, slot index, batch index }
 ```
+
+The D-cache coalescer below keeps everything but the uuid in its own index
+table, so the D-cache tag is `{ uuid, coalescer slot }`. A configuration with
+no coalescer (one lane, or a D-cache word no wider than the LSU's) passes the
+uuid alone, so the client index and packet slot stay in the pool and the
+D-cache tag does not widen. Local memory takes the scheduler's tag whole, so
+its tag carries the client index and packet slot as well.
 
 Consequences:
 
@@ -260,7 +272,8 @@ Consequences:
   lane, not by arrival order.
 - **No associative search.** Acquire and release are constant-time.
 - **The tag stays narrow through the cache hierarchy.** Every level below
-  carries `log2(pool)` bits instead of the instruction header.
+  carries the uuid and one slot index (the coalescer's, or the pool's without
+  a coalescer) instead of the instruction header.
 - **Stores do not take a slot.** A stream of stores does not stall behind a
   full pool; it is limited only by the staging queue.
 - **Atomics do.** They travel as `rw = 0` and return a value.

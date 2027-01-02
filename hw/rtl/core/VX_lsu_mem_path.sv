@@ -167,7 +167,7 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
         .TAG_WIDTH (DCACHE_CORE_TAG_WIDTH)
     ) dcache_coalesced_if();
 
-    if ((`VX_CFG_NUM_LSU_LANES > 1) && (DCACHE_WORD_SIZE > LSU_WORD_SIZE)) begin : g_coalescing
+    if (LSU_COALESCING) begin : g_coalescing
 
         // An atomic lane is never merged with another, except that the two
         // lanes of a 64-bit atomic on a 32-bit hart (AMO64) fuse into the
@@ -190,6 +190,7 @@ module VX_lsu_mem_path import VX_gpu_pkg::*; #(
             .ADDR_WIDTH     (LSU_ADDR_WIDTH),
             .USER_WIDTH     (MEM_ATTR_WIDTH),
             .TAG_WIDTH      (LSU_TAG_WIDTH),
+            .TAG_PASS_WIDTH (UUID_WIDTH),
             .UUID_WIDTH     (UUID_WIDTH),
             .QUEUE_SIZE     (LSU_QUEUE_OUT_SIZE),
             .IBUF_FREE_REG  (1),

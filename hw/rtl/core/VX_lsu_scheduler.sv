@@ -48,6 +48,7 @@ module VX_lsu_scheduler import VX_gpu_pkg::*; #(
 
     localparam CLIENT_ID_BITS  = (NUM_CLIENTS > 1) ? $clog2(NUM_CLIENTS) : 0;
     localparam SCHED_TAG_WIDTH = LSU_CLIENT_TAG_WIDTH + CLIENT_ID_BITS;
+    `STATIC_ASSERT (CLIENT_ID_BITS == LSU_CID_BITS, ("LSU_CID_BITS must match the client id width"))
 
     // -----------------------------------------------------------------------
     // Arbiter (round-robin) — feeds the single scheduler input from the
@@ -172,7 +173,10 @@ module VX_lsu_scheduler import VX_gpu_pkg::*; #(
         assign sched_req_addr   = sel_req.addr;
         assign sched_req_attr   = sel_req.attr;
         assign sched_req_data   = sel_req.data;
-        assign sched_req_tag    = {grant_idx, sel_req.tag};
+        // the client id right below the UUID, so the UUID stays on top
+        // of the passthrough section (LSU_PASS_WIDTH)
+        assign sched_req_tag    = {sel_req.tag[LSU_CLIENT_TAG_WIDTH-1 -: UUID_WIDTH], grant_idx,
+                                   sel_req.tag[LSU_CLIENT_TAG_WIDTH-UUID_WIDTH-1:0]};
 
         // Per-client ready: a client is granted unless a client ahead of it in
         // the rotation is requesting, and it takes the scheduler's ready for its
@@ -186,12 +190,13 @@ module VX_lsu_scheduler import VX_gpu_pkg::*; #(
             ("%t: %s client ready out of sync with the granted ready", $time, INSTANCE_ID))
 
         // Demux response: extract client_id from extended tag.
-        wire [CLIENT_ID_BITS-1:0] rsp_cid = sched_rsp_tag[SCHED_TAG_WIDTH-1 -: CLIENT_ID_BITS];
+        wire [CLIENT_ID_BITS-1:0] rsp_cid = sched_rsp_tag[SCHED_TAG_WIDTH-UUID_WIDTH-1 -: CLIENT_ID_BITS];
         for (genvar i = 0; i < NUM_CLIENTS; ++i) begin : g_crsp
             assign cli_rsp_valid[i]    = sched_rsp_valid && (rsp_cid == CLIENT_ID_BITS'(i));
             assign cli_rsp_data[i].mask = sched_rsp_mask;
             assign cli_rsp_data[i].data = sched_rsp_data;
-            assign cli_rsp_data[i].tag  = sched_rsp_tag[LSU_CLIENT_TAG_WIDTH-1:0];
+            assign cli_rsp_data[i].tag  = {sched_rsp_tag[SCHED_TAG_WIDTH-1 -: UUID_WIDTH],
+                                           sched_rsp_tag[LSU_CLIENT_TAG_WIDTH-UUID_WIDTH-1:0]};
             assign cli_rsp_data[i].sop  = sched_rsp_sop;
             assign cli_rsp_data[i].eop  = sched_rsp_eop;
         end
@@ -243,6 +248,7 @@ module VX_lsu_scheduler import VX_gpu_pkg::*; #(
         .CORE_QUEUE_SIZE (CORE_QUEUE_SIZE),
         .MEM_QUEUE_SIZE (MEM_QUEUE_SIZE),
         .PENDING_SIZE   (PENDING_SIZE),
+        .TAG_PASS_WIDTH (LSU_PASS_WIDTH),
         .UUID_WIDTH  (UUID_WIDTH),
         .RSP_PARTIAL (0),
         .REPORT_SENT (`VX_CFG_BAR_DRAIN_SCOPE),
