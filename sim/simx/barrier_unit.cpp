@@ -28,7 +28,7 @@ using namespace vortex;
 // it. A transaction-barrier completion crosses the completion queue and a
 // register before it applies; a global-barrier release applies as it arrives.
 // A release then reaches the warp scheduler registered.
-static constexpr uint32_t kOpApplyLag    = 0;
+static constexpr uint32_t kOpApplyLag = 0;
 static constexpr uint32_t kEventApplyLag = 2;
 
 // With UMMA, a completion also crosses the output register of the arbiter
