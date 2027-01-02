@@ -1059,7 +1059,8 @@ VX_CFG_TCU_ALIGN_BITS_MAX = "expr: max(24, max($VX_CFG_TCU_ALIGN_BITS_TF32, max(
 [dxa]
 # Global read ports shared with the socket data cache, one per worker at most.
 VX_CFG_DXA_MEM_PORTS = 1
-# Prefer an idle worker over staging behind a running transfer.
+# Dispatch to the least-loaded worker: an idle one over staging behind a running
+# transfer, equally loaded workers taking turns.
 VX_CFG_DXA_PREFER_IDLE = 0
 # Pack non-completing beats into disjoint cache-line parts of a wide LMEM bank row.
 VX_CFG_DXA_LMEM_ROW = 0

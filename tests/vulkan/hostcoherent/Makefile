@@ -19,9 +19,12 @@ SRC_DIR := $(VORTEX_HOME)/tests/vulkan/$(PROJECT)
 # The middle dispatch of the odd submissions must really run on llvmpipe, which
 # writes the buffer behind the driver's back; strict mode would turn it into a
 # no-op. Set before common.mk. The other nine dispatches stay on the device.
+# That dispatch's 128-wide workgroup reaches llvmpipe only where it does not fit
+# one CTA; on a core that holds it (a part profile, WIDE) all twelve run on the
+# device.
 STRICT := 0
-EXPECT_ATTRIB := launches=9/12_draws=0/0
-EXPECT_CPU := workgroup-size=3
+EXPECT_ATTRIB = $(if $(call cta_fits,128),launches=12/12_draws=0/0,launches=9/12_draws=0/0)
+EXPECT_CPU = $(if $(call cta_fits,128),,workgroup-size=3)
 
 SRCS := $(SRC_DIR)/main.c
 

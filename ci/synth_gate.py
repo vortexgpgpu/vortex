@@ -51,6 +51,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 
 import yaml
@@ -1791,6 +1792,8 @@ def save_baselines(root, tool, results, env, catalog, override=None):
     source of truth for what to build; config_hash fingerprints that spec and
     invalidates the metrics if it drifts, so the recorded config cannot be
     hand-edited to disagree with the numbers next to it without failing the gate.
+    It also records the design it was measured on (design_digest), which a
+    re-record must match where it lands (ci/check_baseline_design.py).
 
     Recorded against a revision (--against-rev), an entry also lists the
     regressions against it as `accepted`: what the re-record decided, in the
@@ -1802,6 +1805,8 @@ def save_baselines(root, tool, results, env, catalog, override=None):
     by_group = {}
     for r in results:
         by_group.setdefault(r["build"]["group"], []).append(r)
+    design = {"digest": design_digest(root),
+              "rev": git(root, "rev-parse", "HEAD").decode().strip()}
     os.makedirs(baseline_dir(root, tool, override), exist_ok=True)
     for group, rs in by_group.items():
         path = baseline_path(root, tool, group, override)
@@ -1817,6 +1822,7 @@ def save_baselines(root, tool, results, env, catalog, override=None):
                 "configs": b["configs"],
                 "resolved_configs": b["resolved_configs"],
                 "config_hash": config_hash(b, env, tool),
+                "design": design,
                 "result": dict(r["metrics"], env=dict(env, xlen=b["xlen"])),
             }
             for key in ("impl_strategy", "profile", "variant"):
@@ -2595,6 +2601,47 @@ def submodules(root):
             if line.startswith(b"160000 ")]
 
 
+def checked_out(path):
+    """Whether the submodule at `path` is checked out: its .git names a
+    repository git can open. A gitfile whose repository is missing (a
+    restored third_party/ over a checkout without submodules) does not."""
+    return os.path.exists(os.path.join(path, ".git")) and subprocess.run(
+        ["git", "-C", path, "rev-parse", "--git-dir"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
+
+
+def design_paths(root):
+    """The design a measurement depends on: REF_PATHS and the submodules."""
+    return list(REF_PATHS) + submodules(root)
+
+
+def design_digest(root):
+    """A digest of the design in the working tree: the git tree entries of
+    design_paths(), uncommitted edits included as `git add` would stage them,
+    so a measurement of a tree and of the commit made from it match. A
+    submodule that is not checked out counts at the commit HEAD pins."""
+    gitdir = git(root, "rev-parse", "--absolute-git-dir").decode().strip()
+    fd, index = tempfile.mkstemp(prefix="design_index.", dir=gitdir)
+    os.close(fd)
+    try:
+        genv = dict(os.environ, GIT_INDEX_FILE=index)
+        subs = submodules(root)
+        paths = list(REF_PATHS) + subs
+
+        def run(*argv):
+            return subprocess.check_output(["git", "-C", root] + list(argv), env=genv)
+        run("read-tree", "HEAD")
+        tracked = set(run("ls-files", "--", *REF_PATHS).decode().split("\n"))
+        stage = [p for p in REF_PATHS if os.path.exists(os.path.join(root, p))
+                 or any(t == p or t.startswith(p + "/") for t in tracked)]
+        stage += [p for p in subs if checked_out(os.path.join(root, p))]
+        run("add", "-A", "--", *stage)
+        tree = run("write-tree").decode().strip()
+        return hashlib.sha256(run("ls-tree", "-r", tree, "--", *paths)).hexdigest()[:16]
+    finally:
+        os.unlink(index)
+
+
 def paths_at(root, rev, paths):
     """The ones of `paths` that exist at REV."""
     return [p for p in paths if git(root, "ls-tree", "--name-only", rev, "--", p)]
@@ -2663,7 +2710,7 @@ def stage_submodule(repo, sha, dst, rev):
     its own submodules at the commits it pins. One not checked out here is
     left empty, as it is in this checkout."""
     os.makedirs(dst, exist_ok=True)
-    if not os.path.exists(os.path.join(repo, ".git")):
+    if not checked_out(repo):
         return
     if not _extract(["git", "-C", repo, "archive", sha], dst):
         raise RefError("%s does not have %s, the commit %s pins (git -C %s fetch)"

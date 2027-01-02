@@ -123,6 +123,22 @@ def test_flow_scripts_stay_the_checkouts(repo, tmp_path):
     assert (src / "hw/scripts/geom_setup_gen.py").read_text() == GEN.replace("@STAGES@", "4")
 
 
+def test_a_gitfile_without_its_repository_counts_as_not_checked_out(repo, tmp_path):
+    """A submodule whose .git points at a missing repository (third_party/
+    restored over a checkout without submodules) counts at the commit HEAD
+    pins, as one not checked out does: the digest and the reference stage."""
+    root, rev = repo
+    (root / "third_party/sub").mkdir(parents=True)
+    git(root, "update-index", "--add", "--cacheinfo", "160000,%s,third_party/sub" % rev)
+    rev = commit(root, "pin a submodule")
+    absent = synth_gate.design_digest(str(root))
+    write(root, "third_party/sub/.git", "gitdir: ../../.git/modules/third_party/sub\n")
+    assert synth_gate.design_digest(str(root)) == absent
+    src = tmp_path / "src"
+    synth_gate.stage_reference(str(root), rev, str(src))
+    assert not any((src / "third_party/sub").iterdir())
+
+
 def under_ref_paths(rel):
     return any(rel == p or rel.startswith(p + "/") for p in synth_gate.REF_PATHS)
 

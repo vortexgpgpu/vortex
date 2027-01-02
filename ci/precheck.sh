@@ -90,6 +90,10 @@ section "gates the diff selects (X-EV-10)"
 python3 ci/gate_ledger.py status --base "$BASE"
 record ci/gate_ledger.py $? fail
 
+section "re-recorded synthesis baselines measured on this design (X-EV-1)"
+python3 ci/check_baseline_design.py --strict "$BASE"
+record ci/check_baseline_design.py $? findings
+
 section "smoke tier budget (X-EV-9)"
 python3 ci/smoke_budget.py
 record ci/smoke_budget.py $? fail

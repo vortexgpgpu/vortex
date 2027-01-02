@@ -9,6 +9,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Added
 
+- **A synthesis baseline re-recorded on another design than it merges with is reported, with the commits it did not
+  measure** (`ci/check_baseline_design.py`, each entry's `design` digest). *Why:* #1164 re-recorded the asic `core` before
+  #1158 and merged after it: 41,380 FF under master's RTL at the same config hash, which nothing showed.
 - **The nightly FPGA gate checks every full-system module boundary first** (`ci/interface_gate.sh`, V-IF-2 on `Vortex_gpu`,
   fullgpu64 at one core with and without L2, ~11 min each). *Why:* nothing elaborated the full system ahead of the images, so
   an unregistered request first failed in image B's gen_xo (1342 nets on master 3c03c8a1c).
@@ -284,6 +287,15 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 
 ### Changed
 
+- **DXA least-loaded dispatch takes turns among equally loaded workers** (`VX_CFG_DXA_PREFER_IDLE`, RTL and SimX), from
+  a pick registered a cycle ahead. It took the lowest index. *Why:* dxa_h200s Beacon 18 -> 16 levels (1057 -> 741 regs
+  at 8+), +70 LUT; h200s SimX, warp-resident cycles -3.4 to +6.1% by row, no consistent change.
+- **ci.yml writes its caches in one job** (`caches`: the runtimes record, then the three store merges one at a time).
+  *Why:* the tail's four jobs each waited up to 43 min for a slot behind other runs' cells on master run 53150673196;
+  `complete`, the required check, stays its own 5-minute job.
+- **The LSU scheduler's index buffer takes its next slot from registers** (`IBUF_FREE_REG` in `VX_lsu_scheduler.sv`).
+  *Why:* the released slot, two LUTRAM lookups behind the D-cache response tag, fed the free-slot encoder: core_simt's
+  deepest ASIC path, 37 -> 35 Beacon stages for 70 cells, with the same full timing and rtlsim cycles.
 - **A synthesis or Beacon re-record removes the baseline entries of builds the catalog no longer has** (`ci/synth_gate.py`
   `--update-baseline`). *Why:* six Yosys entries (core, top, gfx, gfxvm, tcu, tensor) outlived their builds, which
   nothing gates or re-records, and removing them by hand would edit golden data.
@@ -685,6 +697,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **A waiting LMEM DMA request no longer holds off every LSU pass** (`VX_lmem_unit`, SimX in lockstep): a ready pass goes first,
   at most 4 turns in a row (`PASS_BOUND`). *Why:* tensor refills starved the loads: fullgpu64 RTL `wgmma-fp16` 31,146 -> 26,916,
   WGMMA RS -4.9%; DXA writes now wait, `sgemm2_dxa -n64` +2.6% ([LSU](docs/designs/lsu_pipeline_design.md#52-local-path)).
+- **Vulkan placement checks follow the core's CTA size** (`cta_fits` in `tests/vulkan/common.mk`): `hostcoherent`,
+  `fallback_mix` and rqmulti `BARRIER` expect their 128- or 1024-wide workgroups on the device when one CTA holds them.
+  *Why:* on the rtx5080 profile all three failed their 4x4-core pins (`launches=12/12` vs `9/12`) with correct results.
 - **`make clean` removes the SimX runtime's objects** (`sw/runtime/obj`), and CI's build job checks that it leaves no
   `.o`; `dram_sim.o` waits for the Ramulator build. *Why:* a `dram_sim.o` compiled before third_party fetched spdlog held
   the host's fmt, survived `make clean`, and `libsimx.so` failed to link on an undefined `fmt::v9` symbol.
@@ -814,6 +829,9 @@ follows the version pins recorded in [VERSION](VERSION) (`VORTEX_VERSION`,
 - **Aggregate test targets under `make -j`.** An app with its own `CONFIGS` builds its runtime and kernel library in a
   directory of that configuration, under a lock. *Why:* siblings relinked the shared libraries while one loaded them,
   and could load another configuration's simulator (`regression:isa-1:simx`, `sw:hip-1:simx`, ...).
+- **A device open no longer finds the registers of the session before it.** After reset each operand collector zeroes its GPR
+  banks, 64 cycles in the default configuration, before it takes an instruction. *Why:* reset does not clear a RAM, so on a
+  powered device the next session's kernels could read the last one's registers (`reopen_regs`).
 - **rtlsim: closing a device or exiting ends its running launch.** *Why:* A host that gave up on a hung kernel
   (CP poll timeout) and then released its handles or exited hung forever, waiting for the kernel.
 - **Devices released after legacy calls.** The legacy default queue no longer holds a reference on its device.

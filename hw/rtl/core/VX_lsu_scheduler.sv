@@ -248,7 +248,10 @@ module VX_lsu_scheduler import VX_gpu_pkg::*; #(
         .REPORT_SENT (`VX_CFG_BAR_DRAIN_SCOPE),
         .MEM_OUT_BUF (0),
         .CORE_OUT_BUF(0),
-        .LUTRAM      (1)
+        .LUTRAM      (1),
+        // the release (slot from the response tag) arrives late: keep it off
+        // the free-slot encoder
+        .IBUF_FREE_REG (1)
     ) mem_scheduler (
         .clk            (clk),
         .reset          (reset),
