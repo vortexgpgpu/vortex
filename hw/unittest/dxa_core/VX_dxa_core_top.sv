@@ -108,7 +108,7 @@ module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
 
     VX_mem_bus_if #(
         .DATA_SIZE   (DXA_LMEM_WORD_SIZE),
-        .TAG_WIDTH   (DXA_LMEM_TAG_W),
+        .TAG_WIDTH   (DXA_LMEM_OUT_TAG_W), // with the worker select, as VX_socket
         .ATTR_WIDTH (DXA_LMEM_ATTR_W),
         .ADDR_WIDTH  (DXA_LMEM_ADDR_W)
     ) lmem_bus_if[1]();
@@ -124,6 +124,9 @@ module VX_dxa_core_top import VX_gpu_pkg::*, VX_dxa_pkg::*; #(
         assign lmem_bus_if[i].req_ready  = lmem_req_ready[i];
         assign lmem_bus_if[i].rsp_valid  = 1'b0;
         assign lmem_bus_if[i].rsp_data   = '0;
+        // writes only: no response returns on the worker select in the tag
+        `UNUSED_VAR (lmem_bus_if[i].req_data.tag)
+        `UNUSED_VAR (lmem_bus_if[i].rsp_ready)
     end
 
     VX_mem_bus_if #(
